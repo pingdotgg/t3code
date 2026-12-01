@@ -4395,6 +4395,8 @@ const make = Effect.gen(function* () {
       const card = yield* decodeChoiceCard(existing.state).pipe(
         Effect.mapError(() => invalidState),
       );
+      // An ask's words and its sealed actions change together, only through `KinAsks.revise`.
+      if (card.askId !== undefined) return yield* invalidState;
       if (
         existing.revision !== input.expectedRevision ||
         existing.closedAt !== null ||

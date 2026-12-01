@@ -165,6 +165,11 @@ const changed = new KinChatError({
   message: "This card changed or was answered. Look at it again.",
 });
 const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+/** A tap or revise from a revision the host has since replaced. */
+const revisedSince = new KinChatError({
+  reason: "widget_changed",
+  message: "This card changed. Look again.",
+});
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const day = (ms: number) => iso(ms).slice(0, 10);
 const decodeCard = Schema.decodeUnknownEffect(KinChoiceCardState);
@@ -487,6 +492,101 @@ const make = Effect.gen(function* () {
     yield* finishEnding(row, ending, now, outcome, extra);
   });
 
+  /** The card as the person sees it; refused when its buttons and its actions disagree. */
+  const draw = Effect.fn("KinAsks.draw")(function* (
+    card: CardContent,
+    where: {
+      readonly orgId: KinOrgId;
+      readonly chatId: KinChatId;
+      readonly owner: boolean;
+      readonly protectedAsk: boolean;
+    },
+  ) {
+    const plans = card.plans ?? [];
+    const state = choiceCardState({
+      ...card.extras,
+      question: card.question,
+      options:
+        card.options.length === 1
+          ? [...card.options, { label: "Reply in words", kind: undefined }]
+          : card.options,
+      ...(card.detail === undefined ? {} : { detail: card.detail }),
+      actions: plans,
+      untilAnswered: true,
+    });
+    const blocks = yield* decodeBlocks({
+      v: KIN_ASK_BLOCKS_VERSION,
+      show: card.blocks?.show ?? [],
+      ask: card.blocks?.ask ?? [],
+      buttons:
+        card.blocks?.buttons.map((button, i) => ({
+          ...button,
+          ...(plans[i] === undefined
+            ? {}
+            : {
+                label: plans[i].label,
+                line: plans[i].line.slice(0, 200),
+                ...(where.protectedAsk ? { protected: true } : {}),
+              }),
+        })) ??
+        state.options.slice(0, card.options.length).map(({ optionId, label }) => ({
+          id: optionId,
+          label,
+          does: "answer" as const,
+        })),
+      ...(where.owner ? { status: { text: "Owner or co-owner" } } : {}),
+    });
+    if (
+      (card.blocks !== undefined &&
+        (card.blocks.v !== blocks.v || blocks.buttons.length !== card.options.length)) ||
+      new Set(blocks.buttons.map((one) => one.id)).size !== blocks.buttons.length ||
+      blocks.buttons.some(
+        ({ id, does }, i) =>
+          state.options.some((option, j) => option.optionId === id && i !== j) ||
+          (typeof does === "object" &&
+            (!Object.hasOwn(ASK_ACTIONS, does.action) ||
+              ASK_ACTIONS[does.action as keyof typeof ASK_ACTIONS] !== plans[i]?.plan.kind)) ||
+          (does === "submit" && plans[i] !== undefined),
+      )
+    )
+      return yield* invalid("The ask buttons don't match the actions on the card.");
+    for (const attachmentId of [
+      ...blocks.show.flatMap((one) => ("attachmentId" in one ? [one.attachmentId] : [])),
+      ...(state.image === undefined ? [] : [state.image.attachmentId]),
+    ]) {
+      const attachment = yield* repo.attachmentChat(attachmentId);
+      if (
+        Option.isNone(attachment) ||
+        attachment.value.orgId !== where.orgId ||
+        attachment.value.chatId !== where.chatId
+      )
+        return yield* notFound;
+    }
+    return { state, blocks };
+  });
+
+  /** The owners' decisions and a draft review are tapped by an owner or co-owner, never in words. */
+  const protects = (card: CardContent, owner: boolean) =>
+    owner ||
+    card.extras?.draft !== undefined ||
+    card.extras?.draftDoc !== undefined ||
+    (card.plans ?? []).some(
+      (one) => one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
+    );
+  /** Whether each action on the card may run from an ask about `agentId`'s chat. */
+  const plansFit = (card: CardContent, agentId: KinAgentId) =>
+    !(card.plans ?? []).some(
+      (one, i) =>
+        one !== undefined &&
+        (i >= card.options.length ||
+          !(
+            isCompanyAskPlan(one.plan) ||
+            Object.values(ASK_ACTIONS).some((kind) => kind === one.plan.kind)
+          ) ||
+          !("draw" in one.plan) ||
+          one.plan.draw.agentId !== agentId),
+    );
+
   const open = Effect.fn("KinAsks.open")(function* (input: Open) {
     const chat = yield* KinChatService;
     const { orgId, agentId } = input;
@@ -534,26 +634,9 @@ const make = Effect.gen(function* () {
     const name = yield* personName(orgId, personId);
     if (name === undefined) return yield* invalid(notAPerson);
     const person = { _tag: "person", orgId, personId } as const;
-    // The owners' decisions and a draft review are tapped by an owner or co-owner, never in words.
-    const protectedAsk =
-      owner ||
-      card.extras?.draft !== undefined ||
-      card.extras?.draftDoc !== undefined ||
-      plans.some(
-        (one) =>
-          one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
-      );
-    const supportedPlan = (plan: CardPlan) =>
-      isCompanyAskPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
+    const protectedAsk = protects(card, owner);
     if (
-      plans.some(
-        (one, i) =>
-          one !== undefined &&
-          (i >= card.options.length ||
-            !supportedPlan(one.plan) ||
-            !("draw" in one.plan) ||
-            one.plan.draw.agentId !== agentId),
-      ) ||
+      !plansFit(card, agentId) ||
       // Only the host asks the owners without a company plan (a draft review, Kin's own card).
       (owner &&
         input.source === "agent" &&
@@ -638,65 +721,12 @@ const make = Effect.gen(function* () {
     const askId = `ASK-${serial}`;
     yield* stampEvent(orgId, askStampKey(askId), outside);
     yield* stampEvent(orgId, privateStampKey(askId), privatePerson ?? undefined);
-    const state = choiceCardState({
-      ...card.extras,
-      question: card.question,
-      options:
-        card.options.length === 1
-          ? [...card.options, { label: "Reply in words", kind: undefined }]
-          : card.options,
-      ...(card.detail === undefined ? {} : { detail: card.detail }),
-      actions: plans,
-      untilAnswered: true,
+    const { state, blocks } = yield* draw(card, {
+      orgId,
+      chatId: home.chatId,
+      owner,
+      protectedAsk,
     });
-    const blocks = yield* decodeBlocks({
-      v: KIN_ASK_BLOCKS_VERSION,
-      show: card.blocks?.show ?? [],
-      ask: card.blocks?.ask ?? [],
-      buttons:
-        card.blocks?.buttons.map((button, i) => ({
-          ...button,
-          ...(plans[i] === undefined
-            ? {}
-            : {
-                label: plans[i].label,
-                line: plans[i].line.slice(0, 200),
-                ...(protectedAsk ? { protected: true } : {}),
-              }),
-        })) ??
-        state.options.slice(0, card.options.length).map(({ optionId, label }) => ({
-          id: optionId,
-          label,
-          does: "answer" as const,
-        })),
-      ...(owner ? { status: { text: "Owner or co-owner" } } : {}),
-    });
-    if (
-      (card.blocks !== undefined &&
-        (card.blocks.v !== blocks.v || blocks.buttons.length !== card.options.length)) ||
-      new Set(blocks.buttons.map((one) => one.id)).size !== blocks.buttons.length ||
-      blocks.buttons.some(
-        ({ id, does }, i) =>
-          state.options.some((option, j) => option.optionId === id && i !== j) ||
-          (typeof does === "object" &&
-            (!Object.hasOwn(ASK_ACTIONS, does.action) ||
-              ASK_ACTIONS[does.action as keyof typeof ASK_ACTIONS] !== plans[i]?.plan.kind)) ||
-          (does === "submit" && plans[i] !== undefined),
-      )
-    )
-      return yield* invalid("The ask buttons don't match the actions on the card.");
-    for (const attachmentId of [
-      ...blocks.show.flatMap((one) => ("attachmentId" in one ? [one.attachmentId] : [])),
-      ...(state.image === undefined ? [] : [state.image.attachmentId]),
-    ]) {
-      const attachment = yield* repo.attachmentChat(attachmentId);
-      if (
-        Option.isNone(attachment) ||
-        attachment.value.orgId !== orgId ||
-        attachment.value.chatId !== home.chatId
-      )
-        return yield* notFound;
-    }
 
     const widget = yield* chat.postAsk(
       { ...agent, _tag: "agent", orgId, agentId, hostPosted: true },
@@ -763,6 +793,75 @@ const make = Effect.gen(function* () {
     return { ...(yield* opened(row!)), retry: false as const };
   }, transaction);
 
+  /**
+   * The host's new version of its own open card, in place: the same person and chat, what it shows
+   * and what each tap runs changed together. A tap on an earlier revision then does nothing.
+   */
+  const revise = Effect.fn("KinAsks.revise")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly askId: KinAskId;
+    /** The revision the host revised from; a newer one refuses this. */
+    readonly expectedRevision?: number;
+    /** Trusted server renderer, as on `open`. */
+    readonly render: () => CardContent;
+  }) {
+    if (typeof input.render !== "function") return yield* notAllowed;
+    const [row] = yield* byId(input.orgId, input.askId);
+    if (row === undefined) return yield* notFound;
+    if (row.source === "agent") return yield* notAllowed;
+    if (row.ending !== null) return yield* changed;
+    const widget = yield* required(yield* repo.getWidget(row));
+    const now = yield* Clock.currentTimeMillis;
+    if (widget.closedAt !== null || now >= row.expiresAt) return yield* changed;
+    if (input.expectedRevision !== undefined && widget.revision !== input.expectedRevision)
+      return yield* revisedSince;
+    const before = yield* decodeCard(widget.state);
+    const card = input.render();
+    const owner = row.recipient === "owner_level";
+    if (!plansFit(card, row.agentId) || card.extras?.send !== undefined)
+      return yield* invalid("This action can't run from an ask.");
+    if ((protects(card, owner) ? 1 : 0) !== row.protected)
+      return yield* invalid("A revised card keeps who may answer it.");
+    const { state, blocks } = yield* draw(card, {
+      orgId: row.orgId,
+      chatId: row.chatId,
+      owner,
+      protectedAsk: row.protected === 1,
+    });
+    const at = iso(now);
+    const updated = yield* repo.updateWidget({
+      ...widget,
+      audience: "chat",
+      state: {
+        ...state,
+        askId: row.askId,
+        blocks,
+        ...(before.addressedTo === undefined ? {} : { addressedTo: before.addressedTo }),
+      } satisfies KinChoiceCardState,
+      expectedRevision: widget.revision,
+      updatedAt: at,
+    });
+    const plans = card.plans ?? [];
+    yield* sql`DELETE FROM kin_card_plans
+      WHERE org_id = ${row.orgId} AND widget_id = ${row.widgetId}`;
+    yield* sealPlans({
+      orgId: row.orgId,
+      chatId: row.chatId,
+      widgetId: row.widgetId,
+      now,
+      plans: plans.flatMap((one, i) =>
+        one === undefined ? [] : [{ optionId: state.options[i]!.optionId, plan: one.plan }],
+      ),
+    });
+    yield* sql`UPDATE kin_asks SET question = ${state.question},
+      buttons_json = ${yield* encodeStrings(state.options.map((one) => one.label))}
+      WHERE org_id = ${row.orgId} AND ask_id = ${row.askId}`;
+    yield* sql.afterCommit(
+      hub.publish({ type: "widget.updated", orgId: row.orgId, widget: updated }),
+    );
+    return { askId: row.askId, revision: updated.revision };
+  }, transaction);
+
   const read = Effect.fn("KinAsks.read")(function* (
     askId: KinAskId,
     caller: ReadonlyArray<PersonIdentity>,
@@ -809,12 +908,8 @@ const make = Effect.gen(function* () {
     }
     const widget = yield* required(yield* repo.getWidget(row));
     const now = yield* Clock.currentTimeMillis;
-    if (
-      widget.closedAt !== null ||
-      now >= row.expiresAt ||
-      (input.via === "tap" && widget.revision !== input.revision)
-    )
-      return yield* changed;
+    if (widget.closedAt !== null || now >= row.expiresAt) return yield* changed;
+    if (input.via === "tap" && widget.revision !== input.revision) return yield* revisedSince;
     const card = yield* decodeCard(widget.state);
     if (card.askId !== row.askId || card.answer !== null) return yield* changed;
     const blocks = yield* decodeBlocks(card.blocks);
@@ -1052,7 +1147,20 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { open, retry, findOwn, read, ownerTap, answer, withdraw, due, expire, moot, waiting };
+  return {
+    open,
+    revise,
+    retry,
+    findOwn,
+    read,
+    ownerTap,
+    answer,
+    withdraw,
+    due,
+    expire,
+    moot,
+    waiting,
+  };
 });
 
 export class KinAsks extends Context.Service<KinAsks, Effect.Success<typeof make>>()(

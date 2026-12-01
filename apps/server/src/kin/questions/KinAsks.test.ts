@@ -756,15 +756,14 @@ it.effect("a record close moots its ask, but a Done tap answers its own ask atom
       "No longer needed",
     );
     const { row: target } = yield* task("Close on card");
-    const next = yield* open({
-      clientId: "task",
-      to: rhea.personId,
-      askerChatId: direct.chatId,
-      about: [target.key],
+    // Host-made, so the host may revise it: a tap on the earlier revision does nothing.
+    const taskCard = () => ({
+      question: "Which shipment should we move?",
+      options: [{ label: "Juniper" }, { label: "Neither" }],
       plans: [
         {
           plan: {
-            kind: "done",
+            kind: "done" as const,
             draw,
             recordId: target.recordId,
             key: target.key,
@@ -776,19 +775,24 @@ it.effect("a record close moots its ask, but a Done tap answers its own ask atom
         },
       ],
     });
-    const { widget: before } = yield* asks.read(next.askId, [rhea]);
-    const state = decode(before.state);
-    const widget = yield* chat.reviseChoice({
+    const next = yield* asks.open({
+      source: "host",
       orgId,
-      widgetId: before.widgetId,
-      expectedRevision: before.revision,
-      state: {
-        question: state.question,
-        options: state.options,
-        detail: "This card has been updated.",
-      },
-      rebind: () => Effect.void,
+      agentId,
+      askerChatId: direct.chatId,
+      to: rhea.personId,
+      about: [target.key],
+      clientId: "task",
+      render: taskCard,
     });
+    const { widget: before } = yield* asks.read(next.askId, [rhea]);
+    yield* asks.revise({
+      orgId,
+      askId: next.askId,
+      expectedRevision: before.revision,
+      render: () => ({ ...taskCard(), detail: "This card has been updated." }),
+    });
+    const { widget } = yield* asks.read(next.askId, [rhea]);
     assert.propertyVal(yield* Effect.flip(chat.act(rhea, tap(before))), "reason", "widget_changed");
     assert.deepStrictEqual(yield* events, [{ key: `ask:${first.askId}:moot`, agent: agentId }]);
     const recordsBefore = yield* sql`SELECT record_id FROM kin_records ORDER BY record_id`;
@@ -1307,5 +1311,135 @@ it.effect(
       const settled = decode((yield* asks.read(review.askId, [rhea])).widget.state);
       assert.deepStrictEqual(settled.decidedBy, { personId: meera.personId, name: "Meera" });
       assert.strictEqual(settled.answer?.personId, meera.personId);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a host-made card is revised in place: what it shows and what its tap does change together, and a tap on the earlier revision does nothing",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, open, records, direct, sql } = yield* seed();
+      const task = (title: string) =>
+        records.create(orgId, writer, {
+          title,
+          originKey: title,
+          owner: { _tag: "person", personId: rhea.personId },
+        });
+      const { row: first } = yield* task("Book the Juniper truck");
+      const { row: second } = yield* task("Book the Tidewater truck");
+      const card = (row: typeof first) => () => ({
+        question: `Done with ${row.title}?`,
+        options: [{ label: "Done" }, { label: "Not yet" }],
+        plans: [
+          {
+            plan: {
+              kind: "done" as const,
+              draw,
+              recordId: row.recordId,
+              key: row.key,
+              title: row.title,
+              rev: row.rev,
+            },
+            label: "Done",
+            line: `Mark ${row.key} done`,
+          },
+        ],
+      });
+      const asked = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: direct.chatId,
+        to: rhea.personId,
+        about: [],
+        clientId: "truck",
+        render: card(first),
+      });
+      const before = (yield* asks.read(asked.askId, [rhea])).widget;
+      const revised = yield* asks.revise({
+        orgId,
+        askId: asked.askId,
+        expectedRevision: before.revision,
+        render: card(second),
+      });
+      const after = (yield* asks.read(asked.askId, [rhea])).widget;
+      assert.strictEqual(after.widgetId, before.widgetId);
+      assert.strictEqual(revised.revision, after.revision);
+      assert.strictEqual(decode(after.state).question, `Done with ${second.title}?`);
+      assert.strictEqual(decode(after.state).askId, asked.askId);
+      assert.deepStrictEqual(
+        (yield* sql<{ plan: string }>`SELECT plan_json AS plan FROM kin_card_plans
+          WHERE widget_id = ${after.widgetId}`).map(({ plan }) => JSON.parse(plan).key),
+        [second.key],
+      );
+      // A revise from the earlier revision, and a tap on it, change nothing.
+      assert.propertyVal(
+        yield* Effect.flip(
+          asks.revise({
+            orgId,
+            askId: asked.askId,
+            expectedRevision: before.revision,
+            render: card(first),
+          }),
+        ),
+        "message",
+        "This card changed. Look again.",
+      );
+      const stale = yield* Effect.flip(chat.act(rhea, tap(before)));
+      assert.deepInclude(stale, {
+        reason: "widget_changed",
+        message: "This card changed. Look again.",
+      });
+      const state = (key: string) =>
+        sql<{ state: string }>`SELECT state FROM kin_records WHERE key = ${key}`.pipe(
+          Effect.map((rows) => rows[0]!.state),
+        );
+      assert.notStrictEqual(yield* state(first.key), "done");
+      assert.notStrictEqual(yield* state(second.key), "done");
+      // Who may answer stays: a revise that would make it a draft review is refused.
+      assert.propertyVal(
+        yield* Effect.flip(
+          asks.revise({
+            orgId,
+            askId: asked.askId,
+            render: () => ({ ...card(second)(), extras: { draft: "Two shoots." } }),
+          }),
+        ),
+        "reason",
+        "invalid_state",
+      );
+      // An ask's card changes only through its ask.
+      assert.propertyVal(
+        yield* Effect.flip(
+          chat.reviseChoice({
+            orgId,
+            widgetId: after.widgetId,
+            expectedRevision: after.revision,
+            state: {
+              question: "Done with everything?",
+              detail: "Changed behind the ask.",
+              options: decode(after.state).options,
+            },
+            rebind: () => Effect.void,
+          }),
+        ),
+        "reason",
+        "invalid_state",
+      );
+      yield* chat.act(rhea, tap(after));
+      assert.strictEqual(yield* state(second.key), "done");
+      assert.notStrictEqual(yield* state(first.key), "done");
+      // An ended card is not revised; an agent's ask never is.
+      assert.propertyVal(
+        yield* Effect.flip(asks.revise({ orgId, askId: asked.askId, render: card(first) })),
+        "reason",
+        "widget_changed",
+      );
+      const agents = yield* open({ clientId: "agents-own" });
+      assert.propertyVal(
+        yield* Effect.flip(asks.revise({ orgId, askId: agents.askId, render: card(first) })),
+        "reason",
+        "not_allowed",
+      );
     }).pipe(Effect.provide(layer)),
 );
