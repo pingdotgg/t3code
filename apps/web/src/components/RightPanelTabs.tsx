@@ -1645,7 +1645,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         >
           <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
             <SortableTabList
-              key={props.selectionScope ?? undefined}
+              key={props.selectionScope}
               surfaces={props.surfaces}
               selectedIds={selectedIds}
               onClearSelection={clearSelection}
