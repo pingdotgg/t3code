@@ -4907,6 +4907,8 @@
   "33df56f281313305": "Diese Modellauswahl wurde nicht gespeichert. {detail}",
   "8f1c3bf726fbd234": "Berechtigungen konnten nicht geändert werden",
   "fb947a93b8c37846": "Der Thread behält seine aktuellen Berechtigungen. {detail}",
+  "2df575b5ffdaaa25": "Berechtigungen können geändert werden, wenn diese Runde endet",
+  "8c60acc1edb5d996": "Eine Änderung jetzt könnte die laufende Runde stoppen.",
   "376c571dda400ce4": "{count, plural, one {{count} Rechner wird aktualisiert} other {{count} Rechner werden aktualisiert}}",
   "9163e71da0b6362f": "{count, plural, one {{count} Rechner konnte nicht aktualisiert werden} other {{count} Rechner konnten nicht aktualisiert werden}}",
   "7ec1adb497814d01": "{count, plural, one {Update für {count} Rechner verfügbar} other {Update für {count} Rechner verfügbar}}",

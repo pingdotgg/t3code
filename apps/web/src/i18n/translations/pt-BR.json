@@ -4904,6 +4904,8 @@
   "33df56f281313305": "A escolha de modelo não foi salva. {detail}",
   "8f1c3bf726fbd234": "Não foi possível alterar as permissões",
   "fb947a93b8c37846": "A thread mantém as permissões atuais. {detail}",
+  "2df575b5ffdaaa25": "As permissões podem ser alteradas quando este turno terminar",
+  "8c60acc1edb5d996": "Alterá-las agora poderia interromper o turno em andamento.",
   "376c571dda400ce4": "{count, plural, one {Atualizando {count} máquina} other {Atualizando {count} máquinas}}",
   "9163e71da0b6362f": "{count, plural, one {Não foi possível atualizar {count} máquina} other {Não foi possível atualizar {count} máquinas}}",
   "7ec1adb497814d01": "{count, plural, one {Atualização disponível para {count} máquina} other {Atualização disponível para {count} máquinas}}",

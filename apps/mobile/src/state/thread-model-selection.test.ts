@@ -78,8 +78,9 @@ it("shows the server's permissions again when it refuses a pick", async () => {
   await vi.waitFor(() => expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBeUndefined());
 });
 
-// Switching may restart the session, which would end the turn the user is watching.
-it("keeps a permission pick made during a run for the next send", async () => {
+// Switching may restart the session and end the turn, and a held pick would show a mode the
+// server does not enforce.
+it("refuses a permission pick during a run", async () => {
   await waitForComposerDraftsLoaded();
   mocks.runAtomCommand.mockClear();
   const ref = {
@@ -91,6 +92,6 @@ it("keeps a permission pick made during a run for the next send", async () => {
   selectThreadRuntimeMode(ref, "approval-required");
 
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
-  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBe("approval-required");
+  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBeUndefined();
   expect(mocks.runAtomCommand).not.toHaveBeenCalled();
 });

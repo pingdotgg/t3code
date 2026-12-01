@@ -4910,6 +4910,8 @@
   "33df56f281313305": "此模型选择未保存。{detail}",
   "8f1c3bf726fbd234": "无法更改权限",
   "fb947a93b8c37846": "该会话保留当前权限。{detail}",
+  "2df575b5ffdaaa25": "权限可在本轮结束后更改",
+  "8c60acc1edb5d996": "现在更改可能会中止正在运行的这一轮。",
   "376c571dda400ce4": "{count, plural, other {正在更新 {count} 台机器}}",
   "9163e71da0b6362f": "{count, plural, other {无法更新 {count} 台机器}}",
   "7ec1adb497814d01": "{count, plural, other {{count} 台机器有可用更新}}",

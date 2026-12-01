@@ -107,11 +107,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     label: "change permissions",
   });
 
-  // An idle thread takes the pick now, so turns started over MCP or the CLI run with it. During
-  // a run the pick waits for the next send: switching may restart the session and end the turn.
+  // The thread takes the pick now, so turns started over MCP or the CLI run with it.
   const applyThreadRuntimeModePick = async (target: ComposerThreadTarget, mode: RuntimeMode) => {
     if (typeof target === "string" || isLocalDraftThread || !activeThread) return;
-    if (threadRuntimeIsActive(activeRuntime)) return;
     const releasePick = () => {
       if (useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode === mode) {
         setComposerDraftRuntimeMode(target, null);
@@ -148,6 +146,24 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    // Switching mid-run can restart the session and end the turn, and a pick held for later would
+    // show a mode the server does not enforce. The shell is checked too: detail may still be loading.
+    if (
+      typeof composerDraftTarget !== "string" &&
+      !isLocalDraftThread &&
+      mode !== activeThread?.runtimeMode &&
+      (threadRuntimeIsActive(activeThread?.runtime) || threadRuntimeIsActive(activeRuntime))
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Permissions can change when this turn ends")),
+          description: m(msg("Changing them now could stop the running turn.")),
+        }),
+      );
+      scheduleComposerFocus();
+      return;
+    }
     setComposerDraftRuntimeMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });

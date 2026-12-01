@@ -77,26 +77,27 @@ export function selectThreadModel(
 
 /**
  * Sets an idle thread's permissions now, so turns started over MCP or the CLI run with them.
- * During a run the pick waits for the next send: switching may restart the session and end the turn.
+ * A pick during a run is refused: switching can restart the session and end the turn.
  */
 export function selectThreadRuntimeMode(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   runtimeMode: RuntimeMode,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
-  updateComposerDraftSettings(threadKey, { runtimeMode });
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (thread && thread.runtimeMode !== runtimeMode && threadRuntimeIsActive(thread.runtime)) {
+    Dialog.alert(
+      m(msg("Permissions can change when this turn ends")),
+      m(msg("Changing them now could stop the running turn.")),
+    );
+    return;
+  }
+  updateComposerDraftSettings(threadKey, { runtimeMode });
   if (thread?.runtimeMode === runtimeMode) {
     releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
     return;
   }
-  if (
-    !thread ||
-    threadRuntimeIsActive(thread.runtime) ||
-    !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-  ) {
-    return;
-  }
+  if (!thread || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setRuntimeMode,

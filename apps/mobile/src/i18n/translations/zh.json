@@ -1695,6 +1695,8 @@
   "33df56f281313305": "此模型选择未保存。{detail}",
   "8f1c3bf726fbd234": "无法更改权限",
   "fb947a93b8c37846": "该会话保留当前权限。{detail}",
+  "2df575b5ffdaaa25": "权限可在本轮结束后更改",
+  "8c60acc1edb5d996": "现在更改可能会中止正在运行的这一轮。",
   "830b6f7255a7ca18": "这个服务器不支持文件附件。",
   "d4476e22ca960e75": "{term, select, mr {#{number} MR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}} cr {#{number} change request，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}} other {#{number} PR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}",
   "6019aca7f699cdf5": "{term, select, mr {{count, plural, other {堆叠中有 {count} 个 MR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}} cr {{count, plural, other {堆叠中有 {count} 个 change request，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}} other {{count, plural, other {堆叠中有 {count} 个 PR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}}}",

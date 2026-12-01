@@ -4906,6 +4906,8 @@
   "33df56f281313305": "This model pick was not saved. {detail}",
   "8f1c3bf726fbd234": "Could not change permissions",
   "fb947a93b8c37846": "The thread keeps its current permissions. {detail}",
+  "2df575b5ffdaaa25": "Permissions can change when this turn ends",
+  "8c60acc1edb5d996": "Changing them now could stop the running turn.",
   "376c571dda400ce4": "{count, plural, one {Updating {count} machine} other {Updating {count} machines}}",
   "9163e71da0b6362f": "{count, plural, one {Could not update {count} machine} other {Could not update {count} machines}}",
   "7ec1adb497814d01": "{count, plural, one {Update available for {count} machine} other {Update available for {count} machines}}",

@@ -4904,6 +4904,8 @@
   "33df56f281313305": "No se guardó esta selección de modelo. {detail}",
   "8f1c3bf726fbd234": "No se pudieron cambiar los permisos",
   "fb947a93b8c37846": "El hilo mantiene sus permisos actuales. {detail}",
+  "2df575b5ffdaaa25": "Los permisos se pueden cambiar cuando termine este turno",
+  "8c60acc1edb5d996": "Cambiarlos ahora podría detener el turno en curso.",
   "376c571dda400ce4": "{count, plural, one {Actualizando {count} máquina} other {Actualizando {count} máquinas}}",
   "9163e71da0b6362f": "{count, plural, one {No se pudo actualizar {count} máquina} other {No se pudieron actualizar {count} máquinas}}",
   "7ec1adb497814d01": "{count, plural, one {Actualización disponible para {count} máquina} other {Actualización disponible para {count} máquinas}}",

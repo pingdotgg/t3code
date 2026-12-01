@@ -313,27 +313,37 @@ it("shows the server's permissions again when it refuses a pick", async () => {
   );
 });
 
-// Switching may restart the session, which would end the turn the user is watching.
-it("keeps a permission pick made during a run for the next send", async () => {
+type DetailRuntime = Parameters<typeof useComposerSelection>[0]["activeRuntime"];
+const running = { status: "running", providerInstanceId: cursor } as NonNullable<DetailRuntime>;
+
+// Switching may restart the session and end the turn, and a held pick would show a mode the
+// server does not enforce. Detail can lag the live shell, so either one running refuses.
+it.each([
+  { case: "running detail", shellRuntime: null, detailRuntime: running },
+  { case: "running shell while detail loads", shellRuntime: running, detailRuntime: null },
+  {
+    case: "running shell and stale idle detail",
+    shellRuntime: running,
+    detailRuntime: { ...running, status: "idle" } as NonNullable<DetailRuntime>,
+  },
+])("refuses a permission pick with a $case", async (run) => {
   const { setModelSelection: sendCommand } = setup();
   const thread = {
-    ...cursorThread("thread-permission-running"),
+    ...cursorThread(`thread-permission-running-${run.case}`),
     runtimeMode: "full-access",
+    runtime: run.shellRuntime,
   } as EnvironmentThreadShell;
   const threadRef = scopeThreadRef(environmentId, thread.id);
-  const runtime = { status: "running", providerInstanceId: cursor } as Parameters<
-    typeof useComposerSelection
-  >[0]["activeRuntime"];
   appAtomRegistry.set(shellAtom(thread.id), thread);
   await using _screen = await render(
     <AppAtomRegistryProvider>
-      <PermissionPicker thread={thread} runtime={runtime} />
+      <PermissionPicker thread={thread} runtime={run.detailRuntime} />
     </AppAtomRegistryProvider>,
   );
   await page.getByRole("button", { name: "Pick Supervised" }).click();
 
-  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.runtimeMode).toBe(
-    "approval-required",
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.runtimeMode ?? null).toBe(
+    null,
   );
   expect(sendCommand).not.toHaveBeenCalled();
 });
