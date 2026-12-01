@@ -841,7 +841,9 @@ const namedTargetTimeout = async (
   const selector = JSON.stringify(input.locator ?? input.selector);
   // The warning leads and the target is capped, so a reply cut short still carries the warning.
   const target =
-    selector.length > MAX_TARGET_CHARS ? `${selector.slice(0, MAX_TARGET_CHARS)}...` : selector;
+    selector.length > MAX_TARGET_CHARS
+      ? `${selector.slice(0, MAX_TARGET_CHARS).replace(/[\uD800-\uDBFF]$/, "")}...`
+      : selector;
   // The host's reply must still beat the broker's short grace after the operation timeout.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const matches = await Promise.race([
