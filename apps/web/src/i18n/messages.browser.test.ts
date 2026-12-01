@@ -18,3 +18,33 @@ it("formats quota remaining and time remaining separately in the active language
     setActiveLocale(previousLocale);
   }
 });
+
+it("keeps untranslated ICU strings readable while the Turkish catalog is active", async () => {
+  const previousLocale = getActiveLocale();
+  await getTranslationsSnapshot("tr");
+  try {
+    setActiveLocale("tr");
+    const missing = "{count, plural, one {# unlisted item} other {# unlisted items}}";
+    expect(m(missing, { count: 1 })).toBe("1 unlisted item");
+    expect(m(missing, { count: 2 })).toBe("2 unlisted items");
+  } finally {
+    setActiveLocale(previousLocale);
+  }
+});
+
+it("resolves marked messages with their captured variables and preserves absent messages", async () => {
+  const previousLocale = getActiveLocale();
+  await getTranslationsSnapshot("tr");
+  try {
+    setActiveLocale("tr");
+    const remaining = msg("{remaining}% left · {timeLeft}% of the window left", {
+      remaining: 25,
+      timeLeft: 70,
+    });
+    expect(m(remaining)).toBe("Kalan kota %25 · Kalan süre %70");
+    expect(m(null)).toBeNull();
+    expect(m(undefined)).toBeUndefined();
+  } finally {
+    setActiveLocale(previousLocale);
+  }
+});

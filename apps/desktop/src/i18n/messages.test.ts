@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { msg } from "gt-i18n";
 import { vi } from "vite-plus/test";
@@ -65,32 +66,105 @@ it.effect("follows system language order and notifies listeners only on locale c
   }),
 );
 
-it.effect("keeps the latest locale when an earlier catalog finishes loading later", () =>
+it.effect("replaces the active catalog as the desktop language changes", () =>
+  Effect.gen(function* () {
+    const { applyLanguage, m } = yield* setup(["en-US"]);
+
+    for (const [language, label] of [
+      ["tr", "Dosya"],
+      ["de", "Datei"],
+      ["es", "Archivo"],
+      ["fr", "Fichier"],
+      ["ja", "ファイル"],
+      ["ko", "파일"],
+      ["pl", "Plik"],
+      ["pt-BR", "Arquivo"],
+      ["ru", "Файл"],
+      ["sv", "Arkiv"],
+      ["zh", "文件"],
+      ["tr", "Dosya"],
+    ] as const) {
+      yield* applyLanguage(language);
+      expect(m(fileMenuLabel), language).toBe(label);
+    }
+  }),
+);
+
+it.effect("returns to English when both the saved and system languages are unsupported", () =>
+  Effect.gen(function* () {
+    const { applyLanguage, m } = yield* setup(["nl-NL", "zh-Hant"]);
+    yield* applyLanguage("tr");
+    expect(m(fileMenuLabel)).toBe("Dosya");
+
+    yield* applyLanguage("nl");
+    expect(m(fileMenuLabel)).toBe("File");
+  }),
+);
+
+it.effect("uses English plural rules when the active catalog lacks a message", () =>
+  Effect.gen(function* () {
+    const { applyLanguage, m } = yield* setup(["fr-FR"]);
+    yield* applyLanguage("system");
+    expect(m(fileMenuLabel)).toBe("Fichier");
+    expect(m("{count, plural, one {One item} other {# items}}", { count: "0" })).toBe("0 items");
+  }),
+);
+
+it.effect.each([
+  { latest: "tr", label: "Dosya", notifications: ["Dosya"] },
+  { latest: "en", label: "File", notifications: [] },
+])(
+  "keeps $latest when an earlier catalog finishes loading later",
+  ({ latest, label, notifications }) =>
+    Effect.gen(function* () {
+      const { applyLanguage, m, onLocaleChange } = yield* setup(["en-US"]);
+      const catalogStarted = Promise.withResolvers<void>();
+      const finishCatalog = Promise.withResolvers<void>();
+      vi.doMock(import("./translations/fr.json"), async (importOriginal) => {
+        catalogStarted.resolve();
+        await finishCatalog.promise;
+        return importOriginal();
+      });
+      const labels: string[] = [];
+      const unsubscribe = onLocaleChange(() => labels.push(m(fileMenuLabel)));
+
+      try {
+        const earlierRequest = yield* applyLanguage("fr").pipe(Effect.forkChild);
+        yield* Effect.promise(() => catalogStarted.promise);
+        yield* applyLanguage(latest);
+        finishCatalog.resolve();
+        yield* Fiber.join(earlierRequest);
+
+        expect(m(fileMenuLabel)).toBe(label);
+        expect(labels).toEqual(notifications);
+      } finally {
+        unsubscribe();
+        finishCatalog.resolve();
+        vi.doUnmock("./translations/fr.json");
+      }
+    }),
+);
+
+it.effect("keeps the active language when a catalog fails and can retry the switch", () =>
   Effect.gen(function* () {
     const { applyLanguage, m, onLocaleChange } = yield* setup(["en-US"]);
-    const catalogStarted = Promise.withResolvers<void>();
-    const finishCatalog = Promise.withResolvers<void>();
-    vi.doMock(import("./translations/fr.json"), async (importOriginal) => {
-      catalogStarted.resolve();
-      await finishCatalog.promise;
-      return importOriginal();
-    });
+    yield* applyLanguage("tr");
     const labels: string[] = [];
     const unsubscribe = onLocaleChange(() => labels.push(m(fileMenuLabel)));
+    vi.doMock(import("./translations/es.json"), () => {
+      throw new Error("Catalog could not be loaded");
+    });
 
     try {
-      const earlierRequest = yield* applyLanguage("fr").pipe(Effect.forkChild);
-      yield* Effect.promise(() => catalogStarted.promise);
-      yield* applyLanguage("tr");
-      finishCatalog.resolve();
-      yield* Fiber.join(earlierRequest);
-
+      expect(Exit.isFailure(yield* Effect.exit(applyLanguage("es")))).toBe(true);
       expect(m(fileMenuLabel)).toBe("Dosya");
-      expect(labels).toEqual(["Dosya"]);
+      expect(labels).toEqual([]);
     } finally {
+      vi.doUnmock("./translations/es.json");
       unsubscribe();
-      finishCatalog.resolve();
-      vi.doUnmock("./translations/fr.json");
     }
+
+    yield* applyLanguage("es");
+    expect(m(fileMenuLabel)).toBe("Archivo");
   }),
 );
