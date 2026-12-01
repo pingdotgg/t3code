@@ -1,3 +1,8 @@
+---
+# Publishes this page at t3.codes/docs.
+slug: index
+---
+
 # T3 Code User Guide
 
 Welcome to T3 Code. This guide explains how T3 Code works, what you need before starting, what to expect, and where to find documentation for every feature.
