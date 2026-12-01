@@ -7,8 +7,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn } from "./actors.ts";
-import { type Instance, ORG, readSeed, sleep } from "./instance.ts";
-import { VerifyError } from "./rpc.ts";
+import { type Instance, ORG, OWNER_PERSON, readSeed, serverCli, sleep } from "./instance.ts";
+import { type RpcConnection, VerifyError } from "./rpc.ts";
 
 /** The check-in's answer, as Chief of staff writes the owner's morning brief. */
 export const LOOKBOOK_BRIEF = `Good morning Rhea. One thing needs you before lunch.
@@ -52,11 +52,13 @@ const nextMinute = () => sleep(60_000 - (Date.now() % 60_000) + 1000);
 /** One scripted turn, waited out: a turn's card posts before its reply, which must land first. */
 async function turn(instance: Instance, input: Parameters<typeof runTurn>[1]) {
   await nextMinute();
-  for (const result of await runTurn(instance, input)) {
+  const results = await runTurn(instance, input);
+  for (const result of results) {
     const line = describeResult(result);
     if (!/^[^:]+: ok/.test(line)) throw new VerifyError(`lookbook seed: ${line}`);
   }
   await lookbookSettle(instance);
+  return results;
 }
 
 /**
@@ -146,7 +148,8 @@ export async function lookbookTurns(instance: Instance) {
       reply: "Glad to help. I'll look again on Friday.",
     });
 
-    // Finance: a question with a default, then a mail ready for the owner's Confirm.
+    // Finance: an open question, one the owner answers, one Finance withdraws, then a mail
+    // ready for the owner's Confirm.
     await turn(instance, {
       agent: "finance",
       person: "owner",
@@ -156,14 +159,45 @@ export async function lookbookTurns(instance: Instance) {
           name: "kin_ask",
           arguments: {
             question: "W-4 has had no update in two weeks. Shall I move it to next Friday?",
-            options: [{ label: "Move it" }, { label: "Keep the date" }],
-            default: "Move it",
+            answers: [{ label: "Move it" }, { label: "Keep the date" }],
             about: ["W-4"],
-            intent: "move W-4 to next Friday",
           },
         },
       ],
       reply: "One question for you.",
+    });
+    const [asked] = await turn(instance, {
+      agent: "finance",
+      person: "owner",
+      say: "Orbit Dental wants to split INV-1",
+      calls: [
+        {
+          name: "kin_ask",
+          arguments: {
+            question: "Orbit Dental asked to pay INV-1 in two parts this month. Shall I agree?",
+            answers: [{ label: "Agree to two parts" }, { label: "Ask for it whole" }],
+          },
+        },
+      ],
+      reply: "Your call on this one.",
+    });
+    await answerAsk(owner, askIdOf(asked), "lookbook-answer-1");
+    await lookbookSettle(instance);
+    await turn(instance, {
+      agent: "finance",
+      person: "owner",
+      say: "never mind the Harbourline credit note",
+      calls: [
+        {
+          name: "kin_ask",
+          arguments: {
+            question: "Shall I raise a credit note for Harbourline's duplicate courier charge?",
+            answers: [{ label: "Raise it" }, { label: "Leave it" }],
+          },
+        },
+        { name: "kin_ask", arguments: { close: "$from:0:askId" } },
+      ],
+      reply: "Dropped that question.",
     });
     await turn(instance, {
       agent: "finance",
@@ -213,7 +247,164 @@ export async function lookbookTurns(instance: Instance) {
       zoya.close();
     }
     await lookbookSettle(instance);
+
+    // Zoya sends a mail draft up to Rhea through Chief of staff: a draft review on Rhea's side.
+    await turn(instance, {
+      agent: "chief",
+      person: "zoya",
+      say: "can Rhea check my note to Lumen Grove before it goes?",
+      calls: [
+        {
+          name: "kin_ask",
+          arguments: {
+            to: "Rhea Kapoor",
+            question: "Zoya's update to Lumen Grove on the booking screens: send it as written?",
+            draft: { kind: "mail", for: "Lumen Grove Clinics" },
+            detail:
+              "Hi Priya,\n\nThe booking flow screens are drawn and ready for your clinic leads to try. Could two of them walk through it on Thursday?\n\nThanks,\nZoya",
+          },
+        },
+      ],
+      reply: "Sent up to Rhea to approve.",
+    });
+
+    // A Finance check-in with no person behind it proposes a bill: an ask for either owner.
+    await ownerLevelAsk(instance, owner);
   } finally {
     owner.close();
   }
+}
+
+const day = (offset: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return date.toLocaleDateString("en-CA");
+};
+
+/** An open bill an agent suggested, for the owner-level ask to propose recording. */
+export function lookbookImport(instance: Instance) {
+  const file = NodePath.join(instance.meta, "lookbook-import.jsonl");
+  const rows = [
+    {
+      format: "kin-import",
+      version: 1,
+      batch: "kin-verify-lookbook",
+      source: "kin-verify lookbook seed",
+      lists: [{ list: "expenses", template: "expenses" }],
+    },
+    {
+      entry: {
+        source: "lb-bill-1",
+        list: "expenses",
+        title: "Cloud hosting, this month",
+        state: "open",
+        category: "software",
+        due: day(6),
+        amount: "18400.00",
+        fields: { vendor: "Nimbus Hosting" },
+        suggested: true,
+      },
+    },
+  ];
+  NodeFS.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const imported = serverCli(instance, [
+    "kin",
+    "import",
+    "--file",
+    file,
+    "--apply",
+    "--person",
+    OWNER_PERSON,
+  ]);
+  if (imported.status !== 0)
+    throw new VerifyError(
+      `lookbook import failed: ${(imported.stderr || imported.stdout).trim().split("\n").at(-1)}`,
+    );
+}
+
+type TurnResult = Awaited<ReturnType<typeof runTurn>>[number];
+
+function askIdOf(result: TurnResult | undefined): string {
+  const response = result?.response as {
+    result?: { structuredContent?: { askId?: string }; content?: ReadonlyArray<{ text?: string }> };
+  };
+  const text = response?.result?.content?.map((part) => part.text ?? "").join("") ?? "";
+  const askId =
+    response?.result?.structuredContent?.askId ?? /"askId":\s*"([^"]+)"/.exec(text)?.[1];
+  if (askId === undefined)
+    throw new VerifyError(`lookbook seed: no ask id in ${text.slice(0, 200)}`);
+  return askId;
+}
+
+/** The owner taps an ask's first answer, as her card does. */
+async function answerAsk(owner: RpcConnection, askId: string, clientActionId: string) {
+  const { widget } = (await owner.call("kin.asks.get", { askId })) as {
+    widget: { widgetId: string; revision: number };
+  };
+  await owner.call("kin.widgets.act", {
+    widgetId: widget.widgetId,
+    revision: widget.revision,
+    actionId: "choose",
+    value: "option-1",
+    clientActionId,
+  });
+}
+
+/**
+ * A money proposal is the one ask addressed to the owner level, and only in a turn no person
+ * asked for: Finance's check-in, run now, calls `money_propose` from `turns/checkin.json`.
+ */
+async function ownerLevelAsk(instance: Instance, owner: RpcConnection) {
+  const finance = agentOf(instance, "finance");
+  const db = database(instance);
+  try {
+    const bill = db
+      .prepare(
+        `SELECT key FROM kin_records WHERE org_id = ? AND register_id = 'expenses'
+          AND title = 'Cloud hosting, this month'`,
+      )
+      .get(ORG) as { key: string } | undefined;
+    if (bill === undefined)
+      throw new VerifyError("lookbook seed: the suggested bill wasn't imported");
+    const saved = (await owner.call("kin.checkIns.save", {
+      orgId: ORG,
+      agentId: finance.agentId,
+      title: "Bills to record",
+      what: "Look for suggested bills I should record.",
+      at: "09:00",
+      days: [1, 2, 3, 4, 5],
+    })) as { checkIns: ReadonlyArray<{ scheduleId: string; title: string }> };
+    const scheduleId = saved.checkIns.find((one) => one.title === "Bills to record")?.scheduleId;
+    if (scheduleId === undefined) throw new VerifyError("lookbook seed: the check-in wasn't saved");
+    const turns = NodePath.join(instance.meta, "turns");
+    NodeFS.mkdirSync(turns, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(turns, "checkin.json"),
+      JSON.stringify({
+        calls: [{ name: "money_propose", arguments: { kind: "record_bill", target: bill.key } }],
+        reply: "One bill for an owner to record.",
+      }),
+    );
+    await nextMinute();
+    await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
+    const asked = () =>
+      (
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM kin_asks WHERE org_id = ? AND recipient = 'owner_level'",
+          )
+          .get(ORG) as { n: number }
+      ).n;
+    const result = NodePath.join(turns, "checkin.result.json");
+    for (let waited = 0; asked() === 0; waited += 250) {
+      if (waited > 120_000 || (NodeFS.existsSync(result) && waited > 5_000))
+        throw new VerifyError(
+          `lookbook seed: no owner-level ask${NodeFS.existsSync(result) ? `: ${NodeFS.readFileSync(result, "utf8").slice(0, 300)}` : ""}`,
+        );
+      await sleep(250);
+    }
+  } finally {
+    db.close();
+  }
+  await lookbookSettle(instance);
 }
