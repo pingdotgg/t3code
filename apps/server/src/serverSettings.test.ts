@@ -2616,7 +2616,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             transport: {
               type: "http",
               url: "https://mcp.linear.app/mcp",
-              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: false }],
+              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: true }],
             },
           },
           gmail: {
@@ -2651,6 +2651,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         );
         // Even a key typed into the file is left where it is.
         assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), file);
+
+        // A client sees the header redacted; saving that view keeps the header's value.
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(settings, {
+          secretReferences: true,
+        });
+        const headers = (server: (typeof settings.mcpServers)[string] | undefined) =>
+          server?.transport.type === "http" ? server.transport.headers : [];
+        assert.deepEqual(headers(forClient.mcpServers.linear), [
+          { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        yield* serverSettings.updateSettings({
+          mcpServers: { linear: forClient.mcpServers.linear! },
+        });
+        assert.equal(
+          headers((yield* serverSettings.getSettings).mcpServers.linear)[0]?.value,
+          "Bearer hand-edited",
+        );
+        assert.notInclude(
+          yield* fileSystem.readFileString(serverConfig.settingsPath),
+          "Bearer hand-edited",
+        );
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

@@ -497,15 +497,19 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Its env, headers and
- * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
- * the entry.
+ * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. The file keeps its values
+ * as written. Headers usually carry a login such as `Authorization`, so they read as sensitive:
+ * clients see them redacted, and saving the redacted entry moves the value to the secret store.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown) =>
+  const variables = (values: unknown, sensitive?: true) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value }))
+      ? Object.entries(values).map(([name, value]) => ({
+          name,
+          value,
+          ...(sensitive && { sensitive }),
+        }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -520,7 +524,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = {
       type: "http",
       url,
-      headers: variables(entry.headers),
+      headers: variables(entry.headers, true),
       oauth:
         Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
           ? { ...oauth, clientSecret: { value: oauth.clientSecret } }
