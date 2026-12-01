@@ -1,6 +1,6 @@
 // Run with Node and the absolute path to a pinned Codey installation.
 import * as NodeAssert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -169,7 +169,7 @@ const codeyDir = NodePath.join(home, ".codey", "agent");
 const piDir = NodePath.join(home, ".pi", "agent");
 for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
 if (verifyReview) {
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: workspace });
+  const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: workspace });
   git("init", "-q");
   const file = NodePath.join(workspace, "review-fixture.txt");
   await NodeFSP.writeFile(file, "before review\n");
