@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   estimateThreadFeedRowHeight,
+  MAX_PERSISTED_ROWS,
   rememberThreadFeedRowHeight,
+  seedThreadFeedRowHeights,
+  snapshotThreadFeedRowHeights,
   type ThreadFeedRowLayout,
 } from "./thread-feed-row-heights";
 
@@ -58,5 +61,26 @@ describe("thread feed row heights", () => {
     expect(estimate(thread, layout, { ...row, id: "row:0" })).toBe(99);
     expect(estimate(thread, layout, { ...row, id: "row:1" })).toBe(51);
     expect(estimate(thread, layout, { ...row, id: "row:500" })).toBe(550);
+  });
+
+  it("persists the last rows in feed order, capped", () => {
+    const thread = nextThread();
+    const ids = Array.from({ length: 300 }, (_, index) => `row:${index}`);
+    for (const id of [...ids].reverse())
+      rememberThreadFeedRowHeight(thread, layout, { ...row, id }, 40);
+    const rows = snapshotThreadFeedRowHeights(thread, ids)?.snapshot.rows ?? [];
+    expect(rows).toHaveLength(MAX_PERSISTED_ROWS);
+    expect(rows[0]?.[0]).toBe("row:100");
+    expect(rows.at(-1)?.[0]).toBe("row:299");
+  });
+
+  it("seeds saved heights only for a thread not measured this session", () => {
+    const thread = nextThread();
+    const saved = { layout, rows: [[row.id, 200, row.type]] as const };
+    seedThreadFeedRowHeights(thread, saved);
+    expect(estimate(thread, layout)).toBe(200);
+    rememberThreadFeedRowHeight(thread, layout, row, 240);
+    seedThreadFeedRowHeights(thread, saved);
+    expect(estimate(thread, layout)).toBe(240);
   });
 });

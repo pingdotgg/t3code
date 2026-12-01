@@ -18,6 +18,10 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import {
+  attachThreadFeedRowHeightsDatabase,
+  loadThreadFeedRowHeights,
+} from "../features/threads/thread-feed-row-heights-cache";
 import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
@@ -96,6 +100,7 @@ function loadDecodedCache<A, B, E>(input: {
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
+  attachThreadFeedRowHeightsDatabase(database);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const threadWriteOrder = makeThreadCacheWriteOrder();
@@ -143,19 +148,25 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
       },
     ),
+    // The feed's row heights are a small read queued first, so they arrive before the rows.
     loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
-      loadDecodedCache({
-        database,
-        environmentId,
-        kind: "thread",
-        cacheKey: threadId,
-        operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
-        select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
-            ? Option.some(stored.snapshot)
-            : Option.none(),
-      }),
+      Effect.zipWith(
+        loadThreadFeedRowHeights(database, environmentId, threadId),
+        loadDecodedCache({
+          database,
+          environmentId,
+          kind: "thread",
+          cacheKey: threadId,
+          operation: "load-thread",
+          decode: decodeStoredThreadSnapshot,
+          select: (stored) =>
+            stored.environmentId === environmentId && stored.threadId === threadId
+              ? Option.some(stored.snapshot)
+              : Option.none(),
+        }),
+        (_, snapshot) => snapshot,
+        { concurrent: true },
+      ),
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;

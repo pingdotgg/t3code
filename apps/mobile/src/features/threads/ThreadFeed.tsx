@@ -150,6 +150,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  AppState,
   Image,
   ScrollView,
   Platform,
@@ -292,6 +293,7 @@ import {
   rememberThreadFeedRowHeight,
   type ThreadFeedRowLayout,
 } from "./thread-feed-row-heights";
+import { persistThreadFeedRowHeights } from "./thread-feed-row-heights-cache";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -3934,6 +3936,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [],
   );
+  const { environmentId, threadId } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves row heights for the next launch when the app leaves the foreground or the thread closes
+  useLayoutEffect(() => {
+    const save = () => {
+      const rows = listRef.current?.getState().data;
+      if (!rows?.length) return;
+      persistThreadFeedRowHeights(
+        environmentId,
+        threadId,
+        rows.map((row: ThreadFeedRow) => row.id),
+      );
+    };
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") save();
+    });
+    return () => {
+      subscription.remove();
+      save();
+    };
+  }, [listRef, environmentId, threadId]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
