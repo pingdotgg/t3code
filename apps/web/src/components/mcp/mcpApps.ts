@@ -112,7 +112,7 @@ export const MCP_APPS: readonly McpApp[] = [
       msg("Choose Custom apps, then Add, and paste the URL."),
     ],
     docs: "https://support.google.com/gemini/answer/17209137",
-    // Gemini's sign-in and its tool schema checks do not work with T3 Code yet.
+    // Gemini's sign-in and its tool schema checks do not work with Y3 Code yet.
     hidden: true,
   },
   {

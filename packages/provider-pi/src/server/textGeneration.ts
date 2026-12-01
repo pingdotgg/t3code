@@ -64,7 +64,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
             : null;
         const broken =
           version === null
-            ? `T3 Code could not determine the ${family === "pi" ? label : "Codey Pi runtime"} version. Update ${label} and try again.`
+            ? `Y3 Code could not determine the ${family === "pi" ? label : "Codey Pi runtime"} version. Update ${label} and try again.`
             : brokenVersionDetail({
                 name: family === "pi" ? label : "Codey's Pi runtime",
                 version,

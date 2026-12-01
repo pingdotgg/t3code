@@ -1,3 +1,4 @@
+import { isUpstreamT3Host, isUpstreamT3Url } from "@t3tools/shared/connectAuth";
 import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
@@ -36,21 +37,27 @@ export function trimNonEmpty(value: string | undefined): string | null {
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !isUpstreamT3Host(url.hostname) ? url.toString() : null;
   } catch {
     return null;
   }
 }
 
+function usesUpstreamClerk(key: string): boolean {
+  try {
+    return isUpstreamT3Host(clerkFrontendApiHostnameFromPublishableKey(key));
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudPublicConfig(): CloudPublicConfig {
+  const relayUrl = normalizeSecureRelayUrl(import.meta.env.VITE_T3CODE_RELAY_URL ?? "");
+  const clerkKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
   return {
-    clerkPublishableKey: trimNonEmpty(
-      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
-    ),
+    clerkPublishableKey: clerkKey && !usesUpstreamClerk(clerkKey) ? clerkKey : null,
     clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
-    relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-    ),
+    relayUrl: relayUrl && !isUpstreamT3Url(relayUrl) ? relayUrl : null,
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",

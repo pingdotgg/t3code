@@ -187,7 +187,7 @@ export const buildTriageSeedPrompt = (input: {
   readonly contextFilePath: string;
   readonly entry: TriageEntry;
 }) => `A T3 Code user is having a problem with their install and started this \
-session ${input.entry.kind === "cli" ? "with `t3 triage`" : "from the T3 Code app"}.
+session ${input.entry.kind === "cli" ? "with `t3 triage`" : "from the Y3 Code app"}.
 
 Machine facts (versions, OS, paths, server liveness) are in the triage context file:
 
@@ -286,9 +286,9 @@ build, clone that version as step 4 describes.
 };
 
 const IN_APP_SECTION = `
-## This session runs inside T3 Code
+## This session runs inside Y3 Code
 
-You are a thread inside the T3 Code server described above. Stopping,
+You are a thread inside the Y3 Code server described above. Stopping,
 restarting, or killing that server, its service, or the desktop app ends this
 session. When a fix needs one of those, give the user the exact steps and let
 them do it. The database is in use by that server: read it, never lock it.

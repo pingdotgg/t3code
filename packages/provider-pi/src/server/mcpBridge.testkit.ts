@@ -56,6 +56,10 @@ export async function loadMcpBridge(
   options: {
     readonly modern?: boolean;
     readonly includeSecretRequest?: boolean;
+    readonly additionalTools?: ReadonlyArray<{
+      readonly name: string;
+      readonly description: string;
+    }>;
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
@@ -90,6 +94,7 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.additionalTools ?? []),
     ...(options.includeSecretRequest
       ? [
           {

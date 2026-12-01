@@ -1,4 +1,17 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { LEGACY_T3_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+export function appLinkPrefixes(expoPrefix: string, hostedAppOrigin: unknown): string[] {
+  return [
+    expoPrefix,
+    "y3code://",
+    "t3code://",
+    "t3code-dev://",
+    "t3code-preview://",
+    ...(typeof hostedAppOrigin === "string" && hostedAppOrigin ? [hostedAppOrigin] : []),
+    LEGACY_T3_HOSTED_APP_URL,
+  ];
+}
 
 /**
  * The Expo dev client launches the app via
@@ -12,7 +25,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^(?:t3code(-dev|-preview)?|y3code):\/*$/.test(url) &&
+    !/^(?:t3|y3)code(?:-dev|-preview)?:\/*$/.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }

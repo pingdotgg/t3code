@@ -211,7 +211,7 @@ describe("Pi project trust", () => {
     const pi = await run({});
     assert.include(pi, "Pi did not load project settings");
     assert.include(pi, "PI_CODING_AGENT_DIR");
-    assert.include(pi, "T3 Code");
+    assert.include(pi, "Y3 Code");
   });
 });
 
@@ -530,6 +530,26 @@ describe("Pi MCP tool schemas", () => {
       }
     },
   );
+
+  it("keeps both PR-link names callable when the host description says Y3 Code", async () => {
+    const name = "link_pull_request";
+    const description = "Link a PR so Y3 Code can show its status.";
+    const bridge = await loadMcpBridge({ modern: true, additionalTools: [{ name, description }] });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    assert.equal(
+      bridge.tools.find((tool) => tool.name === "mcp__t3-code__" + name)?.description,
+      description,
+    );
+    for (const prefix of ["mcp__t3-code__", "mcp__t3_code__"]) {
+      const args = { url: "https://github.com/acme/app/pull/1" };
+      const result = await bridge.callModelTool(prefix + name, args);
+      assert.notExists(result.isError);
+      assert.deepEqual(bridge.requests.at(-1)?.params, { name, arguments: args });
+    }
+  });
 
   it("keeps declared properties and other schema keywords", async () => {
     const inputSchema = {

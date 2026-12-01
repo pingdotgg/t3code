@@ -2,12 +2,23 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  appLinkPrefixes,
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
   shouldHandleAppLink,
   updateLinkedRoute,
 } from "./appLinking";
+
+describe("appLinkPrefixes", () => {
+  it("routes the configured HTTPS origin and keeps legacy links", () => {
+    const prefixes = appLinkPrefixes("y3code:///", "https://code.example.com");
+    expect(prefixes).toContain("https://code.example.com");
+    expect(prefixes).toContain("https://app.t3.codes");
+    expect(prefixes).toContain("t3code://");
+    expect(appLinkPrefixes("y3code:///", null)).not.toContain("https://code.example.com");
+  });
+});
 
 describe("shouldHandleAppLink", () => {
   it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(

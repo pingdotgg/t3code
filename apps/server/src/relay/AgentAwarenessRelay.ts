@@ -27,6 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import { isUpstreamT3Url } from "@t3tools/shared/connectAuth";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -455,7 +456,7 @@ export const make = Effect.gen(function* () {
       readSecretString(RELAY_ISSUER_SECRET),
       readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
     ]);
-    return url && environmentCredential
+    return url && !isUpstreamT3Url(url) && environmentCredential
       ? { url, issuer: issuer ?? url, environmentCredential }
       : null;
   });

@@ -13,6 +13,7 @@ import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/code
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
+import { isUpstreamT3Host } from "@t3tools/shared/connectAuth";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -73,7 +74,8 @@ function resolveDesktopClerkFrontendApiHostname(
   if (!normalizedKey) return undefined;
 
   try {
-    return clerkFrontendApiHostnameFromPublishableKey(normalizedKey);
+    const host = clerkFrontendApiHostnameFromPublishableKey(normalizedKey);
+    return isUpstreamT3Host(host) ? undefined : host;
   } catch {
     return undefined;
   }

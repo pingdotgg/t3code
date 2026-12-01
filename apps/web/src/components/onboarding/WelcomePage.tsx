@@ -291,7 +291,7 @@ export function WelcomePage({
               </span>
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-                  {stockDark ? gt("Welcome to Y3 Code") : <T>Welcome to T3 Code</T>}
+                  {stockDark ? gt("Welcome to Y3 Code") : <T>Welcome to Y3 Code</T>}
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">
                   <T>
@@ -370,7 +370,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70 stock-dark:pt-6">
       {telemetryOff === undefined ? (
         <T>
-          T3 Code collects anonymous usage data to improve the app. To opt out, see the{" "}
+          Y3 Code collects anonymous usage data to improve the app. To opt out, see the{" "}
           <a
             className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
             href={PRIVACY_POLICY_URL}
@@ -1029,7 +1029,7 @@ function PhoneSection({
                 <SmartphoneIcon className="size-4" />
               </RowIcon>
               <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-                <T>Use T3 Code on your phone</T>
+                <T>Use Y3 Code on your phone</T>
               </span>
               <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
                 {open ? gt("Hide") : gt("Set up")}
@@ -1055,7 +1055,7 @@ function PhoneSection({
                     size={124}
                     level="M"
                     marginSize={2}
-                    title={gt("T3 Code app for iPhone and Android")}
+                    title={gt("Y3 Code app for iPhone and Android")}
                   />
                 </div>
               </div>

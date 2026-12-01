@@ -22,18 +22,24 @@ describe("hostedPairing", () => {
     expect(hasHostedPairingRequest(url)).toBe(true);
   });
 
+  it("does not generate hosted links without a configured origin or for the old upstream origin", () => {
+    const input = { host: "https://backend.example.com", token: "pairing-token" };
+    vi.stubEnv("VITE_HOSTED_APP_URL", "");
+    expect(buildHostedPairingUrl(input)).toBeNull();
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.t3.codes");
+    expect(buildHostedPairingUrl(input)).toBeNull();
+  });
+
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
-
-    const url = new URL(
-      buildHostedPairingUrl({
-        host: "https://backend.example.com:3773",
-        token: "pairing-token",
-        label: "Workstation",
-      }),
-    );
-
-    expect(url.origin).toBe("https://preview.t3.codes");
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://code.example.com");
+    const result = buildHostedPairingUrl({
+      host: "https://backend.example.com:3773",
+      token: "pairing-token",
+      label: "Workstation",
+    });
+    expect(result).not.toBeNull();
+    const url = new URL(result!);
+    expect(url.origin).toBe("https://code.example.com");
     expect(url.pathname).toBe("/pair");
     expect(url.searchParams.get("host")).toBe("https://backend.example.com:3773");
     expect(url.searchParams.get("label")).toBe("Workstation");

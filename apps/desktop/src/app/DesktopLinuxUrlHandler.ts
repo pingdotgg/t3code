@@ -74,6 +74,9 @@ const escapeUrlHandlerExecTarget = (value: string): string =>
     ? escapeDesktopEntryExecArgument(value)
     : escapeDesktopEntryString(value.replaceAll("%", "%%"));
 
+const desktopLinkSchemes = (scheme: string) =>
+  scheme === "t3code" ? [scheme, "y3code"] : [scheme];
+
 // The AppImage integration entry owns the window identity. This
 // hidden URL-only entry must not compete with it for StartupWMClass matching.
 export function renderUrlHandlerDesktopEntry(input: {
@@ -91,7 +94,9 @@ export function renderUrlHandlerDesktopEntry(input: {
     "Terminal=false",
     "NoDisplay=true",
     "StartupNotify=false",
-    `MimeType=x-scheme-handler/${input.scheme};`,
+    `MimeType=${desktopLinkSchemes(input.scheme)
+      .map((scheme) => `x-scheme-handler/${scheme};`)
+      .join("")}`,
     "",
   ].join("\n");
 }
@@ -284,39 +289,40 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const setDefaultHandler = Effect.scoped(
-    Effect.gen(function* () {
-      const command = ChildProcess.make(
-        "xdg-mime",
-        ["default", environment.linuxDesktopEntryName, `x-scheme-handler/${scheme}`],
-        {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          forceKillAfter: "1 second",
-        },
-      );
-      const handle = yield* spawner.spawn(command);
-      const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
-      if (exitCode !== 0) {
-        return yield* new DesktopLinuxUrlHandlerRegistrationError({
-          step: "set-default-handler",
-          scheme,
-          exitCode,
-        });
-      }
-    }),
-  ).pipe(
-    Effect.mapError((error) =>
-      isRegistrationError(error)
-        ? error
-        : new DesktopLinuxUrlHandlerRegistrationError({
+  const setDefaultHandler = (scheme: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const command = ChildProcess.make(
+          "xdg-mime",
+          ["default", environment.linuxDesktopEntryName, `x-scheme-handler/${scheme}`],
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            forceKillAfter: "1 second",
+          },
+        );
+        const handle = yield* spawner.spawn(command);
+        const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
+        if (exitCode !== 0) {
+          return yield* new DesktopLinuxUrlHandlerRegistrationError({
             step: "set-default-handler",
             scheme,
-            cause: error,
-          }),
-    ),
-  );
+            exitCode,
+          });
+        }
+      }),
+    ).pipe(
+      Effect.mapError((error) =>
+        isRegistrationError(error)
+          ? error
+          : new DesktopLinuxUrlHandlerRegistrationError({
+              step: "set-default-handler",
+              scheme,
+              cause: error,
+            }),
+      ),
+    );
 
   const register = Effect.gen(function* () {
     if (environment.platform !== "linux") {
@@ -351,8 +357,10 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-    yield* setDefaultHandler;
-    yield* logInfo("registered URL scheme handler", { scheme });
+    for (const linkScheme of desktopLinkSchemes(scheme)) {
+      yield* setDefaultHandler(linkScheme);
+      yield* logInfo("registered URL scheme handler", { scheme: linkScheme });
+    }
   }).pipe(
     Effect.catch((error) =>
       logWarning("URL scheme handler registration failed", {

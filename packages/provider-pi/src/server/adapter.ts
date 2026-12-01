@@ -4015,7 +4015,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
           if (disposition !== undefined && disposition !== "handled") {
-            return yield* protocolError("T3 Code's Pi extension did not apply the service tier");
+            return yield* protocolError("Y3 Code's Pi extension did not apply the service tier");
           }
           serviceTierMayBeSet = genericTier !== null;
         }

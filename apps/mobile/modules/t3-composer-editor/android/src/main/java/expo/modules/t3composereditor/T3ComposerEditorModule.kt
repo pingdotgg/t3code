@@ -11,7 +11,9 @@ import org.json.JSONArray
 internal object T3ComposerClipboard {
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   fun hasThreadLink(text: String): Boolean =
-    text.contains("t3-thread://v2/") || text.contains("https://app.t3.codes/threads/")
+    text.contains("t3-thread://v2/") ||
+      text.contains("y3code://threads/") ||
+      text.contains("https://app.t3.codes/threads/")
 
   // Clipboard bridges can echo our text back without its HTML context metadata.
   private var copiedContext: Pair<String, String>? = null
@@ -27,7 +29,7 @@ internal object T3ComposerClipboard {
     val records = payload?.optJSONArray("records")
     if (payload == null || records == null) {
       copiedContext = null
-      clipboard.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      clipboard.setPrimaryClip(ClipData.newPlainText("Y3 Code", text))
       return
     }
     val all = (0 until records.length()).map { records.getJSONObject(it) }
@@ -47,12 +49,12 @@ internal object T3ComposerClipboard {
     clipboard.setPrimaryClip(
       if (selected.isEmpty()) {
         ClipData.newPlainText(
-          "T3 Code",
+          "Y3 Code",
           text
         )
       } else {
         ClipData.newHtmlText(
-          "T3 Code",
+          "Y3 Code",
           text,
           "<pre data-t3-context-fragment=\"$encoded\">$escaped</pre>"
         )

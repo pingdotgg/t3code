@@ -186,6 +186,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         handoff.history?.messages.map((message) => message.text),
         ["Write a plan", replyText],
       );
+      assert.include(handoff.summaryText, "Y3 Code provider context handoff.");
       assert.equal(handoff.history?.omittedItems, 0);
     }),
   );

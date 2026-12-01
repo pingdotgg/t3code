@@ -1,7 +1,7 @@
-# T3 Code Mobile
+# Y3 Code Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> Y3 Code Mobile is built from this repository. The upstream App Store and Google Play listings are for T3 Code, not Y3 Code.
 
 ## Quickstart
 
@@ -10,15 +10,13 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `T3 Code Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T3 Code Preview`
-- `production`: store/release build as `T3 Code`
+- `development`: Expo dev client, installable side-by-side as `Y3 Code Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `Y3 Code Preview`
+- `production`: store/release build as `Y3 Code`
 
 Run commands from `apps/mobile`.
 
-T3 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
-repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
-[`../../.env.example`](../../.env.example).
+For remote access, pair directly over LAN or Tailscale, or use your own [Y3 Connect gateway](../../infra/y3-connect/README.md). No upstream cloud account or Expo project is required. When building with an independent hosted origin or EAS project, put public configuration in the repository-root `.env` or `.env.local`; see [`.env.example`](../../.env.example).
 
 ## Development
 

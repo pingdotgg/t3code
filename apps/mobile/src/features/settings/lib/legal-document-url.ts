@@ -1,25 +1,25 @@
-const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";
+import { isUpstreamT3Url } from "@t3tools/shared/connectAuth";
 
-function resolveMarketingSiteUrl(override: string | undefined): URL {
+const DEFAULT_LEGAL_URL = "https://github.com/yaoshining/y3code/blob/main/docs/user/y3-privacy.md";
+
+function resolveMarketingSiteUrl(override: string | undefined): URL | null {
+  if (!override || isUpstreamT3Url(override)) return null;
   try {
-    const url = new URL(override?.trim() || DEFAULT_MARKETING_SITE_URL);
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return new URL(DEFAULT_MARKETING_SITE_URL);
-    }
-
+    const url = new URL(override);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     url.search = "";
     url.hash = "";
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
     return url;
   } catch {
-    return new URL(DEFAULT_MARKETING_SITE_URL);
+    return null;
   }
 }
 
 const MARKETING_SITE_URL = resolveMarketingSiteUrl(process.env.EXPO_PUBLIC_MARKETING_SITE_URL);
 
 function marketingSiteDocumentUrl(path: string): string {
-  return new URL(path, MARKETING_SITE_URL).toString();
+  return MARKETING_SITE_URL ? new URL(path, MARKETING_SITE_URL).toString() : DEFAULT_LEGAL_URL;
 }
 
 const PRIVACY_POLICY_URL = marketingSiteDocumentUrl("privacy-policy");

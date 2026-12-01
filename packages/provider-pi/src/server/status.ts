@@ -653,7 +653,7 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: `${label} is disabled in T3 Code settings.`,
+        message: `${label} is disabled in Y3 Code settings.`,
       },
     });
   }
@@ -694,7 +694,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: `${label} is disabled in T3 Code settings.`,
+        message: `${label} is disabled in Y3 Code settings.`,
       },
     });
   }
@@ -727,7 +727,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         auth: { status: "unknown" },
         message: isCommandMissingCause(error)
           ? family === "codey"
-            ? "Codey CLI (`codey`) is not installed or not on PATH. Install Codey on the T3 Code server or set its binary path."
+            ? "Codey CLI (`codey`) is not installed or not on PATH. Install Codey on the Y3 Code server or set its binary path."
             : "Pi CLI (`pi`) is not installed or not on PATH. Install with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`."
           : `Failed to execute ${label} CLI health check.`,
       },
@@ -779,7 +779,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: `T3 Code could not determine the ${label} version. Update ${label}, then refresh its status.`,
+        message: `Y3 Code could not determine the ${label} version. Update ${label}, then refresh its status.`,
       },
     });
   }
@@ -797,7 +797,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   // Older Pi runtimes persist background set_thinking_level as the user's global default.
   const broken =
     runtimeVersion === null
-      ? "T3 Code could not determine Codey's Pi runtime version from `codey --pi-version`. Update Codey, then refresh its status."
+      ? "Y3 Code could not determine Codey's Pi runtime version from `codey --pi-version`. Update Codey, then refresh its status."
       : brokenVersionDetail({
           name: family === "pi" ? label : "Codey's Pi runtime",
           version: runtimeVersion,
@@ -866,7 +866,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         status: "ready",
         auth: { status: "unknown" },
-        message: `${label} is available, but T3 Code could not refresh its models and commands. The live session will retry startup.`,
+        message: `${label} is available, but Y3 Code could not refresh its models and commands. The live session will retry startup.`,
       },
     });
   }
