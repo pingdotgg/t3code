@@ -152,6 +152,43 @@ describe("tailscale", () => {
     }),
   );
 
+  it.effect(
+    "waits out the first request to a new Serve route while Tailscale gets its certificate",
+    () =>
+      Effect.gen(function* () {
+        // A fresh route's first HTTPS request blocks on ACME issuance: ~10s to tens of seconds.
+        const firstRequestDelay = Duration.seconds(10);
+        const probe = yield* probeTailscaleHttpsEndpoint({
+          baseUrl: "https://desktop.example.ts.net",
+          environmentId: "this-environment",
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sleep(firstRequestDelay).pipe(
+                Effect.as(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({
+                      environmentId: "this-environment",
+                      label: "T3 server",
+                      platform: { os: "darwin", arch: "arm64" },
+                      serverVersion: "0.1.12",
+                      capabilities: { repositoryIdentity: true },
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(firstRequestDelay);
+
+        assert.isTrue(yield* Fiber.join(probe));
+      }),
+  );
+
   it("finds the Serve routes that forward to the bound address, and only those", () => {
     const status = JSON.stringify({
       TCP: {
