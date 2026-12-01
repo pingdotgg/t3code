@@ -122,6 +122,29 @@ export const KIN_PLACES = [
     "form": false
   },
   {
+    "id": "chat-waiting",
+    "name": "Set a message to go after the agent's reply; it stays on this device until then",
+    "web": [
+      "home",
+      "chat",
+      "button:Choose when to send",
+      "menu:Send after the reply"
+    ],
+    "phone": [
+      "tab:chats",
+      "KinChat",
+      "menu:Send after the reply"
+    ],
+    "roles": {
+      "owner": "both",
+      "co_owner": "both",
+      "lead": "both",
+      "member": "both"
+    },
+    "note": "Direct chats with an agent, while it works. The host never sees a waiting message until it goes as an ordinary message; the pill on the phone and the rows above the composer on the computer list them with Send now, Edit and Remove. They keep waiting when the person leaves the chat, and its Chats list row says how many wait or are held.",
+    "form": false
+  },
+  {
     "id": "chat-web",
     "name": "An agent searches the web and reads public pages",
     "web": [

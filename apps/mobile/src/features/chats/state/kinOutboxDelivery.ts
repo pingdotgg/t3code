@@ -11,6 +11,7 @@ import { uuidv4 } from "../../../lib/uuid";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
 import { kinClient } from "./kinClient";
+import { kinWaiting } from "./kinWaiting";
 import {
   classifyKinSendFailure,
   createKinOutbox,
@@ -107,7 +108,11 @@ export const syncKinOutboxIdentity = (
   environmentId: EnvironmentId,
   identity: string | null,
   changed: boolean,
-): Promise<void> => kinOutbox.syncIdentity(environmentId, identity, changed);
+): Promise<void> =>
+  Promise.all([
+    kinOutbox.syncIdentity(environmentId, identity, changed),
+    kinWaiting.keepPerson(environmentId, identity),
+  ]).then(() => undefined);
 
 /** Loads the persisted outbox and sends it whenever a host comes back or the app wakes. */
 export function startKinOutbox(): () => void {

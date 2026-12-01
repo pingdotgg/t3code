@@ -70,6 +70,8 @@ import {
   type KinInboxScreenState,
 } from "@t3tools/client-runtime/kin/kinScreenState";
 import { kinClient } from "./state/kinClient";
+import { kinWaiting } from "./state/kinWaiting";
+import { useKinWaitingCount } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import {
   dismissKinIntroAtom,
   kinIntroDismissedAtom,
@@ -613,9 +615,9 @@ function KinChatsFoldedList(props: {
                 onPress={() => onOpenChat(item.row.chat.chatId)}
               />
             ) : (
-              <KinChatRow
+              <KinListChatRow
                 row={item.row}
-                accessibilityLabel={kinChatListRowLabel(item.row, (date) => formatKinTime(date))}
+                environmentId={state.environmentId}
                 onPress={() => onOpenChat(item.row.chat.chatId)}
                 {...(pin === undefined ? {} : { pin })}
               />
@@ -663,6 +665,29 @@ function KinAgentsToMessage(props: {
         ))}
       </ListSection>
     </View>
+  );
+}
+
+/** A chat's row; what this phone keeps waiting to send there stands in for its last line. */
+function KinListChatRow(props: {
+  readonly row: KinChatListRow;
+  readonly environmentId: EnvironmentId;
+  readonly onPress: () => void;
+  readonly pin?: { readonly pinned: boolean; readonly onToggle: () => void };
+}) {
+  const waiting = useKinWaitingCount(kinWaiting, {
+    environmentId: props.environmentId,
+    chatId: props.row.chat.chatId,
+  });
+  const label = kinChatListRowLabel(props.row, (date) => formatKinTime(date));
+  return (
+    <KinChatRow
+      row={props.row}
+      waiting={waiting}
+      accessibilityLabel={waiting === null ? label : `${label}, ${waiting}`}
+      onPress={props.onPress}
+      {...(props.pin === undefined ? {} : { pin: props.pin })}
+    />
   );
 }
 
