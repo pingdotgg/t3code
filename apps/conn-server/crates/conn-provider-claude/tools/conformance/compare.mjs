@@ -191,4 +191,4 @@ report.push(
     ". Normalized: uuids, SDK request ids, the stub path.",
 );
 console.log(report.join("\n"));
-process.exit(differences === 0 && orderOnly === 0 ? 0 : 1);
+process.exitCode = differences === 0 && orderOnly === 0 ? 0 : 1;
