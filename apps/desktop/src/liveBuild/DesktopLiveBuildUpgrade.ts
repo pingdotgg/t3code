@@ -43,6 +43,17 @@ const OUTPUT_TAIL_CHARS = 4_000;
 const FAILURE_OUTPUT_LINES = 12;
 // The shell loads these from its own bundle, so a staged build cannot replace them.
 const SHELL_SOURCE_PATHS = ["apps/desktop", "packages/contracts/src/ipc.ts"];
+// Packaging swaps these icons into the built client after the build (WEB_ICON_TARGET_FILENAMES in
+// scripts/lib/brand-assets.ts). A staged build takes the bundle's, so an unchanged checkout
+// builds a client that matches the bundle.
+const BRANDED_CLIENT_FILES = [
+  "favicon.ico",
+  "favicon-16x16.png",
+  "favicon-32x32.png",
+  "apple-touch-icon.png",
+  "icon-192x192.png",
+  "icon-512x512.png",
+];
 
 class DesktopLiveBuildError extends Schema.TaggedError<DesktopLiveBuildError>()(
   "DesktopLiveBuildError",
@@ -243,6 +254,23 @@ export const make = Effect.gen(function* () {
     yield* fileSystem.symlink(
       path.join(sourceRoot, "apps", "server", "node_modules"),
       path.join(serverDir, "node_modules"),
+    );
+    const bundledClient = path.join(liveBuild.bundledServerDistDir, "client");
+    const stagedClient = path.join(targetDist, "client");
+    yield* Effect.forEach(
+      BRANDED_CLIENT_FILES,
+      (name) =>
+        fileSystem.readFile(path.join(bundledClient, name)).pipe(
+          // A bundle without the icon keeps the build's.
+          Effect.option,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (data) => fileSystem.writeFile(path.join(stagedClient, name), data),
+            }),
+          ),
+        ),
+      { discard: true },
     );
   });
 
