@@ -14096,7 +14096,7 @@
   "1de5c7572f100e64": "{failure} · tentative {attempt}",
   "f07b144853a7133b": "Validation réussie",
   "6e0d224c480d86ff": "MR ouverte",
-  "29d6f4863a10dade": "MR après le gate",
+  "29d6f4863a10dade": "MR après la validation",
   "990c30eaad006bdd": "{part}, {status}",
   "07685755a4993ea3": "{title}, {status}. Ouvrir les détails",
   "18028bce3c9be58e": "Phases terminées : {done} sur {total}",

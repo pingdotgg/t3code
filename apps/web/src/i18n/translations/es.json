@@ -14091,7 +14091,7 @@
   "1de5c7572f100e64": "{failure} · intento {attempt}",
   "f07b144853a7133b": "Validación superada",
   "6e0d224c480d86ff": "MR abierta",
-  "29d6f4863a10dade": "MR tras el gate",
+  "29d6f4863a10dade": "MR tras la validación",
   "990c30eaad006bdd": "{part}, {status}",
   "07685755a4993ea3": "{title}, {status}. Abrir detalles",
   "18028bce3c9be58e": "Fases completadas: {done} de {total}",
