@@ -139,7 +139,10 @@ const UPLOAD_LIMITS = Multipart.limitsServices({
   fieldMimeTypes: [],
 });
 
-/** Browsers send a quote, CR and LF in a form file name as %22, %0D and %0A. */
+/**
+ * Browsers send a quote, CR and LF in a form file name as %22, %0D and %0A but leave `%` as is,
+ * so a name that literally contains "%22" cannot be told apart and is decoded too.
+ */
 const fileNameFromForm = (name: string) =>
   name.replace(/%(22|0D|0A)/gi, (escaped) => String.fromCharCode(parseInt(escaped.slice(1), 16)));
 
