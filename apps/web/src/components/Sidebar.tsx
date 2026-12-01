@@ -123,6 +123,7 @@ import {
 import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScopeKeys,
+  buildSidebarProjectSnapshots,
   getProjectCheckoutSettingsSearch,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
@@ -146,12 +147,14 @@ import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { useProjectRemoval } from "../hooks/useProjectRemoval";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
+  useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
@@ -941,6 +944,9 @@ function SidebarHubSection(props: {
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
+  const { removeProjectMembers } = useProjectRemoval();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -986,6 +992,40 @@ function SidebarHubSection(props: {
         to: "/settings/projects",
         search: getProjectCheckoutSettingsSearch(project, projects, projectGroupingSettings),
       });
+    },
+    canRemove: (ref) =>
+      findCheckout(ref) !== undefined &&
+      readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope),
+    remove: (ref) => {
+      // Grouped like Settings, so the confirmation and draft handover match removing there.
+      const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
+      const group = buildSidebarProjectSnapshots({
+        projects,
+        settings: projectGroupingSettings,
+        primaryEnvironmentId,
+        resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
+      }).find((candidate) =>
+        candidate.memberProjects.some(
+          (member) => member.environmentId === ref.environmentId && member.id === ref.projectId,
+        ),
+      );
+      const member = group?.memberProjects.find(
+        (candidate) =>
+          candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
+      );
+      if (group === undefined || member === undefined) return;
+      void (async () => {
+        const outcome = await removeProjectMembers({
+          members: [member],
+          scopeMemberCount: 1,
+          allMembers: group.memberProjects,
+          displayName: group.displayName,
+        });
+        // The tree does not observe project removals.
+        if (outcome._tag === "Removed" && props.environmentId !== null) {
+          metaProjectEnvironment.refresh(appAtomRegistry, props.environmentId);
+        }
+      })();
     },
   };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);

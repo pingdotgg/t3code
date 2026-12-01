@@ -22,8 +22,9 @@ import {
   PinOffIcon,
   PlusIcon,
   SettingsIcon,
+  Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -63,7 +64,12 @@ export interface MetaProjectRepositoryActions {
   readonly setPinned: (ref: MetaProjectRepositoryRef, pinned: boolean) => void;
   readonly copyPath: (path: string) => void;
   readonly openSettings: (ref: MetaProjectRepositoryRef) => void;
+  readonly canRemove: (ref: MetaProjectRepositoryRef) => boolean;
+  /** Confirms first; the folder and its files are kept. */
+  readonly remove: (ref: MetaProjectRepositoryRef) => void;
 }
+
+type MenuAnchor = { readonly getBoundingClientRect: () => DOMRect } | null;
 
 export interface MetaProjectSidebarSectionProps {
   readonly environmentId: EnvironmentId | null;
@@ -171,12 +177,28 @@ function DraggableRepositoryRow(props: {
     localLabel: gt("Local"),
     offlineSuffix: gt("offline"),
   });
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Null anchors the menu to its "…" button; a right-click anchors it at the pointer.
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null);
+  const handleContextMenu = (event: ReactMouseEvent) => {
+    if (props.actions === undefined) return;
+    event.preventDefault();
+    const { clientX: x, clientY: y } = event;
+    // The context-menu key reports no pointer position.
+    setMenuAnchor(
+      x === 0 && y === 0
+        ? null
+        : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) },
+    );
+    setMenuOpen(true);
+  };
 
   return (
     <div
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      onContextMenu={handleContextMenu}
       className={cn(
         "group/repo flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors hover:bg-accent/60",
         isDragging && "opacity-50",
@@ -225,6 +247,12 @@ function DraggableRepositoryRow(props: {
           workspaceRoot={props.workspaceRoot}
           threadCount={props.threadCount}
           actions={props.actions}
+          open={menuOpen}
+          anchor={menuAnchor}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (!open) setMenuAnchor(null);
+          }}
         />
       ) : null}
     </div>
@@ -238,14 +266,17 @@ function RepositoryActionsMenu(props: {
   readonly workspaceRoot: string | null;
   readonly threadCount: number;
   readonly actions: MetaProjectRepositoryActions;
+  readonly open: boolean;
+  readonly anchor: MenuAnchor;
+  readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const { repository, actions, workspaceRoot, open } = props;
   // Read only while open; the rows render far more often than the menu opens.
-  const pinned = open ? props.actions.readPinned(props.repository) : null;
-  const { repository, actions, workspaceRoot } = props;
+  const pinned = open ? actions.readPinned(repository) : null;
+  const canRemove = open && actions.canRemove(repository);
   return (
-    <Menu open={open} onOpenChange={setOpen}>
+    <Menu open={open} onOpenChange={props.onOpenChange}>
       <span
         className={cn(
           "flex opacity-0 group-hover/repo:opacity-100 has-focus-visible:opacity-100 pointer-coarse:opacity-100",
@@ -266,7 +297,15 @@ function RepositoryActionsMenu(props: {
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
       </span>
-      <MenuPopup side="bottom" align="end" className="max-w-72">
+      <MenuPopup
+        side="bottom"
+        align={props.anchor === null ? "end" : "start"}
+        {...(props.anchor === null ? {} : { anchor: props.anchor })}
+        className="max-w-72"
+        // React bubbles portal events to the draggable row; keep presses in the menu.
+        onPointerDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.stopPropagation()}
+      >
         <div className="flex flex-col gap-0.5 px-2 py-1.5 text-xs">
           <span className="truncate font-medium text-foreground">{props.title}</span>
           <span className="text-muted-foreground">
@@ -299,6 +338,15 @@ function RepositoryActionsMenu(props: {
           <SettingsIcon />
           <T>Project settings</T>
         </MenuItem>
+        {canRemove ? (
+          <>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => actions.remove(repository)}>
+              <Trash2Icon />
+              <T>Remove from T3 Code…</T>
+            </MenuItem>
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

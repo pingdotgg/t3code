@@ -316,6 +316,9 @@ export function createMetaProjectEnvironmentAtoms<R, E>(
     list,
     get,
     tree,
+    /** Re-reads the queries after a change they do not observe, such as a project removal. */
+    refresh: (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+      registry.update(revision(environmentId), (count) => count + 1),
     context,
     rollup,
     mutate,
