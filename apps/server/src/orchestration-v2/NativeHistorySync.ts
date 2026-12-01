@@ -36,6 +36,9 @@ const ACTIVE_RUN_STATUSES = [
 ] as const satisfies ReadonlyArray<OrchestrationV2Run["status"]>;
 const MAX_CACHED_HEADS = 128;
 const activeStatuses = new Set<OrchestrationV2Run["status"]>(ACTIVE_RUN_STATUSES);
+// A held prompt starts no provider work until released, so it must not pause the mirror.
+const blocksSync = (run: OrchestrationV2Run) =>
+  activeStatuses.has(run.status) && !(run.status === "queued" && run.queueHeld === true);
 
 type NativeHistory = NonNullable<
   Effect.Success<ReturnType<NonNullable<ProviderAdapterV2["Service"]["readNativeHistory"]>>>
@@ -299,7 +302,9 @@ function planNativeHistorySync(
           occurredAt,
         })
       : undefined;
-  if (missingMirrors.length !== (removal?.payload.items.length ?? 0)) return null;
+  // A partial read cannot prove a mirror is gone; keep it, but let newer turns through.
+  if (history.completeInventory && missingMirrors.length !== (removal?.payload.items.length ?? 0))
+    return null;
   const storedIds = new Set<string>(synced.map((item) => item.id));
   const baseline =
     thread.historyOrigin === "v1_import" && thread.forkedFrom === null
@@ -309,14 +314,16 @@ function planNativeHistorySync(
       : undefined;
   const positions = new Map(history.turnIds.map((id, index) => [id, index]));
   const firstAnchor = history.turnIds.find((id) => localAnchors.has(id));
-  if (baseline === undefined && firstAnchor === undefined) return null;
 
   const events: Array<SyncEventPayload> = removal === undefined ? [] : [removal];
   const turnItemsAfterRun = new Map<TurnItemId, number>();
   const completed = new Map(history.completedTurns.map((turn) => [turn.id, turn]));
   const boundaryId = baseline ?? firstAnchor;
   const boundary = boundaryId === undefined ? undefined : positions.get(boundaryId);
-  if (boundary === undefined) return null;
+  if (boundary === undefined) {
+    // Nothing anchors new text, but mirrors the native thread no longer has still go.
+    return removal === undefined ? null : { events, turnItemsAfterRun, importBoundary: baseline };
+  }
   const anchors = history.turnIds.filter((id) => localAnchors.has(id));
   let anchor = 0;
   let precedingRun = 0;
@@ -396,8 +403,7 @@ const make = Effect.gen(function* () {
       ["providerThreads", "runs"],
       { runStatuses: ACTIVE_RUN_STATUSES, includeLatestRun: true },
     );
-    if (thread.deletedAt !== null || runs.some((run) => activeStatuses.has(run.status)))
-      return null;
+    if (thread.deletedAt !== null || runs.some(blocksSync)) return null;
     const owned = providerThreads.filter(
       (candidate) =>
         candidate.appThreadId === threadId &&
@@ -430,7 +436,7 @@ const make = Effect.gen(function* () {
         source,
         providerThread.nativeConversationHeadRef?.nativeId ?? "",
         String(providerThread.lastRunOrdinal ?? ""),
-        ...runs.flatMap((run) => [run.id, run.status]),
+        ...runs.flatMap((run) => [run.id, run.status, String(run.queueHeld === true)]),
       ),
     };
   });

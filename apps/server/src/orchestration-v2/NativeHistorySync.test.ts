@@ -240,11 +240,13 @@ const dependencies = (
 it.effect(
   "fills Codex turns between T3 turns in the persisted timeline without replaying T3 work",
   () => {
-    let native = {
+    let native: NonNullable<
+      Effect.Success<ReturnType<NonNullable<ProviderAdapterV2["Service"]["readNativeHistory"]>>>
+    > = {
       head: "initial",
       turnIds: ["older", "A", "B", "C", "active"],
       completedTurns: ["older", "A", "B", "C"].map(nativeTurn),
-      completeInventory: true as const,
+      completeInventory: true,
     };
     let readCount = 0;
     const testLayer = NativeHistorySync.layer.pipe(
@@ -313,6 +315,40 @@ it.effect(
           item.type === "user_message" || item.type === "assistant_message" ? item.text : null,
         ),
         ["A", "C", "D", "D reply"],
+      );
+
+      const heldRun = localTurn("H", 3).find((event) => event.type === "run.created");
+      assert.isDefined(heldRun);
+      // A held prompt does not pause syncing, and a partial read keeps D but still appends E.
+      yield* sink.write({
+        events: [
+          {
+            ...baseEvent,
+            id: EventId.make("held-run"),
+            type: "run.created",
+            payload: {
+              ...heldRun.payload,
+              activeAttemptId: null,
+              status: "queued",
+              queueHeld: true,
+              startedAt: null,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+      native = {
+        head: "partial",
+        turnIds: ["A", "C", "E"],
+        completedTurns: ["A", "C", "E"].map(nativeTurn),
+      };
+      yield* sync.syncThread(threadId);
+      const partial = yield* projection.getThreadRecords(threadId, ["turnItems"]);
+      assert.deepStrictEqual(
+        partial.turnItems.map((item) =>
+          item.type === "user_message" || item.type === "assistant_message" ? item.text : null,
+        ),
+        ["A", "C", "D", "D reply", "E", "E reply"],
       );
       const beforeLocalRewind = yield* sink.latestSequence({ threadId });
       yield* NativeHistorySync.NativeHistorySync.use((restarted) =>
