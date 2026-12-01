@@ -1,9 +1,10 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
@@ -377,6 +378,21 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   await userEvent.keyboard("q");
 
   expect(ran).toEqual(["toggle", "close", "toggle"]);
+});
+
+it("leaves the right panel alone while a context menu has focus", async () => {
+  const ran: string[] = [];
+  await using _screen = await render(<ChatWithSideChatPane ran={ran} />, options);
+  const menu = showContextMenuFallback([{ id: "close", label: "Close" }]);
+  try {
+    await expect.element(page.getByRole("menu", { name: "Context menu" })).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+    expect(ran).toEqual(["stop"]);
+  } finally {
+    dismissContextMenu();
+    await menu;
+  }
 });
 
 it.each(["video", "audio"] as const)(
