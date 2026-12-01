@@ -4064,6 +4064,8 @@ const make = Effect.gen(function* () {
             type: "thread.stop",
             commandId,
             threadId: input.threadId,
+            // The call below stops descendants under this caller's mode limit.
+            stopDelegatedTasks: false,
             reason,
           })
           .pipe(Effect.catch(stopFailed));
