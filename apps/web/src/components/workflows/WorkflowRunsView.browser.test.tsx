@@ -818,11 +818,9 @@ describe("WorkflowRunsView", () => {
     await expect.element(runs.getByRole("button", { name: /Sticky header/ })).toBeVisible();
 
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await expect
-      .element(browserPage.getByRole("option", { name: "Bug or intended? 1" }))
-      .toBeVisible();
-    await expect.element(browserPage.getByRole("option", { name: "Other 1" })).toBeVisible();
-    await browserPage.getByRole("option", { name: "Feature wanted? 1" }).click();
+    await expect.element(screen.getByRole("option", { name: "Bug or intended? 1" })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: "Other 1" })).toBeVisible();
+    await screen.getByRole("option", { name: "Feature wanted? 1" }).click();
     await expect.element(runs.getByRole("button", { name: /Dark mode/ })).toBeVisible();
     await expect
       .element(runs.getByRole("button", { name: /Sticky header/ }))
@@ -883,7 +881,7 @@ describe("WorkflowRunsView", () => {
 
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await browserPage.getByRole("option", { name: "Feature wanted? 1" }).click();
+    await screen.getByRole("option", { name: "Feature wanted? 1" }).click();
     await expect.element(runs.getByRole("button", { name: /Dark mode/ })).toBeVisible();
     await expect
       .element(runs.getByRole("button", { name: /Sticky header/ }))
@@ -915,13 +913,9 @@ describe("WorkflowRunsView", () => {
 
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
-    await expect
-      .element(browserPage.getByRole("option", { name: "Bug or intended? 1" }))
-      .toBeVisible();
-    await expect
-      .element(browserPage.getByRole("option", { name: /feture/ }))
-      .not.toBeInTheDocument();
-    await browserPage.getByRole("option", { name: "Other 2" }).click();
+    await expect.element(screen.getByRole("option", { name: "Bug or intended? 1" })).toBeVisible();
+    await expect.element(screen.getByRole("option", { name: /feture/ })).not.toBeInTheDocument();
+    await screen.getByRole("option", { name: "Other 2" }).click();
     await expect.element(runs.getByRole("button", { name: /Typo fix/ })).toBeVisible();
     await expect.element(runs.getByRole("button", { name: /Release 1\.4/ })).toBeVisible();
     await expect
