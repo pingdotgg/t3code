@@ -11677,6 +11677,7 @@
   "1f27831ef14e9a2c": "Verbindung konnte nicht geöffnet werden; neuer Versuch beim erneuten Verbinden",
   "d2df078e2eae8349": "Verbindung unterbrochen; neuer Versuch beim erneuten Verbinden",
   "2eaec4921ee4636e": "Der SSH-Server gibt weitergeleitete Ports in seinem Netzwerk frei; Verknüpfung gestoppt",
+  "6d70168bc73d7660": "Konnte nicht bestätigen, dass der Rückport privat ist; Verknüpfung gestoppt",
   "f6849d82ed4da0c1": "Der lokale Server dieses Macs ist aus",
   "d24297212c8967af": "Aus",
   "d1f0d1c8d8d3636e": "Dieser Rechner lässt sich über diese Verbindung nicht verknüpft halten",

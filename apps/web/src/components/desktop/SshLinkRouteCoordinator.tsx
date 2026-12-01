@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Result from "effect/Result";
@@ -8,6 +8,7 @@ import { m } from "~/i18n/messages";
 import { pairKey, type SshLinkAction } from "../../sshLinkRoutes/sshLinkRoutes.logic";
 import { runSshLinkAction, type SshLinkOps } from "../../sshLinkRoutes/sshLinkActions";
 import {
+  bumpSshLinkRouteRevisions,
   pruneSshLinkFailures,
   scheduleSshLinkActions,
   settleSshLinkAction,
@@ -30,6 +31,7 @@ function SshLinkRouteLinker() {
     reportFailure: false,
     reportDefect: false,
   });
+  const { inFlight } = useAtomValue(sshLinkCoordinatorAtom);
   const routes = state?.routes;
   const previousRoutes = useRef(routes);
   const actionsKey = actions.map((action) => `${action._tag}${pairKey(action.pair)}`).join("\n");
@@ -58,14 +60,26 @@ function SshLinkRouteLinker() {
 
   const startActions = useEffectEvent(() => {
     const current = registry.get(sshLinkCoordinatorAtom);
-    const failures = pruneSshLinkFailures(
-      current.failures,
-      previousRoutes.current ?? [],
+    const previous = previousRoutes.current ?? [];
+    const failures = pruneSshLinkFailures(current.failures, previous, routes ?? []);
+    const routeRevisions = bumpSshLinkRouteRevisions(
+      current.routeRevisions,
+      previous,
       routes ?? [],
     );
     previousRoutes.current = routes;
-    const { start, next } = scheduleSshLinkActions(actions, { ...current, failures });
-    if (start.length === 0 && failures === current.failures) return;
+    const { start, next } = scheduleSshLinkActions(actions, {
+      ...current,
+      failures,
+      routeRevisions,
+    });
+    if (
+      start.length === 0 &&
+      failures === current.failures &&
+      routeRevisions === current.routeRevisions
+    ) {
+      return;
+    }
     registry.set(sshLinkCoordinatorAtom, next);
     if (start.length === 0) return;
 
@@ -95,6 +109,7 @@ function SshLinkRouteLinker() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Link changes and route changes both start a plan pass; the effect event reads the latest plan.
     actionsKey,
     routes,
+    inFlight,
   ]);
 
   return null;

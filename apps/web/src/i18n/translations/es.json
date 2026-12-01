@@ -11671,6 +11671,7 @@
   "1f27831ef14e9a2c": "No se pudo abrir la conexión; se reintentará al reconectar",
   "d2df078e2eae8349": "Conexión interrumpida; se reintentará al reconectar",
   "2eaec4921ee4636e": "El servidor SSH comparte los puertos reenviados con su red; vínculo detenido",
+  "6d70168bc73d7660": "No se pudo confirmar que el puerto de retorno es privado; vínculo detenido",
   "f6849d82ed4da0c1": "El servidor local de este Mac está desactivado",
   "d24297212c8967af": "Desactivado",
   "d1f0d1c8d8d3636e": "No se puede mantener esta máquina vinculada a través de esta conexión",

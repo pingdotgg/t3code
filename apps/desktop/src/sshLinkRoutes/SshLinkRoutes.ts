@@ -1,5 +1,3 @@
-import * as NodeNet from "node:net";
-
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
@@ -7,12 +5,10 @@ import type {
   SshLinkRouteReason,
   SshLinkRoutesState,
 } from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as SshAuth from "@t3tools/ssh/auth";
 import {
   baseSshArgs,
   buildSshHostSpecEffect,
-  parseSshResolveOutput,
   resolveSshCommand,
   targetConnectionKey,
 } from "@t3tools/ssh/command";
@@ -40,6 +36,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import { REMOTE_LISTENERS_COMMAND, remoteListenerBinds } from "./remoteListenerBinds.ts";
 import { makeSshLinkRoutePortsStore } from "./sshLinkRoutePorts.ts";
 
 const STDERR_TAIL_CHARS = 16_384;
@@ -53,7 +50,9 @@ const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 const KILL_GRACE = Duration.seconds(2);
-const HOST_RESOLVE_TIMEOUT = Duration.seconds(10);
+const LISTENER_CHECK_TIMEOUT = Duration.seconds(10);
+// Overflowing output could hide an exposed listener, so it reads as unverified.
+const LISTENER_OUTPUT_MAX_CHARS = 1_048_576;
 
 const EnvironmentIdentity = Schema.Struct({ environmentId: Schema.String });
 
@@ -72,28 +71,6 @@ export class SshLinkRoutes extends Context.Service<
   }
 >()("@t3tools/desktop/sshLinkRoutes/SshLinkRoutes") {}
 
-const connectedAddress = (host: string, port: number) =>
-  Effect.callback<string | null>((resume) => {
-    const socket = NodeNet.createConnection({ host, port });
-    socket.unref();
-    socket.once("connect", () => {
-      const address = socket.remoteAddress ?? null;
-      socket.destroy();
-      resume(Effect.succeed(address));
-    });
-    socket.once("error", () => {
-      resume(Effect.succeed(null));
-    });
-    return Effect.sync(() => {
-      socket.destroy();
-    });
-  });
-
-/** Opens a TCP connection and answers the peer address it reached, or null when none answered. */
-export const RemotePortConnect = Context.Reference<
-  (host: string, port: number) => Effect.Effect<string | null>
->("@t3tools/desktop/sshLinkRoutes/RemotePortConnect", { defaultValue: () => connectedAddress });
-
 interface RoutePorts {
   readonly localPort: number;
   readonly remotePort: number;
@@ -107,7 +84,10 @@ type RouteStatus =
   | { readonly status: "unavailable"; readonly reason: SshLinkRouteReason };
 
 interface AttemptFailure {
-  readonly reason: Extract<SshLinkRouteReason, "auth" | "forward-failed" | "exited" | "exposed">;
+  readonly reason: Extract<
+    SshLinkRouteReason,
+    "auth" | "forward-failed" | "exited" | "exposed" | "unverified"
+  >;
   readonly move: "local" | "remote" | null;
   readonly exitCode: number | null;
   readonly line: string | null;
@@ -130,10 +110,19 @@ const stderrLines = (stderr: string) =>
 
 const loggedLine = (line: string) => line.slice(0, LOGGED_LINE_MAX_CHARS);
 
-const EXPOSED: AttemptFailure = { reason: "exposed", move: null, exitCode: null, line: null };
+type ListenerFailure = Extract<SshLinkRouteReason, "exposed" | "unverified">;
 
-const sshTargetArgs = (target: DesktopSshEnvironmentTarget) =>
-  baseSshArgs(target, { batchMode: "yes", forwardsPorts: true });
+const isFinalReason = (reason: SshLinkRouteReason) =>
+  reason === "auth" || reason === "exposed" || reason === "unverified";
+
+const NO_CONTROL_MASTER = [
+  "-o",
+  "ControlMaster=no",
+  "-o",
+  "ControlPath=none",
+  "-o",
+  "ControlPersist=no",
+];
 
 // ExitOnForwardFailure=no keeps ssh up when one of its forwards fails; stderr is the only signal.
 function forwardFailure(stderr: string, ports: RoutePorts): AttemptFailure | null {
@@ -309,45 +298,63 @@ const make = Effect.gen(function* () {
     Effect.provide(childEnvironmentContext),
   );
 
-  const resolvedHostname = Effect.fnUntraced(function* (target: DesktopSshEnvironmentTarget) {
+  const remoteListenersOutput = Effect.fnUntraced(function* (target: DesktopSshEnvironmentTarget) {
     const hostSpec = yield* buildSshHostSpecEffect(target);
     const childEnvironment = yield* sshChildEnvironment;
     const sshCommand = yield* resolveSshCommand;
     const child = yield* spawner.spawn(
-      ChildProcess.make(sshCommand, [...sshTargetArgs(target), "-G", "--", hostSpec], {
-        env: childEnvironment,
-        extendEnv: true,
-        stdin: { stream: Stream.empty, endOnDone: true },
-      }),
+      ChildProcess.make(
+        sshCommand,
+        [
+          ...baseSshArgs(target, { batchMode: "yes" }),
+          ...NO_CONTROL_MASTER,
+          "--",
+          hostSpec,
+          REMOTE_LISTENERS_COMMAND,
+        ],
+        {
+          env: childEnvironment,
+          extendEnv: true,
+          stdin: { stream: Stream.empty, endOnDone: true },
+        },
+      ),
     );
     const [stdout, exitCode] = yield* Effect.all(
-      [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+      [
+        child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.runFold(
+            () => "",
+            (output, chunk) => (output + chunk).slice(0, LISTENER_OUTPUT_MAX_CHARS + 1),
+          ),
+        ),
+        child.exitCode,
+      ],
       { concurrency: "unbounded" },
     );
-    return Number(exitCode) === 0 ? parseSshResolveOutput(target.alias, stdout).hostname : null;
+    return Number(exitCode) === 0 && stdout.length <= LISTENER_OUTPUT_MAX_CHARS ? stdout : null;
   }, Effect.scoped);
 
   // A remote sshd with GatewayPorts yes binds the -R listener on every interface despite the
   // 127.0.0.1 bind address, which would expose this Mac's server to the remote host's network.
-  const reverseForwardExposed = Effect.fn("SshLinkRoutes.reverseForwardExposed")(
-    function* (key: string, target: DesktopSshEnvironmentTarget, remotePort: number) {
-      const hostname = yield* resolvedHostname(target).pipe(
-        Effect.timeoutOrElse({
-          duration: HOST_RESOLVE_TIMEOUT,
-          orElse: () => Effect.succeed(null),
-        }),
-      );
-      if (hostname === null || isLocalLoopbackHost(hostname)) return false;
-      const connect = yield* RemotePortConnect;
-      const address = yield* connect(hostname, remotePort).pipe(
-        Effect.timeoutOrElse({ duration: PROBE_TIMEOUT, orElse: () => Effect.succeed(null) }),
-      );
-      if (address === null || isLocalLoopbackHost(address)) return false;
-      yield* Effect.logWarning("ssh.linkRoute.exposed", { routeKey: key, remotePort });
-      return true;
-    },
-    Effect.orElseSucceed(() => false),
-  );
+  const reverseForwardFailure = Effect.fn("SshLinkRoutes.checkReverseForward")(function* (
+    key: string,
+    target: DesktopSshEnvironmentTarget,
+    remotePort: number,
+  ) {
+    const output = yield* remoteListenersOutput(target).pipe(
+      Effect.timeoutOrElse({
+        duration: LISTENER_CHECK_TIMEOUT,
+        orElse: () => Effect.succeed(null),
+      }),
+      Effect.orElseSucceed(() => null),
+    );
+    const binds = output === null ? "unknown" : remoteListenerBinds(output, remotePort);
+    if (binds === "private") return null;
+    const failure: ListenerFailure = binds === "exposed" ? "exposed" : "unverified";
+    yield* Effect.logWarning(`ssh.linkRoute.${failure}`, { routeKey: key, remotePort });
+    return failure;
+  });
 
   const logSetupFailure =
     (key: string, category: "resolve-command" | "environment" | "spawn") =>
@@ -379,13 +386,8 @@ const make = Effect.gen(function* () {
       );
       const sshCommand = yield* resolveSshCommand;
       const args = [
-        ...sshTargetArgs(input.target),
-        "-o",
-        "ControlMaster=no",
-        "-o",
-        "ControlPath=none",
-        "-o",
-        "ControlPersist=no",
+        ...baseSshArgs(input.target, { batchMode: "yes", forwardsPorts: true }),
+        ...NO_CONTROL_MASTER,
         "-o",
         "ServerAliveInterval=15",
         "-o",
@@ -469,9 +471,14 @@ const make = Effect.gen(function* () {
         yield* Effect.sleep(SETTLE_WINDOW);
         const settleFailure = forwardFailure(stderrTail, ports);
         if (settleFailure !== null) return settleFailure;
-        return (yield* reverseForwardExposed(input.key, input.target, ports.remotePort))
-          ? EXPOSED
-          : null;
+        const listenerFailure = yield* reverseForwardFailure(
+          input.key,
+          input.target,
+          ports.remotePort,
+        );
+        return listenerFailure === null
+          ? null
+          : { reason: listenerFailure, move: null, exitCode: null, line: null };
       });
       const startupFailure = yield* Effect.raceFirst(settled, Fiber.join(exited));
       if (startupFailure !== null) return startupFailure;
@@ -531,11 +538,7 @@ const make = Effect.gen(function* () {
           reason: failure.reason,
           line: failure.line,
         };
-        if (
-          failure.reason === "auth" ||
-          failure.reason === "exposed" ||
-          failures >= MAX_CONSECUTIVE_FAILURES
-        ) {
+        if (isFinalReason(failure.reason) || failures >= MAX_CONSECUTIVE_FAILURES) {
           yield* Effect.logWarning("ssh.linkRoute.gaveUp", { ...logFields, nextDelayMs: null });
           yield* publish(nextPorts, { status: "unavailable", reason: failure.reason });
           return;
@@ -623,9 +626,10 @@ const make = Effect.gen(function* () {
       discard: true,
     });
 
-  const stopExposed = Effect.fn("SshLinkRoutes.stopExposed")(function* (
+  const stopUnsafe = Effect.fn("SshLinkRoutes.stopUnsafe")(function* (
     key: string,
     generation: number,
+    reason: ListenerFailure,
   ) {
     const runtime = runtimeFor(key);
     yield* runtime.lock.withPermit(
@@ -636,7 +640,7 @@ const make = Effect.gen(function* () {
         const ports = yield* store.ports(key);
         yield* publishRoute(
           key,
-          routeView(key, bootstrap.target, ports, { status: "unavailable", reason: "exposed" }),
+          routeView(key, bootstrap.target, ports, { status: "unavailable", reason }),
         );
       }),
     );
@@ -646,7 +650,7 @@ const make = Effect.gen(function* () {
     const runtime = runtimeFor(key);
     const generation = runtime.generation;
     const route = (yield* SubscriptionRef.get(stateRef)).routes.find((entry) => entry.key === key);
-    if (route?.status === "unavailable" && route.reason === "auth") return;
+    if (route?.status === "unavailable" && isFinalReason(route.reason)) return;
     const httpBaseUrl = wanted.get(key)?.httpBaseUrl;
     const healthy =
       runtime.active &&
@@ -654,12 +658,9 @@ const make = Effect.gen(function* () {
       (route?.status !== "ready" ||
         (httpBaseUrl !== undefined &&
           (yield* forwardServesEnvironment(route.localPort, httpBaseUrl))));
-    if (
-      healthy &&
-      route?.status === "ready" &&
-      (yield* reverseForwardExposed(key, route.target, route.remotePort))
-    ) {
-      return yield* stopExposed(key, generation);
+    if (healthy && route?.status === "ready") {
+      const listenerFailure = yield* reverseForwardFailure(key, route.target, route.remotePort);
+      if (listenerFailure !== null) return yield* stopUnsafe(key, generation, listenerFailure);
     }
     yield* reconcile(
       key,
@@ -704,7 +705,9 @@ const make = Effect.gen(function* () {
     changes: SubscriptionRef.changes(stateRef),
     setEnabled: Effect.fn("SshLinkRoutes.setEnabled")(
       function* (enabled) {
-        if ((yield* store.enabled) === enabled) return yield* SubscriptionRef.get(stateRef);
+        if ((yield* store.enabled) === enabled && (yield* store.savedEnabled) === enabled) {
+          return yield* SubscriptionRef.get(stateRef);
+        }
         const persisted = yield* Effect.exit(store.setEnabled(enabled));
         if ((yield* store.enabled) === enabled) {
           yield* SubscriptionRef.update(stateRef, (state) => ({ ...state, enabled }));

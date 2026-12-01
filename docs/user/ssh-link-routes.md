@@ -22,7 +22,7 @@ Links stay listed after RuCode closes, but they only work while RuCode is open a
 
 ## Trust
 
-The return route is a local port on the SSH machine. Use this on machines whose other local users you trust, because anyone signed in to that machine can reach that port. RuCode checks that the return port is not reachable from the SSH machine's network (for example when its SSH server sets `GatewayPorts yes`) and stops the link if it is.
+The return route is a local port on the SSH machine. Use this on machines whose other local users you trust, because anyone signed in to that machine can reach that port. RuCode checks on the SSH machine (with `ss` or `netstat`) that the return port listens only on loopback. If it is open to the network, for example because the SSH server sets `GatewayPorts yes`, or RuCode can't confirm it, RuCode stops the link.
 
 ## Turn it off
 

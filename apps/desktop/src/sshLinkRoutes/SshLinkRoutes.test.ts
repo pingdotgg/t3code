@@ -55,7 +55,6 @@ const BACKEND_PORT = 13_773;
 const LOCAL_PORT = 45_001;
 const REMOTE_PORT = 46_001;
 const ENVIRONMENT_ID = "environment-devbox";
-const RESOLVED_HOSTNAME = "devbox.resolved.example";
 const RUCODE_HOME = "/rucode-home";
 const ROUTES_FILE = `${RUCODE_HOME}/userdata/ssh-link-routes.json`;
 
@@ -99,6 +98,12 @@ const bootstrapFor = (target = TARGET): DesktopSshEnvironmentBootstrap => ({
   remotePort: REMOTE_SERVER_PORT,
 });
 
+const valueAfter = (args: ReadonlyArray<string>, flag: string) => args[args.indexOf(flag) + 1];
+
+const loopbackListener = (remotePort: number) => `LISTEN 0 128 127.0.0.1:${remotePort} 0.0.0.0:*\n`;
+const wildcardListener = (remotePort: number) =>
+  `LISTEN 0 128 127.0.0.1:${remotePort} 0.0.0.0:*\nLISTEN 0 128 [::]:${remotePort} [::]:*\n`;
+
 interface FakeChild {
   readonly args: ReadonlyArray<string>;
   readonly envKeys: ReadonlyArray<string>;
@@ -117,7 +122,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly routesFile?: string;
     readonly localEnvironmentEnabled?: boolean;
     readonly spawnGate?: Deferred.Deferred<void>;
-    readonly reverseForwardAnswersFrom?: (port: number) => string | null;
+    readonly remoteListeners?: (remotePort: number) => string | null;
     readonly beforeWrite?: (data: string) => Effect.Effect<void, PlatformError.PlatformError>;
   } = {},
 ) {
@@ -127,30 +132,43 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const spawnRequests = yield* Queue.unbounded<number>();
   const kills = yield* Queue.unbounded<number>();
   const localProbes = yield* Queue.unbounded<number>();
-  const remoteConnects = yield* Queue.unbounded<{ readonly host: string; readonly port: number }>();
+  const listenerChecks = yield* Queue.unbounded<number>();
+  const checkArgs: Array<ReadonlyArray<string>> = [];
   const answers = new Map<number, string>();
   const logs: Array<{ readonly level: string; readonly message: unknown }> = [];
   const events: string[] = [];
   const files = new Map<string, string>([[ROUTES_FILE, options.routesFile ?? SEEDED_ROUTES]]);
   let requested = 0;
 
-  const resolveHost = ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(999),
-    stdout: Stream.make(new TextEncoder().encode(`hostname ${RESOLVED_HOSTNAME}\nuser julius\n`)),
-    stderr: Stream.empty,
-    all: Stream.empty,
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-    isRunning: Effect.succeed(false),
-    kill: () => Effect.void,
-    stdin: Sink.drain,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-    unref: Effect.succeed(Effect.void),
-  });
+  // A null answer stands for an ssh exec that fails, as an unreachable or refusing host does.
+  const listenerCheck = (args: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const hostSpec = args.at(-2);
+      const route = spawned.findLast((child) => child.args.at(-1) === hostSpec);
+      const remotePort = Number(valueAfter(route?.args ?? [], "-R")?.split(":")[1]);
+      checkArgs.push(args);
+      yield* Queue.offer(listenerChecks, remotePort);
+      const stdout = (options.remoteListeners ?? loopbackListener)(remotePort);
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(999),
+        stdout: Stream.make(new TextEncoder().encode(stdout ?? "")),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(stdout === null ? 255 : 0)),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    });
 
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      if (command._tag === "StandardCommand" && command.args.includes("-G")) return resolveHost;
+      if (command._tag === "StandardCommand" && !command.args.includes("-N")) {
+        return yield* listenerCheck(command.args.map(String));
+      }
       const index = requested++;
       yield* Queue.offer(spawnRequests, index);
       if (options.spawnGate !== undefined) yield* Deferred.await(options.spawnGate);
@@ -292,23 +310,16 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     ),
   );
 
-  const remotePortConnect = (host: string, port: number) =>
-    Queue.offer(remoteConnects, { host, port }).pipe(
-      Effect.as(options.reverseForwardAnswersFrom?.(port) ?? null),
-    );
-
   return {
-    layer: SshLinkRoutes.layer.pipe(
-      Layer.provideMerge(dependencies),
-      Layer.provideMerge(Layer.succeed(SshLinkRoutes.RemotePortConnect, remotePortConnect)),
-    ),
+    layer: SshLinkRoutes.layer.pipe(Layer.provideMerge(dependencies)),
     spawned,
     spawnTimes,
     spawns,
     spawnRequests,
     kills,
     localProbes,
-    remoteConnects,
+    listenerChecks,
+    checkArgs,
     answers,
     logs,
     events,
@@ -335,8 +346,6 @@ const awaitRoute = (
 // virtual time keeps moving in small steps while the test awaits the milestone, as a wall clock would.
 const whileTimePasses = <A, E, R>(milestone: Effect.Effect<A, E, R>) =>
   Effect.raceFirst(milestone, Effect.forever(TestClock.adjust(Duration.millis(100))));
-
-const valueAfter = (args: ReadonlyArray<string>, flag: string) => args[args.indexOf(flag) + 1];
 
 const sshOptions = (args: ReadonlyArray<string>) =>
   args.filter((_, index) => args[index - 1] === "-o");
@@ -523,15 +532,23 @@ describe("SshLinkRoutes", () => {
   );
 
   it.effect.each([
-    { reverseAnswersFrom: "203.0.113.10", outcome: "unavailable" },
-    { reverseAnswersFrom: null, outcome: "ready" },
-    { reverseAnswersFrom: "127.0.0.1", outcome: "ready" },
-  ])(
-    "checks the reverse port from the network before ready (answers from $reverseAnswersFrom: $outcome)",
-    ({ reverseAnswersFrom, outcome }) =>
+    { listeners: "wildcard", outcome: "unavailable", reason: "exposed" },
+    { listeners: "loopback", outcome: "ready", reason: null },
+    { listeners: "other ports", outcome: "unavailable", reason: "unverified" },
+    { listeners: "exec failed", outcome: "unavailable", reason: "unverified" },
+  ] as const)(
+    "checks the remote host's listeners before ready ($listeners: $outcome $reason)",
+    ({ listeners, outcome, reason }) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
-          reverseForwardAnswersFrom: (port) => (port === REMOTE_PORT ? reverseAnswersFrom : null),
+          remoteListeners: (remotePort) =>
+            listeners === "wildcard"
+              ? wildcardListener(remotePort)
+              : listeners === "loopback"
+                ? loopbackListener(remotePort)
+                : listeners === "other ports"
+                  ? loopbackListener(remotePort + 1)
+                  : null,
         });
         harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
         yield* withRoutes(harness, (routes) =>
@@ -551,15 +568,12 @@ describe("SshLinkRoutes", () => {
             const route = yield* whileTimePasses(
               awaitRoute(routes, (entry) => entry?.status === outcome),
             );
-            assert.deepEqual(yield* Queue.take(harness.remoteConnects), {
-              host: RESOLVED_HOSTNAME,
-              port: REMOTE_PORT,
-            });
-            if (outcome === "ready") {
+            assert.equal(yield* Queue.take(harness.listenerChecks), REMOTE_PORT);
+            if (reason === null) {
               assert.isFalse(yield* Deferred.isDone(child.killed));
               return;
             }
-            assert.equal(route?.status === "unavailable" ? route.reason : null, "exposed");
+            assert.equal(route?.status === "unavailable" ? route.reason : null, reason);
             assert.isTrue(yield* Deferred.isDone(child.killed));
             assert.notInclude(statuses, "ready");
             assert.isTrue(
@@ -567,9 +581,9 @@ describe("SshLinkRoutes", () => {
                 ({ level, message }) =>
                   level === "Warn" &&
                   Array.isArray(message) &&
-                  message[0] === "ssh.linkRoute.exposed" &&
-                  message[1]?.routeKey === ROUTE_KEY &&
-                  message[1]?.remotePort === REMOTE_PORT,
+                  message[0] === `ssh.linkRoute.${reason}` &&
+                  JSON.stringify(message[1]) ===
+                    JSON.stringify({ routeKey: ROUTE_KEY, remotePort: REMOTE_PORT }),
               ),
             );
 
@@ -582,27 +596,62 @@ describe("SshLinkRoutes", () => {
       }),
   );
 
-  it.effect("revalidate stops a ready route whose reverse port became reachable", () =>
-    Effect.gen(function* () {
-      let reverseAnswersFrom: string | null = null;
-      const harness = yield* makeHarness({ reverseForwardAnswersFrom: () => reverseAnswersFrom });
-      harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
-      yield* withRoutes(harness, (routes) =>
-        Effect.gen(function* () {
-          yield* routes.ensure(bootstrapFor());
-          const child = yield* Queue.take(harness.spawns);
-          yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
+  it.effect(
+    "runs the listener check as its own batch-mode ssh exec outside any control master",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
+        yield* withRoutes(harness, (routes) =>
+          Effect.gen(function* () {
+            yield* routes.ensure(bootstrapFor());
+            yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
+            assert.equal(harness.checkArgs.length, 1);
+            const args = harness.checkArgs[0] ?? [];
+            const options = sshOptions(args);
+            assert.include(options, "BatchMode=yes");
+            assert.include(options, "ControlMaster=no");
+            assert.include(options, "ControlPath=none");
+            assert.notInclude(args, "-L");
+            assert.notInclude(args, "-R");
+            assert.deepEqual(args.slice(-3, -1), ["--", "julius@devbox"]);
+            assert.include(args.at(-1), "ss -Hltn");
+            assert.include(args.at(-1), "netstat -an");
+          }),
+        );
+      }),
+  );
 
-          reverseAnswersFrom = "203.0.113.10";
-          yield* routes.revalidate;
-          assert.isTrue(yield* Deferred.isDone(child.killed));
-          const route = routeIn(yield* routes.state);
-          assert.equal(route?.status === "unavailable" ? route.reason : null, "exposed");
-          yield* TestClock.adjust(Duration.minutes(10));
-          assert.equal(harness.spawned.length, 1);
-        }),
-      );
-    }),
+  it.effect.each([
+    { now: "wildcard", reason: "exposed" },
+    { now: "exec failed", reason: "unverified" },
+  ] as const)(
+    "revalidate stops a ready route whose listener check now fails ($reason) and leaves it stopped",
+    ({ now, reason }) =>
+      Effect.gen(function* () {
+        let listeners: (remotePort: number) => string | null = loopbackListener;
+        const harness = yield* makeHarness({ remoteListeners: (port) => listeners(port) });
+        harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
+        yield* withRoutes(harness, (routes) =>
+          Effect.gen(function* () {
+            yield* routes.ensure(bootstrapFor());
+            const child = yield* Queue.take(harness.spawns);
+            yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
+
+            listeners = now === "wildcard" ? wildcardListener : () => null;
+            yield* routes.revalidate;
+            assert.isTrue(yield* Deferred.isDone(child.killed));
+            const route = routeIn(yield* routes.state);
+            assert.equal(route?.status === "unavailable" ? route.reason : null, reason);
+
+            yield* routes.revalidate;
+            yield* routes.revalidate;
+            yield* TestClock.adjust(Duration.minutes(10));
+            assert.equal(harness.spawned.length, 1);
+            assert.equal(routeIn(yield* routes.state)?.status, "unavailable");
+          }),
+        );
+      }),
   );
 
   it.effect("gives up with reason auth and retries only on the next ensure", () =>
@@ -921,6 +970,51 @@ describe("SshLinkRoutes", () => {
           }),
         );
       }),
+  );
+
+  it.effect("retrying a disable whose save failed writes it, so the next launch stays off", () =>
+    Effect.gen(function* () {
+      let writable = false;
+      const harness = yield* makeHarness({
+        beforeWrite: () =>
+          writable
+            ? Effect.void
+            : Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "writeFileString",
+                  pathOrDescriptor: ROUTES_FILE,
+                }),
+              ),
+      });
+      yield* withRoutes(harness, (routes) =>
+        Effect.gen(function* () {
+          yield* routes.ensure(bootstrapFor());
+          const child = yield* Queue.take(harness.spawns);
+
+          const error = yield* Effect.flip(routes.setEnabled(false));
+          assert.equal(error._tag, "PlatformError");
+          assert.isTrue(yield* Deferred.isDone(child.killed));
+          assert.isTrue(JSON.parse(harness.files.get(ROUTES_FILE) ?? "{}").enabled);
+
+          writable = true;
+          const state = yield* routes.setEnabled(false);
+          assert.isFalse(state.enabled);
+          assert.isFalse(JSON.parse(harness.files.get(ROUTES_FILE) ?? "{}").enabled);
+          assert.equal(harness.spawned.length, 1);
+        }),
+      );
+
+      const relaunched = yield* makeHarness({
+        routesFile: harness.files.get(ROUTES_FILE) ?? SEEDED_ROUTES,
+      });
+      yield* withRoutes(relaunched, (routes) =>
+        Effect.gen(function* () {
+          assert.isFalse((yield* routes.state).enabled);
+        }),
+      );
+    }),
   );
 
   it.effect.each([

@@ -11685,6 +11685,7 @@
   "1f27831ef14e9a2c": "Couldn't open the connection; retries when you reconnect",
   "d2df078e2eae8349": "Connection dropped; retries when you reconnect",
   "2eaec4921ee4636e": "The SSH server shares forwarded ports with its network; link stopped",
+  "6d70168bc73d7660": "Couldn't confirm the return port is private; link stopped",
   "f6849d82ed4da0c1": "This Mac's local server is off",
   "d24297212c8967af": "Off",
   "d1f0d1c8d8d3636e": "Can't keep this machine linked over this connection",

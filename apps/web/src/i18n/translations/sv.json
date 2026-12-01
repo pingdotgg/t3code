@@ -11684,6 +11684,7 @@
   "1f27831ef14e9a2c": "Det gick inte att öppna anslutningen; försöker igen när du ansluter på nytt",
   "d2df078e2eae8349": "Anslutningen bröts; försöker igen när du ansluter på nytt",
   "2eaec4921ee4636e": "SSH-servern delar vidarebefordrade portar med sitt nätverk; länken stoppades",
+  "6d70168bc73d7660": "Det gick inte att bekräfta att returporten är privat; länken stoppades",
   "f6849d82ed4da0c1": "Den här Macens lokala server är avstängd",
   "d24297212c8967af": "Av",
   "d1f0d1c8d8d3636e": "Den här maskinen kan inte hållas länkad över den här anslutningen",

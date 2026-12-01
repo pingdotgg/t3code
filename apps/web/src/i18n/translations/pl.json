@@ -11685,6 +11685,7 @@
   "1f27831ef14e9a2c": "Nie udało się otworzyć połączenia; ponowna próba po ponownym połączeniu",
   "d2df078e2eae8349": "Połączenie zostało przerwane; ponowna próba po ponownym połączeniu",
   "2eaec4921ee4636e": "Serwer SSH udostępnia przekierowane porty w swojej sieci; powiązanie zatrzymane",
+  "6d70168bc73d7660": "Nie udało się potwierdzić, że port zwrotny jest prywatny; powiązanie zatrzymane",
   "f6849d82ed4da0c1": "Lokalny serwer tego Maca jest wyłączony",
   "d24297212c8967af": "Wyłączone",
   "d1f0d1c8d8d3636e": "Nie można utrzymać powiązania tej maszyny przez to połączenie",

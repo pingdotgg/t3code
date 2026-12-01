@@ -100,6 +100,8 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
     const net = yield* NetService.NetService;
     const lock = yield* Semaphore.make(1);
     let document = yield* loadDocument(input.filePath);
+    // What the next launch would load; a failed disable leaves it ahead of `document.enabled`.
+    let savedEnabled = document.enabled;
 
     const listenablePort = Effect.fnUntraced(function* (start: number) {
       let port = start;
@@ -132,7 +134,14 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
     });
 
     const write = (next: Document) =>
-      writeDocument(input.filePath, next).pipe(Effect.provide(context));
+      writeDocument(input.filePath, next).pipe(
+        Effect.provide(context),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            savedEnabled = next.enabled;
+          }),
+        ),
+      );
 
     // One in-memory copy behind one lock: concurrent moves and toggles never lose each other's write.
     // A port that fails to persist is still used; a later write or the next allocation recovers it.
@@ -183,12 +192,13 @@ export const makeSshLinkRoutePortsStore = Effect.fn("SshLinkRoutes.makePortsStor
 
     return {
       enabled: Effect.sync(() => document.enabled),
+      savedEnabled: Effect.sync(() => savedEnabled),
       // Disabling fails closed: routes stop even when the flag cannot be saved.
       setEnabled: (enabled: boolean) =>
         lock.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
-              if (document.enabled === enabled) return;
+              if (document.enabled === enabled && savedEnabled === enabled) return;
               const next = { ...document, enabled };
               const written = yield* Effect.exit(write(next));
               if (Exit.isSuccess(written) || !enabled) document = next;

@@ -11676,6 +11676,7 @@
   "1f27831ef14e9a2c": "Impossible d’ouvrir la connexion ; nouvelle tentative à la reconnexion",
   "d2df078e2eae8349": "Connexion interrompue ; nouvelle tentative à la reconnexion",
   "2eaec4921ee4636e": "Le serveur SSH partage les ports redirigés avec son réseau ; association arrêtée",
+  "6d70168bc73d7660": "Impossible de confirmer que le port de retour est privé ; association arrêtée",
   "f6849d82ed4da0c1": "Le serveur local de ce Mac est désactivé",
   "d24297212c8967af": "Désactivée",
   "d1f0d1c8d8d3636e": "Impossible de garder cette machine associée via cette connexion",

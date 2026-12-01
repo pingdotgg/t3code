@@ -85,43 +85,73 @@ const sshLinkRoutesStateAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("ssh-link-routes:state"));
 
 export type SshLinkCoordinatorState = {
-  readonly inFlight: ReadonlySet<string>;
+  readonly inFlight: ReadonlyMap<
+    string,
+    { readonly holder: EnvironmentId; readonly routeKey: string; readonly revision: number }
+  >;
   readonly failures: ReadonlyMap<string, string>;
+  readonly routeRevisions: ReadonlyMap<string, number>;
 };
 
-const idleCoordinator: SshLinkCoordinatorState = { inFlight: new Set(), failures: new Map() };
+const idleCoordinator: SshLinkCoordinatorState = {
+  inFlight: new Map(),
+  failures: new Map(),
+  routeRevisions: new Map(),
+};
 
 export const sshLinkCoordinatorAtom = Atom.make(idleCoordinator).pipe(
   Atom.keepAlive,
   Atom.withLabel("ssh-link-routes:coordinator"),
 );
 
+/**
+ * At most one action runs per holder: each snapshots the holder's links before it starts, so a
+ * second concurrent action could unlink what the first just created. A skipped action is planned
+ * again, against a fresh link list, once the running one settles.
+ */
 export function scheduleSshLinkActions(
   actions: ReadonlyArray<SshLinkAction>,
   coordinator: SshLinkCoordinatorState,
 ): { readonly start: ReadonlyArray<SshLinkAction>; readonly next: SshLinkCoordinatorState } {
-  const inFlight = new Set(coordinator.inFlight);
+  const inFlight = new Map(coordinator.inFlight);
+  const busyHolders = new Set([...inFlight.values()].map((running) => running.holder));
   const start: Array<SshLinkAction> = [];
   for (const action of actions) {
     const key = pairKey(action.pair);
-    if (inFlight.has(key)) continue;
-    inFlight.add(key);
+    if (inFlight.has(key) || busyHolders.has(action.pair.holder)) continue;
+    inFlight.set(key, {
+      holder: action.pair.holder,
+      routeKey: action.pair.routeKey,
+      revision: coordinator.routeRevisions.get(action.pair.routeKey) ?? 0,
+    });
+    busyHolders.add(action.pair.holder);
     start.push(action);
   }
   return { start, next: { ...coordinator, inFlight } };
 }
 
+/**
+ * A failure from an action that started before its route changed is dropped: pruning already ran
+ * for that change, and recording it now would block the attempt the new route state calls for.
+ */
 export function settleSshLinkAction(
   coordinator: SshLinkCoordinatorState,
   key: string,
   result: { readonly ok: true } | { readonly ok: false; readonly message: string },
 ): SshLinkCoordinatorState {
-  const inFlight = new Set(coordinator.inFlight);
+  const started = coordinator.inFlight.get(key);
+  const inFlight = new Map(coordinator.inFlight);
   inFlight.delete(key);
   const failures = new Map(coordinator.failures);
-  if (result.ok) failures.delete(key);
-  else failures.set(key, result.message);
-  return { inFlight, failures };
+  if (result.ok) {
+    failures.delete(key);
+  } else if (
+    started === undefined ||
+    started.revision === (coordinator.routeRevisions.get(started.routeKey) ?? 0)
+  ) {
+    failures.set(key, result.message);
+  }
+  return { ...coordinator, inFlight, failures };
 }
 
 const routeKeyOfPair = (key: string): string | null => {
@@ -132,6 +162,13 @@ const routeKeyOfPair = (key: string): string | null => {
     return null;
   }
 };
+
+const routeChanged = (before: SshLinkRoute | undefined, after: SshLinkRoute | undefined) =>
+  before === undefined ||
+  after === undefined ||
+  before.status !== after.status ||
+  before.localPort !== after.localPort ||
+  before.remotePort !== after.remotePort;
 
 /**
  * A failed pair stays failed until its route's status or ports change, or the route goes away.
@@ -150,18 +187,25 @@ export function pruneSshLinkFailures(
     if (routeKey === null) continue;
     const before = previous.find((route) => route.key === routeKey);
     const after = next.find((route) => route.key === routeKey);
-    if (
-      before === undefined ||
-      after === undefined ||
-      before.status !== after.status ||
-      before.localPort !== after.localPort ||
-      before.remotePort !== after.remotePort
-    ) {
-      continue;
-    }
+    if (routeChanged(before, after)) continue;
     kept.set(key, message);
   }
   return kept.size === failures.size ? failures : kept;
+}
+
+/** Bumps the revision of every route whose status or ports changed, or that appeared or went away. */
+export function bumpSshLinkRouteRevisions(
+  revisions: ReadonlyMap<string, number>,
+  previous: ReadonlyArray<SshLinkRoute>,
+  next: ReadonlyArray<SshLinkRoute>,
+): ReadonlyMap<string, number> {
+  const bumped = new Map(revisions);
+  for (const key of new Set([...previous, ...next].map((route) => route.key))) {
+    const before = previous.find((route) => route.key === key);
+    const after = next.find((route) => route.key === key);
+    if (routeChanged(before, after)) bumped.set(key, (revisions.get(key) ?? 0) + 1);
+  }
+  return [...bumped].every(([key, value]) => revisions.get(key) === value) ? revisions : bumped;
 }
 
 const canLinkListAtom = environmentAtomList("ssh-link-routes:can-link", (environmentId) =>
@@ -239,7 +283,7 @@ export function useSshLinkPlan(): {
     localEnvironmentId,
     environments: planEnvironments,
     links,
-    inFlight: coordinator.inFlight,
+    inFlight: new Set(coordinator.inFlight.keys()),
     failures: coordinator.failures,
   });
   return { state, links, ...plan };

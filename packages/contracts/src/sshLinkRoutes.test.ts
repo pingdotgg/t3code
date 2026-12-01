@@ -27,6 +27,11 @@ describe("SshLinkRoute", () => {
       route: { status: "unavailable", reason: "exposed" },
       ok: true,
     },
+    {
+      name: "unavailable with the unverified reason",
+      route: { status: "unavailable", reason: "unverified" },
+      ok: true,
+    },
     { name: "ready without a reason", route: { status: "ready" }, ok: true },
     { name: "starting without a reason", route: { status: "starting" }, ok: true },
     { name: "unavailable without a reason", route: { status: "unavailable" }, ok: false },

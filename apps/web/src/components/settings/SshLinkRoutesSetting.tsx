@@ -37,6 +37,11 @@ export function SshLinkRoutesSetting() {
               text: gt("The SSH server shares forwarded ports with its network; link stopped"),
               failed: true,
             };
+          case "unverified":
+            return {
+              text: gt("Couldn't confirm the return port is private; link stopped"),
+              failed: true,
+            };
           case "no-local-server":
             return { text: gt("This Mac's local server is off"), failed: false };
           default:

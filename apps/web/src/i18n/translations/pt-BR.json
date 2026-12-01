@@ -11676,6 +11676,7 @@
   "1f27831ef14e9a2c": "Não foi possível abrir a conexão; tenta de novo ao reconectar",
   "d2df078e2eae8349": "Conexão interrompida; tenta de novo ao reconectar",
   "2eaec4921ee4636e": "O servidor SSH compartilha portas encaminhadas com a rede dele; vínculo interrompido",
+  "6d70168bc73d7660": "Não foi possível confirmar que a porta de retorno é privada; vínculo interrompido",
   "f6849d82ed4da0c1": "O servidor local deste Mac está desligado",
   "d24297212c8967af": "Desativada",
   "d1f0d1c8d8d3636e": "Não é possível manter esta máquina vinculada por esta conexão",

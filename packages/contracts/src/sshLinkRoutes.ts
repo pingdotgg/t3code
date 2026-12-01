@@ -9,6 +9,7 @@ export const SshLinkRouteReason = Schema.Literals([
   "no-local-server",
   "disabled",
   "exposed",
+  "unverified",
 ]);
 export type SshLinkRouteReason = typeof SshLinkRouteReason.Type;
 
