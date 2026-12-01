@@ -29,7 +29,7 @@ export function KinChatTitle(props: {
       className="flex-row items-center gap-2"
       style={{ maxWidth: props.maxWidth }}
     >
-      <KinAvatar avatar={props.avatar} size="small" face={props.face} />
+      <KinAvatar avatar={props.avatar} size="bar" face={props.face} />
       <View className="shrink">
         <Text
           textRole="body"

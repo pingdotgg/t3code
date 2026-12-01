@@ -35,6 +35,12 @@ export const KIN_CURRENCY = {
   noRates: "No rates yet, so no foreign amount shows an estimate.",
   rateForEstimates: "Use this rate for estimates",
   setRate: "Set a rate",
+  reference: "Reference rates",
+  referenceDetail: "A rate you set below wins for its currency.",
+  ownRates: "Your own rates",
+  referenceAll: "Every reference rate",
+  noOwnRates: "None. Kin uses the reference rates.",
+  setOwn: "Set your own rate",
   rates: "Exchange rates",
   ratesDetail:
     "Used only for the “about” figures beside foreign amounts. Invoices, receipts and exports always keep their own currency.",
