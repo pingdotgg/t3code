@@ -1,12 +1,81 @@
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject, useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+const prPageState = vi.hoisted(() => ({
+  noop: () => {},
+  search: { involvement: "all", state: "open" } as const,
+  environments: {
+    environments: [
+      {
+        environmentId: "env-1",
+        label: "Local",
+        connection: { phase: "connected" },
+        serverConfig: {
+          environment: { capabilities: { pullRequests: true }, platform: { machine: "linux" } },
+        },
+      },
+    ],
+  },
+  projects: [] as ReadonlyArray<never>,
+  hostList: {
+    data: { entries: [], providers: [], viewers: {}, errors: [], cursors: {}, hosts: [] },
+    error: null,
+    isPending: false,
+    observations: [],
+    refresh: () => {},
+    retry: () => {},
+  },
+  stats: {
+    stats: null,
+    isPending: false,
+    refresh: () => {},
+  },
+  turnRefreshes: [] as ReadonlyArray<never>,
+}));
+
+vi.mock(import("@tanstack/react-router"), async (original) => ({
+  ...(await original()),
+  useNavigate: (() => prPageState.noop) as never,
+  useSearch: (() => prPageState.search) as never,
+}));
+vi.mock(import("~/state/server"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS) as never,
+  };
+});
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironments: (() => prPageState.environments) as never,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: () => prPageState.projects,
+  useAllEnvironmentShellsBootstrapped: () => true,
+}));
+vi.mock(import("~/state/pullRequests"), async (original) => ({
+  ...(await original()),
+  usePullRequestHostList: (() => prPageState.hostList) as never,
+  usePullRequestListStats: (() => prPageState.stats) as never,
+  usePullRequestTurnRefreshes: (() => prPageState.turnRefreshes) as never,
+  useSharedPullRequestSummary: () => null,
+}));
+
 import { act, render } from "../../../test/render";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { PullRequestSearchInput } from "./PullRequestListFilters";
 import { PullRequestsColumn } from "./PullRequestsColumn";
+import { PullRequestsPage } from "./PullRequestsPage";
 
 import "~/index.css";
 
@@ -77,6 +146,30 @@ describe("PullRequestsColumn find shortcut", () => {
     await userEvent.click(dialogInput);
     expect(dispatchFindShortcut(dialogInput.element()).defaultPrevented).toBe(false);
     await expect.element(dialogInput).toHaveFocus();
+  });
+
+  it("ignores Cmd/Ctrl+F while a menu is open", async () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    await using screen = await render(
+      <>
+        {createColumn(false, scrollRef)}
+        <Menu>
+          <MenuTrigger>Sort</MenuTrigger>
+          <MenuPopup>
+            <MenuItem>Newest</MenuItem>
+          </MenuPopup>
+        </Menu>
+      </>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Sort" }));
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toHaveFocus();
+
+    expect(dispatchFindShortcut(menu.element()).defaultPrevented).toBe(false);
+    await expect.element(menu).toHaveFocus();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Search pull requests" }))
+      .not.toHaveFocus();
   });
 });
 
@@ -209,5 +302,51 @@ describe("PullRequestChecksPopover", () => {
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByText("Open PR", { exact: true }));
     expect(onSelect).toHaveBeenCalledOnce();
+  });
+});
+
+describe("PullRequestsPage shortcuts", () => {
+  it("ignores right panel shortcuts while a menu is open", async () => {
+    useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+    useRightPanelStore.getState().openPullRequest(PULL_REQUESTS_PANEL_REF, {
+      environmentId: "env-1",
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 7,
+    });
+    using _cleanup = {
+      [Symbol.dispose]: () =>
+        useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} }),
+    };
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(<PullRequestsPage />);
+    const panelState = () =>
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        PULL_REQUESTS_PANEL_REF,
+      );
+    await vi.waitFor(() => expect(panelState().isOpen).toBe(true));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests:/ }));
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+
+    await act(() => {
+      for (const init of [
+        { key: "b", ctrlKey: true, altKey: true },
+        { key: "w", ctrlKey: true },
+      ]) {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }),
+        );
+      }
+    });
+
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      const panel = panelState();
+      expect(panel.isOpen).toBe(true);
+      expect(panel.surfaces).toHaveLength(1);
+    });
   });
 });
