@@ -39,7 +39,10 @@ import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import {
   type DiffPanelSelection,
@@ -472,18 +475,8 @@ export default function DiffPanel({
         }
       : undefined;
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
-  const gitStatus = gitStatusQuery.data;
-  // A commit or checkout made from the Git menu leaves the mutation id as is, and the
-  // Uncommitted list is not the branch query that menu's Changes totals refetch.
-  const workingTreeStatusRevision =
-    gitStatus && selectedGitScope === "unstaged"
-      ? JSON.stringify([
-          gitStatus.refName,
-          gitStatus.workingTree.insertions,
-          gitStatus.workingTree.deletions,
-          gitStatus.workingTree.files.length,
-        ])
-      : undefined;
+  const statusRevision =
+    selectedGitScope === "unstaged" ? workingTreeStatusRevision(gitStatusQuery.data) : undefined;
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
   const branchDiffPreviewAtom =
@@ -494,7 +487,7 @@ export default function DiffPanel({
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
-          workingTreeStatusRevision === undefined ? {} : { detail: workingTreeStatusRevision },
+          statusRevision === undefined ? {} : { detail: statusRevision },
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom, messages);
