@@ -28,6 +28,7 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
+import { isHostCredentialRefusal } from "../connection/errors.ts";
 import { BearerConnectionTarget } from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
@@ -353,15 +354,29 @@ describe("RemoteEnvironmentAuthorization", () => {
         upgradeHeaders: true,
       });
 
-      const [prepared] = yield* prepareDirectBearer(harness, 1);
+      const { resolver, entry } = yield* directBearerResolver(harness);
 
-      expect(prepared).toMatchObject({
-        _tag: "Success",
-        success: { socketHeaders: { authorization: "Bearer bearer-token" } },
-      });
-      const socketUrl = prepared?._tag === "Success" ? prepared.success.socketUrl : "";
-      expect(new URL(socketUrl).searchParams.has("wsTicket")).toBe(false);
+      const prepared = yield* (yield* resolver.prepareConnect(entry)).described;
+
+      expect(prepared.socketHeaders).toEqual({ authorization: "Bearer bearer-token" });
+      expect(new URL(prepared.socketUrl).searchParams.has("wsTicket")).toBe(false);
       expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(0);
+    }),
+  );
+
+  it.effect("has the host check the credential of a route it prepares without connecting", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [authInvalid()],
+        descriptor: { ...DESCRIPTOR, orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION },
+        upgradeHeaders: true,
+      });
+      const { resolver, entry } = yield* directBearerResolver(harness);
+
+      const error = yield* Effect.flip(resolver.prepare(entry));
+
+      expect(isHostCredentialRefusal(error)).toBe(true);
+      expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(1);
     }),
   );
 

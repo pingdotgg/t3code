@@ -30,8 +30,10 @@ model.
   DPoP RPC tickets stay proof-key bound at upgrade. Mobile sockets can set headers, so they send
   the credential (and a DPoP proof for the upgrade request) on `/ws` and skip the ticket. A header
   upgrade refused with 401 or 403 retries once with a ticket, since a proxy can strip headers. A
-  successful handshake grants no extra authority: every RPC declares and checks its required scope
-  in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+  route prepared without a connect, as in a check for a better route, still asks for a ticket: no
+  upgrade follows there to refuse a bad credential. A successful handshake grants no extra
+  authority: every RPC declares and checks its required scope in
+  [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only

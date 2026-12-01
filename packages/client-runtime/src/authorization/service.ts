@@ -86,6 +86,14 @@ export interface AuthorizedRemoteHttpEnvironment {
   readonly httpAuthorization: Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>;
 }
 
+interface SocketCredentialOptions {
+  /**
+   * Asks the host for a socket ticket even where upgrade headers could carry the
+   * credential, so the host has checked the credential when this returns.
+   */
+  readonly ticket?: boolean | undefined;
+}
+
 export class RemoteEnvironmentAuthorization extends Context.Service<
   RemoteEnvironmentAuthorization,
   {
@@ -95,6 +103,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly ticket?: SocketCredentialOptions["ticket"];
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDpop: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
@@ -104,6 +113,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
        * environment's LAN or tailnet address.
        */
       readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      readonly ticket?: SocketCredentialOptions["ticket"];
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
@@ -111,6 +121,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
+      readonly ticket?: SocketCredentialOptions["ticket"];
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
@@ -215,13 +226,13 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const upgradeHeaders = yield* WebSocketUpgradeHeaders;
   const headerRefusingHosts = new Set<string>();
-  const sendsUpgradeHeaders = (httpBaseUrl: string) =>
-    upgradeHeaders && !headerRefusingHosts.has(httpBaseUrl);
+  const sendsUpgradeHeaders = (httpBaseUrl: string, { ticket }: SocketCredentialOptions) =>
+    upgradeHeaders && ticket !== true && !headerRefusingHosts.has(httpBaseUrl);
   // TLS or loopback names the machine that answers, and the server checks the protocol
   // and the first config names the environment, so the descriptor need not answer first.
   // Any other plain http address can belong to another machine, so it must answer first.
-  const opensBeforeDescriptor = (httpBaseUrl: string) =>
-    sendsUpgradeHeaders(httpBaseUrl) && addressKeepsItsHost(httpBaseUrl);
+  const opensBeforeDescriptor = (httpBaseUrl: string, options: SocketCredentialOptions) =>
+    sendsUpgradeHeaders(httpBaseUrl, options) && addressKeepsItsHost(httpBaseUrl);
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -289,10 +300,10 @@ export const make = Effect.gen(function* () {
   });
 
   const describeDirectEndpoint = Effect.fnUntraced(function* (
-    input: Parameters<typeof verifyDirectEndpoint>[0],
+    input: Parameters<typeof verifyDirectEndpoint>[0] & SocketCredentialOptions,
   ) {
     const check = verifyDirectEndpoint(input);
-    return opensBeforeDescriptor(input.httpBaseUrl)
+    return opensBeforeDescriptor(input.httpBaseUrl, input)
       ? { environmentId: input.expectedEnvironmentId, checkDescriptor: check }
       : described(yield* check);
   });
@@ -306,9 +317,10 @@ export const make = Effect.gen(function* () {
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly ticket?: SocketCredentialOptions["ticket"];
     }) {
       const description = yield* describeDirectEndpoint(input);
-      const socket: RemoteSocket = sendsUpgradeHeaders(input.httpBaseUrl)
+      const socket: RemoteSocket = sendsUpgradeHeaders(input.httpBaseUrl, input)
         ? yield* resolveRemoteWebSocketHeaderConnection({
             wsBaseUrl: input.wsBaseUrl,
             credential: { _tag: "Bearer", token: input.bearerToken },
@@ -355,8 +367,9 @@ export const make = Effect.gen(function* () {
       readonly accessToken: string;
       readonly connectionMethod: "relay" | "direct";
       readonly timeoutMs?: number;
+      readonly ticket: SocketCredentialOptions["ticket"];
     }) {
-      if (sendsUpgradeHeaders(input.endpoint.httpBaseUrl)) {
+      if (sendsUpgradeHeaders(input.endpoint.httpBaseUrl, input)) {
         return yield* resolveRemoteWebSocketHeaderConnection({
           wsBaseUrl: input.endpoint.wsBaseUrl,
           credential: {
@@ -696,6 +709,7 @@ export const make = Effect.gen(function* () {
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
+        ticket: input.ticket,
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
@@ -703,6 +717,7 @@ export const make = Effect.gen(function* () {
           endpoint: input,
           accessToken: credential.accessToken,
           connectionMethod: "direct",
+          ticket: input.ticket,
         }).pipe(Effect.result);
       let credential = yield* directDpopToken(connection);
       let socket = yield* openSocket(credential);
@@ -752,6 +767,7 @@ export const make = Effect.gen(function* () {
             expectedEnvironmentId: input.expectedEnvironmentId,
             httpBaseUrl: endpoint.httpBaseUrl,
             connectionMethod: "direct",
+            ticket: input.ticket,
           });
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
@@ -788,13 +804,14 @@ export const make = Effect.gen(function* () {
         endpoint: endpoint ?? issued.token.endpoint,
         accessToken: issued.token.accessToken,
         connectionMethod,
+        ticket: input.ticket,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       }).pipe(Effect.result);
       const known =
         directDescription ??
         (issued.descriptor !== undefined
           ? described(issued.descriptor)
-          : opensBeforeDescriptor(issued.token.endpoint.httpBaseUrl)
+          : opensBeforeDescriptor(issued.token.endpoint.httpBaseUrl, input)
             ? { checkDescriptor: checkRelayDescriptor(issued.token) }
             : undefined);
       if (known !== undefined) {
