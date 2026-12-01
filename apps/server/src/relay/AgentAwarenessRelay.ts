@@ -405,7 +405,11 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   const botIds = new Set(
     input.threads.flatMap((thread) =>
-      thread.botConfig != null && thread.archivedAt === null ? [thread.id] : [],
+      thread.botConfig != null &&
+      thread.archivedAt === null &&
+      thread.lineage.parentThreadId === null
+        ? [thread.id]
+        : [],
     ),
   );
   return input.threads
@@ -748,7 +752,12 @@ export const make = Effect.gen(function* () {
     const leaderId = Option.isSome(thread) ? thread.value.groupedUnderThreadId : null;
     if (leaderId == null) return false;
     const leader = yield* readAwarenessThread(leaderId);
-    return leader !== null && leader.botConfig != null && leader.archivedAt === null;
+    return (
+      leader !== null &&
+      leader.botConfig != null &&
+      leader.archivedAt === null &&
+      leader.lineage.parentThreadId === null
+    );
   });
 
   // The subagent helpers below are untraced: they run per event inside

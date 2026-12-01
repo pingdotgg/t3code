@@ -8458,7 +8458,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
-              ...(turnInput.appThread.botConfig == null ? {} : { bot: true }),
+              ...(turnInput.appThread.botConfig == null ||
+              turnInput.appThread.lineage.parentThreadId !== null
+                ? {}
+                : { bot: true }),
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,

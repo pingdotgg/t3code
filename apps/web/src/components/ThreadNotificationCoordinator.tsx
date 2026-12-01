@@ -252,7 +252,11 @@ export function startThreadNotifications(
     // approval, which the user alone can give, notifies.
     const botIds = new Set(
       threads.flatMap((thread) =>
-        thread.botConfig != null && thread.archivedAt === null ? [thread.id] : [],
+        thread.botConfig != null &&
+        thread.archivedAt === null &&
+        thread.lineage.parentThreadId === null
+          ? [thread.id]
+          : [],
       ),
     );
     for (const rawThread of threads) {
@@ -299,9 +303,8 @@ export function startThreadNotifications(
       const settled = completed && !monitorHoldsWakeCompletion(rawThread);
       // A Bot's finished turn is news only when it told the user something.
       const parsedCompletedAt = Date.parse(
-        (rawThread.botConfig == null
-          ? thread.latestRun?.completedAt
-          : rawThread.botConfig.messagedAt) ?? "",
+        (thread.botConfig == null ? thread.latestRun?.completedAt : thread.botConfig.messagedAt) ??
+          "",
       );
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {

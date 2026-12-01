@@ -1417,6 +1417,7 @@ export const layer: Layer.Layer<
       // Claude and Codex give a Bot its guidance as per-turn system text; the rest carry it here.
       const userText =
         projection.thread.botConfig != null &&
+        projection.thread.lineage.parentThreadId === null &&
         !plainCommand &&
         session.driver !== "claudeAgent" &&
         session.driver !== "codex"

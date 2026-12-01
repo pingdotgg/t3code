@@ -14637,7 +14637,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelCatalog: catalog,
             nativeThreadId,
             title: turnInput.appThread.title,
-            ...(turnInput.appThread.botConfig == null ? {} : { bot: true }),
+            ...(turnInput.appThread.botConfig == null ||
+            turnInput.appThread.lineage.parentThreadId !== null
+              ? {}
+              : { bot: true }),
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
             cwd: turnInput.runtimePolicy.cwd,

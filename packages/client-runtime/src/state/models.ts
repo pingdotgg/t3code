@@ -408,8 +408,10 @@ export function presentThreadShell(
     limitRecovery: thread.limitRecovery ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
-    groupedUnderThreadId: thread.groupedUnderThreadId ?? null,
-    botConfig: thread.botConfig ?? null,
+    // Older subagents copied their parent's Bot settings and group; a child is neither.
+    groupedUnderThreadId:
+      thread.lineage.parentThreadId === null ? (thread.groupedUnderThreadId ?? null) : null,
+    botConfig: thread.lineage.parentThreadId === null ? (thread.botConfig ?? null) : null,
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
     ...(thread.lastVisitedAt === undefined

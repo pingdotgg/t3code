@@ -87,11 +87,14 @@ function makeParentThread(): OrchestrationV2AppThread {
   };
 }
 
-it("resets a subagent child's snooze, title job and remote delegation but keeps its workspace and tools", () => {
+it("resets a subagent child's snooze, title job, remote delegation and Bot role but keeps its workspace and tools", () => {
   const parentThread: OrchestrationV2AppThread = {
     ...makeParentThread(),
     titleRegeneration: { requestId: CommandId.make("command:parent-title"), startedAt: snoozedAt },
     toolOverrides: { mcpServers: { github: true } },
+    // A Bot's subagent does the work it was given: it is neither a Bot nor one of its workers.
+    botConfig: { enabled: true },
+    groupedUnderThreadId: ThreadId.make("thread:other-bot"),
     delegatedFrom: {
       environmentId: EnvironmentId.make("linked-environment"),
       threadId: ThreadId.make("linked-parent"),
@@ -117,6 +120,8 @@ it("resets a subagent child's snooze, title job and remote delegation but keeps 
   assert.isNull(childThread.snoozedAt);
   assert.isNull(childThread.titleRegeneration);
   assert.isUndefined(childThread.delegatedFrom);
+  assert.isUndefined(childThread.botConfig);
+  assert.isUndefined(childThread.groupedUnderThreadId);
   assert.equal(childThread.projectId, parentThread.projectId);
   assert.equal(childThread.runtimeMode, parentThread.runtimeMode);
   assert.equal(childThread.interactionMode, parentThread.interactionMode);
