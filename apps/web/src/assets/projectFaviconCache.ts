@@ -22,8 +22,14 @@ function openDatabase() {
       }
     });
     request.addEventListener("success", () => resolve(request.result));
-    request.addEventListener("error", () => reject(request.error));
-    request.addEventListener("blocked", () => reject(new Error("Project icon cache is blocked.")));
+    request.addEventListener("error", () => {
+      database = undefined;
+      reject(request.error);
+    });
+    request.addEventListener("blocked", () => {
+      database = undefined;
+      reject(new Error("Project icon cache is blocked."));
+    });
   }));
 }
 
