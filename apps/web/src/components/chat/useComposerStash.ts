@@ -389,6 +389,7 @@ export function useComposerStash(input: {
       if (chipFreePrompt !== promptRef.current) {
         promptRef.current = chipFreePrompt;
         setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
       }
       // A non-durable take can resurrect the stash entry after a reload;
