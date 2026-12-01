@@ -6,9 +6,12 @@ import {
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
 
@@ -95,7 +98,12 @@ it.effect("HTTP error detail does not split an emoji at the cutoff", () =>
     const upstream: typeof fetch = async () =>
       Response.json({ error: { message: `${prefix}🚀` } }, { status: 400 });
     const failure = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
-      .listModels({ baseUrl: "https://api.test/v1", apiKey: "", label: "Test API" })
+      .listModels({
+        baseUrl: "https://api.test/v1",
+        apiKey: "",
+        label: "Test API",
+        timeout: Duration.seconds(120),
+      })
       .pipe(
         Effect.provide(FetchHttpClient.layer),
         Effect.provideService(FetchHttpClient.Fetch, upstream),
@@ -103,6 +111,27 @@ it.effect("HTTP error detail does not split an emoji at the cutoff", () =>
       );
 
     expect(failure.detail).toBe(`Test API returned HTTP 400: ${prefix}`);
+  }),
+);
+
+it.effect("a generate call is given up on after the generator's own timeout", () =>
+  Effect.gen(function* () {
+    const hang = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret", timeoutSeconds: 5 })),
+    );
+    const run = yield* generators.runner(ID);
+    const attempt = yield* Effect.flip(
+      run!(request).pipe(Effect.provideService(FetchHttpClient.Fetch, hang)),
+    ).pipe(Effect.forkDetach);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("4 seconds");
+    expect(attempt.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+
+    const failure = yield* Fiber.join(attempt);
+    expect(failure.detail).toMatch(/^api\.test took longer than 5 seconds\. A slow endpoint/);
+    expect(hang).toHaveBeenCalledTimes(1);
   }),
 );
 
