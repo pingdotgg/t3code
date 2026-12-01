@@ -7,6 +7,7 @@ import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
+import { markdownTree } from "./markdown/wordsHast";
 import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
@@ -832,6 +833,25 @@ describe("composer rich text document model", () => {
     expect(roundTrip(stored).value).toBe(stored);
   });
 
+  it.each([
+    { fence: "```", body: "initial\n  ```\nsecret", outer: "````" },
+    { fence: "~~~", body: "initial\n   ~~~\nsecret", outer: "~~~~" },
+  ])("writes code holding an indented $fence closing fence inside a longer fence", (input) => {
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { fence: input.fence, close: `\n${input.fence}` },
+          content: [{ type: "text", text: input.body }],
+        },
+      ],
+    });
+    const stored = serializeEditorDoc(doc).value;
+    expect(stored).toBe(`${input.outer}\n${input.body}\n${input.outer}`);
+    expect(markdownTree(stored).children.filter((node) => node.type === "element")).toHaveLength(1);
+  });
+
   it("closes an unclosed fence that has a block after it", () => {
     const doc = ProseMirrorNode.fromJSON(schema, {
       type: "doc",
@@ -1446,6 +1466,16 @@ describe("inline code entry", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`${open}foo${open}`);
     expect(marked(editor, mark)).toEqual(["foo"]);
   });
+
+  it.each(["use __dirname and __filename", "open __init__.py now"])(
+    "keeps typed double underscores literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+      expect(marked(editor, "bold")).toEqual([]);
+    },
+  );
 });
 
 describe("surroundSelectionWithMark", () => {

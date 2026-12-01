@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
@@ -22,8 +23,13 @@ const state = vi.hoisted(() => ({
   openPreview: vi.fn(),
   setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
+  workflowIds: ["remote"],
+  shellLive: true,
 }));
 
+vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
+  readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
+}));
 vi.mock(import("./preview/openPreviewSession"), async (original) => ({
   ...(await original()),
   openPreviewSession: state.openPreview,
@@ -66,9 +72,13 @@ vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const live = Atom.make({ status: "live" });
+  const connecting = Atom.make({ status: "connecting" });
   return {
     ...actual,
-    environmentShell: { ...actual.environmentShell, stateValueAtom: (() => live) as never },
+    environmentShell: {
+      ...actual.environmentShell,
+      stateValueAtom: (() => (state.shellLive ? live : connecting)) as never,
+    },
   };
 });
 vi.mock(import("../state/entities"), async (original) => ({
@@ -83,17 +93,30 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
+import { observeNavigationBlockers } from "../lib/navigationBlockers";
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectThreadRightPanelState,
   useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
 } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
+const workflowTab = {
+  kind: "panel-tab",
+  threadRef: WORKFLOWS_PANEL_REF,
+  surface: {
+    kind: "workflow-run",
+    id: "workflow-run:remote:run-1",
+    environmentId: "remote",
+    runId: "run-1",
+    title: "Quarterly report",
+  },
+} as const;
 const snapshot = {
   threadId: ref.threadId,
   tabId: "closed-tab",
@@ -110,6 +133,8 @@ function setup() {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     params: {},
     workspaceAvailable: true,
+    workflowIds: ["remote"],
+    shellLive: true,
   });
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
@@ -164,14 +189,19 @@ function press(target: Element = document.body) {
 
 describe("root reopen shortcut", () => {
   it.each([
-    { action: "switch routes", goBack: false, expectedPath: "/newer" },
-    { action: "leave and return", goBack: true, expectedPath: "/" },
+    { action: "switch routes", goBack: false, expectedPath: "/newer", second: "diff" },
+    { action: "leave and return", goBack: true, expectedPath: "/", second: "diff" },
+    { action: "switch routes", goBack: false, expectedPath: "/newer", second: "workflow" },
   ])(
-    "restores both queued views without navigating when you $action during the reopen",
-    async ({ goBack, expectedPath }) => {
+    "keeps your destination when you $action during a queued $second reopen",
+    async ({ goBack, expectedPath, second }) => {
       setup();
       const store = useClosedViewStore.getState();
-      store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+      const id = store.remember(
+        second === "workflow"
+          ? workflowTab
+          : { kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } },
+      );
       store.remember({ kind: "browser", threadRef: ref, snapshot });
       const result = Promise.withResolvers<ReturnType<typeof AsyncResult.success>>();
       state.openPreview.mockReturnValue(result.promise);
@@ -191,10 +221,14 @@ describe("root reopen shortcut", () => {
       });
       await act(() => result.resolve(AsyncResult.success({ tabId: "new-tab" })));
 
-      expect(useClosedViewStore.getState().entries).toEqual([]);
+      expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(
+        second === "workflow" ? [id] : [],
+      );
       const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
       expect(panel.surfaces.map((surface) => surface.id)).toEqual(
-        expect.arrayContaining(["browser:new-tab", "diff"]),
+        expect.arrayContaining(
+          second === "workflow" ? ["browser:new-tab"] : ["browser:new-tab", "diff"],
+        ),
       );
       expect(history.location.pathname).toBe(expectedPath);
     },
@@ -462,6 +496,96 @@ describe("root reopen shortcut", () => {
       selectedEnvironmentId: "remote",
     });
   });
+
+  it("keeps a closed run when an unsaved draft blocks the reopen, then reopens it", async () => {
+    setup();
+    useClosedViewStore.getState().remember(workflowTab);
+
+    const history = observeNavigationBlockers(
+      createMemoryHistory({
+        initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
+      }),
+    );
+    const root = createRootRoute({
+      component: () => (
+        <>
+          <ReopenClosedViewShortcut />
+          <Outlet />
+        </>
+      ),
+    });
+    const router = createRouter({
+      history,
+      routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "workflows" })]),
+    });
+    state.navigate.mockImplementation(router.navigate);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using _view = await render(<RouterProvider router={router} />, { router: false });
+    let block = true;
+    using _blocker = {
+      [Symbol.dispose]: history.block({
+        blockerFn: async () => block,
+        enableBeforeUnload: false,
+      }),
+    };
+
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
+    expect(useClosedViewStore.getState().entries).toHaveLength(1);
+
+    block = false;
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
+
+  it.each([
+    { environmentId: "remote", status: "disabled" },
+    { environmentId: "remote", status: "connecting" },
+    { environmentId: "removed", status: "removed" },
+  ])(
+    "handles unavailable workflow history for a $status environment",
+    async ({ environmentId, status }) => {
+      setup();
+      state.workflowIds = [];
+      state.shellLive = status !== "connecting";
+      const store = useClosedViewStore.getState();
+      const older = store.remember({
+        kind: "panel-tab",
+        threadRef: ref,
+        surface: { kind: "diff", id: "diff" },
+      });
+      const id = store.remember({
+        ...workflowTab,
+        surface: { ...workflowTab.surface, environmentId },
+      });
+      await using _view = await renderShortcut();
+
+      await act(() => menuAction?.("view.reopenClosed"));
+      if (status === "connecting") {
+        expect(state.navigate).not.toHaveBeenCalled();
+      } else {
+        expect(state.navigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ to: "/$environmentId/$threadId" }),
+        );
+      }
+      expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(
+        status === "connecting" ? [id, older] : status === "disabled" ? [id] : [],
+      );
+      if (status !== "removed") {
+        state.workflowIds = ["remote"];
+        state.shellLive = true;
+        await act(() => menuAction?.("view.reopenClosed"));
+        expect(state.navigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ to: "/workflows", search: { env: "remote", run: "run-1" } }),
+        );
+      }
+    },
+  );
 
   it("forwards address-bar focus, zoom, and panel new and close from a focused desktop page", async () => {
     setup();

@@ -221,19 +221,31 @@ describe("tool image output parsing", () => {
 });
 
 describe("tool text output formatting", () => {
+  it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
+    const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
+    const output = {
+      content: JSON.stringify(payload),
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      structuredContent: payload,
+    };
+    expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+  });
+
   it.each([
     '{"id":1234567890123456789,"name":"x"}',
     '{"id":1}\n{"id":-9007199254740993}',
     '{"id":9.007199254740993e15}',
     '{"id":1e309}',
     '{"ratio":1e-400}',
+    '{"price":123456789012345.6789}',
+    '{"ratio":0.1234567890123456789}',
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
 
   it.each([
     '{"id":42,"note":"12345678901234567890"}',
-    '{"ratio":0.1234567890123456789}',
+    '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
