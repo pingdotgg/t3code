@@ -12,7 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useSyncLayout } from "@legendapp/list/react";
+import { useSyncLayout, type LegendListRef } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -365,6 +365,75 @@ function firstVisibleCommandOutputLine(output: HTMLElement): DOMRect | undefined
   }
 }
 
+function watchCommandOutput(
+  output: HTMLElement,
+  list: LegendListRef,
+  viewport: HTMLElement,
+  settle: () => void,
+) {
+  const input = new AbortController();
+  const observer = new MutationObserver(() => schedule());
+  let frame: number | undefined;
+  const cleanup = () => {
+    input.abort();
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
+  const cancelReveal = () => {
+    settle();
+    cleanup();
+  };
+  const schedule = () => {
+    if (frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      const line = firstVisibleCommandOutputLine(output);
+      if (!line) return;
+      settle();
+      observer.disconnect();
+      const composer = viewport
+        .closest("[data-chat-canvas]")
+        ?.querySelector("[data-chat-composer-overlay]");
+      const bottom = Math.min(
+        viewport.getBoundingClientRect().bottom,
+        composer?.getBoundingClientRect().top ?? Infinity,
+      );
+      const delta = Math.ceil(line.bottom - bottom);
+      if (delta <= 0) {
+        cleanup();
+        return;
+      }
+      const start = viewport.scrollTop;
+      void list
+        .scrollToOffset({
+          // LegendList can read this after the user has already moved the viewport.
+          get offset() {
+            const current = viewport.scrollTop;
+            return !input.signal.aborted && current === start ? current + delta : current;
+          },
+          animated: false,
+        })
+        .then(cleanup, cleanup);
+    });
+  };
+  const options = { capture: true, passive: true, signal: input.signal };
+  viewport.addEventListener("wheel", cancelReveal, options);
+  viewport.addEventListener("touchmove", cancelReveal, options);
+  viewport.addEventListener("pointerdown", cancelReveal, options);
+  viewport.addEventListener(
+    "keydown",
+    (event) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+        cancelReveal();
+      }
+    },
+    options,
+  );
+  observer.observe(output, { childList: true, characterData: true, subtree: true });
+  schedule();
+  return cleanup;
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
@@ -396,69 +465,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const viewport = list?.getScrollableNode();
     if (!list || !(viewport instanceof HTMLElement) || !viewport.contains(output)) return;
 
-    const input = new AbortController();
-    const observer = new MutationObserver(() => schedule());
-    let frame: number | undefined;
-    const cleanup = () => {
-      input.abort();
-      observer.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
-    };
-    const cancelReveal = () => {
+    return watchCommandOutput(output, list, viewport, () => {
       revealOutputOnMount.current = false;
-      cleanup();
-    };
-    const schedule = () => {
-      if (frame !== undefined) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        const line = firstVisibleCommandOutputLine(output);
-        if (!line) return;
-        revealOutputOnMount.current = false;
-        observer.disconnect();
-        const composer = viewport
-          .closest("[data-chat-canvas]")
-          ?.querySelector("[data-chat-composer-overlay]");
-        const bottom = Math.min(
-          viewport.getBoundingClientRect().bottom,
-          composer?.getBoundingClientRect().top ?? Infinity,
-        );
-        const delta = Math.ceil(line.bottom - bottom);
-        if (delta <= 0) {
-          cleanup();
-          return;
-        }
-        const start = viewport.scrollTop;
-        void list
-          .scrollToOffset({
-            // LegendList can read this after the user has already moved the viewport.
-            get offset() {
-              const current = viewport.scrollTop;
-              return !input.signal.aborted && current === start ? current + delta : current;
-            },
-            animated: false,
-          })
-          .then(cleanup, cleanup);
-      });
-    };
-    const options = { capture: true, passive: true, signal: input.signal };
-    viewport.addEventListener("wheel", cancelReveal, options);
-    viewport.addEventListener("touchmove", cancelReveal, options);
-    viewport.addEventListener("pointerdown", cancelReveal, options);
-    viewport.addEventListener(
-      "keydown",
-      (event) => {
-        if (
-          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)
-        ) {
-          cancelReveal();
-        }
-      },
-      options,
-    );
-    observer.observe(output, { childList: true, characterData: true, subtree: true });
-    schedule();
-    return cleanup;
+    });
   });
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
