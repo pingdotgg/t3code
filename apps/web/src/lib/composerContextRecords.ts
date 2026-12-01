@@ -43,7 +43,7 @@ import {
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
-import { normalizeElementContextSelection } from "./elementContext";
+import { clampPageTitle, clampPageUrl, normalizeElementContextSelection } from "./elementContext";
 import {
   formatTerminalContextLabel,
   normalizeTerminalContextText,
@@ -272,7 +272,7 @@ export function previewAnnotationContextLabel(
     const previous = comment.charCodeAt(end - 1);
     const next = comment.charCodeAt(end);
     if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end)}…`;
+    return `${comment.slice(0, end).trimEnd()}…`;
   }
   const fallback = msg("Preview annotation");
   return annotation.pageTitle?.trim() || (resolve ? resolve(fallback) : decodeMsg(fallback));
@@ -449,8 +449,8 @@ export function previewAnnotationContextRecord(
       "preview-annotation",
     ),
     annotationId: annotation.id,
-    pageUrl: annotation.pageUrl,
-    pageTitle: annotation.pageTitle,
+    pageUrl: clampPageUrl(annotation.pageUrl),
+    pageTitle: clampPageTitle(annotation.pageTitle),
     comment: clampContextText(
       annotation.comment.trim(),
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
