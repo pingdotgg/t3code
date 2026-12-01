@@ -1,6 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
-import { resolveDelegatedChildActivity } from "@t3tools/client-runtime/state/models";
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -486,12 +486,10 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
-export type LiveRemoteTaskStatus = "running" | "waiting" | "approval" | "input";
-
-const liveRemoteTasksAtomFamily = Atom.family((key: string) => {
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
-    const live = new Map<NodeId, LiveRemoteTaskStatus>();
+    const reopened = new Set<NodeId>();
     const seen = new Set<string>();
     const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
     // Follow-ups share a child thread, so only its newest task shows the live work.
@@ -500,28 +498,21 @@ const liveRemoteTasksAtomFamily = Atom.family((key: string) => {
       if (child === undefined || seen.has(threadKey(child))) continue;
       seen.add(threadKey(child));
       const shell = get(environmentThreadShells.quietThreadShellAtom(child));
-      if (task.completedAt === null || shell?.connectionPhase !== "connected") continue;
-      const activity = resolveDelegatedChildActivity(shell.source);
-      // The child's own requests end with its run; a live descendant can still ask.
-      const own = activity !== null;
-      if (shell.pendingSubagentRequest === "approval" || (own && shell.hasPendingApprovals)) {
-        live.set(task.id, "approval");
-      } else if (
-        shell.pendingSubagentRequest === "user_input" ||
-        (own && shell.hasPendingUserInput)
+      if (
+        task.completedAt !== null &&
+        shell?.connectionPhase === "connected" &&
+        delegatedChildIsWorking(shell.source)
       ) {
-        live.set(task.id, "input");
-      } else if (activity !== null) {
-        live.set(task.id, activity === "working" ? "running" : "waiting");
+        reopened.add(task.id);
       }
     }
-    return live;
-  }).pipe(Atom.withLabel(`web-live-remote-tasks:${key}`));
+    return reopened;
+  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 
 /** Remote tasks that finished but whose thread on a connected environment is at work again. */
-export function useLiveRemoteTasks(ref: ScopedThreadRef) {
-  return useAtomValue(liveRemoteTasksAtomFamily(threadKey(ref)));
+export function useReopenedRemoteTasks(ref: ScopedThreadRef): ReadonlySet<NodeId> {
+  return useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(ref)));
 }
 
 interface SubagentChild {

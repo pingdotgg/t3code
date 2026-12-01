@@ -184,8 +184,8 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
-  /** Live work delegated to a linked environment, set when the thread has no state of its own to show. */
-  readonly remoteActivityStatus?: "working" | "waiting" | undefined;
+  /** A task it delegated to a linked environment is at work while it has no state of its own. */
+  readonly remoteWorking?: boolean | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -273,13 +273,9 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
   );
 }
 
-/** A delegated child's live activity, read the way a thread row reads its own. */
-export function resolveDelegatedChildActivity(thread: OrchestrationV2ThreadShell) {
-  const runtime = shellRuntime(thread);
-  if (runtime?.status === "idle" || (runtime?.status === "running" && thread.blockedOnThreadWait)) {
-    return "waiting";
-  }
-  return threadRuntimeIsActive(runtime) ? "working" : null;
+/** Whether a delegated child's thread is at work now, read the way its own row reads. */
+export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
+  return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
 }
 
 // Only work the agent waits on holds it: commands and monitors it left running

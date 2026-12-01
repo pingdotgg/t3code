@@ -10,23 +10,6 @@ import {
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
-// Matches the sidebar status pills so a remote child's approval or input state reads the same.
-function threadRelationshipStatusDotClass(status: string | null): string {
-  if (
-    status === "running" ||
-    status === "in_progress" ||
-    status === "pending" ||
-    status === "waiting"
-  ) {
-    return "bg-info";
-  }
-  if (status === "failed" || status === "error") return "bg-destructive";
-  if (status === "completed") return "bg-success";
-  if (status === "approval") return "bg-amber-500 dark:bg-amber-300/90";
-  if (status === "input") return "bg-indigo-500 dark:bg-indigo-300/90";
-  return "bg-muted-foreground/45";
-}
-
 export function threadRelationshipStatusLabel(
   status: string | null,
   resolve: MessageResolver = m,
@@ -41,10 +24,6 @@ export function threadRelationshipStatusLabel(
     case "pending":
     case "queued":
       return resolve(msg("Queued", { $context: "agent status" }));
-    case "approval":
-      return resolve(msg("Approval", { $context: "thread status: needs approval" }));
-    case "input":
-      return resolve(msg("Input", { $context: "thread status: needs user input" }));
     case "waiting":
     case "blocked":
       return resolve(msg("Waiting", { $context: "agent status" }));
@@ -115,7 +94,16 @@ export function ThreadRelationshipIcon({
         className={cn(
           "absolute -right-1 size-2 rounded-full border-2 border-card",
           anyInstanceBadge ? "-top-1" : "-bottom-1",
-          threadRelationshipStatusDotClass(status),
+          status === "running" ||
+            status === "in_progress" ||
+            status === "pending" ||
+            status === "waiting"
+            ? "bg-info"
+            : status === "failed" || status === "error"
+              ? "bg-destructive"
+              : status === "completed"
+                ? "bg-success"
+                : "bg-muted-foreground/45",
         )}
         aria-hidden="true"
       />

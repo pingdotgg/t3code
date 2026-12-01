@@ -70,8 +70,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useThreadRelationshipShells,
-  useLiveRemoteTasks,
-  type LiveRemoteTaskStatus,
+  useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
@@ -163,12 +162,10 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 };
 
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
-type LineageRow =
-  | ThreadRelationshipWalkRow
-  | { readonly remote: RemoteSubagent; readonly liveStatus: LiveRemoteTaskStatus | undefined };
+type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
 
 const lineageRowStatus = (row: LineageRow) =>
-  "remote" in row ? (row.liveStatus ?? row.remote.status) : row.edge.status;
+  "remote" in row ? row.remote.status : row.edge.status;
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
@@ -333,8 +330,6 @@ function currentSubagent<Agent extends RuntimeSubagent>(
  */
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
-  /** Set when the task finished but its thread there is at work again. */
-  readonly liveStatus: LiveRemoteTaskStatus | undefined;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -354,15 +349,14 @@ function RemoteSubagentRow(props: {
         })
       : null,
   );
-  const status = props.liveStatus ?? props.agent.status;
+  const status = props.agent.status;
   const failed = status === "failed";
   const timing = {
-    status: props.agent.status,
+    status,
     startedAt: props.agent.startedAt ? DateTime.formatIso(props.agent.startedAt) : null,
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
-  const showElapsed =
-    props.liveStatus === undefined && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+  const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt("Subagent"),
     isSubagent: true,
@@ -697,12 +691,17 @@ export function ThreadRelationshipsPanel(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveRemoteTasks = useLiveRemoteTasks(ref);
+  const reopened = useReopenedRemoteTasks(ref);
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      .map((remote) => ({ remote, liveStatus: liveRemoteTasks.get(remote.id) })),
-    (row) => (isFinishedAgentStatus(lineageRowStatus(row)) ? "remotePrevious" : "remoteActive"),
+      // A reopened task runs again; its recorded times belong to the earlier run.
+      .map((remote) => ({
+        remote: reopened.has(remote.id)
+          ? { ...remote, status: "running" as const, startedAt: null }
+          : remote,
+      })),
+    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -724,7 +723,7 @@ export function ThreadRelationshipsPanel(props: {
       (agent) => agent.childThreadId === null && agent.status === "running",
     ).length ?? 0) +
     active.filter(({ edge }) => edge.status === "running").length +
-    remoteActive.filter(({ liveStatus }) => liveStatus === "running").length;
+    reopened.size;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -1173,7 +1172,6 @@ export function ThreadRelationshipsPanel(props: {
                     <RemoteSubagentRow
                       key={row.remote.id}
                       agent={row.remote}
-                      liveStatus={row.liveStatus}
                       parentRef={ref}
                       // Its provider instance belongs to the environment it runs in.
                       provider={providersByEnvironment
