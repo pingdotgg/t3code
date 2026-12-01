@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,25 +7,33 @@ import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater } from "electron-updater";
 
+import * as LinuxRelaunch from "./LinuxRelaunch.ts";
+
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
 
-// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
-// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
-// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
 // -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
-const CLOSE_INHERITED_FDS_THEN_EXEC =
-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
-
 const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
   const spawnLog = (AppImageUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
   (updater as unknown as { spawnLog: SpawnLog }).spawnLog = function (cmd, args = [], ...rest) {
     return spawnLog.call(
       this,
       "bash",
-      ["-p", "-c", CLOSE_INHERITED_FDS_THEN_EXEC, cmd, cmd, ...args],
+      ["-p", "-c", LinuxRelaunch.CLOSE_INHERITED_FDS_THEN_EXEC, cmd, cmd, ...args],
       ...rest,
     );
+  };
+};
+
+type RelaunchAdapter = { relaunch: () => void };
+
+// The .deb, .rpm and pacman updaters restart the app through their adapter's app.relaunch().
+const relaunchWithoutNoNewPrivs = (updater: AutoUpdater) => {
+  const adapter = (updater as unknown as { app: RelaunchAdapter }).app;
+  const electronRelaunch = (Object.getPrototypeOf(adapter) as RelaunchAdapter).relaunch;
+  adapter.relaunch = () => {
+    if (LinuxRelaunch.spawnRelaunchAfterExit(process.execPath, process.argv.slice(1))) return;
+    electronRelaunch.call(adapter);
   };
 };
 
@@ -167,12 +176,14 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
+  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function* ({
     isSilent,
     isForceRunAfter,
   }) {
-    return Effect.suspend(() => {
+    const platform = yield* HostProcess.Platform;
+    return yield* Effect.suspend(() => {
       const channel = autoUpdater.channel;
+      if (platform === "linux") relaunchWithoutNoNewPrivs(autoUpdater);
       if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
       return Effect.try({
         try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),

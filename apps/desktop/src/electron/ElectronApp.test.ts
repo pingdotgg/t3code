@@ -3,18 +3,28 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { getSystemLocaleMock, getUserDefaultMock } = vi.hoisted(() => ({
-  getSystemLocaleMock: vi.fn(() => "en-GB"),
-  getUserDefaultMock: vi.fn((_key: string) => false),
-}));
+const { getSystemLocaleMock, getUserDefaultMock, relaunchMock, spawnRelaunchMock } = vi.hoisted(
+  () => ({
+    getSystemLocaleMock: vi.fn(() => "en-GB"),
+    getUserDefaultMock: vi.fn((_key: string) => false),
+    relaunchMock: vi.fn(),
+    spawnRelaunchMock: vi.fn((_execPath: string, _args: ReadonlyArray<string>): unknown => ({})),
+  }),
+);
 
 vi.mock("electron", () => ({
   app: {
     getSystemLocale: getSystemLocaleMock,
+    relaunch: relaunchMock,
   },
   systemPreferences: {
     getUserDefault: getUserDefaultMock,
   },
+}));
+
+vi.mock("./LinuxRelaunch.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./LinuxRelaunch.ts")>()),
+  spawnRelaunchAfterExit: spawnRelaunchMock,
 }));
 
 import * as ElectronApp from "./ElectronApp.ts";
@@ -23,7 +33,32 @@ describe("ElectronApp", () => {
   beforeEach(() => {
     getSystemLocaleMock.mockReset();
     getUserDefaultMock.mockReset();
+    relaunchMock.mockReset();
+    spawnRelaunchMock.mockClear();
   });
+
+  it.effect("relaunches Linux without Electron's relauncher, which sets no_new_privs", () =>
+    Effect.gen(function* () {
+      const options = { execPath: "/opt/T3 Code/t3code", args: ["--ozone-platform=wayland"] };
+      yield* ElectronApp.make
+        .relaunch(options)
+        .pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+      assert.deepStrictEqual(spawnRelaunchMock.mock.calls, [[options.execPath, options.args]]);
+      assert.strictEqual(relaunchMock.mock.calls.length, 0);
+
+      spawnRelaunchMock.mockReturnValueOnce(undefined);
+      yield* ElectronApp.make
+        .relaunch(options)
+        .pipe(Effect.provideService(HostProcess.Platform, "linux"));
+      yield* ElectronApp.make
+        .relaunch(options)
+        .pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+      assert.deepStrictEqual(relaunchMock.mock.calls, [[options], [options]]);
+    }),
+  );
 
   it("keeps the macOS region override and hour cycle in the locale tag", () => {
     assert.strictEqual(ElectronApp.toSystemLocaleTag("en_GB"), "en-GB");
