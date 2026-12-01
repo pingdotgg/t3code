@@ -24,7 +24,7 @@ Calm, precise, quiet. It replicates what T3 Code already is: dense, restrained, 
 
 - Generic AI-generated UI: gradient text, glass cards, coloured left-edge stripes, big-number stat tiles, small uppercase labels above every section.
 - Anything off-system: a colour, radius, font, shadow or component that is not already in the app's theme variables and `apps/web/src/components/ui`.
-- SaaS dashboard look: grids of cards, KPI tiles, Jira- or Linear-style boards.
+- SaaS dashboard look: grids of cards, KPI tiles, or a board that looks like another product.
 
 ## Design Principles
 

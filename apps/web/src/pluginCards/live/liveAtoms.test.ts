@@ -3,12 +3,14 @@ import {
   ThreadId,
   type PluginInitiativeBoard,
   type PluginInitiativeDecision,
+  type PluginLiveDecision,
   type PluginLiveInitiative,
   type PluginLiveState,
   type PluginRun,
   type PluginRunRole,
   type PluginRunRoleState,
 } from "@t3tools/contracts";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -17,13 +19,17 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import {
   readEnvironmentRuns,
+  useDispatchAttention,
+  useDispatchDecisionThreadKeys,
   useEnvironmentRuns,
   useInitiativeBoard,
   useLiveInitiative,
   useRunSidebarGroups,
+  useThreadDispatchDecision,
   useThreadHasOpenDecision,
   useThreadInitiative,
   useThreadRun,
+  useUnthreadedDispatchDecisionTotal,
 } from "./liveAtoms";
 
 type LiveResult = AsyncResult.AsyncResult<PluginLiveState, string>;
@@ -568,5 +574,174 @@ describe("thread open decision subscription lifecycle", () => {
     env.deliver(state);
     env.fail(state);
     expect(useThreadHasOpenDecision(env.environmentId, thread)).toBe(true);
+  });
+});
+
+describe("dispatch attention hooks", () => {
+  const threadA = ThreadId.make("attention-a");
+  const threadB = ThreadId.make("attention-b");
+  const decision = (
+    id: string,
+    overrides: Partial<PluginLiveDecision> = {},
+  ): PluginLiveDecision => ({
+    cardId: `dispatch.decision:/repo#${id}`,
+    decisionId: id,
+    dir: "/repo",
+    kind: "choice",
+    question: `Question ${id}?`,
+    initiative: "alpha",
+    part: "core",
+    threadId: threadA,
+    needsPerson: true,
+    raisedAt: "2026-11-21T09:00:00Z",
+    applyAfter: null,
+    waitsOnPerson: true,
+    ...overrides,
+  });
+  const withDecisions = (
+    decisions: ReadonlyArray<PluginLiveDecision>,
+    overrides: Partial<PluginLiveState> = {},
+  ) => live([], { decisions, ...overrides });
+  const key = (environmentId: EnvironmentId, threadId: ThreadId) =>
+    scopedThreadKey(scopeThreadRef(environmentId, threadId));
+
+  it("sums the waiting decisions no thread can answer across environments", () => {
+    const first = newEnvironment();
+    const second = newEnvironment();
+    first.deliver(
+      withDecisions([
+        decision("a1", { threadId: null }),
+        decision("a2", { threadId: null }),
+        decision("a3"),
+      ]),
+    );
+    second.deliver(
+      withDecisions([
+        decision("b1", { threadId: null }),
+        decision("b2", { threadId: null, waitsOnPerson: false }),
+      ]),
+    );
+    const ids = [first.environmentId, second.environmentId];
+    expect(useUnthreadedDispatchDecisionTotal(ids)).toBe(3);
+    expect(useUnthreadedDispatchDecisionTotal([first.environmentId])).toBe(2);
+    expect(useUnthreadedDispatchDecisionTotal([])).toBe(0);
+
+    second.deliver(
+      withDecisions([decision("b1", { threadId: null }), decision("b3", { threadId: null })]),
+    );
+    expect(useUnthreadedDispatchDecisionTotal(ids)).toBe(4);
+  });
+
+  it("counts an environment that has not delivered yet as zero", () => {
+    const first = newEnvironment();
+    const loading = newEnvironment();
+    first.deliver(withDecisions([decision("a1", { threadId: null })]));
+    expect(useUnthreadedDispatchDecisionTotal([first.environmentId, loading.environmentId])).toBe(
+      1,
+    );
+  });
+
+  it("returns the scoped key of each environment's thread with a waiting decision", () => {
+    const first = newEnvironment();
+    const second = newEnvironment();
+    first.deliver(withDecisions([decision("a1", { threadId: threadA })]));
+    second.deliver(withDecisions([decision("b1", { threadId: threadB })]));
+    expect(
+      useDispatchDecisionThreadKeys([first.environmentId, second.environmentId]),
+    ).toStrictEqual(
+      new Set([key(first.environmentId, threadA), key(second.environmentId, threadB)]),
+    );
+  });
+
+  it("adds no key for an unthreaded or non-waiting decision", () => {
+    const first = newEnvironment();
+    const second = newEnvironment();
+    first.deliver(withDecisions([decision("a1", { threadId: null })]));
+    second.deliver(withDecisions([decision("b1", { threadId: threadB, waitsOnPerson: false })]));
+    expect(useDispatchDecisionThreadKeys([first.environmentId, second.environmentId]).size).toBe(0);
+  });
+
+  it("keeps the same Set while membership is unchanged and replaces it when it changes", () => {
+    const first = newEnvironment();
+    const second = newEnvironment();
+    const ids = [first.environmentId, second.environmentId];
+    first.deliver(withDecisions([decision("a1", { threadId: threadA })]));
+    second.deliver(withDecisions([decision("b1", { threadId: threadB })]));
+    const before = useDispatchDecisionThreadKeys(ids);
+
+    first.deliver(
+      withDecisions(
+        [
+          decision("a1", { threadId: threadA, question: "Reworded?" }),
+          decision("a2", { threadId: threadA }),
+        ],
+        { asOf: "2026-11-21T09:30:00Z" },
+      ),
+    );
+    expect(useDispatchDecisionThreadKeys(ids)).toBe(before);
+
+    second.deliver(withDecisions([]));
+    const after = useDispatchDecisionThreadKeys(ids);
+    expect(after).not.toBe(before);
+    expect(after).toStrictEqual(new Set([key(first.environmentId, threadA)]));
+  });
+
+  it("answers a thread's oldest waiting decision and keeps it while another thread changes", () => {
+    const env = newEnvironment();
+    env.deliver(
+      withDecisions([
+        decision("a-new", { raisedAt: "2026-11-21T09:10:00Z" }),
+        decision("a-old", { raisedAt: "2026-11-21T09:00:00Z" }),
+        decision("b1", { threadId: threadB }),
+      ]),
+    );
+    const before = useThreadDispatchDecision(env.environmentId, threadA);
+    expect(before).toStrictEqual({
+      cardId: "dispatch.decision:/repo#a-old",
+      decisionId: "a-old",
+      initiative: "alpha",
+      question: "Question a-old?",
+      raisedAt: "2026-11-21T09:00:00Z",
+      moreCount: 1,
+    });
+
+    env.deliver(
+      withDecisions(
+        [
+          decision("a-new", { raisedAt: "2026-11-21T09:10:00Z" }),
+          decision("a-old", { raisedAt: "2026-11-21T09:00:00Z" }),
+          decision("b1", { threadId: threadB, question: "Changed?" }),
+        ],
+        { asOf: "2026-11-21T09:45:00Z" },
+      ),
+    );
+    expect(useThreadDispatchDecision(env.environmentId, threadA)).toBe(before);
+    expect(useThreadDispatchDecision(env.environmentId, threadB)?.question).toBe("Changed?");
+  });
+
+  it("answers null for a thread without a waiting decision", () => {
+    const env = newEnvironment();
+    expect(useThreadDispatchDecision(env.environmentId, threadA)).toBeNull();
+    env.deliver(withDecisions([decision("a1", { waitsOnPerson: false })]));
+    expect(useThreadDispatchDecision(env.environmentId, threadA)).toBeNull();
+    expect(useThreadDispatchDecision(env.environmentId, threadB)).toBeNull();
+  });
+
+  it("keeps answering from the last snapshot when the stream drops", () => {
+    const env = newEnvironment();
+    const state = withDecisions([decision("a1"), decision("u1", { threadId: null })]);
+    env.deliver(state);
+    expect(useThreadDispatchDecision(env.environmentId, threadA)?.decisionId).toBe("a1");
+    env.fail(state);
+    expect(useThreadDispatchDecision(env.environmentId, threadA)?.decisionId).toBe("a1");
+    expect(useDispatchAttention(env.environmentId).unthreadedDecisionCount).toBe(1);
+  });
+
+  it("reads the whole attention for an environment", () => {
+    const env = newEnvironment();
+    env.deliver(withDecisions([decision("a1"), decision("u1", { threadId: null })]));
+    const attention = useDispatchAttention(env.environmentId);
+    expect(attention.unthreadedDecisionCount).toBe(1);
+    expect([...attention.decisionByThreadId.keys()]).toStrictEqual([threadA]);
   });
 });

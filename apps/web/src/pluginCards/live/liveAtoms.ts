@@ -11,7 +11,12 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { findRunForThread } from "@t3tools/client-runtime/runs/presentation";
+import {
+  deriveDispatchAttention,
+  findRunForThread,
+  type DispatchAttention,
+  type ThreadDispatchDecision,
+} from "@t3tools/client-runtime/runs/presentation";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -111,6 +116,82 @@ const threadRunAtom = liveSelectorAtom(
   },
   (previous, next) => previous?.role === next?.role && Equal.equals(previous?.run, next?.run),
 );
+
+function sameThreadDecision(
+  previous: ThreadDispatchDecision | null,
+  next: ThreadDispatchDecision | null,
+): boolean {
+  return previous === next || (previous !== null && next !== null && Equal.equals(previous, next));
+}
+
+function sameDispatchAttention(previous: DispatchAttention, next: DispatchAttention): boolean {
+  if (
+    previous.unthreadedDecisionCount !== next.unthreadedDecisionCount ||
+    previous.decisionByThreadId.size !== next.decisionByThreadId.size
+  ) {
+    return false;
+  }
+  for (const [threadId, decision] of next.decisionByThreadId) {
+    if (!sameThreadDecision(previous.decisionByThreadId.get(threadId) ?? null, decision)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// One derivation per environment, shared by every row that asks; it keeps its previous value
+// while the answer is unchanged, so a snapshot that only moves timestamps wakes no one.
+const dispatchAttentionAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): DispatchAttention => {
+    const next = deriveDispatchAttention(get(environmentLiveAtom(environmentId)).state);
+    const previous = get.self<DispatchAttention>();
+    return Option.isSome(previous) && sameDispatchAttention(previous.value, next)
+      ? previous.value
+      : next;
+  }),
+);
+
+const threadDispatchDecisionAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((threadId: ThreadId) =>
+    Atom.make((get): ThreadDispatchDecision | null => {
+      const next =
+        get(dispatchAttentionAtom(environmentId)).decisionByThreadId.get(threadId) ?? null;
+      const previous = get.self<ThreadDispatchDecision | null>();
+      return Option.isSome(previous) && sameThreadDecision(previous.value, next)
+        ? previous.value
+        : next;
+    }),
+  ),
+);
+
+const unthreadedDispatchDecisionTotalAtom = Atom.family((key: string) => {
+  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
+  return Atom.make((get): number =>
+    environmentIds.reduce(
+      (total, environmentId) =>
+        total + get(dispatchAttentionAtom(environmentId)).unthreadedDecisionCount,
+      0,
+    ),
+  );
+});
+
+const dispatchDecisionThreadKeysAtom = Atom.family((key: string) => {
+  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
+  return Atom.make((get): ReadonlySet<string> => {
+    const next = new Set<string>();
+    for (const environmentId of environmentIds) {
+      for (const threadId of get(dispatchAttentionAtom(environmentId)).decisionByThreadId.keys()) {
+        next.add(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+      }
+    }
+    const previous = get.self<ReadonlySet<string>>();
+    return Option.isSome(previous) &&
+      previous.value.size === next.size &&
+      [...next].every((member) => previous.value.has(member))
+      ? previous.value
+      : next;
+  });
+});
 
 const anyThreadHasOpenDecisionAtom = Atom.family((key: string) => {
   const threads: ReadonlyArray<ScopedThreadRef> = JSON.parse(key);
@@ -258,6 +339,29 @@ export function useOpenDecisionThreadKeys(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlyArray<string> {
   return useAtomValue(openDecisionThreadKeysAtom(environmentIdsKey(environmentIds)));
+}
+
+export function useDispatchAttention(environmentId: EnvironmentId): DispatchAttention {
+  return useAtomValue(dispatchAttentionAtom(environmentId));
+}
+
+export function useThreadDispatchDecision(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): ThreadDispatchDecision | null {
+  return useAtomValue(threadDispatchDecisionAtom(environmentId)(threadId));
+}
+
+export function useUnthreadedDispatchDecisionTotal(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): number {
+  return useAtomValue(unthreadedDispatchDecisionTotalAtom(environmentIdsKey(environmentIds)));
+}
+
+export function useDispatchDecisionThreadKeys(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlySet<string> {
+  return useAtomValue(dispatchDecisionThreadKeysAtom(environmentIdsKey(environmentIds)));
 }
 
 export function useThreadInitiative(

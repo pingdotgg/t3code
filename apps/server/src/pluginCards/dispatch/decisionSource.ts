@@ -480,7 +480,8 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
       for (const { record, threadId } of open) {
         const data = toDecisionCardData(record, null, "yes");
         const owners = threadId === null ? yield* raisingThreads(record) : [threadId];
-        if (decisionWaitsOnPerson(data)) {
+        const waitsOnPerson = decisionWaitsOnPerson(data);
+        if (waitsOnPerson) {
           for (const owner of owners) waiting.add(owner);
         }
         const owner = owners[0];
@@ -497,6 +498,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
           needsPerson: data.needsPerson,
           raisedAt: data.raisedAt,
           applyAfter: data.applyAfter,
+          waitsOnPerson,
         });
       }
       return {

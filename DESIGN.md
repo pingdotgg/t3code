@@ -430,7 +430,7 @@ Global `outline-ring/50` with `outline-offset: -2px` (outlines stay inside contr
 
 - **Don't** use any colour, radius, font, shadow or component that is not in the theme variables and `components/ui`. No hex or Tailwind palette colours (`bg-pink-500`) in components.
 - **Don't** use gradient text, glass cards inside the page, coloured left-edge stripes, big-number stat tiles, or uppercase eyebrow labels on sections. Section labels are 12px 500 sentence case in muted foreground.
-- **Don't** build SaaS dashboard layouts: card grids, KPI tiles, Jira or Linear style kanban boards. Lists of rows and a plain `Table` are the vocabulary.
+- **Don't** build SaaS dashboard layouts: card grids, KPI tiles, or a board that looks like another product. Lists of rows, shelf sections and a plain `Table` are the vocabulary.
 - **Don't** add drop shadows or borders around in-page groups; separate with space or a 1px `border-border` line.
 - **Don't** use the accent for decoration, headings or icons; it marks the one primary action, focus, and selection.
 - **Don't** add continuously repainting animation (spinners outside `visible-animate-spin`, shimmer, gradients that move, per-frame CSS animation).

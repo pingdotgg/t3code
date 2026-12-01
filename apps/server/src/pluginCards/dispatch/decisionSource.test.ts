@@ -361,6 +361,7 @@ it.effect("gives a chat only the decisions that map to it, placed when they were
         needsPerson: false,
         raisedAt: RAISED_AT,
         applyAfter: "2026-11-21T10:05:00Z",
+        waitsOnPerson: false,
       },
       {
         cardId: `dispatch.decision:${checkoutB}#theirs`,
@@ -374,6 +375,7 @@ it.effect("gives a chat only the decisions that map to it, placed when they were
         needsPerson: true,
         raisedAt: RAISED_AT,
         applyAfter: null,
+        waitsOnPerson: true,
       },
       {
         cardId: `dispatch.decision:${checkoutB}#theirs-extra`,
@@ -387,6 +389,7 @@ it.effect("gives a chat only the decisions that map to it, placed when they were
         needsPerson: false,
         raisedAt: RAISED_AT,
         applyAfter: null,
+        waitsOnPerson: true,
       },
     ]);
     assert.strictEqual(
@@ -744,12 +747,19 @@ it.effect("marks a chat waiting only for a decision without a default", () =>
       decisionRecord("raised-here", { grantSession: "", needsPerson: true, default: "" }),
     );
 
-    assert.deepStrictEqual((yield* source.live).waitingThreadIds, [
-      THREAD_A,
-      THREAD_B,
-      THREAD_C,
-      THREAD_E,
-    ]);
+    const live = yield* source.live;
+    assert.deepStrictEqual(live.waitingThreadIds, [THREAD_A, THREAD_B, THREAD_C, THREAD_E]);
+    assert.deepStrictEqual(
+      Object.fromEntries(live.decisions.map((entry) => [entry.decisionId, entry.waitsOnPerson])),
+      {
+        ordinary: false,
+        "unknown-protection": false,
+        "no-default": true,
+        needs: true,
+        protected: true,
+        "raised-here": true,
+      },
+    );
   }),
 );
 
