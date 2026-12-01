@@ -1028,7 +1028,7 @@ export const LABSERVANT_THEME: ThemeDefinition = {
       messageAction: "#45b8c0",
       messageActionForeground: "#0d2230",
       messageActionHover: "#62c5cc",
-      codeBackground: "#15303e",
+      codeBackground: "#0b1a23",
       codeForeground: "#eef7f9",
       searchMatchBackground: "oklch(0.55 0.1 85)",
       searchMatchForeground: "oklch(0.970151 0 0)",
