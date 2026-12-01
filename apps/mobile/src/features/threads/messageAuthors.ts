@@ -49,6 +49,20 @@ export function threadAuthorShelf(
   return wrote.size === 1 ? authorShelfKey(only) : TOGETHER_AUTHOR_SHELF;
 }
 
+/**
+ * Someone else's thread still in play: others wrote in it and `viewer` did not. Viewing it must not
+ * mark it seen, so its owner keeps it unseen until they look or it is settled.
+ */
+export function isOthersOpenThread(
+  thread: Pick<EnvironmentThreadShell, "messageAuthors" | "settledOverride">,
+  viewer: string | undefined,
+): boolean {
+  if (viewer === undefined || thread.settledOverride === "settled") return false;
+  const authors = thread.messageAuthors ?? [];
+  const me = viewer.toLowerCase();
+  return authors.length > 0 && authors.every((name) => name.toLowerCase() !== me);
+}
+
 /** Which author shelf a thread belongs in, from the authors its shell carries. */
 export function useThreadAuthorShelfOf() {
   const preferences = useAtomValue(mobilePreferencesAtom);
