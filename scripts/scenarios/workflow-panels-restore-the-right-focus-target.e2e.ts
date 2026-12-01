@@ -78,6 +78,5 @@ test(
     await tab.waitFor({ state: "hidden" });
     await expect(toggle).toBeFocused();
     await app.screenshot("after-closing-in-narrow-layout");
-    await browser.keyboard.press("Tab");
   },
 );
