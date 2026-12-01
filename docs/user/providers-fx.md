@@ -31,7 +31,7 @@ All fx instances on a machine share that machine's fx login.
 
 - **Auto-accept edits** is not supported (falls back to Supervised). Changing modes reloads the fx session.
 - On fx 0.0.14+, setting a mode in AgentVela also updates fx's saved default permission mode.
-- Steering into a running turn stops that turn and answers the new message in the same session.
+- Steering with text joins the running turn on fx 0.0.18+. A steer with attachments, or any steer on an older fx, stops the turn and answers the new message in the same session.
 
 ## Sub-agents and limitations
 
