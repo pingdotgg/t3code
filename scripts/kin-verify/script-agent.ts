@@ -178,6 +178,7 @@ async function callAll(
   fill: (value: unknown) => unknown,
   results: Array<CallResult> = [],
   cwd = process.cwd(),
+  report: Report = () => undefined,
 ) {
   let client: McpClient | undefined;
   let listed: unknown;
@@ -193,6 +194,11 @@ async function callAll(
         : typeof value === "object" && value !== null
           ? Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, withKey(entry)]))
           : value;
+  let open: { toolCallId: string; name: string } | undefined;
+  const finish = () => {
+    if (open !== undefined) report({ ...open, status: "completed" });
+    open = undefined;
+  };
   for (const call of calls) {
     const args = (call.arguments ?? {}) as Record<string, unknown>;
     if (call.name === "sleep") {
@@ -227,11 +233,17 @@ async function callAll(
       takesEvent.has(call.name) && args.sourceEventId === undefined
         ? { ...args, sourceEventId: "$event" }
         : args;
+    finish();
+    const toolCallId = NodeCrypto.randomUUID();
+    report({ toolCallId, name: call.name, status: "in_progress" });
+    // The call reads as running until the next step, so a `sleep` after it is time spent on it.
+    open = { toolCallId, name: call.name };
     const response =
       call.name === "tools/list" ? listed : await client.call(call.name, withKey(fill(withEvent)));
     key ??= /"key"\s*:\s*"([A-Z]+-\d+)"/.exec(JSON.stringify(response))?.[1];
     results.push({ name: call.name, response });
   }
+  finish();
   return results;
 }
 
@@ -299,10 +311,18 @@ function pulseOf(prompt: string): "checkIn" | "pulse" | undefined {
   return pulse;
 }
 
+/** Tells Kin a Kin tool call started or finished, as a real agent's ACP updates do, so the chat's line reads it. */
+type Report = (call: {
+  readonly toolCallId: string;
+  readonly name: string;
+  readonly status: "in_progress" | "completed";
+}) => void;
+
 async function runTurn(
   server: McpServer | undefined,
   prompt: string,
   cwd: string | undefined,
+  report?: Report,
 ): Promise<Turn> {
   await capture(server, prompt).catch(() => undefined);
   const team = await teamTurn(server, prompt);
@@ -328,7 +348,12 @@ async function runTurn(
   const scriptPath = NodePath.join(verifyDir, "turns", `${id}.json`);
   const resultPath = NodePath.join(verifyDir, "turns", `${id}.result.json`);
   // A turn re-run after a restart must not repeat its tool calls; every notice and due turn is its own.
-  if (notice === null && !due && NodeFS.existsSync(resultPath)) return { reply: "Done." };
+  if (notice === null && !due && NodeFS.existsSync(resultPath)) {
+    // A turn meant to fail fails on Kin's retry too, so the chat ends on the failed notice.
+    if (/"fail":\s*true/.test(NodeFS.readFileSync(scriptPath, "utf8")))
+      throw new Error("kin-verify: this turn fails on purpose");
+    return { reply: "Done." };
+  }
   let script: TurnScript;
   try {
     script = JSON.parse(NodeFS.readFileSync(scriptPath, "utf8")) as TurnScript;
@@ -366,7 +391,7 @@ async function runTurn(
     return mcpClient(server);
   };
   try {
-    await callAll(connect, script.calls ?? [], fill, results, cwd ?? process.cwd());
+    await callAll(connect, script.calls ?? [], fill, results, cwd ?? process.cwd(), report);
   } catch (error) {
     results.push({ name: "error", error: String(error) });
   }
@@ -417,7 +442,23 @@ function main(): void {
       case "session/prompt": {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
-        const turn = await runTurn(session?.server, promptText(params), session?.cwd);
+        const turn = await runTurn(session?.server, promptText(params), session?.cwd, (call) =>
+          send({
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: call.status === "in_progress" ? "tool_call" : "tool_call_update",
+                toolCallId: call.toolCallId,
+                title: call.name,
+                kind: "other",
+                status: call.status,
+                rawInput: { server: "kin", tool: call.name },
+                _meta: { is_mcp_tool_call: true },
+              },
+            },
+          }),
+        );
         send({
           method: "session/update",
           params: {
