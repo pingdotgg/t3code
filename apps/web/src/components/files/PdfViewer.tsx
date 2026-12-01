@@ -623,7 +623,6 @@ export default function PdfViewer(props: {
             onRetry={() => {
               setError(null);
               setPdf(null);
-              setSrc(props.src);
               setRetrying(true);
               setRevision((value) => value + 1);
             }}
