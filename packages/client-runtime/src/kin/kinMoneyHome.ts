@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 
 import { kinCount } from "./kinCount.ts";
+import { KIN_CURRENCY } from "./kinCurrency.ts";
 import {
   KIN_LIST_DEFAULT_FILTER,
   kinMoneyText,
@@ -564,6 +565,14 @@ export function kinRatesLine(
   return [first, at !== null && fetch?.failingSince != null ? words.retrying : null, own]
     .filter((part) => part !== null)
     .join(" · ");
+}
+
+/**
+ * What "Your own rates" says with none set: that Kin is using the reference rates, or, only when
+ * there are truly none, that no foreign amount gets an estimate.
+ */
+export function kinNoOwnRatesLine(profile: Pick<KinCompanyProfile, "referenceRates">): string {
+  return (profile.referenceRates ?? []).length > 0 ? KIN_CURRENCY.noOwnRates : KIN_CURRENCY.noRates;
 }
 
 // Recent
