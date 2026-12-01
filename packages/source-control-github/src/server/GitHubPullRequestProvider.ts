@@ -69,6 +69,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   review: {
     inlineComment: true,
     rangeComment: true,
+    checksLines: true,
     reply: true,
     resolve: true,
     verdicts: ["comment", "approve", "request-changes"],
