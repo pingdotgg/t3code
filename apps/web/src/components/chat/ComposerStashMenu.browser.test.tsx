@@ -197,12 +197,38 @@ it.each([false, true])(
   },
 );
 
-it("returns focus to the timeline when the close button dismisses the focused drawer", async () => {
-  await using _screen = await render(<Composer initialOpen={false} disabled />);
-  const timeline = page.getByRole("region", { name: "Message timeline" });
-  await focus(timeline.element());
-  await userEvent.click(page.getByRole("button", { name: /Open stash/ }));
-  await userEvent.click(page.getByRole("button", { name: "Close stash" }));
+it.each(["close button", "stash badge", "last deletion", "outside text", "outside input"] as const)(
+  "handles focus when the focused drawer closes via %s",
+  async (closeVia) => {
+    await using _screen = await render(<Composer initialOpen={false} disabled />);
+    const timeline = page.getByRole("region", { name: "Message timeline" });
+    const badge = page.getByRole("button", { name: /Open stash/ });
+    const search = page.getByRole("textbox", { name: "Search threads" });
+    await focus(timeline.element());
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
 
-  await expect.element(timeline).toHaveFocus();
-});
+    switch (closeVia) {
+      case "close button":
+        await userEvent.click(page.getByRole("button", { name: "Close stash" }));
+        break;
+      case "stash badge":
+        await userEvent.click(badge);
+        break;
+      case "last deletion":
+        await press("{Control>}{Backspace}{/Control}");
+        await expect.element(stash()).toBeInTheDocument();
+        await press("{Control>}{Backspace}{/Control}");
+        break;
+      case "outside text":
+        await userEvent.click(page.getByRole("status"));
+        break;
+      case "outside input":
+        await userEvent.click(search);
+        break;
+    }
+
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(closeVia === "outside input" ? search : timeline).toHaveFocus();
+  },
+);

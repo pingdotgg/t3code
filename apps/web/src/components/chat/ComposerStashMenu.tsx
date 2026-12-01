@@ -1,6 +1,14 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
-import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -78,13 +86,16 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerFocusOrigin = useRef<HTMLElement | null>(null);
 
-  const dismiss = () => {
-    const origin = drawerFocusOrigin.current;
-    if (origin?.isConnected && drawerRef.current?.contains(document.activeElement)) {
-      origin.focus({ preventScroll: true });
-    }
-    onClose();
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns focus before React removes the focused drawer
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    return () => {
+      const origin = drawerFocusOrigin.current;
+      if (origin?.isConnected && drawer?.contains(document.activeElement)) {
+        origin.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   // Both listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
@@ -95,6 +106,16 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       (event.target instanceof Element && event.target.closest('[data-prompt-stash-badge="true"]'))
     ) {
       return;
+    }
+    const origin = drawerFocusOrigin.current;
+    if (origin && drawer?.contains(document.activeElement)) {
+      drawerFocusOrigin.current = null;
+      // Let the browser focus the clicked target before recovering focus from the body.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && origin.isConnected) {
+          origin.focus({ preventScroll: true });
+        }
+      });
     }
     onClose();
   });
@@ -116,7 +137,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      dismiss();
+      onClose();
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -202,7 +223,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         aria-label={gt("Close stash")}
         aria-expanded="true"
         onPointerDown={(event) => event.preventDefault()}
-        onClick={dismiss}
+        onClick={onClose}
       >
         <ComposerBanner.Icon>
           <BookmarkIcon />
