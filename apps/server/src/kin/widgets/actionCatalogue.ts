@@ -988,15 +988,22 @@ const taxOf = (fieldsJson: string) => {
  * What else the tap changes, from the state Kin's record holds and the state the write leaves it
  * in (`settledState`, the write's own rule): Paid, owed again, staying Paid, or neither.
  */
-const amountStatus = (plan: Pick<InvoiceAmountPlan, "to" | "paidMinor" | "state" | "after">) => {
+const amountStatus = (
+  plan: Pick<InvoiceAmountPlan, "to" | "paidMinor" | "receivedMinor" | "state" | "after">,
+) => {
   const was = statusOf(plan.state);
   const now = statusOf(plan.after);
   const owed = owedOn(plan.to, plan.paidMinor);
+  // A credit note or TDS settles it without money coming in: "paid in full" is money received.
+  const paid =
+    (plan.receivedMinor ?? 0) >= plan.to.minor
+      ? "it is paid in full and marked Paid"
+      : "its balance is settled and it is marked Paid";
   if (was !== now)
     return {
       text:
         now === "Paid"
-          ? "it is paid in full and marked Paid"
+          ? paid
           : now === "Owed"
             ? `it is owed again: ${owed}`
             : `it becomes a ${now}`,
@@ -1082,7 +1089,7 @@ const invoiceAmountEntry = define({
       return yield* refuse(`${number} is ${formatMoney(from)} already. Nothing was put to anyone.`);
     if (to.minor <= 0 || to.minor < row.paid)
       return yield* refuse(
-        `${formatMoney({ minor: row.paid, currency })} is paid on ${number} already, so its amount can't go below that. Nothing was put to anyone.`,
+        `${formatMoney({ minor: row.paid, currency })} of ${number} is settled already, so its amount can't go below that. Nothing was put to anyone.`,
       );
     // The tax stays: an amount below it would leave a taxable figure under nothing.
     const tax = taxOf(row.fieldsJson);
@@ -1105,6 +1112,7 @@ const invoiceAmountEntry = define({
       from,
       to,
       paidMinor: row.paid,
+      receivedMinor: row.paid - row.withheld,
       payments: payments?.count ?? 0,
       tax,
       state: row.state,

@@ -326,6 +326,8 @@ const InvoiceAmountPlan = Schema.Struct({
   from: Schema.NullOr(KinMoney),
   to: KinMoney,
   paidMinor: Schema.Number,
+  /** Of `paidMinor`, the money received, without credit notes or TDS; absent on older cards. */
+  receivedMinor: Schema.optionalKey(Schema.Number),
   payments: Schema.Number,
   /** Its tax as drawn, which the change leaves as it is; null for none. */
   tax: Schema.optionalKey(Schema.NullOr(KinMoney)),

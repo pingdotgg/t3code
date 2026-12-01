@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { DAY_MS } from "../durations.ts";
+import * as CreditNotes from "../gendocs/creditNotes.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { markOutside } from "../lead/OutsideContent.ts";
 import {
@@ -525,6 +526,52 @@ it.effect(
         state: "waiting",
       });
     }).pipe(Effect.provide(layer)),
+);
+
+// A credit note settles an invoice without money coming in: only money received is "paid in full".
+it.effect.each([
+  { name: "a credit note alone", received: 0, credited: 300_00 },
+  { name: "a payment and a credit note", received: 200_00, credited: 100_00 },
+])("an invoice_amount card settled by $name says its balance is settled, not paid", (test) =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql, writer, invoice } = yield* juniperInvoice(400_00);
+    if (test.received > 0)
+      yield* records.pay(orgId, writer, invoice.key, {
+        amount: { minor: test.received, currency: "INR" },
+        paidOn: "2026-11-20",
+        originKey: "part",
+      });
+    yield* Effect.gen(function* () {
+      const notes = yield* CreditNotes.CreditNotes;
+      const { row } = yield* notes.draft(orgId, writer, {
+        invoice: invoice.key,
+        reason: "Invented reduced scope",
+        originKey: "credit-note",
+        amount: { minor: test.credited, currency: "INR" },
+      });
+      yield* notes.issue(orgId, writer, row.key);
+    }).pipe(Effect.provide(CreditNotes.layer));
+    const lead = yield* askTurn("INV/26-27/031 was really 300", direct.chatId);
+    const below = yield* proposeMoney(lead, {
+      kind: "invoice_amount",
+      target: invoice.key,
+      amount: "250",
+    }).pipe(Effect.flip);
+    assert.include(below.message, "₹300.00 of INV/26-27/031 is settled already");
+    const opened = yield* proposeMoney(lead, {
+      kind: "invoice_amount",
+      target: invoice.key,
+      amount: "300",
+    });
+    const { widget } = yield* chat.readAsk([meera], opened.askId);
+    assert.include(cardText(widget), "its balance is settled and it is marked Paid");
+    assert.notInclude(cardText(widget), "paid in full");
+    yield* chat.act(meera, tapOf(widget, "settle"));
+    const [saved] = yield* sql<{ outcome: string }>`SELECT json_extract(answer_json, '$.outcome')
+      AS outcome FROM kin_asks WHERE ask_id = ${opened.askId}`;
+    assert.include(saved?.outcome, "Its balance is settled and it is marked Paid.");
+    assert.include(yield* records.get(orgId, invoice.key), { amountMinor: 300_00, state: "done" });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect(
