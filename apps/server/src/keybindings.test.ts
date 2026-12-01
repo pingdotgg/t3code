@@ -917,3 +917,81 @@ it.live("reloads a symlinked keybindings file when its target is edited", () =>
     Effect.provide(Layer.provideMerge(layerKeybindings(), NodeServices.layer)),
   ),
 );
+
+it.live("follows a keybindings symlink retargeted to another file", () =>
+  Effect.gen(function* () {
+    const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const targetA = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-keybindings-a-" }),
+      "keys.json",
+    );
+    const targetB = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-keybindings-b-" }),
+      "keys.json",
+    );
+    yield* writeKeybindingsConfig(targetA, [{ key: "mod+k", command: "script.alpha.run" }]);
+    yield* fs.makeDirectory(path.dirname(keybindingsConfigPath), { recursive: true });
+    yield* fs.symlink(targetA, keybindingsConfigPath);
+
+    const keybindings = yield* Keybindings.Keybindings;
+    yield* keybindings.start;
+    const changes = yield* keybindings.subscribeChanges;
+    const awaitRule = (command: string) =>
+      changes.pipe(
+        Stream.filter((event) => event.keybindings.some((rule) => rule.command === command)),
+        Stream.runHead,
+        Effect.timeoutOption("3 seconds"),
+      );
+
+    yield* writeKeybindingsConfig(targetB, [{ key: "mod+k", command: "script.beta.run" }]);
+    const nextLink = `${keybindingsConfigPath}.next`;
+    yield* fs.symlink(targetB, nextLink);
+    yield* fs.rename(nextLink, keybindingsConfigPath);
+    assert.isTrue(Option.isSome(yield* awaitRule("script.beta.run")));
+
+    yield* writeKeybindingsConfig(targetB, [{ key: "mod+k", command: "script.gamma.run" }]);
+    assert.isTrue(Option.isSome(yield* awaitRule("script.gamma.run")));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.provideMerge(layerKeybindings(), NodeServices.layer)),
+  ),
+);
+
+it.live("follows an intermediate link retargeted behind the keybindings symlink", () =>
+  Effect.gen(function* () {
+    const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-keybindings-chain-" });
+    const work = path.join(dotfiles, "work.json");
+    const home = path.join(dotfiles, "home.json");
+    const profile = path.join(dotfiles, "keys.json");
+    yield* writeKeybindingsConfig(work, [{ key: "mod+k", command: "script.work.run" }]);
+    yield* writeKeybindingsConfig(home, [{ key: "mod+k", command: "script.home.run" }]);
+    yield* fs.symlink(work, profile);
+    yield* fs.makeDirectory(path.dirname(keybindingsConfigPath), { recursive: true });
+    yield* fs.symlink(profile, keybindingsConfigPath);
+
+    const keybindings = yield* Keybindings.Keybindings;
+    yield* keybindings.start;
+    const changes = yield* keybindings.subscribeChanges;
+    const awaitRule = (command: string) =>
+      changes.pipe(
+        Stream.filter((event) => event.keybindings.some((rule) => rule.command === command)),
+        Stream.runHead,
+        Effect.timeoutOption("4 seconds"),
+      );
+
+    yield* fs.symlink(home, `${profile}.next`);
+    yield* fs.rename(`${profile}.next`, profile);
+    assert.isTrue(Option.isSome(yield* awaitRule("script.home.run")));
+
+    yield* writeKeybindingsConfig(home, [{ key: "mod+k", command: "script.edited.run" }]);
+    assert.isTrue(Option.isSome(yield* awaitRule("script.edited.run")));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.provideMerge(layerKeybindings(), NodeServices.layer)),
+  ),
+);
