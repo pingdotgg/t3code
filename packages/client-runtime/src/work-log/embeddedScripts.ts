@@ -66,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -334,7 +334,11 @@ function programIndex(words: ReadonlyArray<Word>): number {
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         const takesValue =
-          isOption && (valueOptions.has(value) || (isTimeout && /^-[fpv]*[ks]$/u.test(value)));
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKPSVbiklnsv]+[ugCD]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;

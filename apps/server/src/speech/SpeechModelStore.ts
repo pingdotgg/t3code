@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import type { HttpClientError } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -296,13 +295,15 @@ const make = Effect.gen(function* () {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
         if (linked.length > 0) return finalPath;
       }
-      const partialPath = `${finalPath}.${yield* random.uuidV4()}.part`;
+      // A fixed name lets a later download, or one after a restart, resume the bytes received.
+      const partialPath = `${finalPath}.part`;
       const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
       return yield* Effect.gen(function* () {
-        for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+        // Transport and disk failures resume from the partial file; a bad response does not.
+        // Only attempts that receive nothing count against the budget.
+        for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
-          // Transport and disk failures resume from the partial file; a bad response does not.
           const downloaded = yield* fetchInto(
             model,
             url,
@@ -311,11 +312,16 @@ const make = Effect.gen(function* () {
             progress.onProgress,
           ).pipe(
             Effect.catchIf(
-              (error) => attempt < DOWNLOAD_ATTEMPTS && error._tag !== "SpeechModelDownloadError",
-              () => Effect.succeed(-1),
+              (error) => error._tag !== "SpeechModelDownloadError",
+              (error) => Effect.succeed(error),
             ),
           );
           if (downloaded === model.size) break;
+          const received = Number((yield* statFile(partialPath))?.size ?? 0);
+          failures = received > offset ? 0 : failures + 1;
+          if (failures < DOWNLOAD_ATTEMPTS) continue;
+          if (typeof downloaded === "number") break;
+          return yield* downloaded;
         }
         progress.onVerificationStart?.();
         const complete = yield* expectedFile(model, partialPath);
@@ -330,10 +336,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
         return finalPath;
       }).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : fs.remove(partialPath, { force: true }).pipe(Effect.ignore),
+        // Bytes that do not match the catalog are discarded; an error status keeps them.
+        Effect.tapError((error) =>
+          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
+            ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
         ),
       );
     },
