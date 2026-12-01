@@ -1896,3 +1896,33 @@ it.effect(
         assert.notInclude(woken[0]!.json, card);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "ask ids reveal no count, and a hidden card's dismissal answers no agent as if it existed",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, open, sql } = yield* seed();
+      const first = yield* open({ clientId: "first" });
+      const hidden = yield* kinCard(asks, { about: ["P-20"], clientId: "hidden" });
+      const second = yield* open({ clientId: "second" });
+      for (const { askId } of [first, hidden, second]) {
+        assert.match(askId, /^ASK-[0-9A-Z]{5}$/);
+        assert.notMatch(askId, /^ASK-\d+$/);
+      }
+      assert.strictEqual(new Set([first.askId, hidden.askId, second.askId]).size, 3);
+      // Zoya dismisses Kin's own card about P-20: an agent's ask about P-20 is asked as usual.
+      const { widget } = yield* asks.read(hidden.askId, [zoya]);
+      yield* chat.act(zoya, { ...tap(widget), actionId: KIN_CHOICE_DISMISS_ACTION });
+      assert.deepStrictEqual(
+        yield* sql`SELECT ending FROM kin_asks WHERE ask_id = ${hidden.askId}`,
+        [{ ending: "answered" }],
+      );
+      const after = yield* open({ clientId: "after", about: ["P-20"] });
+      assert.notStrictEqual(after.askId, hidden.askId);
+      // Existing ids keep working: an old sequential id still reads.
+      yield* sql`UPDATE kin_asks SET ask_id = 'ASK-1' WHERE ask_id = ${first.askId}`;
+      yield* sql`UPDATE kin_widgets SET state_json = json_set(state_json, '$.askId', 'ASK-1')
+        WHERE widget_id = (SELECT widget_id FROM kin_asks WHERE ask_id = 'ASK-1')`;
+      assert.strictEqual((yield* asks.read("ASK-1", [zoya])).askId, "ASK-1");
+    }).pipe(Effect.provide(layer)),
+);

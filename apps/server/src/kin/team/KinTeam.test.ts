@@ -931,7 +931,7 @@ it.effect("team: its card is an ask that lives until answered, expiry or moot", 
           AND type = 'choice'`;
       const [card] = yield* cards;
       const askId = (JSON.parse(card!.state) as { askId?: string }).askId;
-      assert.match(askId ?? "", /^ASK-\d+$/);
+      assert.match(askId ?? "", /^ASK-[0-9A-Z]{5}$/);
       assert.deepStrictEqual(
         yield* sql`SELECT (SELECT a.ask_id FROM kin_asks a WHERE a.org_id = w.org_id
             AND a.widget_id = w.widget_id) AS "askId"

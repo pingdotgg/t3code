@@ -205,6 +205,9 @@ const AnswerJson = Schema.fromJsonString(StoredAnswer);
 const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
 const privateStampKey = (key: string) => "ask-private:" + key;
+/** Crockford's base32: no I, L, O or U to misread; 32 divides 256, so each byte maps evenly. */
+const ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const ID_LENGTH = 5;
 /** The action catalogue imports much of Kin, so it is read at the call: at load it is a cycle. */
 const catalogue = Effect.promise(() => import("../widgets/actionCatalogue.ts"));
 type EntryFor = Effect.Success<typeof catalogue>["entryFor"];
@@ -317,6 +320,17 @@ const make = Effect.gen(function* () {
     const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND request_key = ${key}`;
     return { key, row };
+  });
+
+  /** A public id that says nothing of how many asks there are; `serial` stays internal. */
+  const freshId = Effect.fn("KinAsks.freshId")(function* (orgId: KinOrgId) {
+    for (;;) {
+      const bytes = NodeCrypto.randomBytes(ID_LENGTH);
+      const askId = `ASK-${Array.from(bytes, (byte) => ID_ALPHABET[byte % ID_ALPHABET.length]).join("")}`;
+      const [taken] =
+        yield* sql`SELECT 1 FROM kin_asks WHERE org_id = ${orgId} AND ask_id = ${askId}`;
+      if (taken === undefined) return askId;
+    }
   });
 
   const agentSource = Effect.fn("KinAsks.agentSource")(function* (input: Request & AgentSource) {
@@ -701,10 +715,12 @@ const make = Effect.gen(function* () {
     const counted = sql`AND ${sql.literal(agentsOwn)}`;
     // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
     const sameMaker = sql`AND json_extract(request_key, '$[0]') = ${makerOf(input)}`;
+    // Only a dismissal the caller may know of answers it: anything else is as if it never was.
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
         FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
-          ${seen} AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
+          AND agent_id = ${agentId} ${sameMaker} ${seen}
+          AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
           AND ended_at > ${now - 7 * DAY_MS}
           AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
         ORDER BY ended_at DESC LIMIT 1`;
@@ -772,7 +788,7 @@ const make = Effect.gen(function* () {
     const [next] = yield* sql<{ serial: number }>`SELECT COALESCE(MAX(serial), 0) + 1 AS serial
       FROM kin_asks WHERE org_id = ${orgId}`;
     const serial = next!.serial;
-    const askId = `ASK-${serial}`;
+    const askId = yield* freshId(orgId);
     yield* stampEvent(orgId, askStampKey(askId), outside);
     yield* stampEvent(orgId, privateStampKey(askId), privatePerson ?? undefined);
     const { state, blocks } = yield* draw(card, {
