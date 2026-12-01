@@ -629,30 +629,28 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => keybindingsConfigPathResolved),
     );
     const linkTargetReady = yield* Deferred.make<void>();
-    if (linkTargetPath === keybindingsConfigPathResolved) {
-      yield* Deferred.succeed(linkTargetReady, undefined);
-    }
-    const linkTargetEvents =
-      linkTargetPath === keybindingsConfigPathResolved
-        ? Stream.empty
-        : watchDirectoryReplacements(
-            (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
-            Stream.unwrap(
-              Effect.gen(function* () {
-                const registered = yield* Deferred.make<void>();
-                return Stream.merge(
-                  watchFileChanges(linkTargetPath, registered).pipe(
-                    Stream.ignoreCause({ log: true }),
+    const isLinked = linkTargetPath !== keybindingsConfigPathResolved;
+    if (!isLinked) yield* Deferred.succeed(linkTargetReady, undefined);
+    const linkTargetEvents = !isLinked
+      ? Stream.empty
+      : watchDirectoryReplacements(
+          (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const registered = yield* Deferred.make<void>();
+              return Stream.merge(
+                watchFileChanges(linkTargetPath, registered).pipe(
+                  Stream.ignoreCause({ log: true }),
+                ),
+                Stream.fromEffect(
+                  Deferred.await(registered).pipe(
+                    Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
                   ),
-                  Stream.fromEffect(
-                    Deferred.await(registered).pipe(
-                      Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
-                    ),
-                  ).pipe(Stream.drain),
-                );
-              }),
-            ),
-          );
+                ).pipe(Stream.drain),
+              );
+            }),
+          ),
+        );
 
     // Saves emit multiple events; fs.watch may fire before content is flushed.
     const keybindingsEvents = fs.watch(keybindingsConfigDir).pipe(
