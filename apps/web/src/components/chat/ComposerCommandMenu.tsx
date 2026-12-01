@@ -108,6 +108,13 @@ export type ComposerCommandItem =
 
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
+function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
+  return (
+    node instanceof Element &&
+    (list.contains(node) || node.closest(`[aria-controls="${CSS.escape(listId)}"]`) !== null)
+  );
+}
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
@@ -133,22 +140,28 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
     if (!props.activeItemId || !listRef.current) return;
+    const focused = listRef.current.ownerDocument.activeElement;
+    if (
+      focused &&
+      focused !== focused.ownerDocument.body &&
+      !isOwnFocusTarget(listRef.current, props.listId, focused)
+    ) {
+      setDescriptionDismissed(true);
+    }
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
     el?.scrollIntoView({ block: "nearest" });
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
-  }, [props.activeItemId]);
+  }, [props.activeItemId, props.listId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const doc = list.ownerDocument;
-    const owner = `[aria-controls="${CSS.escape(props.listId)}"]`;
-    const isOwn = (node: EventTarget | null) =>
-      node instanceof Element && (list.contains(node) || node.closest(owner) !== null);
+    const isOwn = (node: EventTarget | null) => isOwnFocusTarget(list, props.listId, node);
     const ac = new AbortController();
     const onFocusIn = (event: FocusEvent) => {
       if (!isOwn(event.target) || list.closest(HIDDEN_BY_MODAL)) return;
