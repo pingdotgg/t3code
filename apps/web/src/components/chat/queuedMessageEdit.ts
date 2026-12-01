@@ -13,6 +13,7 @@ import type {
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -26,6 +27,11 @@ import {
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
 import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  cancelPreparingComposerImages,
+  countPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+} from "./preparingComposerImages";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -94,6 +100,7 @@ export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
   }
+  cancelPreparingComposerImages(composerTargetKey(target));
   store.clearComposerContent(target);
   store.clearDraftThread(target);
 }
@@ -120,6 +127,8 @@ export function recoverQueuedMessageEdit(input: {
     draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
       ? { ...draft, prompt: strippedPrompt }
       : draft;
+  const editKey = composerTargetKey(input.editTarget);
+  const hasPreparingImages = countPreparingComposerImages(editKey) > 0;
   const modelSelection = draft?.activeProvider
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
@@ -129,12 +138,13 @@ export function recoverQueuedMessageEdit(input: {
     editChanged:
       modelChanged ||
       input.removedExistingAttachment === true ||
+      hasPreparingImages ||
       !Equal.equals(draft?.replyTo ?? null, input.originalReplyTo) ||
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      composerDraftHasUserContent(recoveredDraft) &&
+      (composerDraftHasUserContent(recoveredDraft) || hasPreparingImages) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
   if (recovery === "kept") {
@@ -142,6 +152,7 @@ export function recoverQueuedMessageEdit(input: {
       store.setPrompt(input.editTarget, strippedPrompt);
     }
     store.moveComposerContent(input.editTarget, input.threadTarget);
+    movePreparingComposerImagesToThread(editKey, input.threadTarget);
     if (modelChanged)
       store.setModelSelection(input.threadTarget, modelSelection, {
         explicit: true,
