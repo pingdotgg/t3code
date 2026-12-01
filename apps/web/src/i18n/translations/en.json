@@ -1,4 +1,9 @@
 {
+  "2c8f841a78699887": "The host refused the change. Refresh and try again.",
+  "7c5a90bf39328351": "This description changed elsewhere since you started editing. Your draft is kept below.",
+  "8fc15cfdaa9abfc6": "Show the current description",
+  "5574a212c0cd0256": "Discard my draft",
+  "e5d6dc0c92c17ff7": "Keep my draft",
   "6c6e16b9488f8b91": "Scroll to read all of it.",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
   "011b1ef726fa9928": "Scroll each part to read all of it.",
@@ -12777,7 +12782,6 @@
   "8eeb9cb07d7c59e1": "Kind of question",
   "e4d1316c85ed7066": "No questions of this kind wait on you.",
   "e2131cbec8accfe3": "All kinds",
-  "38705c4188d2be27": "Questions by kind",
   "46d614fa7b4bf1e5": "Workflow runs",
   "1c635faa2fb45b8b": "Has not run yet.",
   "156ff7b625287a1e": "Hide skipped",
@@ -13303,9 +13307,6 @@
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
   "cc33fdbe7deb587e": "Select a run first",
-  "2c8f841a78699887": "The host refused the change. Refresh and try again.",
-  "7c5a90bf39328351": "This description changed elsewhere since you started editing. Your draft is kept below.",
-  "8fc15cfdaa9abfc6": "Show the current description",
-  "5574a212c0cd0256": "Discard my draft",
-  "e5d6dc0c92c17ff7": "Keep my draft"
+  "e3588d60727537d6": "Could not move the queued message to the stash",
+  "4cc9772e657ae667": "The message is still queued."
 }

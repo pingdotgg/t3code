@@ -1,4 +1,9 @@
 {
+  "2c8f841a78699887": "L’hôte a refusé la modification. Actualisez et réessayez.",
+  "7c5a90bf39328351": "Cette description a été modifiée ailleurs depuis que vous avez commencé à la modifier. Votre brouillon est conservé ci-dessous.",
+  "8fc15cfdaa9abfc6": "Afficher la description actuelle",
+  "5574a212c0cd0256": "Abandonner mon brouillon",
+  "e5d6dc0c92c17ff7": "Garder mon brouillon",
   "6c6e16b9488f8b91": "Faites défiler pour tout lire.",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} caractère au milieu n’est pas affiché.} other {… {hidden} caractères au milieu ne sont pas affichés.}} Le texte se termine par :",
   "011b1ef726fa9928": "Faites défiler chaque partie pour la lire en entier.",
@@ -12768,7 +12773,6 @@
   "8eeb9cb07d7c59e1": "Type de question",
   "e4d1316c85ed7066": "Aucune question de ce type ne vous attend.",
   "e2131cbec8accfe3": "Tous les types",
-  "38705c4188d2be27": "Questions par type",
   "46d614fa7b4bf1e5": "Exécutions de workflow",
   "1c635faa2fb45b8b": "Pas encore exécuté.",
   "156ff7b625287a1e": "Masquer les éléments ignorés",
@@ -13295,9 +13299,6 @@
   "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
   "987dc6b9898eff50": "Exécution du workflow",
   "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
-  "2c8f841a78699887": "L’hôte a refusé la modification. Actualisez et réessayez.",
-  "7c5a90bf39328351": "Cette description a été modifiée ailleurs depuis que vous avez commencé à la modifier. Votre brouillon est conservé ci-dessous.",
-  "8fc15cfdaa9abfc6": "Afficher la description actuelle",
-  "5574a212c0cd0256": "Abandonner mon brouillon",
-  "e5d6dc0c92c17ff7": "Garder mon brouillon"
+  "e3588d60727537d6": "Impossible de déplacer le message en file d’attente vers le stash",
+  "4cc9772e657ae667": "Le message est toujours en file d’attente."
 }

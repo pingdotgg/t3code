@@ -1,4 +1,10 @@
 {
+  "70283068f9bb4114": "Den här beskrivningen har ändrats någon annanstans sedan du började redigera. Ditt utkast finns kvar ovan.",
+  "daf41681db7a899a": "Dölj den aktuella beskrivningen",
+  "8fc15cfdaa9abfc6": "Visa den aktuella beskrivningen",
+  "2d98551f5e3365ac": "Ingen beskrivning angiven.",
+  "5574a212c0cd0256": "Kasta mitt utkast",
+  "e5d6dc0c92c17ff7": "Behåll mitt utkast",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} tecken i mitten visas inte.} other {… {hidden} tecken i mitten visas inte.}} Texten slutar med:",
   "4bcfa3b976a421cf": "Sidochatt",
   "23be753133ae6950": "Tråd",
@@ -5883,11 +5889,5 @@
   "f8cfb0a4af931a49": "Favoriter",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
-  "70283068f9bb4114": "Den här beskrivningen har ändrats någon annanstans sedan du började redigera. Ditt utkast finns kvar ovan.",
-  "daf41681db7a899a": "Dölj den aktuella beskrivningen",
-  "8fc15cfdaa9abfc6": "Visa den aktuella beskrivningen",
-  "2d98551f5e3365ac": "Ingen beskrivning angiven.",
-  "5574a212c0cd0256": "Kasta mitt utkast",
-  "e5d6dc0c92c17ff7": "Behåll mitt utkast"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
 }

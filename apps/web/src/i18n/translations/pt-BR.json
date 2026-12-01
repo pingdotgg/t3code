@@ -1,4 +1,9 @@
 {
+  "2c8f841a78699887": "O host recusou a alteração. Atualize e tente novamente.",
+  "7c5a90bf39328351": "Esta descrição foi alterada em outro lugar desde que você começou a editá-la. Seu rascunho foi mantido abaixo.",
+  "8fc15cfdaa9abfc6": "Mostrar a descrição atual",
+  "5574a212c0cd0256": "Descartar meu rascunho",
+  "e5d6dc0c92c17ff7": "Manter meu rascunho",
   "6c6e16b9488f8b91": "Role para ler tudo.",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} caractere do meio não é exibido.} other {… {hidden} caracteres do meio não são exibidos.}} O texto termina com:",
   "011b1ef726fa9928": "Role cada parte para ler tudo.",
@@ -12768,7 +12773,6 @@
   "8eeb9cb07d7c59e1": "Tipo de pergunta",
   "e4d1316c85ed7066": "Nenhuma pergunta desse tipo aguarda você.",
   "e2131cbec8accfe3": "Todos os tipos",
-  "38705c4188d2be27": "Perguntas por tipo",
   "46d614fa7b4bf1e5": "Execuções de workflow",
   "1c635faa2fb45b8b": "Ainda não foi executado.",
   "156ff7b625287a1e": "Ocultar puladas",
@@ -13295,9 +13299,6 @@
   "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
   "cc33fdbe7deb587e": "Selecione uma execução primeiro",
-  "2c8f841a78699887": "O host recusou a alteração. Atualize e tente novamente.",
-  "7c5a90bf39328351": "Esta descrição foi alterada em outro lugar desde que você começou a editá-la. Seu rascunho foi mantido abaixo.",
-  "8fc15cfdaa9abfc6": "Mostrar a descrição atual",
-  "5574a212c0cd0256": "Descartar meu rascunho",
-  "e5d6dc0c92c17ff7": "Manter meu rascunho"
+  "e3588d60727537d6": "Não foi possível mover a mensagem da fila para o stash",
+  "4cc9772e657ae667": "A mensagem ainda está na fila."
 }

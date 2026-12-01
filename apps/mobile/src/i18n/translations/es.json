@@ -1,4 +1,10 @@
 {
+  "70283068f9bb4114": "Esta descripción cambió en otro lugar desde que empezaste a editarla. Tu borrador se conserva arriba.",
+  "daf41681db7a899a": "Ocultar la descripción actual",
+  "8fc15cfdaa9abfc6": "Mostrar la descripción actual",
+  "2d98551f5e3365ac": "No se proporcionó ninguna descripción.",
+  "5574a212c0cd0256": "Descartar mi borrador",
+  "e5d6dc0c92c17ff7": "Conservar mi borrador",
   "035aab5e99159bd8": "{count, plural, one {… No se muestra {hidden} carácter del medio.} other {… No se muestran {hidden} caracteres del medio.}} El texto termina con:",
   "4bcfa3b976a421cf": "Chat lateral",
   "23be753133ae6950": "Hilo",
@@ -5877,11 +5883,5 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
-  "70283068f9bb4114": "Esta descripción cambió en otro lugar desde que empezaste a editarla. Tu borrador se conserva arriba.",
-  "daf41681db7a899a": "Ocultar la descripción actual",
-  "8fc15cfdaa9abfc6": "Mostrar la descripción actual",
-  "2d98551f5e3365ac": "No se proporcionó ninguna descripción.",
-  "5574a212c0cd0256": "Descartar mi borrador",
-  "e5d6dc0c92c17ff7": "Conservar mi borrador"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }

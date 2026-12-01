@@ -1,4 +1,10 @@
 {
+  "70283068f9bb4114": "Esta descrição foi alterada em outro lugar desde que você começou a editá-la. Seu rascunho foi mantido acima.",
+  "daf41681db7a899a": "Ocultar a descrição atual",
+  "8fc15cfdaa9abfc6": "Mostrar a descrição atual",
+  "2d98551f5e3365ac": "Nenhuma descrição fornecida.",
+  "5574a212c0cd0256": "Descartar meu rascunho",
+  "e5d6dc0c92c17ff7": "Manter meu rascunho",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} caractere do meio não é exibido.} other {… {hidden} caracteres do meio não são exibidos.}} O texto termina com:",
   "4bcfa3b976a421cf": "Chat paralelo",
   "23be753133ae6950": "Thread",
@@ -5877,11 +5883,5 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
-  "70283068f9bb4114": "Esta descrição foi alterada em outro lugar desde que você começou a editá-la. Seu rascunho foi mantido acima.",
-  "daf41681db7a899a": "Ocultar a descrição atual",
-  "8fc15cfdaa9abfc6": "Mostrar a descrição atual",
-  "2d98551f5e3365ac": "Nenhuma descrição fornecida.",
-  "5574a212c0cd0256": "Descartar meu rascunho",
-  "e5d6dc0c92c17ff7": "Manter meu rascunho"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
 }

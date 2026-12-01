@@ -1,4 +1,10 @@
 {
+  "70283068f9bb4114": "Ten opis został zmieniony w innym miejscu, odkąd zacząłeś edycję. Twój szkic jest zachowany powyżej.",
+  "8fc15cfdaa9abfc6": "Pokaż bieżący opis",
+  "daf41681db7a899a": "Ukryj bieżący opis",
+  "2d98551f5e3365ac": "Nie podano opisu.",
+  "5574a212c0cd0256": "Odrzuć mój szkic",
+  "e5d6dc0c92c17ff7": "Zachowaj mój szkic",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} znak w środku nie jest wyświetlany.} few {… {hidden} znaki w środku nie są wyświetlane.} many {… {hidden} znaków w środku nie jest wyświetlanych.} other {… {hidden} znaków w środku nie jest wyświetlanych.}} Tekst kończy się na:",
   "4bcfa3b976a421cf": "Czat boczny",
   "23be753133ae6950": "Wątek",
@@ -5885,11 +5891,5 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
-  "70283068f9bb4114": "Ten opis został zmieniony w innym miejscu, odkąd zacząłeś edycję. Twój szkic jest zachowany powyżej.",
-  "8fc15cfdaa9abfc6": "Pokaż bieżący opis",
-  "daf41681db7a899a": "Ukryj bieżący opis",
-  "2d98551f5e3365ac": "Nie podano opisu.",
-  "5574a212c0cd0256": "Odrzuć mój szkic",
-  "e5d6dc0c92c17ff7": "Zachowaj mój szkic"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
 }

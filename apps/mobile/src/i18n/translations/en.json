@@ -1,4 +1,10 @@
 {
+  "70283068f9bb4114": "This description changed elsewhere since you started editing. Your draft is kept above.",
+  "daf41681db7a899a": "Hide the current description",
+  "8fc15cfdaa9abfc6": "Show the current description",
+  "2d98551f5e3365ac": "No description provided.",
+  "5574a212c0cd0256": "Discard my draft",
+  "e5d6dc0c92c17ff7": "Keep my draft",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
   "4bcfa3b976a421cf": "Side chat",
   "23be753133ae6950": "Thread",
@@ -5885,11 +5891,5 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
-  "70283068f9bb4114": "This description changed elsewhere since you started editing. Your draft is kept above.",
-  "daf41681db7a899a": "Hide the current description",
-  "8fc15cfdaa9abfc6": "Show the current description",
-  "2d98551f5e3365ac": "No description provided.",
-  "5574a212c0cd0256": "Discard my draft",
-  "e5d6dc0c92c17ff7": "Keep my draft"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
 }

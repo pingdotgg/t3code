@@ -1,4 +1,9 @@
 {
+  "2c8f841a78699887": "El host rechazó el cambio. Actualiza e inténtalo de nuevo.",
+  "7c5a90bf39328351": "Esta descripción cambió en otro lugar desde que empezaste a editarla. Tu borrador se conserva abajo.",
+  "8fc15cfdaa9abfc6": "Mostrar la descripción actual",
+  "5574a212c0cd0256": "Descartar mi borrador",
+  "e5d6dc0c92c17ff7": "Conservar mi borrador",
   "6c6e16b9488f8b91": "Desplázate para leerlo todo.",
   "035aab5e99159bd8": "{count, plural, one {… No se muestra {hidden} carácter del medio.} other {… No se muestran {hidden} caracteres del medio.}} El texto termina con:",
   "011b1ef726fa9928": "Desplázate en cada parte para leerla entera.",
@@ -12763,7 +12768,6 @@
   "8eeb9cb07d7c59e1": "Tipo de pregunta",
   "e4d1316c85ed7066": "No hay preguntas de este tipo esperándote.",
   "e2131cbec8accfe3": "Todos los tipos",
-  "38705c4188d2be27": "Preguntas por tipo",
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
   "1c635faa2fb45b8b": "Aún no se ha ejecutado.",
   "156ff7b625287a1e": "Ocultar omitidos",
@@ -13290,9 +13294,6 @@
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
   "cc33fdbe7deb587e": "Selecciona primero una ejecución",
-  "2c8f841a78699887": "El host rechazó el cambio. Actualiza e inténtalo de nuevo.",
-  "7c5a90bf39328351": "Esta descripción cambió en otro lugar desde que empezaste a editarla. Tu borrador se conserva abajo.",
-  "8fc15cfdaa9abfc6": "Mostrar la descripción actual",
-  "5574a212c0cd0256": "Descartar mi borrador",
-  "e5d6dc0c92c17ff7": "Conservar mi borrador"
+  "e3588d60727537d6": "No se pudo mover el mensaje en cola al stash",
+  "4cc9772e657ae667": "El mensaje sigue en la cola."
 }

@@ -1,4 +1,9 @@
 {
+  "2c8f841a78699887": "Host odrzucił zmianę. Odśwież i spróbuj ponownie.",
+  "7c5a90bf39328351": "Ten opis został zmieniony w innym miejscu, odkąd zacząłeś edycję. Twój szkic jest zachowany poniżej.",
+  "8fc15cfdaa9abfc6": "Pokaż bieżący opis",
+  "5574a212c0cd0256": "Odrzuć mój szkic",
+  "e5d6dc0c92c17ff7": "Zachowaj mój szkic",
   "6c6e16b9488f8b91": "Przewiń, aby przeczytać całość.",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} znak w środku nie jest wyświetlany.} few {… {hidden} znaki w środku nie są wyświetlane.} many {… {hidden} znaków w środku nie jest wyświetlanych.} other {… {hidden} znaków w środku nie jest wyświetlanych.}} Tekst kończy się na:",
   "011b1ef726fa9928": "Przewiń każdą część, aby przeczytać całość.",
@@ -12740,7 +12745,6 @@
   "8eeb9cb07d7c59e1": "Rodzaj pytania",
   "e4d1316c85ed7066": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
   "e2131cbec8accfe3": "Wszystkie rodzaje",
-  "38705c4188d2be27": "Pytania według rodzaju",
   "46d614fa7b4bf1e5": "Uruchomienia workflowów",
   "1c635faa2fb45b8b": "Jeszcze się nie uruchomiło.",
   "156ff7b625287a1e": "Ukryj pominięte",
@@ -13303,9 +13307,6 @@
   "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
   "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
-  "2c8f841a78699887": "Host odrzucił zmianę. Odśwież i spróbuj ponownie.",
-  "7c5a90bf39328351": "Ten opis został zmieniony w innym miejscu, odkąd zacząłeś edycję. Twój szkic jest zachowany poniżej.",
-  "8fc15cfdaa9abfc6": "Pokaż bieżący opis",
-  "5574a212c0cd0256": "Odrzuć mój szkic",
-  "e5d6dc0c92c17ff7": "Zachowaj mój szkic"
+  "e3588d60727537d6": "Nie udało się przenieść wiadomości z kolejki do schowka",
+  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce."
 }
