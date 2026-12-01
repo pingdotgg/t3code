@@ -458,3 +458,93 @@ it.effect(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+/** Everything a card shows a person, in any client: question, detail, buttons and facts. */
+const cardText = (widget: Pick<KinWidget, "state">) => {
+  const state = decode(widget.state);
+  const blocks = decodeKinAskBlocks(state.blocks)!;
+  return [
+    state.question ?? "",
+    state.detail ?? "",
+    ...blocks.buttons.map((one) => `${one.label} ${one.line ?? ""}`),
+    ...blocks.show.map((one) => JSON.stringify(one)),
+  ].join("\n");
+};
+
+it.effect(
+  "an invoice_amount card says when its tap marks the invoice paid in full, or owed again",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, writer, invoice } = yield* juniperInvoice(400_00);
+      yield* records.pay(orgId, writer, invoice.key, {
+        amount: { minor: 300_00, currency: "INR" },
+        paidOn: "2026-11-20",
+        originKey: "part",
+      });
+      const lead = yield* askTurn("INV/26-27/031 was really 300", direct.chatId);
+      const settles = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "300",
+      });
+      const first = (yield* chat.readAsk([meera], settles.askId)).widget;
+      assert.include(cardText(first), "it is paid in full and marked Paid");
+      assert.include(cardText(first), '"label":"Status","value":"Paid","was":"Owed"');
+      yield* chat.act(meera, tapOf(first, "settle"));
+      assert.include(yield* records.get(orgId, invoice.key), {
+        amountMinor: 300_00,
+        state: "done",
+      });
+
+      const reopens = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "350",
+      });
+      const second = (yield* chat.readAsk([meera], reopens.askId)).widget;
+      assert.include(cardText(second), "it is owed again: ₹50.00");
+      assert.include(cardText(second), '"label":"Status","value":"Owed","was":"Paid"');
+      yield* chat.act(meera, tapOf(second, "reopen"));
+      assert.include(yield* records.get(orgId, invoice.key), {
+        amountMinor: 350_00,
+        state: "waiting",
+      });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an invoice_amount card on a taxed invoice states the tax that stays and the taxable change",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, sql, invoice } = yield* juniperInvoice(400_00);
+      const tax = (minor: number) =>
+        sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.tax',
+            json(${JSON.stringify({ minor, currency: "INR" })}))
+          WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+      yield* tax(40_00);
+      const lead = yield* askTurn("INV/26-27/031 is 450", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "450",
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const text = cardText(widget);
+      assert.include(text, "tax stays ₹40.00 (taxable ₹360.00 → ₹410.00)");
+      assert.include(text, '"label":"Taxable","value":"₹410.00","was":"₹360.00"');
+      assert.include(decode(widget.state).detail, "Tax: ₹40.00, unchanged");
+      // Its tax changed under the card, even with no new revision: the tap is stale.
+      yield* tax(45_00);
+      yield* chat.act(meera, tapOf(widget, "after-tax")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 400_00);
+      const below = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "30",
+      }).pipe(Effect.flip);
+      assert.strictEqual(
+        below.message,
+        "INV/26-27/031 carries ₹45.00 of tax, so its amount can't be less than that. Nothing was put to anyone.",
+      );
+    }).pipe(Effect.provide(layer)),
+);

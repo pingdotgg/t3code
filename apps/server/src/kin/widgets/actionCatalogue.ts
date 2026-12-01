@@ -4,6 +4,7 @@ import {
   KIN_CHOICE_UNDO_ACTION,
   type KinAskBlock,
   KinDay,
+  type KinMoney,
   KinRecordKey,
   KinChatError,
   type KinChoiceOutcome,
@@ -38,7 +39,7 @@ import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
 import { paymentChange } from "../work/leadMoney.ts";
 import { type Lead, viewOf } from "../work/leadWork.ts";
-import { parseFields } from "../work/lists.ts";
+import { isMoney, parseFields } from "../work/lists.ts";
 import { dayIn, formatMoney, parseAmount } from "../work/money.ts";
 import {
   byKey,
@@ -973,14 +974,41 @@ const owedOn = (to: { readonly minor: number; readonly currency: string }, paidM
   formatMoney({ minor: to.minor - paidMinor, currency: to.currency });
 const wasAmount = (plan: Pick<InvoiceAmountPlan, "from">) =>
   plan.from === null ? "no amount yet" : formatMoney(plan.from);
+const capitalised = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+/** An invoice's tax as Kin's records hold it: null for none. */
+const taxOf = (fieldsJson: string) => {
+  const tax = parseFields(fieldsJson).tax;
+  return tax != null && isMoney(tax) ? { minor: tax.minor, currency: tax.currency } : null;
+};
+/** What else the tap changes, from the figures the card shows: Paid, owed again, or neither. */
+const amountStatus = (plan: Pick<InvoiceAmountPlan, "from" | "to" | "paidMinor">) => {
+  const nowPaid = plan.paidMinor > 0 && plan.to.minor === plan.paidMinor;
+  const wasPaid = plan.from !== null && plan.paidMinor > 0 && plan.from.minor <= plan.paidMinor;
+  const owed = owedOn(plan.to, plan.paidMinor);
+  return nowPaid && !wasPaid
+    ? { text: "it is paid in full and marked Paid", row: { value: "Paid", was: "Owed" } }
+    : wasPaid && !nowPaid
+      ? { text: `it is owed again: ${owed}`, row: { value: "Owed", was: "Paid" } }
+      : { text: `${owed} stays owed on it`, row: undefined };
+};
+const taxable = (amount: { readonly minor: number; readonly currency: string }, tax: KinMoney) =>
+  formatMoney({ minor: amount.minor - tax.minor, currency: amount.currency });
+/** The tax the change leaves, and the taxable figure exports print (amount less tax), before and after. */
+const taxText = (plan: Pick<InvoiceAmountPlan, "from" | "to" | "tax">) => {
+  const tax = plan.tax ?? null;
+  if (tax === null) return undefined;
+  if (tax.currency !== plan.to.currency) return `tax stays ${formatMoney(tax)}`;
+  const was = plan.from === null ? undefined : taxable(plan.from, tax);
+  return `tax stays ${formatMoney(tax)} (taxable ${was === undefined ? "" : `${was} → `}${taxable(plan.to, tax)})`;
+};
 const amountShown = (plan: InvoiceAmountPlan) => {
   const button = `Change ${plan.number} to ${formatMoney(plan.to)}`;
+  const tax = taxText(plan);
   return {
     button: button.length <= 80 ? button : `Change ${plan.key} to ${formatMoney(plan.to)}`,
-    line: `${plan.number}: ${wasAmount(plan)} becomes ${formatMoney(plan.to)}; ${owedOn(plan.to, plan.paidMinor)} stays owed on it`.slice(
-      0,
-      200,
-    ),
+    line: `${plan.number}: ${wasAmount(plan)} becomes ${formatMoney(plan.to)}; ${amountStatus(plan).text}${
+      tax === undefined ? "" : `; ${tax}`
+    }`.slice(0, 200),
   };
 };
 
@@ -1029,6 +1057,12 @@ const invoiceAmountEntry = define({
       return yield* refuse(
         `${formatMoney({ minor: row.paid, currency })} is paid on ${number} already, so its amount can't go below that. Nothing was put to anyone.`,
       );
+    // The tax stays: an amount below it would leave a taxable figure under nothing.
+    const tax = taxOf(row.fieldsJson);
+    if (tax !== null && tax.currency === to.currency && to.minor < tax.minor)
+      return yield* refuse(
+        `${number} carries ${formatMoney(tax)} of tax, so its amount can't be less than that. Nothing was put to anyone.`,
+      );
     const sql = yield* SqlClient.SqlClient;
     const [payments] = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
       FROM kin_record_payments WHERE org_id = ${orgId} AND record_id = ${row.recordId}
@@ -1043,9 +1077,11 @@ const invoiceAmountEntry = define({
       to,
       paidMinor: row.paid,
       payments: payments?.count ?? 0,
+      tax,
       draw: ctx.turn.drawn,
     };
     const shown = amountShown(plan);
+    const status = amountStatus(plan).row;
     return {
       plan,
       ...shown,
@@ -1063,6 +1099,21 @@ const invoiceAmountEntry = define({
               value: owedOn(to, row.paid),
               was: from === null ? "Nothing" : owedOn(from, row.paid),
             },
+            ...(status === undefined ? [] : [{ label: "Status", ...status }]),
+            ...(tax === null
+              ? []
+              : [
+                  { label: "Tax", value: `${formatMoney(tax)}, unchanged` },
+                  ...(tax.currency === to.currency
+                    ? [
+                        {
+                          label: "Taxable",
+                          value: taxable(to, tax),
+                          ...(from === null ? {} : { was: taxable(from, tax) }),
+                        },
+                      ]
+                    : []),
+                ]),
           ],
           fallback: shown.line,
         },
@@ -1093,8 +1144,14 @@ const invoiceAmountEntry = define({
       (plan.from !== null && row.currency !== plan.from.currency)
     )
       return yield* stale(`${plan.number} changed since this card was made`);
+    // The tax it stated, read again; a card drawn before it stated one held none.
+    const tax = taxOf(row.fieldsJson);
+    const drawnTax = plan.tax ?? null;
+    if (tax?.minor !== drawnTax?.minor || tax?.currency !== drawnTax?.currency)
+      return yield* stale(`${plan.number}'s tax changed since this card was made`);
   }),
   run: Effect.fn("KinActionCatalogue.runAmount")(function* (plan: InvoiceAmountPlan, ctx: TapCtx) {
+    const tax = taxText(plan);
     yield* ctx.records.update(
       ctx.tap.orgId,
       tapWriter(ctx),
@@ -1104,7 +1161,7 @@ const invoiceAmountEntry = define({
     );
     return {
       title: "Amount changed",
-      text: `${plan.number} is ${formatMoney(plan.to)} now; it was ${wasAmount(plan)}. ${owedOn(plan.to, plan.paidMinor)} stays owed on it.`,
+      text: `${plan.number} is ${formatMoney(plan.to)} now; it was ${wasAmount(plan)}. ${capitalised(amountStatus(plan).text)}.${tax === undefined ? "" : ` Its ${tax}.`}`,
     };
   }),
 });
