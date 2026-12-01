@@ -557,6 +557,11 @@ export function kinInvoiceView(
   const tds =
     item.tdsDeducted !== undefined && item.tdsDeducted.minor > 0 ? item.tdsDeducted : null;
   const credited = item.credited !== undefined && item.credited.minor > 0 ? item.credited : null;
+  // A balance left on what owes nothing (a Draft, a Paid invoice) is not due; the raw one stays.
+  const balance =
+    owesNothing || item.balance === undefined || (item.balance.minor > 0 && !kinRecordOwes(item))
+      ? null
+      : kinMoneyText(item.balance, true);
   const suggested = kinSuggestion(item);
   const clientName = kinBilledName(item);
   const invoiceName = kinRecordName(item.key, number);
@@ -597,14 +602,14 @@ export function kinInvoiceView(
     number,
     void: isVoid,
     total: item.amount === undefined ? null : kinMoneyText(item.amount, true),
-    received: received === null || owesNothing ? null : kinMoneyText(received, true),
+    // With no due figure beside it, nothing received is no row at all.
+    received:
+      received === null || owesNothing || (balance === null && received.minor === 0)
+        ? null
+        : kinMoneyText(received, true),
     credited: credited === null || owesNothing ? null : kinMoneyText(credited, true),
     tdsDeducted: tds === null ? null : kinMoneyText(tds, true),
-    // A balance left on what owes nothing (a Draft, a Paid invoice) is not due; the raw one stays.
-    balance:
-      owesNothing || item.balance === undefined || (item.balance.minor > 0 && !kinRecordOwes(item))
-        ? null
-        : kinMoneyText(item.balance, true),
+    balance,
     settled: item.balance?.minor === 0,
     creditNoteMax,
     creditOffer,

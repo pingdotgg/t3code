@@ -752,14 +752,15 @@ describe("an invoice's own page", () => {
     expect(kinInvoiceDue(draft, kinInvoiceView(draft, invoices, now))).toBeNull();
   });
 
-  // The card and Money home owe nothing on a Draft or a Paid invoice, whatever its balance.
+  // The card and Money home owe nothing on a Draft or a Paid invoice, whatever its balance; what
+  // came in still shows, and nothing at all is no ₹0.00 row.
   it.each([
-    ["a numbered Draft with money received", "open", { minor: 3_000_000, currency: "INR" }],
-    ["a Paid invoice with no payment recorded", "done", { minor: 0, currency: "INR" }],
-  ] as const)("shows nothing due on %s", (_, state, received) => {
-    const item = invoice({ state, received });
+    ["a numbered Draft with money received", "open", 3_000_000, "₹30,000.00"],
+    ["a Paid invoice with no payment recorded", "done", 0, null],
+  ] as const)("shows nothing due on %s", (_, state, minor, shown) => {
+    const item = invoice({ state, received: { minor, currency: "INR" } });
     const view = kinInvoiceView(item, invoices, now);
-    expect([kinInvoiceDue(item, view), view.balance]).toEqual([null, null]);
+    expect([kinInvoiceDue(item, view), view.balance, view.received]).toEqual([null, null, shown]);
   });
 
   it("shows the newest three payments, then folds the rest into one counted row", () => {

@@ -281,25 +281,35 @@ export function KinInvoiceFigures(props: { readonly invoice: KinInvoiceView }) {
         {KIN_INVOICES.voidNote}
       </Text>
     );
-  if (invoice.balance === null) return null;
+  if (
+    invoice.balance === null &&
+    invoice.received === null &&
+    invoice.credited === null &&
+    invoice.tdsDeducted === null
+  )
+    return null;
   return (
     <View className="flex-row flex-wrap gap-x-6 gap-y-2">
-      <View className="gap-0.5">
-        <Text textRole="footnote" className="text-foreground-muted">
-          {KIN_INVOICES.balance}
-        </Text>
-        <Text textRole="body" selectable className="tabular-nums text-foreground">
-          {invoice.settled ? KIN_INVOICES.paidInFull : invoice.balance}
-        </Text>
-      </View>
-      <View className="gap-0.5">
-        <Text textRole="footnote" className="text-foreground-muted">
-          {KIN_INVOICES.received}
-        </Text>
-        <Text textRole="body" selectable className="tabular-nums text-foreground">
-          {invoice.received}
-        </Text>
-      </View>
+      {invoice.balance === null ? null : (
+        <View className="gap-0.5">
+          <Text textRole="footnote" className="text-foreground-muted">
+            {KIN_INVOICES.balance}
+          </Text>
+          <Text textRole="body" selectable className="tabular-nums text-foreground">
+            {invoice.settled ? KIN_INVOICES.paidInFull : invoice.balance}
+          </Text>
+        </View>
+      )}
+      {invoice.received === null ? null : (
+        <View className="gap-0.5">
+          <Text textRole="footnote" className="text-foreground-muted">
+            {KIN_INVOICES.received}
+          </Text>
+          <Text textRole="body" selectable className="tabular-nums text-foreground">
+            {invoice.received}
+          </Text>
+        </View>
+      )}
       {invoice.credited === null ? null : (
         <View className="gap-0.5">
           <Text textRole="footnote" className="text-foreground-muted">
