@@ -4332,12 +4332,16 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
 describe("AntigravityAdapterV2 swarm child tool routing", () => {
   const openSwarmRoutingSession = Effect.fnUntraced(function* (input: {
     readonly profileDirectory?: string;
+    readonly cwd?: string;
     readonly runtimeMode?: "full-access" | "approval-required" | "auto-accept-edits";
     readonly onPrompt: (helpers: {
       readonly turn: number;
       readonly send: (
         update: EffectAcpSchema.SessionUpdate,
       ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+      readonly readTextFile: (
+        request: EffectAcpSchema.ReadTextFileRequest,
+      ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
       readonly requestPermission: (
         request: EffectAcpSchema.RequestPermissionRequest,
       ) => Effect.Effect<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>;
@@ -4351,15 +4355,24 @@ describe("AntigravityAdapterV2 swarm child tool routing", () => {
     );
     type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
     let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+    let readTextFileHandler: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
     let permissionHandler: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
     let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
     let promptCount = 0;
     const instanceId = ProviderInstanceId.make("antigravity-swarm-routing-test");
     const threadId = ThreadId.make("thread-antigravity-swarm-routing");
+    const cwd = input.cwd ?? process.cwd();
     const send = (update: EffectAcpSchema.SessionUpdate) =>
       sessionUpdate === undefined
         ? Effect.die("the adapter must handle session updates")
         : sessionUpdate(normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }));
+    const readTextFile = (request: EffectAcpSchema.ReadTextFileRequest) =>
+      readTextFileHandler === undefined
+        ? Effect.die("the adapter must handle client file reads")
+        : readTextFileHandler(request, {
+            requestId: `read-${request.path}`,
+            method: "fs/read_text_file",
+          });
     const requestPermission = (request: EffectAcpSchema.RequestPermissionRequest) => {
       const requestId = `perm-${request.toolCall.toolCallId}`;
       return permissionHandler === undefined
@@ -4392,13 +4405,17 @@ describe("AntigravityAdapterV2 swarm child tool routing", () => {
               Effect.sync(() => {
                 sessionUpdate = handler;
               }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+            handleReadTextFile: (handler) =>
+              Effect.sync(() => {
+                readTextFileHandler = handler;
+              }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
             handleRequestPermission: (handler) =>
               Effect.sync(() => {
                 permissionHandler = handler;
               }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
             prompt: () => {
               promptCount += 1;
-              return input.onPrompt({ turn: promptCount, send, requestPermission });
+              return input.onPrompt({ turn: promptCount, send, readTextFile, requestPermission });
             },
           })),
         );
@@ -4410,7 +4427,7 @@ describe("AntigravityAdapterV2 swarm child tool routing", () => {
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode,
       interactionMode: "default",
-      cwd: process.cwd(),
+      cwd,
     });
     const modelSelection = { instanceId, model: "gemini-test-low" } as const;
     const session = yield* adapter.openSession({
@@ -4452,7 +4469,7 @@ describe("AntigravityAdapterV2 swarm child tool routing", () => {
           runtimeMode,
           interactionMode: "default",
           branch: null,
-          worktreePath: process.cwd(),
+          worktreePath: cwd,
           activeProviderThreadId: providerThread.id,
           lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
           forkedFrom: null,
@@ -4890,6 +4907,154 @@ describe("AntigravityAdapterV2 swarm child tool routing", () => {
               event.turnItem.nativeItemRef?.nativeId?.includes("call_perm_1") === true,
           ),
         );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "repairs swarm worker client_view_file reads without leaking to parent or poisoning coordinator reads on the same path",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-reads-",
+        });
+        const sharedFile = path.join(workspace, "shared.ts");
+        const secondFile = path.join(workspace, "second.ts");
+        yield* fileSystem.writeFileString(sharedFile, "export const shared = 1;\n");
+        yield* fileSystem.writeFileString(secondFile, "export const second = 2;\n");
+
+        const workerId = "9259a964-7b2f-4e51-9e65-e10519ce33f8";
+        const { threadId, startTurn, until } = yield* openSwarmRoutingSession({
+          cwd: workspace,
+          onPrompt: ({ send, readTextFile }) =>
+            Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_add",
+                title: "Run swarm",
+                kind: "other",
+                status: "completed",
+                rawInput: { action: "add", name: "worker", brief: "Read shared files" },
+                rawOutput: { conversation_id: workerId },
+              });
+              // Worker read 1: served, never receives a terminal update from agy.
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_worker_read_open`,
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: sharedFile },
+                locations: [{ path: sharedFile }],
+              });
+              const workerOpenExit = yield* readTextFile({
+                sessionId: workerId,
+                path: sharedFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isSuccess(workerOpenExit));
+
+              // Worker read 2: served, then agy sends an unrelated step error failure.
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: `${workerId}:call_worker_read_failed`,
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: secondFile },
+                locations: [{ path: secondFile }],
+              });
+              const workerFailedExit = yield* readTextFile({
+                sessionId: workerId,
+                path: secondFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isSuccess(workerFailedExit));
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: `${workerId}:call_worker_read_failed`,
+                status: "failed",
+                rawOutput: "unrelated step error",
+              });
+
+              // Coordinator subsequently reads the same path after it disappears, so its read fails.
+              yield* fileSystem.remove(sharedFile).pipe(Effect.orDie);
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_coord_read_failed",
+                title: "Running client_view_file",
+                kind: "read",
+                status: "pending",
+                rawInput: { absolute_path: sharedFile },
+                locations: [{ path: sharedFile }],
+              });
+              const coordReadExit = yield* readTextFile({
+                sessionId: "mock-session-1",
+                path: sharedFile,
+              }).pipe(Effect.exit);
+              assert.isTrue(Exit.isFailure(coordReadExit));
+              yield* send({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_coord_read_failed",
+                status: "failed",
+                rawOutput: "file not found",
+              });
+
+              yield* send({ sessionUpdate: "usage_update", used: 1000, size: 1048576 });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+
+        yield* startTurn(1);
+        const events = yield* until((event) => event.type === "turn.terminal");
+        const childThread = events.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        assert.isFalse(
+          events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === threadId &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes("call_worker_read_open") === true ||
+                event.turnItem.nativeItemRef?.nativeId?.includes("call_worker_read_failed") ===
+                  true),
+          ),
+          "worker client_view_file reads and synthetic completions must stay off the parent timeline",
+        );
+
+        const childReadStatuses = (callId: string) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.nativeItemRef?.nativeId === `call_swarm_add:tool:${callId}`
+              ? [event.turnItem.status]
+              : [],
+          );
+        assert.equal(
+          childReadStatuses("call_worker_read_open").at(-1),
+          "completed",
+          "served worker client_view_file read should complete on the child thread",
+        );
+        assert.equal(
+          childReadStatuses("call_worker_read_failed").at(-1),
+          "completed",
+          "later unrelated failure on a served worker read should be repaired to completed",
+        );
+
+        const coordReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === threadId &&
+          event.turnItem.nativeItemRef?.nativeId === "call_coord_read_failed"
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.isNotEmpty(coordReadStatuses);
+        assert.isFalse(
+          coordReadStatuses.includes("completed"),
+          "worker served read must not poison a subsequent coordinator read on the same path",
+        );
+        assert.equal(coordReadStatuses.at(-1), "failed");
       }).pipe(Effect.provide(layerSession)),
   );
 });

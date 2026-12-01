@@ -190,11 +190,6 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      const runtimeTransformTitles = new Set([
-        "Run update_steps",
-        "Running client_view_file",
-        "Run client_view_file?",
-      ]);
       const knownChildIdsBySession = new Map<string, Set<string>>();
       const swarmAddCalls = new Set<string>();
       const rememberChildId = (sessionId: string, childId: string) => {
@@ -242,7 +237,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 inner.sessionUpdate === "tool_call" ||
                 inner.sessionUpdate === "tool_call_update"
               ) {
-                if (typeof inner.title === "string" && runtimeTransformTitles.has(inner.title)) {
+                if (inner.title === "Run update_steps") {
                   const known =
                     knownChildIdsBySession.get(notification.sessionId) ?? new Set<string>();
                   const child = yield* resolveChildToolCall({
@@ -252,7 +247,7 @@ export function makeAntigravityAcpAdapterFlavor(
                   });
                   if (child !== undefined) {
                     rememberChildId(notification.sessionId, child.childSessionId);
-                    return yield* updates.withPermit(handler(notification));
+                    return yield* updates.withPermit(handler(reads.repair(notification)));
                   }
                 }
                 const callKey = `${notification.sessionId}\u0000${inner.toolCallId}`;
