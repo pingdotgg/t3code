@@ -39,7 +39,7 @@ const BOT_NAME = msg("Bot name");
 
 function saveBotLayout(layout: SidebarRowLayout) {
   updateClientSettings({
-    forkBotRowLayout: storedSidebarRowLayout(layout, FORK_BOT_DEFAULT_STORED_LAYOUT),
+    forkBotRowLayoutV2: storedSidebarRowLayout(layout, FORK_BOT_DEFAULT_STORED_LAYOUT),
   });
 }
 
@@ -50,7 +50,7 @@ const botItemLabel = (id: SidebarRowItemId) =>
 export function ForkBotRowLayoutRow() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const stored = useClientSettings((settings) => settings.forkBotRowLayout);
+  const stored = useClientSettings((settings) => settings.forkBotRowLayoutV2);
   const isDefault = isDefaultSidebarRowLayout(
     resolveSidebarRowLayout(stored, FORK_BOT_DEFAULT_STORED_LAYOUT),
     FORK_BOT_DEFAULT_STORED_LAYOUT,

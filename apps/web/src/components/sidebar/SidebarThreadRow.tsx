@@ -1702,7 +1702,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
   const cardHeight = `${
-    (16 +
+    ((props.bot ? 8 : 16) /* fork: bots */ +
       20 +
       (middleFolds ? 0 : 24) +
       (bottomFolds ? 0 : titleLine === "bottom" ? 22 : 18) +
@@ -1971,7 +1971,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            "relative z-10 px-(--sidebar-row-content-inset)",
+            props.bot ? "py-1" : "py-(--sidebar-content-inset)", // fork: bots
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
@@ -2002,6 +2003,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
                   // Room for the time or status only when the slot shows one.
                   statusInSlot && "min-w-8",
+                  // fork: bots. Wide enough for the time and the icon-only Settle, so hover never
+                  // moves the asks badge beside the name.
+                  props.bot && statusInSlot && "min-w-10",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2077,7 +2081,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                       >
                         <CheckIcon className="size-3.5" />
-                        <T>Settle</T>
+                        {props.bot ? null : <T>Settle</T> /* fork: bots */}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>

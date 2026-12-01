@@ -580,8 +580,9 @@ export const ClientSettingsSchema = Schema.Struct({
   sidebarRowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
-  // fork: bots. The bot rows' own layout, stored like `sidebarRowLayout`.
-  forkBotRowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
+  // fork: bots. The bot rows' own layout, stored like `sidebarRowLayout`. V2 dropped layouts saved
+  // against the first, three-line default.
+  forkBotRowLayoutV2: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2238,7 +2239,7 @@ export const ClientSettingsPatch = Schema.Struct({
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   threadDetailsOrder: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarRowLayout: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-  forkBotRowLayout: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))), // fork: bots
+  forkBotRowLayoutV2: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))), // fork: bots
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),
   sidebarProjectGroupingOverrides: Schema.optionalKey(

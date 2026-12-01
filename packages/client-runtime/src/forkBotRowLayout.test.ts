@@ -17,12 +17,21 @@ const ids = (layout: SidebarRowLayout) => ({
 });
 
 describe("bot row layout", () => {
-  it("defaults to name and asks on top, the status line, then schedule, group, and provider", () => {
+  it("defaults to one line, with the asks right after the name", () => {
     expect(ids(resolveSidebarRowLayout({}, FORK_BOT_DEFAULT_STORED_LAYOUT))).toEqual({
-      top: ["botIcon", "title", "spacer", "botAsks", "time"],
-      middle: ["botStatus"],
-      bottom: ["botNextRun", "spacer", "botGroup", "agents"],
-      hidden: ["projectName", "branch", "pullRequest", "botHubReport"],
+      top: ["botIcon", "title", "botAsks", "spacer", "time"],
+      middle: [],
+      bottom: [],
+      hidden: [
+        "botStatus",
+        "botNextRun",
+        "botGroup",
+        "agents",
+        "projectName",
+        "branch",
+        "pullRequest",
+        "botHubReport",
+      ],
     });
   });
 
@@ -30,9 +39,9 @@ describe("bot row layout", () => {
     const layout = resolveSidebarRowLayout({}, FORK_BOT_DEFAULT_STORED_LAYOUT);
     expect(storedSidebarRowLayout(layout, FORK_BOT_DEFAULT_STORED_LAYOUT)).toEqual({});
     const compact = moveSidebarRowToken(
-      moveSidebarRowToken(layout, "botStatus", "hidden", 0),
+      moveSidebarRowToken(layout, "botStatus", "middle", 0),
       "botNextRun",
-      "hidden",
+      "bottom",
       0,
     );
     const saved = storedSidebarRowLayout(compact, FORK_BOT_DEFAULT_STORED_LAYOUT);

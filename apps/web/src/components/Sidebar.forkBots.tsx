@@ -72,7 +72,7 @@ export function useBotsSection(
   const grouping = useForkBotsLookup(bots);
   const nextRunAt = useForkBotNextRuns(bots);
   const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.forkBotRowLayout),
+    useClientSettings((settings) => settings.forkBotRowLayoutV2),
     FORK_BOT_DEFAULT_STORED_LAYOUT,
   );
   const section = resolveBotsSection(bots, {

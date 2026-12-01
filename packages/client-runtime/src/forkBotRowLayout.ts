@@ -12,10 +12,19 @@ export const FORK_BOT_ROW_ITEMS = [
 ] as const;
 export type ForkBotRowItemId = (typeof FORK_BOT_ROW_ITEMS)[number]["id"];
 
-/** Bot rows: name and asks on top, the bot's status line under it, its schedule and group last. */
+/** Bot rows: one dense line, the asks right after the name so hover controls never move them. */
 export const FORK_BOT_DEFAULT_STORED_LAYOUT = {
-  top: ["botIcon", "title", "spacer", "botAsks", "time"],
-  middle: ["botStatus"],
-  bottom: ["botNextRun", "spacer", "botGroup", "agents"],
-  hidden: ["projectName", "branch:wide", "pullRequest", "botHubReport"],
+  top: ["botIcon", "title", "botAsks", "spacer", "time"],
+  middle: [],
+  bottom: [],
+  hidden: [
+    "botStatus",
+    "botNextRun",
+    "botGroup",
+    "agents",
+    "projectName",
+    "branch:wide",
+    "pullRequest",
+    "botHubReport",
+  ],
 };
