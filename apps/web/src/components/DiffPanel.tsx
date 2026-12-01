@@ -474,6 +474,7 @@ export default function DiffPanel({
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
+  const gitStatus = gitStatusQuery.data;
   const branchDiffPreviewAtom =
     branchDiffPreviewInput && activeThread
       ? revisionedQuery(
@@ -482,6 +483,18 @@ export default function DiffPanel({
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
+          // A commit or checkout made from the Git menu leaves the mutation id as is, and the
+          // Uncommitted list is not the branch query that menu's Changes totals refetch.
+          gitStatus && selectedGitScope === "unstaged"
+            ? {
+                detail: JSON.stringify([
+                  gitStatus.refName,
+                  gitStatus.workingTree.insertions,
+                  gitStatus.workingTree.deletions,
+                  gitStatus.workingTree.files.length,
+                ]),
+              }
+            : undefined,
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom, messages);
