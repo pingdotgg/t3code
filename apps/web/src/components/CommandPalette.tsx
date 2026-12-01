@@ -1854,9 +1854,10 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:board",
-    searchTerms: ["board"],
+    searchTerms: ["board", "initiatives", "dispatch"],
     title: gt("Open board"),
     icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "board.open",
     run: () => navigate({ to: "/board" }),
   });
 

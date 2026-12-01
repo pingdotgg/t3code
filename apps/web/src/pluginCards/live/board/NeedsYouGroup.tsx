@@ -101,7 +101,7 @@ export function NeedsYouGroup({
     <Collapsible open={visibleCount > 0} className="empty:hidden">
       <CollapsiblePanel inert={visibleCount === 0}>
         <section aria-labelledby={headingId}>
-          <div className="flex h-8 items-center gap-2 px-2.5 text-xs font-medium text-sidebar-foreground/80">
+          <div className="flex h-8 items-center gap-2 px-2.5 text-xs font-medium text-foreground/80">
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
             <h3 id={headingId}>{gt("Needs you")}</h3>
             <span className="ms-auto font-normal text-muted-foreground tabular-nums">

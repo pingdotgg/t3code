@@ -594,6 +594,7 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
   "slack.open": msg("Slack: Open"),
+  "board.open": msg("Board: Open"),
   "thread.nextWaiting": msg("Thread: Next Waiting"),
   "prefix.start": msg("Prefix: Start"),
 };

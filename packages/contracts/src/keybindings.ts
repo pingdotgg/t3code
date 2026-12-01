@@ -89,6 +89,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "projectSearch.toggle",
   "usage.open",
   "slack.open",
+  "board.open",
   "theme.select",
   "appearance.cycle",
   "themeEditor.toggle",

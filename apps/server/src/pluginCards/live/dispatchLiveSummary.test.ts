@@ -108,11 +108,13 @@ const summarize = (
   state: DispatchInitiativeState | null,
   children: ReadonlyArray<PluginLiveChild> = [],
 ) =>
-  summarizeInitiative(registry, state, {
+  summarizeInitiative(registry.slug, registry, state, {
     now: NOW,
     openDecisions: 0,
     orchestratorThreadId: null,
     children,
+    ledger: null,
+    checkout: null,
   });
 
 describe("run children", () => {
@@ -386,6 +388,7 @@ describe("initiative summary", () => {
 
   it("takes the title from dp and reports touched in UTC", () => {
     const summary = summarizeInitiative(
+      "home",
       entry({ touched: "2026-11-21T11:00:00-05:00" }),
       initiativeState(),
       {
@@ -393,6 +396,8 @@ describe("initiative summary", () => {
         openDecisions: 2,
         orchestratorThreadId: ThreadId.make("thread-o"),
         children: [],
+        ledger: null,
+        checkout: null,
       },
     );
     expect({
@@ -408,6 +413,93 @@ describe("initiative summary", () => {
       orchestratorThreadId: "thread-o",
       closed: false,
     });
+  });
+
+  it("carries the ledger's last event, the checkout and every repo root once", () => {
+    const summary = summarizeInitiative(
+      "home",
+      entry({
+        repos: [
+          { root: "/work/repo", worktrees: ["/work/repo-wt", "/work/repo"] },
+          { root: "/work/other", worktrees: [] },
+        ],
+      }),
+      initiativeState(),
+      {
+        now: NOW,
+        openDecisions: 0,
+        orchestratorThreadId: null,
+        children: [],
+        ledger: { title: null, lastEventAt: "2026-11-20T08:00:00.000Z", closure: null },
+        checkout: "/work/orchestrator",
+      },
+    );
+    expect({
+      lastLedgerEventAt: summary.lastLedgerEventAt,
+      checkout: summary.checkout,
+      repoRoots: summary.repoRoots,
+    }).toEqual({
+      lastLedgerEventAt: "2026-11-20T08:00:00.000Z",
+      checkout: "/work/orchestrator",
+      repoRoots: ["/work/repo", "/work/repo-wt", "/work/other", "/work/orchestrator"],
+    });
+  });
+
+  it("reports no ledger time, checkout or roots when it knows none", () => {
+    const summary = summarize(entry(), null);
+    expect([summary.lastLedgerEventAt, summary.checkout, summary.repoRoots]).toEqual([
+      null,
+      null,
+      [],
+    ]);
+  });
+
+  it("summarises an initiative with no live entry from dp and its ledger", () => {
+    const summary = summarizeInitiative(
+      "home",
+      null,
+      initiativeState({ waves: [wave(1, true, false)], parts: [part("a", 1, "merged")] }),
+      {
+        now: NOW,
+        openDecisions: 1,
+        orchestratorThreadId: null,
+        children: [],
+        ledger: { title: "From the ledger", lastEventAt: at(-2 * HOUR), closure: null },
+        checkout: "/work/pair",
+      },
+    );
+    expect(summary).toEqual({
+      slug: "home",
+      title: "Home base",
+      closed: false,
+      wave: { current: 1, total: 1, partsSettled: 1, partsTotal: 1 },
+      settled: { count: 0, total: 0 },
+      running: 0,
+      openDecisions: 1,
+      spend: { usd: null, state: "unknown" },
+      orchestratorThreadId: null,
+      asOf: at(-2 * HOUR),
+      parts: [{ id: "a", title: "Part a", wave: 1, status: "merged", threadIds: [] }],
+      lastLedgerEventAt: at(-2 * HOUR),
+      checkout: "/work/pair",
+      repoRoots: ["/work/pair"],
+    });
+  });
+
+  it("takes the ledger's title and the current time when dp and the ledger give neither", () => {
+    const summary = summarizeInitiative("home", null, null, {
+      now: NOW,
+      openDecisions: 0,
+      orchestratorThreadId: null,
+      children: [],
+      ledger: { title: "From the ledger", lastEventAt: null, closure: null },
+      checkout: null,
+    });
+    expect([summary.title, summary.asOf, summary.wave]).toEqual([
+      "From the ledger",
+      NOW_ISO,
+      { current: 0, total: 0, partsSettled: 0, partsTotal: 0 },
+    ]);
   });
 });
 

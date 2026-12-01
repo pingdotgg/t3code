@@ -1,6 +1,10 @@
 import {
   EnvironmentId,
+  PluginCardError,
   PluginCardId,
+  type PluginBoardState,
+  type PluginClosedInitiative,
+  type PluginLiveState,
   type PluginInitiativeBoard,
   type PluginInitiativeCost,
   type PluginInitiativeDecision,
@@ -13,8 +17,22 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { boardSearchFromUrl } from "../boardSearch";
 import { PART_STATUS_LOOK } from "./boardLook";
+import type { BoardCard } from "./boardList.logic";
 import {
+  BOARD_COLUMNS,
+  boardCardActions,
+  boardDropAction,
+  boardEnvironmentInputs,
+  boardMoveFailure,
+  boardMoveInput,
+  boardNotices,
+  boardProjectOptions,
   boardTarget,
+  closeDialogTarget,
+  dispatchMissing,
+  pairHealth,
+  reviewCards,
+  reviewCloseKind,
   failedCheckCount,
   formatCost,
   headlineWithoutDecisions,
@@ -40,7 +58,7 @@ describe("boardTarget", () => {
   const billing = { environmentId: beta, slug: "billing" };
   const selected = { kind: "initiative", ...checkout };
   const choose = { kind: "choose" };
-  const none = { kind: "none" };
+  const list = { kind: "list" };
 
   it.each([
     [
@@ -113,42 +131,43 @@ describe("boardTarget", () => {
       [],
       choose,
     ],
-    ["opens the only initiative from a bare URL", {}, [checkout], [alpha], selected],
-    ["gives a bare URL no target when nothing is open", {}, [], [alpha], none],
+    ["shows the list for a bare URL with one open initiative", {}, [checkout], [alpha], list],
+    ["shows the list for a bare URL when nothing is open", {}, [], [alpha], list],
     [
-      "asks for a choice when a bare URL has several open initiatives",
+      "shows the list for a bare URL with several open initiatives",
       {},
       [checkout, billing],
       [alpha, beta],
-      choose,
+      list,
     ],
+    ["shows the list for a bare URL with nothing connected", {}, [], [], list],
     [
-      "ignores an environment without a slug when one initiative is open elsewhere",
+      "treats an environment without a slug as the list",
       { environmentId: beta },
       [checkout],
       [alpha, beta],
-      selected,
+      list,
     ],
     [
-      "ignores an environment without a slug when no initiatives are open",
-      { environmentId: alpha },
-      [],
-      [alpha],
-      none,
-    ],
-    [
-      "ignores an environment with an empty slug when several initiatives are open",
+      "treats an environment with an empty slug as the list",
       { environmentId: alpha, slug: "" },
       [checkout, billing],
       [alpha, beta],
-      choose,
+      list,
     ],
     [
-      "ignores a malformed slug",
+      "treats a malformed slug as the list",
       { environmentId: beta, slug: ["checkout-retries"] },
       [checkout],
       [alpha, beta],
-      selected,
+      list,
+    ],
+    [
+      "keeps the list for the review view and a project filter",
+      { view: "review", project: "/home/dev/acme" },
+      [checkout],
+      [alpha],
+      list,
     ],
     [
       "uses the slug-only path when the environment is malformed",
@@ -636,4 +655,411 @@ describe("board wave helpers", () => {
 it("gives every part status its own icon so no status relies on colour alone", () => {
   const icons = Object.values(PART_STATUS_LOOK).map(({ icon }) => icon);
   expect(new Set(icons).size).toBe(icons.length);
+});
+
+const envA = EnvironmentId.make("env-a");
+
+function boardCard(overrides: Partial<BoardCard> = {}): BoardCard {
+  return {
+    key: "env-a:checkout",
+    environmentId: envA,
+    slug: "checkout",
+    title: "Checkout retries",
+    section: "next",
+    column: "next",
+    activityAt: "2026-11-20T09:00:00Z",
+    partsMerged: 1,
+    partsTotal: 3,
+    waitingDecisions: 0,
+    running: 0,
+    pairState: null,
+    pairFlags: [],
+    checkout: "/home/dev/acme/.worktrees/checkout",
+    repoRoots: ["/home/dev/acme"],
+    closed: null,
+    interactive: true,
+    ...overrides,
+  };
+}
+
+const closedRecord: PluginClosedInitiative = {
+  slug: "checkout",
+  title: "Checkout retries",
+  outcome: "verified",
+  closedAt: "2026-11-20T09:00:00Z",
+  note: "Shipped",
+  repoRoots: [],
+};
+
+describe("boardDropAction", () => {
+  it("lists the four columns in shelf order", () => {
+    expect(BOARD_COLUMNS).toStrictEqual(["now", "next", "later", "parked"]);
+  });
+
+  it.each([
+    ["now", { kind: "move", column: "now" }],
+    ["later", { kind: "move", column: "later" }],
+    ["parked", { kind: "move", column: "parked" }],
+    ["done", { kind: "close", closeKind: "done" }],
+    ["dropped", { kind: "close", closeKind: "dropped" }],
+    ["next", null],
+    ["quiet", null],
+  ] as const)("dropping a Next card on %s asks for %j", (section, expected) => {
+    expect(boardDropAction(boardCard(), section)).toStrictEqual(expected);
+  });
+
+  it("moves a quiet card to another column but not onto its own", () => {
+    const quiet = boardCard({ section: "quiet", column: "later" });
+    expect(boardDropAction(quiet, "later")).toBeNull();
+    expect(boardDropAction(quiet, "now")).toStrictEqual({ kind: "move", column: "now" });
+  });
+
+  it.each(["now", "next", "done", "dropped"] as const)(
+    "ignores a closed card dropped on %s",
+    (section) => {
+      const closed = boardCard({ section: "done", column: null, closed: closedRecord });
+      expect(boardDropAction(closed, section)).toBeNull();
+    },
+  );
+});
+
+describe("pairHealth", () => {
+  it.each([
+    [null, [], null],
+    ["closed", ["heartbeat-late-12m"], null],
+    ["closing", ["pair-degraded-watch-missing"], "closing"],
+    ["degraded", [], "degraded"],
+    ["running", ["pair-degraded-arm-missing"], "degraded"],
+    ["maintenance", [], "maintenance"],
+    ["maintenance", ["heartbeat-late-3m"], "maintenance"],
+    ["running", ["heartbeat-late-7m"], "late"],
+    ["running", ["needs-person"], "healthy"],
+    ["running", [], "healthy"],
+  ] as const)("a %s pair with flags %j reads %s", (state, flags, expected) => {
+    expect(pairHealth(state, flags)).toBe(expected);
+  });
+});
+
+describe("boardCardActions", () => {
+  const board: PluginBoardState = { revision: 4, placements: [], quietAfterDays: 7 };
+  const allowed = { card: boardCard(), board, canMove: true, canClose: true };
+
+  it("allows both on an online open card with a readable board and permission", () => {
+    expect(boardCardActions(allowed)).toStrictEqual({ move: true, close: true });
+  });
+
+  it.each([
+    ["the environment is offline", { card: boardCard({ interactive: false }) }],
+    ["the card is closed", { card: boardCard({ closed: closedRecord }) }],
+    ["the server sends no board state", { board: undefined }],
+    ["the placement file is unreadable", { board: { ...board, unreadable: "bad JSON" } }],
+  ] as const)("denies both when %s", (_name, override) => {
+    expect(boardCardActions({ ...allowed, ...override })).toStrictEqual({
+      move: false,
+      close: false,
+    });
+  });
+
+  it("follows each command's own permission", () => {
+    expect(boardCardActions({ ...allowed, canMove: false })).toStrictEqual({
+      move: false,
+      close: true,
+    });
+    expect(boardCardActions({ ...allowed, canClose: false })).toStrictEqual({
+      move: true,
+      close: false,
+    });
+  });
+});
+
+describe("closeDialogTarget", () => {
+  it("carries the card's checkout, title and the label it was given", () => {
+    expect(closeDialogTarget(boardCard(), "done", "Laptop", true)).toStrictEqual({
+      environmentLabel: "Laptop",
+      slug: "checkout",
+      title: "Checkout retries",
+      kind: "done",
+      suggested: null,
+      checkout: "/home/dev/acme/.worktrees/checkout",
+      pairOpen: false,
+      interactive: true,
+    });
+  });
+
+  it("suggests Dropped for a quiet card with parts still open", () => {
+    const quiet = boardCard({ section: "quiet", partsMerged: 1, partsTotal: 3 });
+    expect(closeDialogTarget(quiet, "dropped", null, true).suggested).toBe("dropped");
+  });
+
+  it("suggests Unverified once every part merged", () => {
+    const merged = boardCard({ partsMerged: 3, partsTotal: 3 });
+    expect(closeDialogTarget(merged, "done", null, true).suggested).toBe("unverified");
+  });
+
+  it.each([
+    ["running", true],
+    ["degraded", true],
+    ["maintenance", true],
+    ["closing", false],
+    ["closed", false],
+    [null, false],
+  ] as const)("treats a %s pair as open=%s", (pairState, expected) => {
+    expect(closeDialogTarget(boardCard({ pairState }), "dropped", null, false).pairOpen).toBe(
+      expected,
+    );
+  });
+});
+
+describe("reviewCloseKind", () => {
+  it.each([
+    ["every part merged", { partsMerged: 2, partsTotal: 2 }, "done"],
+    [
+      "one part still open and quiet",
+      { section: "quiet", partsMerged: 1, partsTotal: 2 },
+      "dropped",
+    ],
+    ["no parts at all and quiet", { section: "quiet", partsMerged: 0, partsTotal: 0 }, "dropped"],
+    [
+      "one part still open and not quiet",
+      { section: "now", partsMerged: 1, partsTotal: 2 },
+      "done",
+    ],
+    ["no parts at all and not quiet", { section: "next", partsMerged: 0, partsTotal: 0 }, "done"],
+  ] as const)("closes toward %s as %s", (_name, parts, expected) => {
+    expect(reviewCloseKind(boardCard(parts))).toBe(expected);
+  });
+});
+
+describe("boardNotices", () => {
+  const now = Date.parse("2026-11-21T09:30:00Z");
+  const live = (overrides: Partial<PluginLiveState> = {}): PluginLiveState => ({
+    asOf: "2026-11-21T09:00:00Z",
+    initiatives: [],
+    children: [],
+    decisions: [],
+    waitingThreadIds: [],
+    ...overrides,
+  });
+  const readiness = (status: "ok" | "missing" | "incompatible" | "failed") =>
+    ({
+      checkedAt: "2026-11-21T09:00:00Z",
+      dp: { status, path: null, version: null, minimumVersion: "1.0.0", detail: null },
+      tmux: { available: true, version: null, reason: null },
+      claude: { found: true, version: null },
+      messaging: { usable: true, reason: null },
+      steering: { available: true, reason: null },
+    }) satisfies PluginLiveState["dispatch"];
+  const failure = { at: "2026-11-21T09:29:00Z", detail: "dp exited 1" };
+
+  it.each([
+    ["17 minutes and 59 seconds", "2026-11-21T09:12:01Z", 17],
+    ["exactly 18 minutes", "2026-11-21T09:12:00Z", 18],
+    ["under a minute", "2026-11-21T09:29:30Z", 0],
+    ["a read stamped after now", "2026-11-21T09:31:00Z", 0],
+  ] as const)("counts whole minutes since the last read for %s", (_name, readAt, minutes) => {
+    expect(
+      boardNotices(
+        [{ environmentId: envA, label: "Laptop", state: live({ readAt, readFailure: failure }) }],
+        now,
+      ),
+    ).toStrictEqual([
+      { kind: "read-failed", environmentId: envA, label: "Laptop", minutesAgo: minutes },
+    ]);
+  });
+
+  it("reports a failed read with no last read time as unknown minutes", () => {
+    expect(
+      boardNotices(
+        [{ environmentId: envA, label: "Laptop", state: live({ readFailure: failure }) }],
+        now,
+      ),
+    ).toStrictEqual([
+      { kind: "read-failed", environmentId: envA, label: "Laptop", minutesAgo: null },
+    ]);
+  });
+
+  it("says nothing for a healthy read, a null failure or a missing state", () => {
+    expect(
+      boardNotices(
+        [
+          { environmentId: envA, label: "Laptop", state: live({ readAt: "2026-11-21T09:00:00Z" }) },
+          { environmentId: envA, label: "Laptop", state: live({ readFailure: null }) },
+          { environmentId: envA, label: "Laptop", state: null },
+        ],
+        now,
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it("reports missing dispatch alone, without the read failure it causes", () => {
+    const state = live({ dispatch: readiness("missing"), readFailure: failure });
+    expect(dispatchMissing(state)).toBe(true);
+    expect(boardNotices([{ environmentId: envA, label: "Laptop", state }], now)).toStrictEqual([
+      { kind: "dispatch-missing", environmentId: envA, label: "Laptop" },
+    ]);
+  });
+
+  it.each(["ok", "incompatible", "failed"] as const)(
+    "does not call a %s dispatch missing",
+    (status) => {
+      expect(dispatchMissing(live({ dispatch: readiness(status) }))).toBe(false);
+    },
+  );
+
+  it("reports an unreadable placement file with its reason", () => {
+    const state = live({
+      board: { revision: 0, placements: [], quietAfterDays: null, unreadable: "Unexpected token" },
+    });
+    expect(boardNotices([{ environmentId: envA, label: "Laptop", state }], now)).toStrictEqual([
+      {
+        kind: "board-unreadable",
+        environmentId: envA,
+        label: "Laptop",
+        detail: "Unexpected token",
+      },
+    ]);
+  });
+});
+
+describe("boardProjectOptions", () => {
+  const projects = [
+    { workspaceRoot: "/home/dev/web", title: "Web" },
+    { workspaceRoot: "/home/dev/acme", title: "Acme" },
+    { workspaceRoot: "/home/dev/acme", title: "Acme on the workspace" },
+    { workspaceRoot: "/home/dev/idle", title: "Idle" },
+    { workspaceRoot: "/home/dev/ac", title: "Prefix only" },
+  ];
+  const cards = [
+    boardCard({ repoRoots: ["/home/dev/acme/.worktrees/checkout"] }),
+    boardCard({ repoRoots: ["/home/dev/web"] }),
+  ];
+
+  it("lists each project holding a card's checkout once, sorted by title", () => {
+    expect(boardProjectOptions(projects, cards, null)).toStrictEqual([
+      { root: "/home/dev/acme", title: "Acme" },
+      { root: "/home/dev/web", title: "Web" },
+    ]);
+  });
+
+  it("lists nothing when no card has a checkout", () => {
+    expect(boardProjectOptions(projects, [boardCard({ repoRoots: [] })], null)).toStrictEqual([]);
+  });
+
+  it("keeps the chosen project even when no card lies inside it", () => {
+    expect(boardProjectOptions(projects, [], "/home/dev/idle")).toStrictEqual([
+      { root: "/home/dev/idle", title: "Idle" },
+    ]);
+    expect(boardProjectOptions([], [], "/srv/gone")).toStrictEqual([
+      { root: "/srv/gone", title: "/srv/gone" },
+    ]);
+  });
+});
+
+describe("reviewCards", () => {
+  it("lists open cards only, longest idle first, unknown activity last, ties by title", () => {
+    const cards = [
+      boardCard({ key: "a", title: "Recent", activityAt: "2026-11-20T09:00:00Z" }),
+      boardCard({ key: "b", title: "Unknown", activityAt: null }),
+      boardCard({ key: "c", title: "Oldest", activityAt: "2026-10-01T09:00:00Z" }),
+      boardCard({
+        key: "d",
+        title: "Closed",
+        closed: closedRecord,
+        activityAt: "2026-09-01T09:00:00Z",
+      }),
+      boardCard({ key: "e", title: "Beta", activityAt: "2026-11-01T09:00:00Z", section: "quiet" }),
+      boardCard({ key: "f", title: "Alpha", activityAt: "2026-11-01T09:00:00Z" }),
+    ];
+    expect(reviewCards(cards).map(({ title }) => title)).toStrictEqual([
+      "Oldest",
+      "Alpha",
+      "Beta",
+      "Recent",
+      "Unknown",
+    ]);
+  });
+});
+
+describe("boardMoveInput", () => {
+  it("names the environment's current board revision", () => {
+    const board: PluginBoardState = { revision: 12, placements: [], quietAfterDays: null };
+    expect(boardMoveInput(boardCard(), "later", board)).toStrictEqual({
+      slug: "checkout",
+      column: "later",
+      expectedRevision: 12,
+    });
+    expect(boardMoveInput(boardCard(), "now", { ...board, revision: 0 })).toStrictEqual({
+      slug: "checkout",
+      column: "now",
+      expectedRevision: 0,
+    });
+  });
+
+  it("asks for nothing when the server sends no board state", () => {
+    expect(boardMoveInput(boardCard(), "later", undefined)).toBeNull();
+  });
+});
+
+describe("boardMoveFailure", () => {
+  it("reads a placement conflict as the board changing elsewhere", () => {
+    expect(boardMoveFailure(new PluginCardError({ reason: "placement-conflict" }))).toStrictEqual({
+      kind: "conflict",
+    });
+  });
+
+  it("passes another refusal's message through", () => {
+    expect(
+      boardMoveFailure(new PluginCardError({ reason: "placement-unreadable", detail: "bad JSON" })),
+    ).toStrictEqual({
+      kind: "refused",
+      message: "The board's saved placements could not be read. bad JSON",
+    });
+  });
+
+  it.each([
+    ["an interrupted call", null],
+    ["a lost connection", new Error("socket closed")],
+    ["a bare string", "timeout"],
+  ])("cannot tell whether %s moved the card", (_name, error) => {
+    expect(boardMoveFailure(error)).toStrictEqual({ kind: "unknown" });
+  });
+});
+
+describe("boardEnvironmentInputs", () => {
+  const ready: PluginLiveState = {
+    asOf: "2026-11-21T09:00:00Z",
+    initiatives: [],
+    children: [],
+    decisions: [],
+    waitingThreadIds: [],
+  };
+  const missing: PluginLiveState = {
+    ...ready,
+    dispatch: {
+      checkedAt: "2026-11-21T09:00:00Z",
+      dp: { status: "missing", path: null, version: null, minimumVersion: "1.0.0", detail: null },
+      tmux: { available: true, version: null, reason: null },
+      claude: { found: true, version: null },
+      messaging: { usable: true, reason: null },
+      steering: { available: true, reason: null },
+    },
+  };
+  const envB = EnvironmentId.make("env-b");
+  const memberActivity = new Map();
+
+  it("labels each environment, marks it online only when connected and drops dispatch-less state", () => {
+    expect(
+      boardEnvironmentInputs(
+        [
+          { environmentId: envA, state: ready, memberActivity },
+          { environmentId: envB, state: missing, memberActivity },
+        ],
+        new Map([[envA, "Laptop"]]),
+        [envB],
+      ),
+    ).toStrictEqual([
+      { environmentId: envA, label: "Laptop", online: false, state: ready, memberActivity },
+      { environmentId: envB, label: "env-b", online: true, state: null, memberActivity },
+    ]);
+  });
 });

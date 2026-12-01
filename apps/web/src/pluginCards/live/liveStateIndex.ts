@@ -1,5 +1,5 @@
 import type {
-  EnvironmentId,
+  OrchestrationV2ThreadShell,
   PluginInitiativeBoard,
   PluginInitiativeDecision,
   PluginLiveCliSession,
@@ -7,14 +7,10 @@ import type {
   PluginLiveState,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
-
-export interface EnvironmentLiveState {
-  readonly environmentId: EnvironmentId;
-  readonly state: PluginLiveState | null;
-}
 
 export interface InitiativeMetric {
   readonly label: string;
@@ -25,31 +21,9 @@ export interface InitiativeMetric {
   readonly tooltip: string;
 }
 
-export interface InitiativeSidebarGroup {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly slug: string;
-  readonly label: string;
-  readonly threadIds: ReadonlyArray<ThreadId>;
-  readonly endLabel: string;
-}
-
-export interface BoardInitiative {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly initiative: PluginLiveInitiative;
-  readonly metrics: ReadonlyArray<InitiativeMetric>;
-  readonly active: boolean;
-}
-
 export interface InitiativeNeedsYouItem extends PluginInitiativeDecision {
   readonly threadId: ThreadId | null;
   readonly answerableInPlace: boolean;
-}
-
-export interface InitiativeProgress {
-  readonly wave: { readonly current: number; readonly total: number };
-  readonly parts: { readonly merged: number; readonly settled: number; readonly total: number };
 }
 
 const MINUTE_MS = 60_000;
@@ -58,10 +32,6 @@ const DAY_MS = 24 * HOUR_MS;
 
 function share(part: number, total: number): number | null {
   return total > 0 ? Math.min(1, Math.max(0, part / total)) : null;
-}
-
-function initiativeKey(environmentId: EnvironmentId, slug: string): string {
-  return `${environmentId}:${slug}`;
 }
 
 function openInitiatives(state: PluginLiveState | null): ReadonlyArray<PluginLiveInitiative> {
@@ -75,17 +45,6 @@ export function liveInitiative(
   return (
     state?.initiatives.find((initiative) => initiative.slug === slug && !initiative.closed) ?? null
   );
-}
-
-export function initiativeProgress(initiative: PluginLiveInitiative): InitiativeProgress {
-  const { current, total } = initiative.wave;
-  let merged = 0;
-  let settled = 0;
-  for (const { status } of initiative.parts) {
-    if (status === "merged") merged++;
-    if (status === "gate-pass" || status === "mr-open" || status === "merged") settled++;
-  }
-  return { wave: { current, total }, parts: { merged, settled, total: initiative.parts.length } };
 }
 
 export function initiativeNeedsYou(
@@ -227,101 +186,6 @@ export function initiativeMetrics(
   ];
 }
 
-function distinct<T>(values: ReadonlyArray<T>): ReadonlyArray<T> {
-  return [...new Set(values)];
-}
-
-function initiativeThreadIds(
-  state: PluginLiveState,
-  initiative: PluginLiveInitiative,
-): ReadonlyArray<ThreadId> {
-  const ids: ThreadId[] = [];
-  if (initiative.orchestratorThreadId !== null) ids.push(initiative.orchestratorThreadId);
-  for (const part of initiative.parts) ids.push(...part.threadIds);
-  for (const child of state.children) {
-    if (child.initiative === initiative.slug && child.threadId !== null) ids.push(child.threadId);
-  }
-  return distinct(ids);
-}
-
-function groupEndLabel(wave: Wave): string {
-  const partsLabel =
-    wave.partsTotal > 0
-      ? m(
-          msg("{settled} of {total, plural, one {{total} part} other {{total} parts}} settled", {
-            settled: wave.partsSettled,
-            total: wave.partsTotal,
-          }),
-        )
-      : "";
-  if (wave.total === 0) return partsLabel;
-  return partsLabel === "" ? waveLabel(wave, m) : `${waveLabel(wave, m)} · ${partsLabel}`;
-}
-
-export function initiativeSidebarGroups(
-  states: ReadonlyArray<EnvironmentLiveState>,
-): ReadonlyArray<InitiativeSidebarGroup> {
-  const groups: InitiativeSidebarGroup[] = [];
-  for (const { environmentId, state } of states) {
-    if (state === null) continue;
-    const runSlugs = new Set(state.runs?.map((run) => run.slug));
-    for (const initiative of openInitiatives(state)) {
-      if (runSlugs.has(initiative.slug)) continue;
-      const threadIds = initiativeThreadIds(state, initiative);
-      if (threadIds.length === 0) continue;
-      groups.push({
-        key: initiativeKey(environmentId, initiative.slug),
-        environmentId,
-        slug: initiative.slug,
-        label: initiative.title ?? initiative.slug,
-        threadIds,
-        endLabel: groupEndLabel(initiative.wave),
-      });
-    }
-  }
-  return groups.toSorted(
-    (a, b) => a.label.localeCompare(b.label) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
-}
-
-function asOfMs(asOf: string): number {
-  const ms = Date.parse(asOf);
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
-export function boardInitiatives(
-  states: ReadonlyArray<EnvironmentLiveState>,
-): ReadonlyArray<BoardInitiative> {
-  const items: BoardInitiative[] = [];
-  for (const { environmentId, state } of states) {
-    for (const initiative of openInitiatives(state)) {
-      items.push({
-        key: initiativeKey(environmentId, initiative.slug),
-        environmentId,
-        initiative,
-        metrics: initiativeMetrics(initiative),
-        active: initiative.running > 0 || initiative.openDecisions > 0,
-      });
-    }
-  }
-  return items.toSorted(
-    (a, b) =>
-      Number(b.active) - Number(a.active) ||
-      asOfMs(b.initiative.asOf) - asOfMs(a.initiative.asOf) ||
-      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
-}
-
-const PART_STATUS_LABELS: Readonly<Record<string, string>> = {
-  planned: "Planned",
-  "mr-open": "MR open",
-  "gate-fail": "Gate failed",
-  "gate-pass": "Gate passed",
-  merged: "Merged",
-};
-
-export const partStatusLabel = (status: string) => PART_STATUS_LABELS[status] ?? status;
-
 export function formatAsOf(asOf: string, now: string, resolve: MessageResolver = m): string {
   const elapsed = Date.parse(now) - Date.parse(asOf);
   if (!(elapsed >= MINUTE_MS)) return resolve(msg("updated just now"));
@@ -332,4 +196,52 @@ export function formatAsOf(asOf: string, now: string, resolve: MessageResolver =
     return resolve(msg("updated {count}h ago", { count: Math.floor(elapsed / HOUR_MS) }));
   }
   return resolve(msg("updated {count}d ago", { count: Math.floor(elapsed / DAY_MS) }));
+}
+
+type MemberShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+>;
+
+/**
+ * The newest person-authored message time of every thread an open initiative names. A server
+ * that predates the authored time leaves it absent, so the plain user-message time stands in.
+ */
+export function initiativeMemberActivity(
+  state: PluginLiveState | null,
+  threads: ReadonlyArray<MemberShell>,
+): ReadonlyMap<ThreadId, string | null> {
+  const members = new Set<ThreadId>();
+  for (const initiative of openInitiatives(state)) {
+    if (initiative.orchestratorThreadId !== null) members.add(initiative.orchestratorThreadId);
+    for (const part of initiative.parts)
+      for (const threadId of part.threadIds) members.add(threadId);
+  }
+  const activity = new Map<ThreadId, string | null>();
+  if (members.size === 0) return activity;
+  for (const thread of threads) {
+    if (!members.has(thread.id)) continue;
+    const at =
+      thread.latestUserAuthoredMessageAt === undefined
+        ? thread.latestUserMessageAt
+        : thread.latestUserAuthoredMessageAt;
+    activity.set(thread.id, at === null ? null : DateTime.formatIso(at));
+  }
+  return activity;
+}
+
+/** Loading only until some environment answers; an offline one with nothing cached never will. */
+export function boardIsLoading(
+  environments: ReadonlyArray<{
+    readonly online: boolean;
+    readonly status: "loading" | "ready" | "failed";
+    readonly state: PluginLiveState | null;
+  }>,
+): boolean {
+  const online = environments.filter((environment) => environment.online);
+  return (
+    online.length > 0 &&
+    online.every(({ status }) => status === "loading") &&
+    environments.every(({ state }) => state === null)
+  );
 }

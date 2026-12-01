@@ -1,25 +1,31 @@
-import type { PluginLiveInitiative, ThreadId } from "@t3tools/contracts";
+import type {
+  PluginClosedInitiative,
+  PluginLiveChild,
+  PluginLiveInitiative,
+  PluginLiveState,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type {
-  PluginCardSourceServices,
-  PluginLiveSource,
-  PluginLiveSourceFactory,
-} from "../core/PluginCardSource.ts";
+import type { PluginCardSourceServices, PluginLiveSource } from "../core/PluginCardSource.ts";
 import { PluginThreadIndex } from "../core/PluginThreadIndex.ts";
 import { listDecisionRecords } from "../dispatch/decisionRecord.ts";
+import { resolveInitiativeCheckout } from "../dispatch/initiativeCheckout.ts";
 import { type DispatchInitiativeState, readInitiativeState } from "../dispatch/initiativeState.ts";
+import { type LedgerActivity, readLedgerActivity } from "../dispatch/ledgerActivity.ts";
 import {
   type DispatchLiveInitiative,
   dispatchInitiativesRoot,
@@ -30,6 +36,7 @@ import { initiativeThread, mapRunToThread } from "../dispatch/threadMapping.ts";
 import {
   type FoldedRuns,
   foldRunRows,
+  initiativeRepoRoots,
   isInitiativeSlug,
   isRegistryFileName,
   isRunFeedFileName,
@@ -37,6 +44,15 @@ import {
   liveChildren,
   summarizeInitiative,
 } from "./dispatchLiveSummary.ts";
+
+type DispatchLiveSnapshot = Pick<
+  PluginLiveState,
+  "initiatives" | "children" | "closedInitiatives" | "readAt" | "readFailure"
+>;
+
+export interface DispatchLiveSource extends PluginLiveSource {
+  readonly snapshot: Effect.Effect<DispatchLiveSnapshot, never, PluginCardSourceServices>;
+}
 
 export interface DispatchLiveSourceOptions {
   readonly initiativesRoot: string;
@@ -51,6 +67,8 @@ const CHANGE_QUIET_PERIOD = Duration.millis(250);
 const RECHECK_INTERVAL = Duration.seconds(30);
 // A failed `dp initiative show` is retried on a later refresh, but not on every one.
 const UNAVAILABLE_RETRY_MS = 60_000;
+// The longest `sidebarAutoSettleAfterDays` allows; the client trims closures to its own setting.
+const CLOSED_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 
 interface CachedInitiative {
   readonly ledgerSize: number | null;
@@ -59,11 +77,21 @@ interface CachedInitiative {
   readonly readAt: number;
 }
 
+interface CachedLedger {
+  readonly size: number;
+  readonly mtime: number | null;
+  readonly activity: LedgerActivity;
+}
+
 interface SourceState {
   readonly cursor: RunFeedCursor | null;
   readonly runs: FoldedRuns;
   readonly threads: ReadonlyMap<string, ThreadId | null>;
   readonly initiatives: ReadonlyMap<string, CachedInitiative>;
+  readonly ledgers: ReadonlyMap<string, CachedLedger>;
+  /** What the last successful read reported, served again while reads fail. */
+  readonly lastRead: Pick<DispatchLiveSnapshot, "initiatives" | "closedInitiatives">;
+  readonly readAt: string | null;
 }
 
 const compareStrings = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
@@ -71,9 +99,12 @@ const compareStrings = (left: string, right: string) => (left < right ? -1 : lef
 const sameSlugs = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left.length === right.length && left.every((slug, index) => slug === right[index]);
 
+const sortedChildren = (children: ReadonlyArray<PluginLiveChild>) =>
+  children.toSorted((left, right) => compareStrings(left.id, right.id));
+
 export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(function* (
   options: DispatchLiveSourceOptions,
-): Effect.fn.Return<PluginLiveSource, never, PluginCardSourceServices | Scope.Scope> {
+): Effect.fn.Return<DispatchLiveSource, never, PluginCardSourceServices | Scope.Scope> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const index = yield* PluginThreadIndex;
@@ -83,6 +114,9 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
     runs: new Map(),
     threads: new Map(),
     initiatives: new Map(),
+    ledgers: new Map(),
+    lastRead: { initiatives: [], closedInitiatives: [] },
+    readAt: null,
   });
   const openSlugs = yield* SubscriptionRef.make<ReadonlyArray<string>>([]);
   const needsRecheck = yield* SubscriptionRef.make(false);
@@ -106,25 +140,56 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
     return alive;
   });
 
-  const ledgerStat = (slug: string) =>
-    fs.stat(path.join(options.initiativesRoot, slug, LEDGER_FILE)).pipe(
-      Effect.map((info) => ({
-        ledgerSize: Number(info.size),
-        ledgerMtime: Option.match(info.mtime, { onNone: () => null, onSome: (at) => at.getTime() }),
-      })),
-      Effect.orElseSucceed(() => ({ ledgerSize: null, ledgerMtime: null })),
-    );
+  const readLedgers = Effect.fn("DispatchLive.readLedgers")(function* (
+    previous: ReadonlyMap<string, CachedLedger>,
+  ) {
+    const names = yield* fs
+      .readDirectory(options.initiativesRoot)
+      .pipe(
+        Effect.catch((error) =>
+          error.reason._tag === "NotFound"
+            ? Effect.succeed<ReadonlyArray<string>>([])
+            : Effect.fail(error.message),
+        ),
+      );
+    const ledgers = new Map<string, CachedLedger>();
+    for (const slug of names.filter(isInitiativeSlug).toSorted(compareStrings)) {
+      const file = path.join(options.initiativesRoot, slug, LEDGER_FILE);
+      const info = yield* fs.stat(file).pipe(Effect.option);
+      if (Option.isNone(info)) continue;
+      const size = Number(info.value.size);
+      const mtime = Option.match(info.value.mtime, {
+        onNone: () => null,
+        onSome: (at) => at.getTime(),
+      });
+      const cached = previous.get(slug);
+      if (cached !== undefined && cached.size === size && cached.mtime === mtime) {
+        ledgers.set(slug, cached);
+        continue;
+      }
+      const contents = yield* fs.readFileString(file).pipe(Effect.option);
+      if (Option.isNone(contents)) {
+        yield* Effect.logWarning("dispatch ledger could not be read", { path: file });
+        if (cached !== undefined) ledgers.set(slug, cached);
+        continue;
+      }
+      ledgers.set(slug, { size, mtime, activity: readLedgerActivity(contents.value) });
+    }
+    return ledgers as ReadonlyMap<string, CachedLedger>;
+  });
 
   const initiativeState = Effect.fn("DispatchLive.initiativeState")(function* (
     slug: string,
     cached: CachedInitiative | undefined,
     now: number,
+    ledger: CachedLedger | undefined,
   ) {
-    const stat = yield* ledgerStat(slug);
+    const ledgerSize = ledger?.size ?? null;
+    const ledgerMtime = ledger?.mtime ?? null;
     if (
       cached !== undefined &&
-      cached.ledgerSize === stat.ledgerSize &&
-      cached.ledgerMtime === stat.ledgerMtime &&
+      cached.ledgerSize === ledgerSize &&
+      cached.ledgerMtime === ledgerMtime &&
       (cached.state !== null || now - cached.readAt < UNAVAILABLE_RETRY_MS)
     ) {
       return cached;
@@ -136,20 +201,17 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
     } else if (read !== null) {
       unavailableSlugs.delete(slug);
     }
-    return { ...stat, state: read, readAt: now } satisfies CachedInitiative;
+    return { ledgerSize, ledgerMtime, state: read, readAt: now } satisfies CachedInitiative;
   });
 
   const openDecisionCount = Effect.fn("DispatchLive.openDecisionCount")(function* (
-    entry: DispatchLiveInitiative,
+    slug: string,
+    checkouts: ReadonlyArray<string>,
   ) {
-    const checkouts = new Set([
-      ...(entry.repos ?? []).flatMap((repo) => [repo.root, ...repo.worktrees]),
-      ...(entry.orchestratorCwd ? [entry.orchestratorCwd] : []),
-    ]);
     let count = 0;
     for (const checkout of checkouts) {
       for (const record of yield* listDecisionRecords(checkout)) {
-        if (record.state === "open" && record.initiative === entry.slug) count += 1;
+        if (record.state === "open" && record.initiative === slug) count += 1;
       }
     }
     return count;
@@ -182,11 +244,34 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
         threadIdFor: (key) => threads.get(key) ?? null,
       });
 
-      const open: Array<DispatchLiveInitiative> = [];
+      const ledgers = yield* readLedgers(previous.ledgers).pipe(Effect.result);
+      const runState = {
+        cursor: feed.cursor,
+        runs: new Map(kept.map(({ key, run }) => [key, run])),
+        threads,
+      };
+      const anyRunning = kept.some((run) => run.state === "running");
+      const nowIso = DateTime.formatIso(DateTime.makeUnsafe(now));
+
+      if (Result.isFailure(ledgers)) {
+        yield* Effect.logWarning("dispatch initiatives could not be listed", {
+          path: options.initiativesRoot,
+          detail: ledgers.failure,
+        });
+        yield* Ref.set(state, { ...previous, ...runState });
+        yield* SubscriptionRef.set(needsRecheck, true);
+        return {
+          ...previous.lastRead,
+          children: sortedChildren(children),
+          ...(previous.readAt === null ? {} : { readAt: previous.readAt }),
+          readFailure: { at: nowIso, detail: ledgers.failure },
+        } satisfies DispatchLiveSnapshot;
+      }
+
+      const registry = new Map<string, DispatchLiveInitiative>();
       for (const entry of yield* listLiveInitiatives(options.initiativesRoot)) {
-        if (entry.closed) continue;
         if (isInitiativeSlug(entry.slug)) {
-          open.push(entry);
+          registry.set(entry.slug, entry);
         } else if (!rejectedSlugs.has(entry.slug)) {
           rejectedSlugs.add(entry.slug);
           yield* Effect.logWarning("dispatch live registry entry has an invalid slug", {
@@ -194,47 +279,69 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
           });
         }
       }
+      const closureOf = (slug: string) => ledgers.success.get(slug)?.activity.closure ?? null;
+      const open = [...new Set([...ledgers.success.keys(), ...registry.keys()])]
+        .filter((slug) => registry.get(slug)?.closed !== true && closureOf(slug) === null)
+        .toSorted(compareStrings);
+
       const cache = new Map<string, CachedInitiative>();
       const initiatives: Array<PluginLiveInitiative> = [];
-      for (const entry of open) {
-        const cached = yield* initiativeState(
-          entry.slug,
-          previous.initiatives.get(entry.slug),
-          now,
-        );
-        cache.set(entry.slug, cached);
+      for (const slug of open) {
+        const entry = registry.get(slug) ?? null;
+        const ledger = ledgers.success.get(slug);
+        const cached = yield* initiativeState(slug, previous.initiatives.get(slug), now, ledger);
+        cache.set(slug, cached);
         if (cached.state?.closed === true) continue;
+        const checkout = yield* resolveInitiativeCheckout(options.initiativesRoot, slug, entry);
         initiatives.push(
-          summarizeInitiative(entry, cached.state, {
+          summarizeInitiative(slug, entry, cached.state, {
             now,
-            openDecisions: yield* openDecisionCount(entry),
-            orchestratorThreadId: yield* initiativeThread(entry, index),
+            openDecisions: yield* openDecisionCount(slug, initiativeRepoRoots(entry, checkout)),
+            orchestratorThreadId: entry === null ? null : yield* initiativeThread(entry, index),
             children,
+            ledger: ledger?.activity ?? null,
+            checkout,
           }),
         );
       }
 
+      const closedInitiatives: Array<PluginClosedInitiative> = [];
+      for (const [slug, { activity }] of ledgers.success) {
+        const closure = activity.closure;
+        if (closure === null || closure.at === null) continue;
+        if (now - Date.parse(closure.at) > CLOSED_WINDOW_MS) continue;
+        closedInitiatives.push({
+          slug,
+          title: activity.title,
+          outcome: closure.outcome,
+          closedAt: closure.at,
+          note: closure.note,
+          repoRoots: initiativeRepoRoots(registry.get(slug) ?? null, null),
+        });
+      }
+
+      const lastRead = { initiatives, closedInitiatives };
       yield* Ref.set(state, {
-        cursor: feed.cursor,
-        runs: new Map(kept.map(({ key, run }) => [key, run])),
-        threads,
+        ...runState,
         initiatives: cache,
+        ledgers: ledgers.success,
+        lastRead,
+        readAt: nowIso,
       });
-      yield* SubscriptionRef.set(
-        openSlugs,
-        open.map((entry) => entry.slug).toSorted(compareStrings),
-      );
+      yield* SubscriptionRef.set(openSlugs, open);
       yield* SubscriptionRef.set(
         needsRecheck,
-        kept.some(({ state: runState }) => runState === "running") ||
+        anyRunning ||
           initiatives.some((initiative) => initiative.running > 0) ||
           [...cache.values()].some((cached) => cached.state === null),
       );
 
       return {
-        initiatives: initiatives.toSorted((left, right) => compareStrings(left.slug, right.slug)),
-        children: children.toSorted((left, right) => compareStrings(left.id, right.id)),
-      };
+        ...lastRead,
+        children: sortedChildren(children),
+        readAt: nowIso,
+        readFailure: null,
+      } satisfies DispatchLiveSnapshot;
     }),
   );
 
@@ -276,6 +383,8 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
   const changes = Stream.mergeAll(
     [
       watchDirectory(path.join(options.initiativesRoot, ".live"), isRegistryFileName),
+      // A new initiative's directory appears here before it has a live entry.
+      watchDirectory(options.initiativesRoot, isInitiativeSlug),
       watchDirectory(path.dirname(options.runFeedPath), (name) =>
         isRunFeedFileName(name, feedName),
       ),
@@ -284,10 +393,14 @@ export const makeDispatchLiveSource = Effect.fn("DispatchLive.makeSource")(funct
     { concurrency: "unbounded" },
   ).pipe(Stream.as(undefined), Stream.merge(rechecks), Stream.debounce(CHANGE_QUIET_PERIOD));
 
-  return { id: "dispatch.live", snapshot, changes } satisfies PluginLiveSource;
+  return { id: "dispatch.live", snapshot, changes } satisfies DispatchLiveSource;
 });
 
-export const dispatchLiveSource: PluginLiveSourceFactory = Effect.suspend(() =>
+export const dispatchLiveSource: Effect.Effect<
+  DispatchLiveSource,
+  never,
+  PluginCardSourceServices | Scope.Scope
+> = Effect.suspend(() =>
   Effect.gen(function* () {
     const home = yield* HostProcess.HomeDirectory;
     const env = yield* HostProcess.Environment;
