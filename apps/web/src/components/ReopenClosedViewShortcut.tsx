@@ -121,7 +121,7 @@ export function ReopenClosedViewShortcut() {
           catalogReady: catalog.isReady,
           ownerExists: readWorkflowEnvironmentIds().includes(id),
           sideChatExists: true,
-          shellLive: true,
+          shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
           panel,
         };
       }
@@ -209,10 +209,18 @@ export function ReopenClosedViewShortcut() {
     }
 
     const { history } = router;
+    const consumeWorkflowRun = () => {
+      if (
+        workflowRun &&
+        readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
+      ) {
+        useClosedViewStore.getState().remove(restore.id);
+      }
+    };
     if (router.buildLocation(destination).publicHref === history.location.href) {
       const { reopenedViewId } = history.location.state;
       await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
-      if (workflowRun) useClosedViewStore.getState().remove(restore.id);
+      consumeWorkflowRun();
       return;
     }
 
@@ -223,7 +231,7 @@ export function ReopenClosedViewShortcut() {
       if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
         request.location = location;
         // The workflow run is reopened by navigation, which an unsaved draft can block.
-        if (workflowRun) useClosedViewStore.getState().remove(restore.id);
+        consumeWorkflowRun();
       }
     });
     // TanStack leaves navigate pending when a history blocker declines the push.

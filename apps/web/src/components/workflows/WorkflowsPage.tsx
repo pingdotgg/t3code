@@ -4,7 +4,15 @@ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -164,10 +172,15 @@ export function WorkflowsPage() {
     panelRun?.kind === "workflow-run" &&
     panelRun.environmentId === environmentId;
   const runPanelOpen = runPanelAvailable && runPanel.isOpen;
+  const runsColumn = useRef<HTMLDivElement>(null);
+  const hasVisibleRunTab = () =>
+    Boolean(
+      runsColumn.current?.querySelector("[data-right-panel-tabbar]")?.getClientRects().length,
+    );
   const toggleRunPanel = () => {
     if (!runPanelAvailable) return;
-    if (runPanelOpen) {
-      useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+    if (runPanelOpen && hasVisibleRunTab()) {
+      closeWorkflowRunTab();
       selectRun(null);
     } else selectRun(panelRun.runId);
   };
@@ -176,17 +189,12 @@ export function WorkflowsPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getWorkflowsShortcutContext(), rightPanelOpen: runPanelOpen },
     });
-    if (command === "rightPanel.close" && !runPanelOpen) return;
+    if (command === "rightPanel.close" && (!runPanelOpen || !hasVisibleRunTab())) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (command === "rightPanel.close") {
-      closeWorkflowRunTab();
-      selectRun(null);
-    } else {
-      toggleRunPanel();
-    }
+    toggleRunPanel();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the document right panel shortcut
   useEffect(() => {
@@ -202,6 +210,7 @@ export function WorkflowsPage() {
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
+          ref={runsColumn}
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col bg-background",
             paneOpen ? "hidden md:flex" : "flex",

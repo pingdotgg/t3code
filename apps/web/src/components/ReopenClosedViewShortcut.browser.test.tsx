@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
   workflowIds: ["remote"],
+  shellLive: true,
 }));
 
 vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
@@ -71,9 +72,13 @@ vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const live = Atom.make({ status: "live" });
+  const connecting = Atom.make({ status: "connecting" });
   return {
     ...actual,
-    environmentShell: { ...actual.environmentShell, stateValueAtom: (() => live) as never },
+    environmentShell: {
+      ...actual.environmentShell,
+      stateValueAtom: (() => (state.shellLive ? live : connecting)) as never,
+    },
   };
 });
 vi.mock(import("../state/entities"), async (original) => ({
@@ -129,6 +134,7 @@ function setup() {
     params: {},
     workspaceAvailable: true,
     workflowIds: ["remote"],
+    shellLive: true,
   });
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
@@ -491,59 +497,76 @@ describe("root reopen shortcut", () => {
     });
   });
 
-  it("can retry a closed workflow run from the same editor after canceling navigation", async () => {
-    setup();
-    useClosedViewStore.getState().remember(workflowTab);
+  it.each([true, false])(
+    "retains a run if its environment availability changes before navigation: %s",
+    async (availableOnApproval) => {
+      setup();
+      useClosedViewStore.getState().remember(workflowTab);
 
-    const history = observeNavigationBlockers(
-      createMemoryHistory({
-        initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
-      }),
-    );
-    const root = createRootRoute({
-      component: () => (
-        <>
-          <ReopenClosedViewShortcut />
-          <Outlet />
-        </>
-      ),
-    });
-    const router = createRouter({
-      history,
-      routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "workflows" })]),
-    });
-    state.navigate.mockImplementation(router.navigate);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await using _view = await render(<RouterProvider router={router} />, { router: false });
-    let block = true;
-    using _blocker = {
-      [Symbol.dispose]: history.block({ blockerFn: async () => block, enableBeforeUnload: false }),
-    };
+      const history = observeNavigationBlockers(
+        createMemoryHistory({
+          initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
+        }),
+      );
+      const root = createRootRoute({
+        component: () => (
+          <>
+            <ReopenClosedViewShortcut />
+            <Outlet />
+          </>
+        ),
+      });
+      const router = createRouter({
+        history,
+        routeTree: root.addChildren([
+          createRoute({ getParentRoute: () => root, path: "workflows" }),
+        ]),
+      });
+      state.navigate.mockImplementation(router.navigate);
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+      await using _view = await render(<RouterProvider router={router} />, { router: false });
+      let block = true;
+      using _blocker = {
+        [Symbol.dispose]: history.block({
+          blockerFn: async () => {
+            if (!block && !availableOnApproval) state.workflowIds = [];
+            return block;
+          },
+          enableBeforeUnload: false,
+        }),
+      };
 
-    await act(() => {
-      press();
-    });
-    expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
-    expect(useClosedViewStore.getState().entries).toHaveLength(1);
+      await act(() => {
+        press();
+      });
+      expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
+      expect(useClosedViewStore.getState().entries).toHaveLength(1);
 
-    block = false;
-    await act(() => {
-      press();
-    });
-    expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
-    expect(useClosedViewStore.getState().entries).toEqual([]);
-  });
+      block = false;
+      await act(() => {
+        press();
+      });
+      expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
+      expect(useClosedViewStore.getState().entries).toHaveLength(availableOnApproval ? 0 : 1);
+    },
+  );
 
   it.each([
-    { environmentId: "remote", retryable: true },
-    { environmentId: "removed", retryable: false },
+    { environmentId: "remote", status: "disabled" },
+    { environmentId: "remote", status: "connecting" },
+    { environmentId: "removed", status: "removed" },
   ])(
-    "reopens older history when a workflow environment is unavailable: $environmentId",
-    async ({ environmentId, retryable }) => {
+    "handles unavailable workflow history for a $status environment",
+    async ({ environmentId, status }) => {
       setup();
       state.workflowIds = [];
+      state.shellLive = status !== "connecting";
       const store = useClosedViewStore.getState();
-      store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+      const older = store.remember({
+        kind: "panel-tab",
+        threadRef: ref,
+        surface: { kind: "diff", id: "diff" },
+      });
       const id = store.remember({
         ...workflowTab,
         surface: { ...workflowTab.surface, environmentId },
@@ -551,14 +574,19 @@ describe("root reopen shortcut", () => {
       await using _view = await renderShortcut();
 
       await act(() => menuAction?.("view.reopenClosed"));
-      expect(state.navigate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ to: "/$environmentId/$threadId" }),
-      );
+      if (status === "connecting") {
+        expect(state.navigate).not.toHaveBeenCalled();
+      } else {
+        expect(state.navigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ to: "/$environmentId/$threadId" }),
+        );
+      }
       expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(
-        retryable ? [id] : [],
+        status === "connecting" ? [id, older] : status === "disabled" ? [id] : [],
       );
-      if (retryable) {
+      if (status !== "removed") {
         state.workflowIds = ["remote"];
+        state.shellLive = true;
         await act(() => menuAction?.("view.reopenClosed"));
         expect(state.navigate).toHaveBeenLastCalledWith(
           expect.objectContaining({ to: "/workflows", search: { env: "remote", run: "run-1" } }),
