@@ -15,7 +15,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { expect, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
   CheckpointId,
@@ -5349,12 +5349,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       yield* reactor.sweep;
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-      expect(runs.length).toBe(0);
+      assert.lengthOf(runs, 0);
       yield* reactor.sweep;
       assert.exists((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
       yield* finishMove.pipe(Effect.andThen(reactor.sweep));
       assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
-      expect(detailReads).toBe(1);
+      assert.strictEqual(detailReads, 1);
     }),
   );
 
