@@ -2,30 +2,47 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { T, useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
-import { requestWorkspaceFocus } from "../lib/workspaceFocus";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { closeOpenPopups } from "./ui/open-popups";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
  * backdrop returns to the page that opened it. Keyboard guards that skip dialogs exempt
  * `[data-app-modal]`, because these pages own their shortcuts.
  */
-export function AppRouteModal({ label, children }: { label: string; children: ReactNode }) {
+export function AppRouteModal({
+  label,
+  actionsRef,
+  children,
+}: {
+  label: string;
+  actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
+  children: ReactNode;
+}) {
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
+  const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, return focus to the opener only after a keyboard close; after a pointer close it
-  // would paint a focus ring.
+  // On close, return focus to the opener only after a keyboard close (Esc, or a shortcut that
+  // closes through `actionsRef`); after a pointer close it would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   const [opener] = useState(
     () =>
@@ -37,6 +54,8 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const router = useRouter();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
+  useEffect(closeOpenPopups, []);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
   // typed. Blur text fields before the navigation renders; other controls keep their focus.
@@ -56,6 +75,7 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
   return (
     <DialogPrimitive.Root
       open={open}
+      actionsRef={actionsRef}
       // Portaled layers outside this tree (toasts, Clerk, confirm dialogs) are not backdrop presses.
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
@@ -77,6 +97,7 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
+        closeReasonRef.current = eventDetails.reason;
         setOpen(false);
       }}
       onOpenChangeComplete={(nextOpen) => {
@@ -99,6 +120,10 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
           onPointerDown={(event) => {
             backdropPressRef.current = event.target === event.currentTarget;
           }}
+          // A press released inside the popup still clicks the viewport, their common ancestor.
+          onPointerUp={(event) => {
+            if (event.target !== event.currentTarget) backdropPressRef.current = false;
+          }}
           onClick={(event) => {
             if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
             backdropPressRef.current = false;
@@ -108,7 +133,14 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
             ref={popupRef}
             initialFocus={popupRef}
             finalFocus={(closeType) => {
-              if (closeType !== "keyboard" || !opener?.isConnected) return false;
+              const keyboardClose =
+                closeType === "keyboard" || closeReasonRef.current === "imperative-action";
+              if (!keyboardClose) return false;
+              if (!opener?.isConnected || opener === document.body) {
+                // Dismissing a popup on open can remove its focused control.
+                requestWorkspaceContentFocus();
+                return false;
+              }
               if (!opener.closest("[inert]")) return opener;
               // The thread behind the modal stays inert until the route closes, so its area
               // takes focus once it is usable again.
@@ -144,20 +176,21 @@ function blurFocusedWithin(container: HTMLElement | null) {
 export function AppRouteModalClose() {
   const gt = useGT();
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <DialogPrimitive.Close
-            aria-label={gt("Close")}
-            render={<Button size="icon-sm" variant="ghost" />}
-          />
-        }
-      >
-        <XIcon />
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        <T>Close (Esc)</T>
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <DialogPrimitive.Close
+          aria-label={gt("Close")}
+          render={<Button size="icon-sm" variant="ghost" />}
+        />
+      }
+      label={
+        <>
+          <T>Close (Esc)</T>
+        </>
+      }
+      side="bottom"
+    >
+      <XIcon />
+    </SharedTooltipTrigger>
   );
 }

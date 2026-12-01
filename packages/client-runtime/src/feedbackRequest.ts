@@ -61,7 +61,10 @@ export function feedbackPreviewFields(
 ): ReadonlyArray<{ readonly label: string; readonly value: string }> {
   return [
     { label: resolve(msg("Kind")), value: resolve(KIND_LABELS[preview.kind]) },
-    { label: resolve(msg("About")), value: preview.subject },
+    {
+      label: resolve(msg("About", { $context: "feedback report field: its subject" })),
+      value: preview.subject,
+    },
     { label: resolve(msg("Expected")), value: preview.expected },
     { label: resolve(msg("Happened")), value: preview.actual },
     { label: resolve(msg("Did instead")), value: preview.workaround },
@@ -86,10 +89,13 @@ export function feedbackTraceLines(
             .filter((part) => part !== undefined)
             .join(" · ")
         : resolve(
-            msg("{speaker} · {count} characters", {
-              speaker: resolve(entry.type === "user" ? msg("You") : msg("Agent")),
-              count: entry.length ?? 0,
-            }),
+            msg(
+              "{count, plural, one {{speaker} · {count} character} other {{speaker} · {count} characters}}",
+              {
+                speaker: resolve(entry.type === "user" ? msg("You") : msg("Agent")),
+                count: entry.length ?? 0,
+              },
+            ),
           );
     return {
       key: `${index}`,
