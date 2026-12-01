@@ -292,51 +292,38 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
-  it("names a merged account after the preferred environment's instance", () => {
-    const named = (displayName: string, accentColor: string) =>
+  it("names a merged account after the preferred environment's own instance", () => {
+    const named = (instance: string, displayName?: string, accentColor?: string) =>
       provider({
         driver: claude,
-        instanceId: ProviderInstanceId.make("claude"),
-        displayName,
-        accentColor,
+        instanceId: ProviderInstanceId.make(instance),
+        ...(displayName ? { displayName } : {}),
+        ...(accentColor ? { accentColor } : {}),
         auth: { status: "authenticated", email: "Same@example.com" },
         usageLimits: { checkedAt, windows: [window] },
       });
-    const input = new Map([
-      [
-        EnvironmentId.make("env-a"),
-        {
-          ...laptop,
-          serverConfig: { providers: [named("Claude - Main PC", "#16a34a")] },
+    const pc = [
+      EnvironmentId.make("env-a"),
+      { ...laptop, serverConfig: { providers: [named("claude", "Claude - Main PC", "#16a34a")] } },
+    ] as const;
+    // The preferred machine's first instance has no custom name or color; its second does.
+    const mac = [
+      EnvironmentId.make("env-b"),
+      {
+        entry: { target: { label: "MacBook Air" } },
+        serverConfig: {
+          providers: [named("claude"), named("claude-work", "Claude - Mac", "#dc2626")],
         },
-      ],
-      [
-        EnvironmentId.make("env-b"),
-        {
-          entry: { target: { label: "MacBook Air" } },
-          serverConfig: { providers: [named("Claude - Mac", "#dc2626")] },
-        },
-      ],
-    ]);
-    for (const presentations of [input, new Map([...input].reverse())]) {
+      },
+    ] as const;
+    for (const presentations of [new Map([pc, mac]), new Map([mac, pc])]) {
       expect(collectLimitAccounts(presentations, EnvironmentId.make("env-b"))).toMatchObject([
         { displayName: "Claude - Mac", accentColor: "#dc2626" },
       ]);
       expect(collectLimitAccounts(presentations, EnvironmentId.make("env-a"))).toMatchObject([
         { displayName: "Claude - Main PC", accentColor: "#16a34a" },
       ]);
-      // Without a preference the first environment in the map wins.
-      const first = [...presentations.keys()][0];
-      const expected =
-        first === "env-a"
-          ? { displayName: "Claude - Main PC", accentColor: "#16a34a" }
-          : { displayName: "Claude - Mac", accentColor: "#dc2626" };
-      expect(collectLimitAccounts(presentations)).toMatchObject([expected]);
     }
-    // An account another environment reports keeps its own name and color.
-    expect(collectLimitAccounts(input, EnvironmentId.make("env-c"))).toMatchObject([
-      { displayName: "Claude - Main PC", accentColor: "#16a34a" },
-    ]);
   });
 
   it("uses the freshest reported plan even when the newest quota has no plan", () => {

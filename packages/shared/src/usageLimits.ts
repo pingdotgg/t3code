@@ -335,7 +335,14 @@ export function collectLimitAccounts(
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
+  // Only rows the preferred environment reports itself name the account; merged rows carry others' metadata.
+  const preferredNames = new Map<string, string>();
+  const preferredColors = new Map<string, string>();
   const merge = (key: string, next: LimitAccount) => {
+    if (next.environments.some(({ environmentId }) => environmentId === preferredEnvironmentId)) {
+      if (next.displayName && !preferredNames.has(key)) preferredNames.set(key, next.displayName);
+      if (next.accentColor && !preferredColors.has(key)) preferredColors.set(key, next.accentColor);
+    }
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -380,13 +387,7 @@ export function collectLimitAccounts(
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
     );
-    const displayName =
-      preferredEnvironmentId !== undefined
-        ? (preferredEnvironmentMetadata(previous, preferredEnvironmentId).displayName ??
-          preferredEnvironmentMetadata(next, preferredEnvironmentId).displayName ??
-          previous.displayName ??
-          next.displayName)
-        : (previous.displayName ?? next.displayName);
+    const displayName = preferredNames.get(key) ?? previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
       displayName:
@@ -395,13 +396,7 @@ export function collectLimitAccounts(
           ? null
           : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
-      accentColor:
-        preferredEnvironmentId !== undefined
-          ? (preferredEnvironmentMetadata(previous, preferredEnvironmentId).accentColor ??
-            preferredEnvironmentMetadata(next, preferredEnvironmentId).accentColor ??
-            previous.accentColor ??
-            next.accentColor)
-          : (previous.accentColor ?? next.accentColor),
+      accentColor: preferredColors.get(key) ?? previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -556,21 +551,6 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
     )
   );
 }
-
-function preferredEnvironmentMetadata(
-  account: LimitAccount,
-  preferredEnvironmentId: EnvironmentId,
-) {
-  const reported = account.environments.some(
-    (environment) => environment.environmentId === preferredEnvironmentId,
-  );
-  return reported ? account : EMPTY_PREFERRED_METADATA;
-}
-
-const EMPTY_PREFERRED_METADATA: Pick<LimitAccount, "displayName" | "accentColor"> = {
-  displayName: null,
-  accentColor: undefined,
-};
 
 export function displayLimitWindows(pool: LimitPool) {
   if (pool.driver !== "cursor") return pool.windows;
