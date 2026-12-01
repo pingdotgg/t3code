@@ -1088,6 +1088,29 @@ export function classifyAntigravitySubagentToolCall(
   return Predicate.isObject(meta) && meta.is_mcp_tool_call === true ? "mcp" : "subagent";
 }
 
+const ANTIGRAVITY_DETACHED_SUBAGENT_CONTROL_TITLES = new Set([
+  "Run send_message",
+  "Running send_message",
+  "Run send_message?",
+  "Run manage_subagents",
+  "Running manage_subagents",
+  "Run manage_subagents?",
+]);
+
+/** Native swarm and subagent coordination tools that can wake, park, or kill detached children. */
+export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCallState): boolean {
+  const swarm = identifyAntigravitySwarmToolCall(toolCall);
+  if (swarm !== undefined) return !swarm.mcp;
+  if (
+    toolCall.title === undefined ||
+    !ANTIGRAVITY_DETACHED_SUBAGENT_CONTROL_TITLES.has(toolCall.title.trim())
+  ) {
+    return false;
+  }
+  const meta = readToolMeta(toolCall);
+  return !(Predicate.isObject(meta) && meta.is_mcp_tool_call === true);
+}
+
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
