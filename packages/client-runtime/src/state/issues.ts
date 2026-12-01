@@ -55,8 +55,22 @@ const commentDraftFamily = Atom.family((key: string) =>
   ),
 );
 
+function commentDraftEnvironmentPrefix(environmentId: EnvironmentId) {
+  return `${JSON.stringify(environmentId)}:`;
+}
+
 export function issueCommentDraftAtom(environmentId: EnvironmentId, issueUrl: string) {
-  return commentDraftFamily(JSON.stringify([environmentId, issueUrl]));
+  return commentDraftFamily(commentDraftEnvironmentPrefix(environmentId) + issueUrl);
+}
+
+export function clearIssueCommentDraftsEnvironment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const prefix = commentDraftEnvironmentPrefix(environmentId);
+  const drafts = registry.get(commentDrafts);
+  const remaining = new Map([...drafts].filter(([key]) => !key.startsWith(prefix)));
+  if (remaining.size !== drafts.size) registry.set(commentDrafts, remaining);
 }
 
 type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;
@@ -86,9 +100,12 @@ export function beginIssueCommentPost(
 export function finishIssueCommentPost(
   registry: AtomRegistry.AtomRegistry,
   atom: IssueCommentDraftAtom,
+  pending: IssueCommentDraft,
   sent: boolean,
 ) {
-  registry.set(atom, sent ? emptyCommentDraft : { ...registry.get(atom), posting: false });
+  if (registry.get(atom) === pending) {
+    registry.set(atom, sent ? emptyCommentDraft : { ...pending, posting: false });
+  }
 }
 
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */

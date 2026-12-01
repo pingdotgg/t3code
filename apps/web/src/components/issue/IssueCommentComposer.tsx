@@ -70,7 +70,7 @@ export function IssueCommentComposer({
         ...(audiences ? { audience: pending.audience } : {}),
       },
     });
-    finishIssueCommentPost(registry, draftAtom, result._tag === "Success");
+    finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success");
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",

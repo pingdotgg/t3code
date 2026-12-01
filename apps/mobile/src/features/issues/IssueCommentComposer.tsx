@@ -110,7 +110,7 @@ export function IssueCommentComposer(props: {
     const pending = beginIssueCommentPost(registry, draftAtom);
     if (pending === null) return;
     const sent = await props.onSubmit(pending.body, props.audiences ? pending.audience : undefined);
-    finishIssueCommentPost(registry, draftAtom, sent);
+    finishIssueCommentPost(registry, draftAtom, pending, sent);
   };
   const send = () => {
     if (!canSend || sending.current) return Promise.resolve();
