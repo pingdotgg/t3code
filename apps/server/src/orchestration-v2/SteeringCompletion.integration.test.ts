@@ -2969,6 +2969,41 @@ it.effect.each(["auto", "deferred", "promote-edited"] as const)(
     ),
 );
 
+it.effect.each(["queue_after_active", "start_immediately"] as const)(
+  "rejects an over-limit message from a workflow before commit: %s",
+  (dispatchMode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+          `oversized-system-${dispatchMode}`,
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* startFirstTurn;
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const error = yield* orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("oversized-system"),
+              threadId,
+              messageId: MessageId.make("oversized-system"),
+              text: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 30_000),
+              attachments: [],
+              dispatchMode: { type: dispatchMode },
+              createdBy: "system",
+              creationSource: "server",
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(error, Orchestrator.OrchestratorCommandRejectedError);
+          yield* worker.drain();
+          assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), before);
+          assert.lengthOf(started, 1);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+);
+
 it.effect("steers a promoted queued message with the selection it was queued with", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
