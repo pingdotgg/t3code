@@ -190,9 +190,11 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
   ): Effect.fn.Return<AcpSchema.DisconnectMcpResponse, AcpMcpOverAcpError> {
     const connection = yield* connectionFor(request.connectionId);
     connections.delete(request.connectionId);
-    const sessionId = connection.sessionId;
-    if (sessionId !== null) {
+    // An in-flight initialize may still issue the session ID, so read it after negotiation.
+    if (connection.protocolVersion === null || connection.sessionId !== null) {
       yield* Effect.gen(function* () {
+        const sessionId = connection.sessionId;
+        if (sessionId === null) return;
         const response = yield* Effect.tryPromise({
           try: (signal) =>
             fetchImplementation(options.endpoint, {
@@ -217,6 +219,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
           () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
         );
       }).pipe(
+        (close) => untilNegotiated(connection, close),
         Effect.timeoutOrElse({
           duration: DISCONNECT_TIMEOUT,
           orElse: () =>
