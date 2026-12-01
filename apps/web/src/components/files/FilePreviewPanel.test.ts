@@ -1781,6 +1781,38 @@ Third}`;
     expect(styles?.[0]?.css).toContain("font-family: B; src: url(about:blank)");
   });
 
+  it("loads EPUB stylesheet assets whose URLs use CSS escapes", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    const rules = String.raw`.control{background:url("cover art.png")} .quoted{background:url("cover\ art.png")} .bare{background:url(cover\ art.png)} .hex{background:url(cover\20 art.png)}`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover%20art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("cover art.png", png, { base64: true })
+      .file("crlf.css", String.raw`.crlf{background:url(cover\20` + "\r\n" + "art.png)}")
+      .file(
+        "one.xhtml",
+        `<html><head><style>${rules}</style><link rel="stylesheet" href="crlf.css"/></head><body><p class="control">a</p><p class="quoted">b</p><p class="bare">c</p><p class="hex">d</p><p class="crlf">e</p></body></html>`,
+      );
+    const { styles, assets } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      const url = `url("${assets[0]}")`;
+      expect(styles?.map((style) => style.css)).toEqual([
+        `.control{background:${url}} .quoted{background:${url}} .bare{background:${url}} .hex{background:${url}}`,
+        `.crlf{background:${url}}`,
+      ]);
+    } finally {
+      for (const asset of assets) URL.revokeObjectURL(asset);
+    }
+  });
+
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
     const archive = new JSZip()
       .file(

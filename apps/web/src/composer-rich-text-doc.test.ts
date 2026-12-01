@@ -1466,6 +1466,16 @@ describe("inline code entry", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`${open}foo${open}`);
     expect(marked(editor, mark)).toEqual(["foo"]);
   });
+
+  it.each(["use __dirname and __filename", "open __init__.py now"])(
+    "keeps typed double underscores literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+      expect(marked(editor, "bold")).toEqual([]);
+    },
+  );
 });
 
 describe("surroundSelectionWithMark", () => {
