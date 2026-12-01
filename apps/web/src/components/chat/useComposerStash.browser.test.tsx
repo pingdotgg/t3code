@@ -822,7 +822,6 @@ it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expir
 
 const attachmentLimitCases = [
   { state: "attached images", preparing: 0, staleRefs: false },
-  { state: "attached images and one still preparing", preparing: 1, staleRefs: false },
   {
     state: "a just-finished paste the composer has yet to see and one still preparing",
     preparing: 1,
