@@ -1420,10 +1420,12 @@ describe("environment shell cold start", () => {
 
   it.effect("associates a delayed HTTP bootstrap snapshot with the socket that claims it", () =>
     Effect.gen(function* () {
-      const h = yield* makeColdStart(
-        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-        { serverResumes: false, holdLoads: true, snapshotSequence: CACHED_SEQUENCE },
-      );
+      // Rows without an origin cannot resume, so the connection asks for the shell over HTTP.
+      const h = yield* makeColdStart(undefined, {
+        serverResumes: false,
+        holdLoads: true,
+        snapshotSequence: CACHED_SEQUENCE,
+      });
       yield* Queue.take(h.loadOptions);
       const configRead = yield* Deferred.make<void>();
       yield* h.connect(FAMILY_CONFIG, configRead);
@@ -1448,44 +1450,36 @@ describe("environment shell cold start", () => {
     {
       label: "no rows to resume",
       origin: undefined,
-      serverResumes: false,
       config: FAMILY_CONFIG,
+      earlyLoad: true,
       loads: [FAMILY_FLAGS],
       subscribes: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
     },
     {
-      label: "rows the server can replay from",
+      // A server that cannot replay answers the cursor with `snapshot-required`.
+      label: "rows that can resume, without asking HTTP first",
       origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-      serverResumes: true,
       config: FAMILY_CONFIG,
-      loads: [{ ...FAMILY_FLAGS, resumeFrom: CACHED_SEQUENCE }],
+      earlyLoad: false,
+      loads: [],
       subscribes: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
     },
     {
-      label: "rows the server cannot replay from",
-      origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-      serverResumes: false,
-      config: FAMILY_CONFIG,
-      loads: [{ ...FAMILY_FLAGS, resumeFrom: CACHED_SEQUENCE }],
-      subscribes: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
-    },
-    {
-      // The server answered that it can replay, then the rows passed their age limit.
       label: "rows that expire before the socket is ready",
       origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS, snapshotAt: NOW - 12 * HOUR + 1 },
-      serverResumes: true,
       config: FAMILY_CONFIG,
-      loads: [{ ...FAMILY_FLAGS, resumeFrom: CACHED_SEQUENCE }],
-      subscribes: {},
+      earlyLoad: false,
+      loads: [FAMILY_FLAGS],
+      subscribes: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
       expires: true,
     },
   ])(
     "asks for the shell once the connection is prepared, with $label",
-    ({ origin, serverResumes, config, loads, subscribes, expires }) =>
+    ({ origin, config, earlyLoad, loads, subscribes, expires }) =>
       Effect.gen(function* () {
-        const h = yield* makeColdStart(origin, { serverResumes });
-        expect(yield* Queue.take(h.loadOptions)).toEqual(loads[0]);
-        if (!serverResumes) {
+        const h = yield* makeColdStart(origin, { serverResumes: false });
+        if (earlyLoad) {
+          expect(yield* Queue.take(h.loadOptions)).toEqual(loads[0]);
           // The rows are on screen before a socket exists, and are not live yet.
           const early = yield* SubscriptionRef.changes(h.shellState).pipe(
             Stream.filter((state) =>
@@ -1513,7 +1507,7 @@ describe("environment shell cold start", () => {
         ] as const) {
           if (!(key in subscribes)) expect(first.input).not.toHaveProperty(key);
         }
-        expect(yield* Queue.clear(h.loadOptions)).toEqual(loads.slice(1));
+        expect(yield* Queue.clear(h.loadOptions)).toEqual(earlyLoad ? loads.slice(1) : loads);
         expect(yield* Ref.get(h.httpLoads)).toBe(loads.length);
         // The socket sends the full snapshot these rows asked for; the rest needs a cursor.
         if (!("afterSequence" in subscribes)) return;
@@ -1614,21 +1608,14 @@ describe("environment shell cold start", () => {
     }),
   );
 
-  it.effect("resumes held rows on the socket when the HTTP answer does not come", () =>
+  it.effect("resumes held rows on the socket without waiting for HTTP", () =>
     Effect.gen(function* () {
+      // A held load would never answer, so a subscription that waited for one never arrives.
       const h = yield* makeColdStart(
         { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
         { serverResumes: false, holdLoads: true },
       );
-      yield* Queue.take(h.loadOptions);
-      const claimed = yield* Deferred.make<void>();
-      yield* h.connect(FAMILY_CONFIG, claimed);
-      yield* Deferred.await(claimed);
-      // Lets the subscription run on from its config read to its wait for the load.
-      yield* TestClock.adjust("1 millis");
-      expect(yield* Queue.size(h.subscriptions)).toBe(0);
-
-      yield* TestClock.adjust("3 seconds");
+      yield* h.connect(FAMILY_CONFIG);
       const first = yield* Queue.take(h.subscriptions);
       expect(first.input).toMatchObject({
         afterSequence: CACHED_SEQUENCE,
@@ -1636,21 +1623,13 @@ describe("environment shell cold start", () => {
       });
       yield* Queue.offer(first.events, {
         kind: "thread.removed",
-        sequence: HTTP_SEQUENCE + 1,
+        sequence: CACHED_SEQUENCE + 1,
         location: "active",
         threadId: ThreadId.make("no-such-thread"),
       });
       yield* Queue.offer(first.events, { kind: "synchronized" });
-      yield* h.liveAt(HTTP_SEQUENCE + 1);
-
-      // The late answer is an older snapshot. It must not replace the rows the socket moved on.
-      yield* h.releaseLoads;
-      yield* TestClock.adjust("1 millis");
-      expect(yield* Ref.get(h.httpLoads)).toBe(0);
-      expect(yield* SubscriptionRef.get(h.shellState)).toMatchObject({
-        status: "live",
-        snapshot: Option.some({ snapshotSequence: HTTP_SEQUENCE + 1 }),
-      });
+      yield* h.liveAt(CACHED_SEQUENCE + 1);
+      expect(yield* Queue.size(h.loadOptions)).toBe(0);
     }),
   );
 

@@ -136,11 +136,6 @@ export function shellErrorText(error: string, resolve: MFunctionType = mFallback
  */
 const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
 
-// How long a ready socket waits for the early HTTP answer before it resumes held rows itself.
-// The supervisor's quick probe allows a live host the same time. A proxy that drops `/api`
-// without an answer would otherwise hold each connect for the full HTTP timeout.
-const EARLY_LOAD_GRACE = "3 seconds";
-
 type ShellOriginIdentity = Omit<Persistence.ShellCacheOrigin, "snapshotAt">;
 
 interface ShellSubscription {
@@ -640,9 +635,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     } satisfies HttpShellOutcome;
   });
 
-  // A server whose descriptor names its shell flags is asked for the shell as soon as the
-  // connection is prepared, while the socket opens and the config downloads. The subscription
-  // claims that load, and reloads when the live config disagrees with the descriptor.
+  // A server whose descriptor names its shell flags is asked for the shell while the socket
+  // opens. The subscription claims that load, and reloads if the live config disagrees.
+  // Held rows that can resume skip it: their cursor gets the same answer on the socket, and
+  // a server that cannot replay answers `snapshot-required`, which loads over HTTP then.
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
     SynchronizedRef.modifyEffect(
@@ -661,6 +657,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (current !== null) yield* Fiber.interrupt(current.fiber);
         const identity = descriptorShellIdentity(prepared?.descriptor);
         if (prepared === null || identity === null) return [null, null] as const;
+        const resumable =
+          Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
+          canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
+        if (resumable) return [null, null] as const;
         // Items a closed session still has in flight must not land on the rows this loads.
         yield* Ref.set(activeSubscription, null);
         const session = yield* Ref.make(claim);
@@ -675,27 +675,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       // effect before the store, and the load just started would run on with no record.
       Effect.uninterruptible,
     );
-  /**
-   * The subscription waits for the early load, so its answer is applied before the socket
-   * moves the rows on. Held rows that can resume wait a limited time only: after that the
-   * load is ended, so a late answer applies nothing, and the socket resumes them.
-   */
-  const awaitEarlyLoad = Effect.fnUntraced(function* (
-    early: EarlyShellLoad,
-    identity: ShellOriginIdentity | null,
-  ) {
-    const resumable =
-      Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
-      canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
-    if (!resumable) return yield* Fiber.await(early.fiber);
-    const answered = yield* Fiber.await(early.fiber).pipe(Effect.timeoutOption(EARLY_LOAD_GRACE));
-    if (Option.isSome(answered)) return answered.value;
-    // Returns after an answer that is being applied has finished, so the cursor below is read
-    // from rows that no longer change under it.
-    yield* Fiber.interrupt(early.fiber);
-    return yield* Fiber.await(early.fiber);
-  });
-
   yield* SubscriptionRef.changes(supervisor.prepared).pipe(
     // Reads the connection of this moment: a change handled late must not start a load for a
     // connection that ended, which would also drop the items of the session that replaced it.
@@ -763,7 +742,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared)),
           session,
         );
-        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity);
+        // Applied before the socket moves the rows on.
+        const earlyExit = early === null ? null : yield* Fiber.await(early.fiber);
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
         let loaded =
