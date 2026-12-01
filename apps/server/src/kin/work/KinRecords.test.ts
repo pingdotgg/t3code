@@ -8849,3 +8849,24 @@ it.effect(
       assert.strictEqual((yield* records.get(AsksKit.orgId, issued.key))!.amountMinor, 450_00);
     }).pipe(Effect.provide(AsksKit.layer)),
 );
+
+it.effect(
+  "an agent's change to INV/26-27/031's tax is refused; Rhea's own edit and a draft's tax still save",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, agent, issued, draft } = yield* issuedAndDraft(472_00);
+      const tax = { fields: { tax: { minor: 72_00, currency: "INR" } } };
+      const taxOf = (key: string) =>
+        records.get(AsksKit.orgId, key).pipe(Effect.map((row) => JSON.parse(row!.fieldsJson).tax));
+      const refused = yield* Effect.flip(records.update(AsksKit.orgId, agent, issued.key, tax));
+      assert.strictEqual(
+        refused.message,
+        "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.",
+      );
+      assert.isUndefined(yield* taxOf(issued.key));
+      yield* records.update(AsksKit.orgId, agent, draft.key, tax);
+      assert.deepStrictEqual(yield* taxOf(draft.key), tax.fields.tax);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, tax);
+      assert.deepStrictEqual(yield* taxOf(issued.key), tax.fields.tax);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);

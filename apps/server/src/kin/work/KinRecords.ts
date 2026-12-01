@@ -765,6 +765,12 @@ const recordsMoney = (
 ) =>
   (amount !== undefined && amount !== null) ||
   Object.values(fields ?? {}).some((value) => value !== null && isMoney(value));
+const ISSUED_TAX_STAYS =
+  "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.";
+const sameTax = (a: FieldValue | null | undefined, b: FieldValue | null | undefined) =>
+  a != null && b != null && isMoney(a) && isMoney(b)
+    ? a.minor === b.minor && a.currency === b.currency
+    : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const INVOICE_AMOUNT_ON_A_CARD =
   "An issued invoice's amount changes on a card: money_propose invoice_amount.";
 const NUMBERS_ARE_ISSUED =
@@ -2989,6 +2995,19 @@ const make = Effect.gen(function* () {
           (yield* issuedInvoice(orgId, row).pipe(provideSql))
         )
           return yield* invalid(INVOICE_AMOUNT_ON_A_CARD);
+        // Its tax too, which no card carries: a person changes it on the invoice in Money.
+        const storedTax = parseFields(row.fieldsJson).tax;
+        const givenTax = patch.fields?.tax;
+        if (
+          writer.actor._tag === "agent" &&
+          list === "invoices" &&
+          patch.fields !== undefined &&
+          Object.hasOwn(patch.fields, "tax") &&
+          !sameTax(storedTax, givenTax) &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
+        )
+          return yield* invalid(ISSUED_TAX_STAYS);
         // An agent never issues or settles an invoice by its state: Issue gives it its number.
         const unissued =
           writer.actor._tag === "agent" &&
