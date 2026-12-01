@@ -33,7 +33,6 @@ function maxTimestamp(
   layers: ReadonlyArray<ThreadPullRequestLink>,
   read: (link: ThreadPullRequestLink) => number,
 ): number {
-  if (layers.length === 1) return read(layers[0]!);
   let max = Number.NEGATIVE_INFINITY;
   for (const link of layers) {
     const value = read(link);
@@ -193,32 +192,23 @@ export function makeThreadPullRequests(
     if (open.length > 1) {
       const openChains: Array<ReadonlyArray<ThreadPullRequestLink>> = [];
       for (const chain of chains) {
-        if (chain.layers.length === 1) {
-          if (isOpen(chain.layers[0]!)) openChains.push(chain.layers);
-          continue;
-        }
         const openLayers = layersFromTop(chain).filter(isOpen);
         if (openLayers.length > 0) openChains.push(openLayers);
       }
-      let ordered: ReadonlyArray<ThreadPullRequestLink>;
-      if (openChains.length === 1) {
-        ordered = openChains[0]!;
-      } else {
-        const sorted = openChains
-          .map((layers, index) => ({
-            layers,
-            index,
-            newestLinkedAt: maxTimestamp(layers, linkedAtMs),
-          }))
-          .sort(
-            (left, right) => right.newestLinkedAt - left.newestLinkedAt || left.index - right.index,
-          );
-        const merged: Array<ThreadPullRequestLink> = [];
-        for (const entry of sorted) {
-          for (const layer of entry.layers) merged.push(layer);
-        }
-        ordered = merged;
-      }
+      const ordered =
+        openChains.length === 1
+          ? openChains[0]!
+          : openChains
+              .map((layers, index) => ({
+                layers,
+                index,
+                newestLinkedAt: maxTimestamp(layers, linkedAtMs),
+              }))
+              .sort(
+                (left, right) =>
+                  right.newestLinkedAt - left.newestLinkedAt || left.index - right.index,
+              )
+              .flatMap((chain) => chain.layers);
       return { kind: "stack", open: ordered, top: ordered[0]! };
     }
     if (chains.length === 1) {
@@ -475,19 +465,18 @@ export function pullRequestListLines(
       updatedAt: maxTimestamp(chain.layers, latestUpdatedAt),
     }))
     .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
-  const lines: Array<PullRequestListLine> = [];
-  for (const { chain } of ordered) {
+  const lines = ordered.flatMap(({ chain }) => {
     const chainKey = chainKeyOf(chain);
-    const stack = chain.layers.length > 1 ? { kind: chain.kind, size: chain.layers.length } : null;
-    for (let index = 0; index < chain.layers.length; index++) {
-      lines.push({
-        link: chain.layers[index]!,
-        depth: chain.depths[index]!,
-        chainKey,
-        stack: index === 0 ? stack : null,
-      });
-    }
-  }
+    return chain.layers.map((link, index) => ({
+      link,
+      depth: chain.depths[index]!,
+      chainKey,
+      stack:
+        index === 0 && chain.layers.length > 1
+          ? { kind: chain.kind, size: chain.layers.length }
+          : null,
+    }));
+  });
   listLinesByChains.set(chains, lines);
   return lines;
 }

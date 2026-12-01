@@ -598,6 +598,8 @@ describe("pullRequestListLines and derived caching", () => {
       link(3, { source: "stack-dismissed" }),
     ];
 
+    const undismissed = links.slice(0, 2);
+    expect(visibleThreadPullRequests(undismissed)).toBe(undismissed);
     const chains = resolveThreadPullRequestChains(links);
     expect(resolveThreadPullRequestChains(links)).toBe(chains);
     expect(pullRequestListLines(chains)).toBe(pullRequestListLines(chains));
@@ -611,12 +613,5 @@ describe("pullRequestListLines and derived caching", () => {
       others: 2,
       state: "open",
     });
-  });
-
-  it("keeps array identity in visibleThreadPullRequests when no link is dismissed", () => {
-    const links = [link(1), link(2)];
-    expect(visibleThreadPullRequests(links)).toBe(links);
-    const withDismissed = [...links, link(3, { source: "stack-dismissed" })];
-    expect(visibleThreadPullRequests(withDismissed)).toEqual(links);
   });
 });

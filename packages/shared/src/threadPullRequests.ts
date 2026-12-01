@@ -4,14 +4,9 @@ import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/co
 export function visibleThreadPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  let hasDismissed = false;
-  for (const link of links) {
-    if (link.source === "stack-dismissed") {
-      hasDismissed = true;
-      break;
-    }
-  }
-  return hasDismissed ? links.filter((link) => link.source !== "stack-dismissed") : links;
+  const isVisible = (link: ThreadPullRequestLink) => link.source !== "stack-dismissed";
+  // Keep the caller's array when nothing is dismissed, so memoized consumers stay stable.
+  return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
 export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): number {
