@@ -20,7 +20,8 @@ import {
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { DownloadIcon } from "lucide-react";
+import { msg, useGT } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -31,6 +32,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
 import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaPng } from "./mediaContent";
@@ -117,6 +119,70 @@ export function useMediaActions(source: MediaActionSource) {
   return { save, copyImage, canReadMedia, assertCanReadMedia };
 }
 
+function saveMessages(kind: MediaActionSource["kind"]) {
+  return kind === "image"
+    ? { progress: m(msg("Preparing image download…")), failure: m(msg("Could not save image")) }
+    : { progress: m(msg("Preparing video download…")), failure: m(msg("Could not save video")) };
+}
+
+/** A visible way to save media: the context menu is hidden from pointer users and absent on touch. */
+export function MediaDownloadButton({
+  source,
+  className,
+}: {
+  source: MediaActionSource;
+  className?: string | undefined;
+}) {
+  const gt = useGT();
+  const { save, canReadMedia } = useMediaActions(source);
+  const [saving, setSaving] = useState(false);
+  const label = source.kind === "image" ? gt("Download image") : gt("Download video");
+  const download = async () => {
+    if (saving) return;
+    setSaving(true);
+    const messages = saveMessages(source.kind);
+    const progressToast = toastManager.add({ type: "loading", title: messages.progress });
+    const result = await settlePromise(save);
+    if (AsyncResult.isFailure(result)) {
+      toastManager.update(
+        progressToast,
+        stackedThreadToast({
+          type: "error",
+          title: messages.failure,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("The media action failed.")),
+        }),
+      );
+    } else {
+      toastManager.close(progressToast);
+    }
+    setSaving(false);
+  };
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="secondary"
+            aria-label={label}
+            className={className}
+            disabled={saving || !canReadMedia || (source.src === null && !source.asset)}
+            onClick={(event) => {
+              event.stopPropagation();
+              void download();
+            }}
+          />
+        }
+      >
+        <DownloadIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 export function MediaActions({
   source,
   children,
@@ -185,9 +251,7 @@ export function MediaActions({
               : action === "open-file"
                 ? m(msg("Could not open in file viewer"))
                 : action === "save"
-                  ? isImage
-                    ? m(msg("Could not save image"))
-                    : m(msg("Could not save video"))
+                  ? saveMessages(source.kind).failure
                   : action === "copy-image"
                     ? m(msg("Could not copy image"))
                     : m(msg("Could not complete media action"));
@@ -222,12 +286,7 @@ export function MediaActions({
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({
           type: "loading",
-          title:
-            action === "save"
-              ? isImage
-                ? m(msg("Preparing image download…"))
-                : m(msg("Preparing video download…"))
-              : m(msg("Copying image…")),
+          title: action === "save" ? saveMessages(source.kind).progress : m(msg("Copying image…")),
         });
         await (action === "save" ? save() : copyImage());
         toastManager.close(progressToast);

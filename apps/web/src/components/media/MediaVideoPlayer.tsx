@@ -9,7 +9,7 @@ import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
-import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { MediaActions, MediaDownloadButton, type MediaActionSource } from "./MediaActions";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -128,7 +128,7 @@ export function MediaVideoPlayer({
   const player = (
     <span
       ref={observePreload}
-      className={cn("relative inline-block align-middle", className)}
+      className={cn("group/video relative inline-block align-middle", className)}
       style={style}
       data-markdown-copy={copyMarkdown}
     >
@@ -201,6 +201,11 @@ export function MediaVideoPlayer({
           style={style}
         />
       )}
+      {src !== null && !failed && !onOpen ? (
+        <span className="absolute top-2 right-2 opacity-0 transition-opacity group-hover/video:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+          <MediaDownloadButton source={actionsSource ?? { kind: "video", name: label, src }} />
+        </span>
+      ) : null}
       {onOpen ? (
         <button
           type="button"
