@@ -16,6 +16,8 @@ import {
   KinFilesGetInput,
   KinFilesLabelInput,
   KinFilesMoveInput,
+  KinFilesSetAudienceInput,
+  KinFilesUndoInput,
   KinFilesRpcs,
 } from "./kinFiles.ts";
 import { KIN_RPC_AGGREGATES, kinAccessAllows, kinRpcAccess } from "./kinRpcs.ts";
@@ -81,6 +83,11 @@ describe("Files contracts", () => {
     const confirmed = { ...base, whenWider: "widen", confirmed: ["meera"] };
     expect(move(confirmed)).toEqual(confirmed);
     expect(() => move({ ...base, whenWider: "widen", confirmed: "meera" })).toThrow();
+    // So does every other way to widen: Who can see, a file's label, and Undo.
+    const audience = { orgId: "org", id: "F-2", audience: "team", confirmed: ["meera"] };
+    expect(decode(KinFilesSetAudienceInput)(audience)).toEqual(audience);
+    const undo = { orgId: "org", batchId: "fb-1", confirmed: [] };
+    expect(decode(KinFilesUndoInput)(undo)).toEqual(undo);
     // A label is the owners' only, or none: there is no list of named people.
     const label = decode(KinFilesLabelInput);
     expect(label({ orgId: "org", id: "F-2", label: null })).toEqual({

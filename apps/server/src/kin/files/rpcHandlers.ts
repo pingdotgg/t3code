@@ -119,12 +119,16 @@ export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* 
       call(input.orgId, (files, actor) => files.emptyTrash(input.orgId, actor, input.count)),
     "kin.files.setAudience": (input) =>
       call(input.orgId, (files, actor) =>
-        files.setAudience(input.orgId, actor, input.id, input.audience),
+        files.setAudience(input.orgId, actor, input.id, input.audience, input.confirmed),
       ),
     "kin.files.label": (input) =>
-      call(input.orgId, (files, actor) => files.label(input.orgId, actor, input.id, input.label)),
+      call(input.orgId, (files, actor) =>
+        files.label(input.orgId, actor, input.id, input.label, input.confirmed),
+      ),
     "kin.files.undo": (input) =>
-      call(input.orgId, (files, actor) => files.undo(input.orgId, actor, input.batchId)),
+      call(input.orgId, (files, actor) =>
+        files.undo(input.orgId, actor, input.batchId, input.confirmed),
+      ),
     "kin.files.activity": (input) =>
       call(input.orgId, (files, actor) => files.activity(input.orgId, actor, input)),
     "kin.files.subscribe": (input) =>

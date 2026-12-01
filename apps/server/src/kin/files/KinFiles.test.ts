@@ -27,6 +27,7 @@ import {
   DAY,
   itemOf,
   batchOf,
+  confirm,
   failure,
   setup,
   filesTest,
@@ -70,7 +71,7 @@ describe("KinFiles", () => {
         (yield* failure(files.get(orgId, member, { id: bands.id }))).reason,
         "not_found",
       );
-      itemOf(yield* files.label(orgId, owner, bands.id, null));
+      itemOf(yield* confirm((named) => files.label(orgId, owner, bands.id, null, named)));
       assert.strictEqual(
         (yield* files.get(orgId, member, { id: bands.id })).item.name,
         "Pay bands.txt",
@@ -227,11 +228,11 @@ describe("KinFiles", () => {
         (yield* failure(files.label(orgId, agent, quote.id, null))).message,
         ASK_OWNER,
       );
-      itemOf(yield* files.label(orgId, owner, quote.id, null));
+      itemOf(yield* confirm((named) => files.label(orgId, owner, quote.id, null, named)));
       assert.strictEqual((yield* files.get(orgId, member, { id: quote.id })).item.audience, "team");
       itemOf(yield* files.label(orgId, agent, quote.id, "owners"));
       // The owner's own tap, as the person they are: the move goes through when they choose to widen.
-      itemOf(yield* files.label(orgId, owner, quote.id, null));
+      itemOf(yield* confirm((named) => files.label(orgId, owner, quote.id, null, named)));
       const back = itemOf(yield* files.move(orgId, owner, [quote.id], quotes));
       assert.strictEqual(back.audience, "owners");
       const widened = itemOf(yield* widen(coOwner, [quote.id], company));

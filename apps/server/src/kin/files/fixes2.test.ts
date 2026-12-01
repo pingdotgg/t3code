@@ -10,6 +10,7 @@ import { ASK_OWNER } from "./KinFiles.ts";
 import {
   agent,
   batchOf,
+  confirm,
   failure,
   filesTest,
   finance,
@@ -87,7 +88,7 @@ describe("Files, the re-check's fix round", () => {
       assert.strictEqual((yield* failure(files.undo(orgId, agent, narrowed))).message, ASK_OWNER);
       // Restore never lands wider than it was when trashed, even in the same, since-opened folder.
       itemOf(yield* files.trash(orgId, owner, [pay.id]));
-      itemOf(yield* files.setAudience(orgId, owner, q4.id, "team"));
+      itemOf(yield* confirm((named) => files.setAudience(orgId, owner, q4.id, "team", named)));
       const back = itemOf(yield* files.restore(orgId, owner, [pay.id]));
       assert.deepStrictEqual([back.parentId, back.audience], [q4.id, "owners"]);
     }));
@@ -247,7 +248,7 @@ describe("Files, the first adversarial pass", () => {
       itemOf(yield* files.setAudience(orgId, owner, q4.id, "owners"));
       const pay = yield* upload(owner, q4.id, "Pay.txt", "pay");
       itemOf(yield* files.trash(orgId, owner, [pay.id]));
-      itemOf(yield* files.setAudience(orgId, owner, q4.id, "team"));
+      itemOf(yield* confirm((named) => files.setAudience(orgId, owner, q4.id, "team", named)));
       const restored = yield* files.restore(orgId, agent, [pay.id]);
       assert.strictEqual(itemOf(restored).audience, "owners");
       yield* failure(files.undo(orgId, agent, batchOf(restored)));
@@ -341,7 +342,7 @@ describe("Files, the first adversarial pass", () => {
       itemOf(yield* files.setAudience(orgId, owner, q4.id, "owners"));
       const pay = yield* upload(owner, q4.id, "Termination - Ravi.txt", "pay");
       itemOf(yield* files.trash(orgId, owner, [pay.id]));
-      itemOf(yield* files.setAudience(orgId, owner, q4.id, "team"));
+      itemOf(yield* confirm((named) => files.setAudience(orgId, owner, q4.id, "team", named)));
       const shown = (yield* files.list(orgId, member, { view: "trash" })).items.map(
         (item) => item.name,
       );
@@ -562,5 +563,61 @@ describe("Files, the second adversarial pass", () => {
         "wider",
       );
       itemOf(yield* files.move(orgId, owner, [pay.id], company, "widen", [meera, kai]));
+    }));
+});
+
+// The third adversarial pass's finding, as a test.
+describe("Files, the third adversarial pass", () => {
+  test("C1. Who can see widens only for the people its confirm named", () =>
+    Effect.gen(function* () {
+      const { files, sql, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const q4 = itemOf(yield* files.makeFolder(orgId, owner, company, "Q4"));
+      itemOf(yield* files.setAudience(orgId, owner, q4.id, "owners"));
+      const pay = yield* upload(owner, q4.id, "Pay.txt", "pay");
+      yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${kai}`;
+      const both = {
+        _tag: "wider" as const,
+        gains: [
+          { personId: kai, name: "Kai" },
+          { personId: meera, name: "Meera" },
+        ],
+      };
+      // No confirm, or one naming only Meera: nothing changes and the sheet comes back.
+      assert.deepStrictEqual(yield* files.setAudience(orgId, owner, q4.id, "team"), both);
+      assert.deepStrictEqual(yield* files.setAudience(orgId, owner, q4.id, "team", [meera]), both);
+      assert.strictEqual(
+        (yield* failure(files.get(orgId, member, { id: pay.id }))).reason,
+        "not_found",
+      );
+      itemOf(yield* files.setAudience(orgId, owner, q4.id, "team", [kai, meera]));
+      assert.strictEqual((yield* files.get(orgId, member, { id: pay.id })).item.name, "Pay.txt");
+      // A file's own label is the same route.
+      itemOf(yield* files.label(orgId, owner, pay.id, "owners"));
+      assert.deepStrictEqual(yield* files.label(orgId, owner, pay.id, null), both);
+      itemOf(yield* files.label(orgId, owner, pay.id, null, [meera, kai]));
+    }));
+
+  test("C2. Undo of a narrowing widens only for the people its confirm named", () =>
+    Effect.gen(function* () {
+      const { files, sql, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const q4 = itemOf(yield* files.makeFolder(orgId, owner, company, "Q4"));
+      itemOf(yield* files.setAudience(orgId, owner, q4.id, "owners"));
+      const pay = yield* upload(owner, company, "Pay.txt", "pay");
+      const narrowed = batchOf(yield* files.move(orgId, owner, [pay.id], q4.id));
+      yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${kai}`;
+      const asked = yield* files.undo(orgId, owner, narrowed);
+      assert.deepStrictEqual(asked, {
+        _tag: "wider",
+        gains: [
+          { personId: kai, name: "Kai" },
+          { personId: meera, name: "Meera" },
+        ],
+      });
+      assert.strictEqual((yield* files.get(orgId, owner, { id: pay.id })).item.parentId, q4.id);
+      assert.strictEqual((yield* files.undo(orgId, owner, narrowed, [meera]))._tag, "wider");
+      itemOf(yield* files.undo(orgId, owner, narrowed, [kai, meera]));
+      assert.strictEqual((yield* files.get(orgId, owner, { id: pay.id })).item.parentId, company);
     }));
 });

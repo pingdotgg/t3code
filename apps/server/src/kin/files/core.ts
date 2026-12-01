@@ -824,8 +824,10 @@ export function build(
      * tap, keep each such item to the owners, or require the person's own tap.
      */
     readonly whenWider: "ask" | "widen" | "keepNarrow" | "require";
-    /** With `widen`: the people the person's confirm named. It widens for exactly them or not at all. */
+    /** The people the person's confirm named: a widening goes ahead for exactly them, or asks. */
     readonly confirmed?: ReadonlyArray<KinPersonId>;
+    /** For a change of many checks (Undo): collect who would gain, to bind once at the end. */
+    readonly gather?: { wider: boolean; readonly gains: Gains };
   };
   type Verdict =
     | { readonly _tag: "go"; readonly narrow: ReadonlySet<number> }
@@ -876,10 +878,6 @@ export function build(
     );
     if (wider.size === 0 || proposal.whenWider === "keepNarrow")
       return { _tag: "go", narrow: wider } satisfies Verdict;
-    if (proposal.whenWider === "require") {
-      yield* guardWiden(actor, viewer);
-      return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
-    }
     if (!(isOwnTap(actor) && viewer.all)) {
       yield* guardWiden(actor, viewer);
       return yield* refused(ASK_OWNER);
@@ -894,22 +892,30 @@ export function build(
       for (const person of gains(outcome.beforeChain ?? [], outcome.after))
         named.set(person.personId, person);
     }
-    // A tap widens only for the people its confirm named; if that changed, it asks again.
-    const confirmed = new Set(proposal.confirmed ?? []);
-    if (
-      proposal.whenWider === "widen" &&
-      proposal.confirmed !== undefined &&
-      confirmed.size === named.size &&
-      [...named.keys()].every((personId) => confirmed.has(personId))
-    )
+    // Every route that widens (move, copy, Who can see, Undo) widens only for the people the
+    // person's confirm named; if that changed, it asks again. Undo binds once, for all its steps.
+    if (proposal.gather !== undefined) {
+      proposal.gather.wider = true;
+      for (const [personId, person] of named) proposal.gather.gains.set(personId, person);
       return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
-    return {
+    }
+    if (proposal.whenWider !== "ask" && confirms(named, proposal.confirmed))
+      return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
+    return widerFor(named);
+  });
+  type Gains = Map<KinPersonId, { personId: KinPersonId; name: string }>;
+  /** A confirm holds only for exactly the people who would gain sight now. */
+  const confirms = (named: Gains, confirmed: ReadonlyArray<KinPersonId> | undefined) =>
+    confirmed !== undefined &&
+    new Set(confirmed).size === named.size &&
+    confirmed.every((personId) => named.has(personId));
+  const widerFor = (named: Gains) =>
+    ({
       _tag: "wider",
       gains: [...named.values()].toSorted(
         (a, b) => a.name.localeCompare(b.name) || a.personId.localeCompare(b.personId),
       ),
-    } satisfies Verdict;
-  });
+    }) satisfies Verdict;
   const stale = invalid("That has changed since, so it can't be undone as it was.");
   const STARTING: ReadonlyArray<{
     readonly role: string;
@@ -2261,6 +2267,7 @@ export function build(
     id: string,
     audience: Audience,
     kind: Kind,
+    confirmed?: ReadonlyArray<KinPersonId>,
   ) {
     const viewer = yield* viewerOf(orgId, actor);
     yield* rootOf(orgId);
@@ -2272,16 +2279,22 @@ export function build(
         if (row.kind !== kind)
           return yield* invalid(kind === "folder" ? "That isn't a folder." : "That isn't a file.");
         if (row.ownersOnly === 1 && audience !== "owners") return yield* refused(OWNERS_ALWAYS);
-        yield* checkChange({
+        const verdict = yield* checkChange({
           orgId,
           actor,
           viewer,
           outcomes: [
-            { before: reachOf(chain), after: [...chain.slice(0, -1), { ...row, audience }] },
+            {
+              before: reachOf(chain),
+              after: [...chain.slice(0, -1), { ...row, audience }],
+              beforeChain: chain,
+            },
           ],
           label: { before: row.audience, after: audience },
           whenWider: "require",
+          ...(confirmed === undefined ? {} : { confirmed }),
         });
+        if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
         const batchId = newBatch();
         if (row.audience !== audience) {
           const draft = draftOf(orgId);
@@ -2349,6 +2362,7 @@ export function build(
     orgId: KinOrgId,
     actor: FilesActor,
     batchId: string,
+    confirmed?: ReadonlyArray<KinPersonId>,
   ) {
     yield* guardChange(orgId, actor);
     const viewer = yield* viewerOf(orgId, actor);
@@ -2376,6 +2390,7 @@ export function build(
         });
         const draft = draftOf(orgId);
         const undoId = newBatch();
+        const gather = { wider: false, gains: new Map() as Gains };
         // Trash's own narrowing of what it kept out goes back with the move that made it needed.
         const keptLabel = new Map(
           steps.flatMap((step) =>
@@ -2432,6 +2447,7 @@ export function build(
                     ? outcomes
                     : outcomes.map((outcome) => ({ ...outcome, before: reachOf(outcome.after) })),
                 whenWider: "require",
+                gather,
               });
               yield* planMove(draft, actor, undoId, chain, back, { op: step.op, name, audience });
               break;
@@ -2445,9 +2461,12 @@ export function build(
                 orgId,
                 actor,
                 viewer,
-                outcomes: [{ before: reachOf(chain), after, inTrash: trashedIn(after) }],
+                outcomes: [
+                  { before: reachOf(chain), after, beforeChain: chain, inTrash: trashedIn(after) },
+                ],
                 label: { before: row.audience, after: step.beforeAudience },
                 whenWider: "require",
+                gather,
               });
               planLabel(draft, actor, undoId, chain, step.beforeAudience);
               break;
@@ -2464,6 +2483,8 @@ export function build(
             }
           }
         }
+        if (gather.wider && !confirms(gather.gains, confirmed))
+          return widerFor(gather.gains) satisfies KinFilesChangeResult;
         draft.steps.push(
           indexOnly(
             sql`UPDATE kin_file_changes SET undone_in = ${undoId}
@@ -2836,10 +2857,20 @@ export function build(
     restore,
     emptyTrash,
     purgeExpired,
-    setAudience: (orgId: KinOrgId, actor: FilesActor, id: string, audience: KinFileAudience) =>
-      setOwnAudience(orgId, actor, id, audience, "folder"),
-    label: (orgId: KinOrgId, actor: FilesActor, id: string, label: "owners" | null) =>
-      setOwnAudience(orgId, actor, id, label, "file"),
+    setAudience: (
+      orgId: KinOrgId,
+      actor: FilesActor,
+      id: string,
+      audience: KinFileAudience,
+      confirmed?: ReadonlyArray<KinPersonId>,
+    ) => setOwnAudience(orgId, actor, id, audience, "folder", confirmed),
+    label: (
+      orgId: KinOrgId,
+      actor: FilesActor,
+      id: string,
+      label: "owners" | null,
+      confirmed?: ReadonlyArray<KinPersonId>,
+    ) => setOwnAudience(orgId, actor, id, label, "file", confirmed),
     undo,
     activity,
     changes,

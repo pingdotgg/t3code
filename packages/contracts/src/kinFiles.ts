@@ -166,16 +166,18 @@ export const KinFilesWhenWider = Schema.Literals(["widen", "keepNarrow"]);
 export type KinFilesWhenWider = typeof KinFilesWhenWider.Type;
 
 const ids = Schema.Array(KinFileId).check(Schema.isMinLength(1), Schema.isMaxLength(200));
+/**
+ * The people a widening's confirm named, sent back with the tap. If anyone else would gain sight
+ * now, or someone named no longer would, nothing changes and the host answers `wider` again.
+ */
+const confirmed = Schema.optional(Schema.Array(KinPersonId).check(Schema.isMaxLength(1000)));
 export const KinFilesMoveInput = Schema.Struct({
   orgId: KinOrgId,
   ids,
   toId: KinFileId,
   whenWider: Schema.optional(KinFilesWhenWider),
-  /**
-   * With `widen`: the people the confirm named. If anyone else would gain sight now, or someone
-   * named no longer would, nothing changes and the host answers `wider` again to ask anew.
-   */
-  confirmed: Schema.optional(Schema.Array(KinPersonId).check(Schema.isMaxLength(1000))),
+  /** With `widen`. */
+  confirmed,
 });
 export type KinFilesMoveInput = typeof KinFilesMoveInput.Type;
 export const KinFilesRenameInput = Schema.Struct({
@@ -223,6 +225,7 @@ export const KinFilesSetAudienceInput = Schema.Struct({
   orgId: KinOrgId,
   id: KinFileId,
   audience: KinFileAudience,
+  confirmed,
 });
 export type KinFilesSetAudienceInput = typeof KinFilesSetAudienceInput.Type;
 /** A file's own label: `owners` keeps it to the owners whatever its folder; `null` clears it. */
@@ -230,10 +233,15 @@ export const KinFilesLabelInput = Schema.Struct({
   orgId: KinOrgId,
   id: KinFileId,
   label: Schema.NullOr(Schema.Literal("owners")),
+  confirmed,
 });
 export type KinFilesLabelInput = typeof KinFilesLabelInput.Type;
 
-export const KinFilesUndoInput = Schema.Struct({ orgId: KinOrgId, batchId: KinTrimmedText });
+export const KinFilesUndoInput = Schema.Struct({
+  orgId: KinOrgId,
+  batchId: KinTrimmedText,
+  confirmed,
+});
 export type KinFilesUndoInput = typeof KinFilesUndoInput.Type;
 
 export const KinFileOp = Schema.Literals([
