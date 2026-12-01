@@ -192,6 +192,7 @@ const EDITABLE_AT_POINT_SCRIPT = `({ x, y }) => {
   return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
 }`;
 type ViewportPoint = { x: number; y: number };
+const PROBE_TIMEOUT_MS = 500;
 
 const editableAtPoint = async (frame: Frame, point: ViewportPoint): Promise<boolean> => {
   await using hit = await frame.evaluateHandle<boolean | { frame: unknown; point: ViewportPoint }>(
@@ -3663,7 +3664,14 @@ const make = Effect.gen(function* () {
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
-        const editable = await editableAtPoint(tab.page.mainFrame(), { x, y }).catch(() => false);
+        // A busy out-of-process frame never answers, and viewer input queues behind the probe.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const editable = await Promise.race([
+          editableAtPoint(tab.page.mainFrame(), { x, y }).catch(() => false),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(timer));
         viewer.push({ _tag: "probe", x, y, editable });
         return;
       }
