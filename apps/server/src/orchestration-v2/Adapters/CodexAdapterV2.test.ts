@@ -3433,6 +3433,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
               },
             },
+            {
+              name: "gmail",
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: {
+                  clientId: "client-id",
+                  clientSecret: { value: "client-secret", sensitive: true },
+                },
+              },
+            },
           ],
           disabledSkills: ["grill-me"],
           fingerprint: "a",
@@ -3480,6 +3492,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.deepEqual(config["mcp_servers.linear"], {
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
+      });
+      // A client the user registered with Google, which offers no self-registration.
+      assert.deepEqual(config["mcp_servers.gmail"], {
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        http_headers: {},
+        oauth: { client_id: "client-id", client_secret: "client-secret" },
       });
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
@@ -7536,6 +7554,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       readonly omitPhase?: boolean;
       readonly streamed?: boolean;
       readonly completionDelayMs?: number;
+      readonly retry?: boolean;
     }>,
   ) => {
     const nativeThreadId = `native-${scenario}-thread`;
@@ -7608,7 +7627,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               },
-              completed,
+              answer.retry
+                ? {
+                    type: "emit_inbound",
+                    label: `error/retry/${answer.id}`,
+                    frame: {
+                      method: "error",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId: nativeTurnId,
+                        willRetry: true,
+                        error: {
+                          message: "Reconnecting... waiting for network",
+                          additionalDetails: "Upstream rate limit exceeded",
+                          codexErrorInfo: {
+                            responseStreamDisconnected: { httpStatusCode: 429 },
+                          },
+                        },
+                      },
+                    },
+                  }
+                : completed,
             ];
           },
         ),
@@ -7626,6 +7665,79 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ],
     });
   };
+
+  it.effect.each(["final", "draft-1", "draft-3"])(
+    "persists only the completed reply after stream retries (completed item: %s)",
+    (completedItemId) =>
+      Effect.gen(function* () {
+        const transcript = finalAnswerTranscript("codex-retried-final-answer", [
+          { id: "commentary", text: "Checking the sources", phase: "commentary" },
+          { id: "draft-1", text: "First incomplete reply", streamed: true, retry: true },
+          { id: "draft-2", text: "Second incomplete reply", streamed: true, retry: true },
+          { id: "draft-3", text: "Third incomplete reply", streamed: true, retry: true },
+          { id: completedItemId, text: "The completed reply" },
+        ]);
+        const ready = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          undefined,
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "error/retry/draft-1"
+              ? Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-codex-retried-final-answer"),
+            text: "Reply with the requested recovery marker.",
+          }),
+        );
+        yield* Deferred.await(ready);
+        yield* TestClock.adjust("50 millis");
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.nativeItemRef?.nativeId === "draft-1" &&
+              event.turnItem.streaming,
+          ),
+        );
+        yield* Deferred.succeed(release, undefined);
+        yield* harness.awaitTerminal(1);
+        assert.deepEqual(
+          assistantMessages(harness.events).map((event) => event.message.text),
+          ["Checking the sources", "The completed reply"],
+        );
+        const latest = new Map(
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+              ? [[event.turnItem.id, event.turnItem] as const]
+              : [],
+          ),
+        );
+        assert.deepEqual(
+          [...latest.values()].filter((item) => item.text).map((item) => item.text),
+          ["Checking the sources", "The completed reply"],
+        );
+        assert.isTrue([...latest.values()].every((item) => !item.streaming));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect.each([false, true])(
     "preserves a final answer that repeats a preceding partial answer (streamed: %s)",

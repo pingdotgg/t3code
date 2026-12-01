@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
-import { resolveDiffThemeName } from "../../lib/diffRendering";
+import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -114,6 +114,7 @@ function Surface({
   readonly actions: HTMLElement | null;
 }) {
   const { resolvedTheme } = useTheme();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const gt = useGT();
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
@@ -153,7 +154,10 @@ function Surface({
   }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
-  const dirty = edited !== null && edited !== baseline;
+  // The editor can emit uniform line endings when Undo restores text from a mixed-ending file.
+  const normalizedBaseline = normalizeLineBreaks(baseline);
+  const matchesBaseline = (text: string) => normalizeLineBreaks(text) === normalizedBaseline;
+  const dirty = edited !== null && !matchesBaseline(edited);
   const adopt = () => {
     setBaseline(source);
     setShown(fileOf(path, source, revision));
@@ -322,15 +326,14 @@ function Surface({
             editorOptions={editorOptions}
             onEditChange={({ file }) => {
               // Undoing every edit over a change on disk leaves nothing of the person's own, so
-              // the editor takes up the file as it is now. The editor keeps line breaks as `\n`.
-              const undone = normalizeLineBreaks(file.contents) === normalizeLineBreaks(baseline);
-              if (stale && !saving && undone) adopt();
+              // the editor takes up the file as it is now.
+              if (stale && !saving && matchesBaseline(file.contents)) adopt();
               else setEdited(file.contents);
             }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
-              theme: resolveDiffThemeName(resolvedTheme),
+              theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
               themeType: resolvedTheme,
               onPostRender: (_container, instance, phase) => onPostRender(instance.file, phase),
