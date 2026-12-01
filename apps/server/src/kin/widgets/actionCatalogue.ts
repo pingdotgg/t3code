@@ -1360,5 +1360,8 @@ export const runTap = Effect.fn("KinActionCatalogue.runTap")(function* (
     );
   if (refused === undefined) return yield* entry.run(plan, ctx);
   if (refused.retell !== undefined) yield* retell(ctx.tap.orgId, refused.retell);
-  return refused.outcome ?? nothingDone(refused.why, refused.retell);
+  // A stale refusal is stale in its entry's own words too: an ask ends as stale, never answered.
+  return refused.outcome === undefined
+    ? nothingDone(refused.why, refused.retell)
+    : markStalePlan(refused.outcome, refused.retell);
 });

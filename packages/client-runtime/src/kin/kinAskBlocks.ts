@@ -178,6 +178,7 @@ const KIN_ASK_TOLD_COPY = {
   replaced: "Replaced by a newer question",
   expired: (day: string) => `No answer by ${day}`,
   moot: "No longer needed",
+  stale: "Nothing was done",
 } as const;
 
 function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard): KinAskWho {
@@ -210,6 +211,7 @@ function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard):
 export function kinAskRefStatus(message: Pick<KinMessage, "askRef">): string | null {
   const ended = message.askRef?.ended;
   if (ended === undefined) return null;
+  if (ended.stale === true) return KIN_ASK_TOLD_COPY.stale;
   if (ended.ending === "expired")
     return KIN_ASK_TOLD_COPY.expired(formatKinWhen(Date.parse(ended.at), "day", { zone: "UTC" }));
   return KIN_ASK_TOLD_COPY[ended.ending];
@@ -243,7 +245,11 @@ export function kinAskView(
     label: button.label,
     main: index === main,
     does: doesOf(button),
-    line: button.line ?? null,
+    // A card posted before its default buttons carried their line keeps it on the option.
+    line:
+      button.line ??
+      state.options.find((option) => option.optionId === button.id)?.action?.line ??
+      null,
     protected: button.protected === true,
     mayTap: asked.mayTap && (button.protected !== true || ownerLevel),
   }));

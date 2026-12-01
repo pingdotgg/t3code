@@ -147,12 +147,19 @@ describe("kinAskView", () => {
     expect(kinAskView(answered, rhea, to("zoya")).told).toBe("Dispatch is told Zoya answered.");
     expect(kinAskView(card(payment), zoya, to("zoya")).told).toBeNull();
 
-    const line = (ended?: { ending: string; at: string }) =>
+    const line = (ended?: { ending: string; at: string; stale?: true }) =>
       ({
         askRef: { askId: "ASK-3", personId: "zoya", ...(ended === undefined ? {} : { ended }) },
       }) as Parameters<typeof kinAskRefStatus>[0];
     expect(kinAskRefStatus(line())).toBeNull();
     expect(kinAskRefStatus({})).toBeNull();
+    // A tap that found its record changed reads apart from a card no longer needed.
+    expect(kinAskRefStatus(line({ ending: "moot", at: "2026-11-30T08:00:00.000Z" }))).toBe(
+      "No longer needed",
+    );
+    expect(
+      kinAskRefStatus(line({ ending: "moot", at: "2026-11-30T08:00:00.000Z", stale: true })),
+    ).toBe("Nothing was done");
     expect(kinAskRefStatus(line({ ending: "answered", at: "2026-11-30T08:00:00.000Z" }))).toBe(
       "Answered",
     );
@@ -220,6 +227,39 @@ describe("kinAskView", () => {
       question: "Record Juniper Cold Chain's payment?",
       outcome: "Withdrawn by Finance.",
     });
+  });
+
+  it("a button whose blocks leave out its sealed line shows the option's line before the tap", () => {
+    const view = kinAskView(
+      card(
+        {
+          v: 1,
+          show: [],
+          ask: [],
+          buttons: [
+            { id: "undo", label: "Undo", does: "answer" },
+            { id: "keep", label: "Keep it", does: "answer" },
+          ],
+        },
+        {
+          options: [
+            {
+              optionId: "undo",
+              label: "Undo",
+              action: { line: "Undo BNK-4's repayment to Meera" },
+            },
+            { optionId: "keep", label: "Keep it" },
+          ],
+        },
+      ),
+      meera,
+      toOwners,
+    );
+    if (view.kind !== "blocks") throw new Error("expected blocks");
+    expect(view.buttons.find((button) => button.id === "undo")?.line).toBe(
+      "Undo BNK-4's repayment to Meera",
+    );
+    expect(view.buttons.find((button) => button.id === "keep")?.line).toBeNull();
   });
 
   it("a malformed or future blocks value draws the legacy question and options", () => {
