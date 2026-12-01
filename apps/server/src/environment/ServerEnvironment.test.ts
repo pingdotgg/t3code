@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION, SLACK_DEFAULT_COMMAND } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
@@ -23,6 +24,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService, layerTest as layerTestSettings } from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
@@ -420,5 +422,131 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       // Both probes wait on the one stalled read instead of each starting another.
       expect(stalledReads).toBe(1);
     }),
+  );
+
+  const writeExecutable = Effect.fn(function* (directory: string, name: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const file = path.join(directory, platform === "win32" ? `${name}.cmd` : name);
+    yield* fileSystem.writeFileString(file, "");
+    yield* fileSystem.chmod(file, 0o755);
+    return file;
+  });
+
+  it.effect.each([
+    { onPath: true, expected: true },
+    { onPath: false, expected: false },
+  ])(
+    "reports slackGateway $expected when the default command on PATH is $onPath",
+    ({ onPath, expected }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-bin-",
+        });
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-",
+        });
+        if (onPath) yield* writeExecutable(binDir, SLACK_DEFAULT_COMMAND);
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* serverEnvironment.getDescriptor;
+        }).pipe(
+          Effect.provide(layerServerEnvironment(baseDir)),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+        );
+        expect(descriptor.capabilities.slackGateway).toBe(expected);
+      }),
+  );
+
+  it.effect("picks up a changed Slack command once the cached answer expires", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-slack-bin-",
+      });
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-slack-",
+      });
+      const nextGateway = yield* writeExecutable(binDir, "next-gateway");
+      const probedNext = yield* Deferred.make<void>();
+      const watchedFileSystem = {
+        ...fileSystem,
+        stat: (path: string) =>
+          fileSystem
+            .stat(path)
+            .pipe(
+              Effect.tap(() =>
+                path === nextGateway ? Deferred.succeed(probedNext, undefined) : Effect.void,
+              ),
+            ),
+      } satisfies FileSystem.FileSystem["Service"];
+
+      yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        const settings = yield* ServerSettingsService;
+        const slackGateway = serverEnvironment.getDescriptor.pipe(
+          Effect.map((descriptor) => descriptor.capabilities.slackGateway),
+        );
+
+        yield* settings.updateSettings({ slack: { command: "first-gateway" } });
+        expect(yield* slackGateway).toBe(false);
+
+        yield* settings.updateSettings({ slack: { command: "next-gateway" } });
+        expect(yield* slackGateway).toBe(false);
+
+        yield* TestClock.adjust("1 minute");
+        expect(yield* slackGateway).toBe(false);
+        yield* Deferred.await(probedNext);
+        expect(yield* slackGateway).toBe(true);
+      }).pipe(
+        Effect.provide(Layer.merge(layerServerEnvironment(baseDir), layerTestSettings())),
+        Effect.provideService(FileSystem.FileSystem, watchedFileSystem),
+        Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+      );
+    }),
+  );
+
+  it.effect(
+    "answers the descriptor without the Slack gateway when the first PATH check stalls",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-bin-",
+        });
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-",
+        });
+        const gateway = yield* writeExecutable(binDir, SLACK_DEFAULT_COMMAND);
+        const probeStarted = yield* Deferred.make<void>();
+        const stalledFileSystem = {
+          ...fileSystem,
+          stat: (path: string) =>
+            path === gateway
+              ? Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never))
+              : fileSystem.stat(path),
+        } satisfies FileSystem.FileSystem["Service"];
+
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          const pending = yield* serverEnvironment.getDescriptor.pipe(
+            Effect.timeoutOption("10 seconds"),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(probeStarted);
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(pending);
+        }).pipe(
+          Effect.provide(layerServerEnvironment(baseDir)),
+          Effect.provideService(FileSystem.FileSystem, stalledFileSystem),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+        );
+
+        expect(Option.map(descriptor, (value) => value.capabilities.slackGateway)).toEqual(
+          Option.some(false),
+        );
+      }),
   );
 });
