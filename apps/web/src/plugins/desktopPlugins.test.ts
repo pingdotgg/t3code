@@ -1,20 +1,16 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { executeAtomQuery, list, openExternal, readEnvironment, readEnvironmentScope } = vi.hoisted(
-  () => ({
-    executeAtomQuery: vi.fn(),
-    list: vi.fn(),
-    openExternal: vi.fn(),
-    readEnvironment: vi.fn(),
-    readEnvironmentScope: vi.fn(),
-  }),
-);
+const { subscribe, openExternal, readEnvironment, readEnvironmentScope } = vi.hoisted(() => ({
+  subscribe: vi.fn(),
+  openExternal: vi.fn(),
+  readEnvironment: vi.fn(),
+  readEnvironmentScope: vi.fn(),
+}));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({ executeAtomQuery }));
 vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }) }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
-vi.mock("../rpc/plugins", () => ({ pluginEnvironment: { list } }));
+vi.mock("../rpc/plugins", () => ({ pluginEnvironment: { subscribe } }));
 vi.mock("../state/environments", () => ({ readEnvironment }));
 vi.mock("../state/session", () => ({ readEnvironmentScope }));
 
@@ -36,14 +32,19 @@ function enablePopoutContribution() {
     serverConfig: { environment: { capabilities: { plugins: true } } },
   });
   readEnvironmentScope.mockReturnValue(true);
-  executeAtomQuery.mockResolvedValue({
-    _tag: "Success",
-    value: {
-      installed: [
-        { enabled: true, manifest: { contributes: { desktop: { threadPopout: true } } } },
-      ],
-    },
-  });
+  subscribe.mockReturnValue(
+    Atom.make(
+      AsyncResult.success(
+        {
+          catalog: [],
+          installed: [
+            { enabled: true, manifest: { contributes: { desktop: { threadPopout: true } } } },
+          ],
+        },
+        { waiting: true },
+      ),
+    ),
+  );
 }
 
 describe("thread pop-outs", () => {
@@ -52,6 +53,10 @@ describe("thread pop-outs", () => {
     vi.stubGlobal("window", { location: { origin } });
     enablePopoutContribution();
     expect(await canPopOutPluginThread(ref.environmentId)).toBe(true);
+    expect(subscribe).toHaveBeenCalledWith({
+      environmentId: ref.environmentId,
+      input: { view: "enabled" },
+    });
     expect(await openPluginThreadWindow(ref)).toBe(true);
     expect(openExternal).toHaveBeenCalledWith(`${origin}/environment/thread%2Fpath%23fragment`);
   });
@@ -64,7 +69,7 @@ describe("thread pop-outs", () => {
     });
     enablePopoutContribution();
     expect(await canPopOutPluginThread(ref.environmentId)).toBe(false);
-    expect(executeAtomQuery).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
     getDesktopPluginTrust.mockResolvedValue({ threadPopout: true });
     expect(await canPopOutPluginThread(ref.environmentId)).toBe(true);
     expect(await openPluginThreadWindow(ref)).toBe(true);
