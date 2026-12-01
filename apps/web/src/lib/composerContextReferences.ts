@@ -4,6 +4,7 @@ import {
   formatComposerContextReference,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -96,6 +97,10 @@ export function removeInlineContextReference(
   }
   if (cursor >= result.length) {
     result = result.trimEnd();
+    // What is left is a prefix of the prompt; a chip ending there needs a space to stay a chip.
+    if (collectComposerInlineTokens(prompt).some((token) => token.end === result.length)) {
+      result += " ";
+    }
     cursor = result.length;
   }
   return { prompt: result, cursor };

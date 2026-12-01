@@ -329,6 +329,17 @@ describe("composerContextRecords", () => {
     expect(removeInlineContextReference(prompt, reference.contextId).prompt).toBe("prose tail");
   });
 
+  it("keeps the space a skill chip needs when the removed chip ended the prompt", () => {
+    const reference = { kind: "image" as const, contextId: "image_shot", label: "shot.png" };
+    const chip = formatInlineContextReference(reference);
+    expect(removeInlineContextReference(`use $review ${chip}`, "image_shot").prompt).toBe(
+      "use $review ",
+    );
+    expect(removeInlineContextReference(`use $review${chip}`, "image_shot").prompt).toBe(
+      "use $review",
+    );
+  });
+
   it("clamps oversized review and terminal selections so the records still encode", () => {
     const build = (diffLength: number) =>
       reviewCommentContextRecord({
