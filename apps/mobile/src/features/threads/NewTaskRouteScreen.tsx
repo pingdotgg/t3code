@@ -24,16 +24,19 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { MenuAction } from "@react-native-menu/menu";
 import { cn } from "../../lib/cn";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
+import { Menu } from "../../components/ui/Menu";
+import { SearchField } from "../../components/ui/SearchField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -41,6 +44,7 @@ import { useRemoteConnectionStatus } from "../../state/use-remote-environment-re
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
+import { openSettings } from "../settings/settings-navigation";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -173,7 +177,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
+  const threads = useThreadShells();
   const [searchText, setSearchText] = useState("");
+  const searchInputRef = useRef<TextInputInstance>(null);
+  const activeThreadCountByProjectKey = (() => {
+    const counts = new Map<string, number>();
+    for (const thread of threads) {
+      if (thread.archivedAt !== null || thread.settledOverride === "settled") continue;
+      const key = `${thread.environmentId}:${thread.projectId}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  })();
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
@@ -393,6 +408,19 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               : {}),
           }}
         >
+          {Platform.OS === "android" && listScopes.length > 0 ? (
+            <View className="flex-row items-center pb-1">
+              <SearchField
+                inputRef={searchInputRef}
+                autoFocus={false}
+                accessibilityLabel={gt("Search projects")}
+                clearAccessibilityLabel={gt("Clear search")}
+                placeholder={gt("Search projects")}
+                value={searchText}
+                onChangeText={setSearchText}
+              />
+            </View>
+          ) : null}
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
               <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
@@ -548,38 +576,95 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
+                const activeCount = scope.projectRefs.reduce(
+                  (sum, ref) =>
+                    sum +
+                    (activeThreadCountByProjectKey.get(`${ref.environmentId}:${ref.projectId}`) ??
+                      0),
+                  0,
+                );
+                const baseSubtitle = hasMultipleProjects
+                  ? gt("{count, plural, other {{count} workspaces}}", {
+                      count: scope.projects.length,
+                    })
+                  : selectionTarget.workspaceRoot;
+                const subtitle =
+                  activeCount > 0
+                    ? gt("{count, plural, one {{count} active} other {{count} active}} · {path}", {
+                        count: activeCount,
+                        path: baseSubtitle,
+                      })
+                    : baseSubtitle;
+                const rowMenuActions: MenuAction[] = [
+                  {
+                    id: "new-thread",
+                    title: gt("New thread"),
+                    image: "square.and.pencil",
+                  },
+                  {
+                    id: "manage",
+                    title: gt("Manage project"),
+                    image: "gearshape",
+                  },
+                ];
                 if (Platform.OS === "android") {
                   return (
-                    <NavigationRow
-                      className="bg-grouped-card"
+                    <Menu
                       key={scope.key}
-                      title={scope.title}
-                      subtitle={
-                        hasMultipleProjects
-                          ? gt("{count, plural, other {{count} workspaces}}", {
-                              count: scope.projects.length,
-                            })
-                          : selectionTarget.workspaceRoot
-                      }
-                      subtitleNumberOfLines={1}
-                      subtitleEllipsizeMode="middle"
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
-                      leading={
-                        <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
-                          size={24}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
-                        />
-                      }
-                    />
+                      accessibilityLabel={gt("{project} project actions", { project: scope.title })}
+                      actions={rowMenuActions}
+                      shouldOpenOnLongPress
+                      onPressAction={({ nativeEvent }) => {
+                        if (nativeEvent.event === "new-thread") chooseProject(selectionTarget);
+                        if (nativeEvent.event === "manage") {
+                          openSettings(navigation, "SettingsProjectOverview", {
+                            projectKey: scope.key,
+                          });
+                        }
+                      }}
+                    >
+                      <NavigationRow
+                        className="bg-grouped-card"
+                        title={scope.title}
+                        subtitle={subtitle}
+                        subtitleNumberOfLines={1}
+                        subtitleEllipsizeMode="middle"
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(selectionTarget)}
+                        leading={
+                          <ProjectFavicon
+                            environmentId={scope.representative.environmentId}
+                            faviconPath={scope.representative.faviconPath}
+                            projectIcon={scope.representative.projectIcon}
+                            size={24}
+                            projectTitle={scope.representative.title}
+                            workspaceRoot={scope.representative.workspaceRoot}
+                            fallbackProjects={groupIconFallbacks(
+                              scope.projects,
+                              scope.representative,
+                            )}
+                          />
+                        }
+                        trailing={
+                          scope.pinned ? (
+                            <View className="flex-row items-center gap-1.5">
+                              <SymbolView
+                                name="pin"
+                                size={12}
+                                tintColorClassName="accent-icon-muted"
+                                type="monochrome"
+                              />
+                              <SymbolView
+                                name="chevron.right"
+                                size={14}
+                                tintColorClassName="accent-chevron"
+                                type="monochrome"
+                              />
+                            </View>
+                          ) : undefined
+                        }
+                      />
+                    </Menu>
                   );
                 }
                 return (
