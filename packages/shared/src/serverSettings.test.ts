@@ -263,6 +263,19 @@ describe("serverSettings helpers", () => {
     expect(secondUpdate.projectAgentBrowserAccessOverrides[firstProjectId]).toBe(false);
   });
 
+  it("keeps a legacy reset when a later legacy map sets the same project", () => {
+    const projectId = ProjectId.make("demo");
+    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: true } },
+    });
+    const next = applyServerSettingsPatch(current, {
+      projectAgentBrowserAccessOverrides: { [projectId]: null },
+      projectAutoPullOverrides: { [projectId]: false },
+    });
+    expect(next.projectSettingsOverrides[projectId]).toEqual({ defaultAutoPull: false });
+    expect(next.projectAgentBrowserAccessOverrides[projectId]).toBeUndefined();
+  });
+
   it("parses lenient persisted settings JSON and trims observability URLs", () => {
     expect(
       parsePersistedServerObservabilitySettings(
