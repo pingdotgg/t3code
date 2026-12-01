@@ -40,6 +40,7 @@ import {
 } from "../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
 import type { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
+import { DAY_MS } from "../durations.ts";
 import { outsideStamp } from "../lead/OutsideContent.ts";
 import { accessSql } from "../people/KinAccess.ts";
 import { iso } from "../work/recordRows.ts";
@@ -63,7 +64,6 @@ import {
   type ByKind,
   chainIn,
   chips,
-  DAY_MS,
   encodeReach,
   type FilesActor,
   filingRole,

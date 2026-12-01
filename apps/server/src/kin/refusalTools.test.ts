@@ -11,7 +11,7 @@ import { MAIL_TOOL } from "./connections/MailProvider.ts";
 import { KinLeadToolkit } from "./lead/mcp/tools.ts";
 import { SHARED_TOOLS } from "./lead/SharedTools.ts";
 import { TASKS_KEY_TOOLS } from "./tasksKey/mcp.ts";
-import { CardActionInput } from "./widgets/cardPlans.ts";
+import { ASK_ACTIONS, CardActionInput } from "./widgets/cardPlans.ts";
 import { LISTS } from "./work/lists.ts";
 import { PRESETS } from "./work/registers.ts";
 
@@ -147,6 +147,7 @@ it("every tool or action named by a Kin refusal exists", () => {
     orchestrator.delegate_task.name,
     ...Object.values(MAIL_TOOL),
     ...CardActionInput.fields.kind.literals,
+    ...Object.values(ASK_ACTIONS),
     ...Object.keys(PRESETS),
     ...Object.values(PRESETS).flatMap(({ fields }) => fields.map(({ key }) => key)),
     ...Object.values(LISTS).flatMap(({ fields }) => fields),

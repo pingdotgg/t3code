@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { DAY_MS } from "../durations.ts";
 import { accessSql } from "../people/KinAccess.ts";
 import {
   docVersionSeen,
@@ -25,7 +26,6 @@ import { MAX_CHAIN, MAX_DEPTH } from "./names.ts";
 // Who may open each folder and file, from stored rows alone: Files, a mention in chat and the
 // asset route all ask here, and none of it touches the disk.
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
 export const TRASH_MS = KIN_FILES_TRASH_DAYS * DAY_MS;
 
 /**
