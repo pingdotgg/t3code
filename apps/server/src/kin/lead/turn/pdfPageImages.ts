@@ -6,6 +6,8 @@ import * as NodePath from "node:path";
 
 import { inflatedTooFar } from "../../work/statements/pdfStreamLimits.ts";
 
+const requireExternal = NodeModule.createRequire(import.meta.url);
+
 /**
  * What a Kin turn takes of its PDFs as page images, on every provider. A page is ~1-2k tokens;
  * Claude's adapter carries at most 28 MB of base64 a request, which 20 MB of JPEGs fits.
@@ -32,9 +34,7 @@ export type RenderedPages = {
 /** pdf.js's own font and decoder files; without them a PDF with unembedded fonts draws no text. */
 const assetUrls = () => {
   try {
-    const root = NodePath.dirname(
-      NodeModule.createRequire(import.meta.url).resolve("pdfjs-dist/package.json"),
-    );
+    const root = NodePath.dirname(requireExternal.resolve("pdfjs-dist/package.json"));
     return {
       standardFontDataUrl: `${root}/standard_fonts/`,
       cMapUrl: `${root}/cmaps/`,
@@ -78,8 +78,12 @@ export const renderPdfPages = async (
   budget: PageBudget,
 ): Promise<RenderedPages | undefined> => {
   if (inflatedTooFar(bytes) !== undefined) return undefined;
-  const canvas = await import("@napi-rs/canvas").catch(() => undefined);
-  if (canvas === undefined) return undefined;
+  let canvas: typeof import("@napi-rs/canvas");
+  try {
+    canvas = requireExternal("@napi-rs/canvas");
+  } catch {
+    return undefined;
+  }
   const task = await openPdfPageDocument(bytes);
   try {
     const document = await task.promise;
