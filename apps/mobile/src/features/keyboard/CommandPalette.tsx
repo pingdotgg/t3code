@@ -4,9 +4,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
   claimThreadOpen,
-  getLocalThreadOpensVersion,
   nextShownOrder,
-  subscribeLocalThreadOpens,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -23,7 +21,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -241,10 +239,6 @@ export function CommandPalette(props: {
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = useVisibleThreadShells();
-  const localOpensVersion = useSyncExternalStore(
-    subscribeLocalThreadOpens,
-    getLocalThreadOpensVersion,
-  );
   const delegatedUnderParent = useDelegatedUnderParent();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
@@ -474,7 +468,7 @@ export function CommandPalette(props: {
             },
           }),
       }));
-    const threadItems: CommandPaletteItem[] = (localOpensVersion < 0 ? [] : threads)
+    const threadItems: CommandPaletteItem[] = threads
       .filter(
         (thread) =>
           thread.archivedAt === null &&
@@ -535,7 +529,6 @@ export function CommandPalette(props: {
     threads,
     delegatedUnderParent,
     triageEnvironmentId,
-    localOpensVersion,
     gt,
   ]);
   const rankedMessageKeys = useMemo(() => {

@@ -31,18 +31,6 @@ const sentThreadOpens = new Map<string, number>();
 const localThreadOpens = new Map<string, number>();
 let localThreadOpensVersion = 0;
 let lastOpenedThreadKey: string | null = null;
-const localThreadOpensListeners = new Set<() => void>();
-
-export function subscribeLocalThreadOpens(listener: () => void): () => void {
-  localThreadOpensListeners.add(listener);
-  return () => {
-    localThreadOpensListeners.delete(listener);
-  };
-}
-
-export function getLocalThreadOpensVersion(): number {
-  return localThreadOpensVersion;
-}
 
 /**
  * Records that this client opened a thread, and says whether to send the open
@@ -53,7 +41,6 @@ export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, 
   if (now > (localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
     localThreadOpens.set(key, now);
     localThreadOpensVersion += 1;
-    for (const listener of localThreadOpensListeners) listener();
   }
   if (
     key === lastOpenedThreadKey &&

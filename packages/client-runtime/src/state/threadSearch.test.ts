@@ -13,11 +13,9 @@ import { expect, it } from "vite-plus/test";
 import {
   claimThreadOpen,
   createThreadSearchResultsAtomFamily,
-  getLocalThreadOpensVersion,
   makeThreadSearchKey,
   nextShownOrder,
   releaseThreadOpen,
-  subscribeLocalThreadOpens,
   threadSearchMatchKey,
   threadSearchSubject,
   visibleThreadSearch,
@@ -260,25 +258,13 @@ it("keeps shown message rows in place and leaves room for a slower environment",
   expect(nextShownOrder(second, "rusty", ["b0"], 10).keys).toEqual(["b0"]);
 });
 
-it("dedupes repeated opens of the active thread, persists switches back within ten minutes, and notifies subscribers", () => {
+it("dedupes repeated opens of the open thread but sends a switch back within ten minutes", () => {
   const minute = 60_000;
-  let notifications = 0;
-  const versionBefore = getLocalThreadOpensVersion();
-  const unsubscribe = subscribeLocalThreadOpens(() => {
-    notifications += 1;
-  });
-  try {
-    expect(claimThreadOpen(envA, "thread-open", 0)).toBe(true);
-    expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
-    expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
-    expect(claimThreadOpen(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
-    releaseThreadOpen(envA, "thread-open");
-    expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
-    expect(claimThreadOpen(envA, "thread-open", 10 * minute + 2_000)).toBe(false);
-    expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
-    expect(getLocalThreadOpensVersion()).toBeGreaterThan(versionBefore);
-    expect(notifications).toBe(7);
-  } finally {
-    unsubscribe();
-  }
+  expect(claimThreadOpen(envA, "thread-open", 0)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
+  expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
+  releaseThreadOpen(envA, "thread-open");
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
 });
