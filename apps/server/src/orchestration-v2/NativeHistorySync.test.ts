@@ -103,7 +103,8 @@ const created: OrchestrationV2DomainEvent = {
   },
 };
 
-function localTurn(label: string, ordinal: number) {
+function localTurn(label: string, ordinal: number, at = now) {
+  const event = { threadId, occurredAt: at } as const;
   const runId = RunId.make(label);
   const attemptId = RunAttemptId.make(label);
   const providerTurnId = ProviderTurnId.make(label);
@@ -120,16 +121,16 @@ function localTurn(label: string, ordinal: number) {
     rootNodeId: nodeId,
     activeAttemptId: attemptId,
     status: "completed",
-    requestedAt: now,
-    startedAt: now,
-    completedAt: now,
+    requestedAt: at,
+    startedAt: at,
+    completedAt: at,
     checkpointId: null,
     contextHandoffId: null,
   };
   return [
-    { ...baseEvent, id: EventId.make(label + "-run"), type: "run.created", payload: run },
+    { ...event, id: EventId.make(label + "-run"), type: "run.created", payload: run },
     {
-      ...baseEvent,
+      ...event,
       id: EventId.make(label + "-attempt"),
       type: "run-attempt.updated",
       payload: {
@@ -142,12 +143,12 @@ function localTurn(label: string, ordinal: number) {
         status: "completed",
         attemptOrdinal: 1,
         reason: "initial",
-        startedAt: now,
-        completedAt: now,
+        startedAt: at,
+        completedAt: at,
       },
     },
     {
-      ...baseEvent,
+      ...event,
       id: EventId.make(label + "-turn"),
       type: "provider-turn.updated",
       driver,
@@ -159,14 +160,14 @@ function localTurn(label: string, ordinal: number) {
         runAttemptId: attemptId,
         ordinal,
         status: "completed",
-        startedAt: now,
-        completedAt: now,
+        startedAt: at,
+        completedAt: at,
         nativeThreadRef,
         nativeTurnRef: { driver, strength: "strong", nativeId: label },
       },
     },
     {
-      ...baseEvent,
+      ...event,
       id: EventId.make(label + "-item"),
       type: "turn-item.updated",
       payload: {
@@ -181,9 +182,9 @@ function localTurn(label: string, ordinal: number) {
         ordinal: 0,
         status: "completed",
         title: null,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
         messageId,
         text: label,
         type: "user_message",
@@ -364,6 +365,153 @@ it.effect(
       };
       yield* sync.syncThread(threadId);
       assert.strictEqual(yield* sink.latestSequence({ threadId }), beforeLocalRewind);
+    }).pipe(Effect.provide(testLayer));
+  },
+);
+
+it.effect(
+  "preserves native message times and keeps sidebar activity monotonic when filling history",
+  () => {
+    const aAt = DateTime.add(now, { hours: 1 });
+    const bAt = DateTime.add(now, { hours: 2 });
+    const cAt = DateTime.add(now, { hours: 3 });
+    const dAt = DateTime.add(now, { hours: 4 });
+    const bReplyAt = DateTime.add(bAt, { seconds: 10 });
+    const dReplyAt = DateTime.add(dAt, { seconds: 10 });
+    const datedTurn = (label: string, startedAt: DateTime.Utc, completedAt = startedAt) => ({
+      ...nativeTurn(label),
+      startedAt: DateTime.toEpochMillis(startedAt) / 1_000,
+      completedAt: DateTime.toEpochMillis(completedAt) / 1_000,
+    });
+    const a = datedTurn("A", aAt);
+    const b = datedTurn("B", bAt, bReplyAt);
+    const c = datedTurn("C", cAt);
+    const d = datedTurn("D", dAt, dReplyAt);
+    const history = (head: string, turns: ReadonlyArray<ReturnType<typeof datedTurn>>) => ({
+      head,
+      turnIds: turns.map((turn) => turn.id),
+      completedTurns: turns,
+      completeInventory: true as const,
+    });
+    let native = history("backfill", [a, b, c]);
+    const testLayer = NativeHistorySync.layer.pipe(
+      Layer.provideMerge(
+        dependencies(({ previousHead }) =>
+          Effect.succeed(previousHead === native.head ? null : native),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const sync = yield* NativeHistorySync.NativeHistorySync;
+      const sink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const siblingId = ThreadId.make("sidebar-sibling");
+      const siblingAt = DateTime.add(bAt, { minutes: 30 });
+      yield* sink.write({
+        events: [
+          created,
+          binding,
+          ...localTurn("A", 1, aAt),
+          ...localTurn("C", 2, cAt),
+          {
+            ...created,
+            id: EventId.make("sidebar-sibling-created"),
+            threadId: siblingId,
+            occurredAt: siblingAt,
+            payload: {
+              ...created.payload,
+              id: siblingId,
+              activeProviderThreadId: null,
+              lineage: {
+                rootThreadId: siblingId,
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+              createdAt: siblingAt,
+              updatedAt: siblingAt,
+            },
+          },
+        ],
+      });
+      const assertSidebar = (expectedAt: DateTime.Utc) =>
+        Effect.gen(function* () {
+          const snapshot = yield* yield* projection.readShellSnapshot();
+          assert.deepStrictEqual(
+            snapshot.threads.map((thread) => [thread.id, thread.updatedAt]),
+            [
+              [siblingId, siblingAt],
+              [threadId, expectedAt],
+            ],
+          );
+        });
+
+      yield* assertSidebar(cAt);
+      const localSequence = yield* sink.latestSequence({ threadId });
+      yield* sync.syncThread(threadId);
+      yield* assertSidebar(cAt);
+      const backfilled = yield* projection.getThreadRecords(threadId, ["messages", "turnItems"]);
+      assert.deepStrictEqual(
+        backfilled.turnItems.map((item) => [
+          item.type === "user_message" || item.type === "assistant_message" ? item.text : null,
+          item.startedAt,
+          item.completedAt,
+          item.updatedAt,
+        ]),
+        [
+          ["A", aAt, aAt, aAt],
+          ["B", bAt, bAt, bAt],
+          ["B reply", bReplyAt, bReplyAt, bReplyAt],
+          ["C", cAt, cAt, cAt],
+        ],
+      );
+      assert.deepStrictEqual(
+        backfilled.messages.map(({ text, createdAt, updatedAt }) => [text, createdAt, updatedAt]),
+        [
+          ["B", bAt, bAt],
+          ["B reply", bReplyAt, bReplyAt],
+        ],
+      );
+      const backfill = yield* eventStore
+        .read({ threadId, afterSequence: localSequence })
+        .pipe(Stream.runCollect);
+      assert.deepStrictEqual(
+        backfill.map(({ event }) => event.occurredAt),
+        Array(4).fill(cAt),
+      );
+
+      native = history("removed", [a, c]);
+      yield* sync.syncThread(threadId);
+      yield* assertSidebar(cAt);
+      const afterRemoval = yield* sink.latestSequence({ threadId });
+
+      native = history("old-and-new", [a, b, c, d]);
+      yield* sync.syncThread(threadId);
+      yield* assertSidebar(dReplyAt);
+      const appended = yield* eventStore
+        .read({ threadId, afterSequence: afterRemoval })
+        .pipe(Stream.runCollect);
+      assert.deepStrictEqual(
+        appended.map(({ event }) => event.occurredAt),
+        Array(8).fill(dReplyAt),
+      );
+      const messages = (yield* projection.getThreadRecords(threadId, ["messages"])).messages;
+      assert.deepStrictEqual(
+        messages.map(({ text, createdAt, updatedAt }) => [text, createdAt, updatedAt]),
+        [
+          ["B", bAt, bAt],
+          ["B reply", bReplyAt, bReplyAt],
+          ["D", dAt, dAt],
+          ["D reply", dReplyAt, dReplyAt],
+        ],
+      );
+
+      const afterAppend = yield* sink.latestSequence({ threadId });
+      yield* sync.syncThread(threadId);
+      native = { ...native, head: "changed-head-without-new-messages" };
+      yield* sync.syncThread(threadId);
+      assert.strictEqual(yield* sink.latestSequence({ threadId }), afterAppend);
+      yield* assertSidebar(dReplyAt);
     }).pipe(Effect.provide(testLayer));
   },
 );

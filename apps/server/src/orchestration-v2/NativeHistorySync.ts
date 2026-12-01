@@ -245,7 +245,6 @@ function planNativeHistorySync(
   records: HistoryRecords,
   providerThread: OrchestrationV2ProviderThread,
   history: NativeHistory,
-  occurredAt: DateTime.Utc,
   cachedImportBoundary: string | undefined,
 ) {
   const { thread } = records;
@@ -298,7 +297,7 @@ function planNativeHistorySync(
           providerThread,
           turnItems: missingMirrors,
           nativeTurnIds: history.turnIds,
-          occurredAt,
+          occurredAt: thread.updatedAt,
         })
       : undefined;
   // A partial read cannot prove a mirror is gone; keep it, but let newer turns through.
@@ -431,6 +430,7 @@ const make = Effect.gen(function* () {
     return {
       providerThread,
       source,
+      updatedAt: thread.updatedAt,
       binding: tupleKey(
         source,
         providerThread.nativeConversationHeadRef?.nativeId ?? "",
@@ -468,20 +468,32 @@ const make = Effect.gen(function* () {
           records,
           current.providerThread,
           history,
-          yield* DateTime.now,
           cached?.importBoundary,
         );
         if (plan !== null && plan.events.length > 0) {
+          // The sidebar uses event time. Keep it monotonic across the batch while the payloads
+          // retain the original message times. Removing a mirror alone is not new activity.
+          const activityAt = plan.events.reduce(
+            (latest, event) =>
+              DateTime.isLessThan(latest, event.occurredAt) ? event.occurredAt : latest,
+            records.thread.updatedAt,
+          );
           // Projection IDs remain stable; each reappearance or removal needs a new event identity.
           const events = yield* Effect.forEach(plan.events, (event) =>
-            ids.allocate.event({ threadId }).pipe(Effect.map((id) => ({ ...event, id }))),
+            ids.allocate
+              .event({ threadId })
+              .pipe(Effect.map((id) => ({ ...event, id, occurredAt: activityAt }))),
           );
           const stored = yield* eventSink.write({
             events,
             turnItemsAfterRun: plan.turnItemsAfterRun,
             unlessNativeThreadOwned: current.providerThread,
             onlyIf: readBinding(threadId).pipe(
-              Effect.map((check) => check?.binding === current.binding),
+              Effect.map(
+                (check) =>
+                  check?.binding === current.binding &&
+                  DateTime.isLessThanOrEqualTo(check.updatedAt, activityAt),
+              ),
               Effect.orElseSucceed(() => false),
             ),
           });
