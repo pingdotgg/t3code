@@ -745,6 +745,7 @@ it.effect("refreshes shared Codex history after a provider switch and a failed r
       nativeTurn("outside-stopped", "Interrupted in Codex", "interrupted"),
       nativeTurn("outside-2", "Next Codex message", "inProgress"),
     ];
+    nativeHistory[1]!.messages.splice(1, 0, { role: "user", text: "Steer from Codex" });
     const readAnchors: Array<string> = [];
     const requestedInstances: Array<ProviderInstanceId> = [];
     let failRead = false;
@@ -987,12 +988,22 @@ it.effect("refreshes shared Codex history after a provider switch and a failed r
     ]);
     expect(after.turnItems.flatMap((item) => ("text" in item ? [item.text] : []))).toEqual([
       "From Codex",
+      "Steer from Codex",
       "Reply to From Codex",
       "Next Codex message",
       "Reply to Next Codex message",
       "Missed Codex message",
       "Reply to Missed Codex message",
       "Continued in T3",
+    ]);
+    expect(
+      after.turnItems.filter(
+        (item) =>
+          item.type === "user_message" && item.runId === `codex-history:${threadId}:outside-1`,
+      ),
+    ).toMatchObject([
+      { creationSource: "provider", inputIntent: "turn_start", providerThreadId: nativeThread.id },
+      { creationSource: "provider", inputIntent: "steer", providerThreadId: nativeThread.id },
     ]);
     expect(after.turnItems.at(-1)).toMatchObject({
       id: backgroundCommand.id,

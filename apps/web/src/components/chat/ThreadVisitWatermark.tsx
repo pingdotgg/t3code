@@ -8,6 +8,7 @@ import { useEffect } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
 import {
   getDocumentActivity,
   subscribeDocumentActivity,
@@ -52,6 +53,7 @@ export function ThreadVisitWatermark({
   readonly canRefreshCodexHistory?: boolean;
 }) {
   useAtomMount(threadVisitTracker(threadRef));
+  useThreadHtmlPreviewTheme(threadRef);
   const { environmentId, threadId } = threadRef;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh the viewed native chat when the user returns to this window
   useEffect(() => {

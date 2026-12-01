@@ -3,16 +3,6 @@ import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
-/**
- * Whether a value only names environment variables, so it holds no secret. Any other literal text
- * (a `:-` default, a prefix, JSON) may be one; only an auth scheme such as `Bearer ` is let through.
- */
-export function namesEnvironmentVariables(value: string) {
-  const matches = [...value.matchAll(REFERENCE)];
-  if (matches.length === 0 || matches.some((match) => match[2])) return false;
-  return /^(?:[A-Za-z]+ )?$/.test(value.replace(REFERENCE, ""));
-}
-
 const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
   server.transport.type === "stdio"
     ? [
@@ -20,7 +10,13 @@ const serverValues = (server: ResolvedMcpServer): ReadonlyArray<string> =>
         ...server.transport.args,
         ...server.transport.env.map((v) => v.value),
       ]
-    : [server.transport.url, ...server.transport.headers.map((v) => v.value)];
+    : [
+        server.transport.url,
+        ...server.transport.headers.map((v) => v.value),
+        ...(server.transport.oauth === undefined
+          ? []
+          : [server.transport.oauth.clientId, server.transport.oauth.clientSecret?.value ?? ""]),
+      ];
 
 /** The environment variables the servers name, each once. */
 export function environmentReferenceNames(servers: ReadonlyArray<ResolvedMcpServer>) {
@@ -67,6 +63,22 @@ export function expandEnvironmentReferences(
             ...server.transport,
             url: expand(server.transport.url),
             headers: variables(server.transport.headers),
+            ...(server.transport.oauth === undefined
+              ? {}
+              : {
+                  oauth: {
+                    ...server.transport.oauth,
+                    clientId: expand(server.transport.oauth.clientId),
+                    ...(server.transport.oauth.clientSecret === undefined
+                      ? {}
+                      : {
+                          clientSecret: {
+                            ...server.transport.oauth.clientSecret,
+                            value: expand(server.transport.oauth.clientSecret.value),
+                          },
+                        }),
+                  },
+                }),
           };
     if (unset.size > 0) {
       missing.push(...[...unset].map((name) => `${server.name} ${name}`));
