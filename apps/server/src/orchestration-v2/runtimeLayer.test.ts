@@ -4455,6 +4455,108 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("issue watches persist, wake once, and reject a read completed after unwatch", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-issue-watch");
+      const projectId = ProjectId.make("issue-watch-project");
+      yield* seedProject({
+        projectId,
+        title: "Issue watch",
+        workspaceRoot: "/work/issue-watch",
+        defaultModelSelection: modelSelection,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("issue-watch-create"),
+        threadId,
+        projectId,
+        title: "Watch",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = {
+        tracker: IssueTrackerKind.make("redmine"),
+        host: "redmine",
+        scope: "https://tracker.example.com",
+        key: "42",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.issue.link",
+        commandId: CommandId.make("issue-watch-link"),
+        threadId,
+        ...key,
+        projectId,
+        url: "https://tracker.example.com/issues/42",
+        displayKey: "#42",
+        title: "Bootstrap",
+        source: "agent",
+      });
+      const watch = { startedAt: "2026-10-01T00:00:00.000Z", fingerprint: "initial", wakes: 0 };
+      yield* orchestrator.dispatch({
+        type: "thread.issue-watch.sync",
+        commandId: CommandId.make("issue-watch-start"),
+        threadId,
+        ...key,
+        watch,
+      });
+      assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.issues?.[0]?.watch, watch);
+      yield* orchestrator.dispatch({
+        type: "thread.issue-watch.sync",
+        commandId: CommandId.make("issue-watch-update"),
+        threadId,
+        ...key,
+        expectedStartedAt: watch.startedAt,
+        expectedFingerprint: watch.fingerprint,
+        watch: { ...watch, fingerprint: "changed", wakes: 1 },
+        wake: {
+          messageId: MessageId.make("issue-watch-message"),
+          text: "Issue changed",
+          final: false,
+        },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.messages.filter((m) => m.id === "issue-watch-message").length, 1);
+      assert.equal(projection.thread.issues?.[0]?.watch?.fingerprint, "changed");
+      yield* orchestrator.dispatch({
+        type: "thread.issue-watch.sync",
+        commandId: CommandId.make("issue-watch-stop"),
+        threadId,
+        ...key,
+        watch: null,
+      });
+      const late = yield* orchestrator
+        .dispatch({
+          type: "thread.issue-watch.sync",
+          commandId: CommandId.make("issue-watch-late"),
+          threadId,
+          ...key,
+          expectedStartedAt: watch.startedAt,
+          expectedFingerprint: "changed",
+          watch: { ...watch, fingerprint: "late", wakes: 2 },
+          wake: {
+            messageId: MessageId.make("issue-watch-late-message"),
+            text: "Must not wake",
+            final: false,
+          },
+        })
+        .pipe(Effect.result);
+      assert.equal(late._tag, "Failure");
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(stopped.thread.issues?.[0]?.watch, undefined);
+      assert.equal(
+        stopped.messages.some((m) => m.id === "issue-watch-late-message"),
+        false,
+      );
+    }),
+  );
+
   it.effect("links an issue, syncs its snapshot, and unlinks it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

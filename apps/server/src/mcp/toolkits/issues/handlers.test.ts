@@ -1,3 +1,4 @@
+import * as IssueWatchService from "../../../issue/IssueWatchService.ts";
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -151,6 +152,9 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
+    Layer.mock(IssueWatchService.IssueWatchService)({
+      setWatching: (input) => Effect.succeed({ watching: input.watching, wasWatching: false }),
+    }),
     projectLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
