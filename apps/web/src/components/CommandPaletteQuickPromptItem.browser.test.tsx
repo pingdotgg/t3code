@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -46,6 +52,13 @@ const working = (environmentId: string, id: string, overrides: Partial<Thread> =
     ...overrides,
   });
 
+// A turn that ended while its subagents run parks at idle, as the sidebar's Working shelf reads it.
+const parked = (id: string) => ({
+  ...working("box-1", id).runtime!,
+  status: "idle" as const,
+  activeRunId: null,
+});
+
 it("sends the quick prompt to every working top-level chat on every machine", async () => {
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   __setClientSettingsForTests({
@@ -66,6 +79,15 @@ it("sends the quick prompt to every working top-level chat on every machine", as
         relationshipToParent: null,
       },
     }),
+    working("box-1", "subagents", { runtime: parked("subagents") }),
+    working("box-2", "nightly", {
+      runtime: parked("nightly"),
+      scheduledTaskId: ScheduledTaskId.make("task-nightly"),
+    }),
+    working("box-2", "done-automation", {
+      runtime: { ...working("box-2", "x").runtime!, status: "completed", activeRunId: null },
+      scheduledTaskId: ScheduledTaskId.make("task-merge-queue"),
+    }),
     working("box-1", "asking", { hasPendingApprovals: true }),
     working("box-2", "archived", { archivedAt: "2026-03-01T00:00:00.000Z" }),
   ];
@@ -78,8 +100,8 @@ it("sends the quick prompt to every working top-level chat on every machine", as
   openCommandPalette({ query: "Send quick prompt" });
   await page.getByRole("option", { name: /Send quick prompt to working chats/ }).click();
 
-  await vi.waitFor(() => expect(harness.startTurn).toHaveBeenCalledTimes(2));
-  expect(harness.confirm).toHaveBeenCalledWith('Send "/bro where we at" to 2 working chats?');
+  await vi.waitFor(() => expect(harness.startTurn).toHaveBeenCalledTimes(4));
+  expect(harness.confirm).toHaveBeenCalledWith('Send "/bro where we at" to 4 working chats?');
   expect(harness.startTurn.mock.calls.map(([call]) => call)).toEqual([
     expect.objectContaining({
       environmentId: "box-1",
@@ -93,5 +115,7 @@ it("sends the quick prompt to every working top-level chat on every machine", as
       environmentId: "box-2",
       input: expect.objectContaining({ threadId: "flaky-tests", dispatchMode: "queue" }),
     }),
+    expect.objectContaining({ input: expect.objectContaining({ threadId: "subagents" }) }),
+    expect.objectContaining({ input: expect.objectContaining({ threadId: "nightly" }) }),
   ]);
 });
