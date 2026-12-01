@@ -282,9 +282,9 @@ async function odfHtml(
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
-  if (node.name === "text:span")
-    for (const mark of odfStyleMarks(listStyles, node.attrs["text:style-name"]).reverse())
-      children = `<${mark}>${children}</${mark}>`;
+  const content = (
+    node.name === "text:span" ? odfStyleMarks(listStyles, node.attrs["text:style-name"]) : []
+  ).reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -321,7 +321,7 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${children}</${tag}>`;
+  const markup = `<${tag}${attributes}>${content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
