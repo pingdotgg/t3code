@@ -81,6 +81,13 @@ import {
   kinPendingRefKey,
 } from "@t3tools/client-runtime/kin/kinDocs";
 import { KIN_MESSAGE_MAX_LENGTH, KIN_COMPOSER_COPY } from "@t3tools/client-runtime/kin/kinOutbox";
+import {
+  KIN_WAITING_COPY,
+  KIN_WAITING_DEFAULT,
+  type KinSendChoice,
+} from "@t3tools/client-runtime/kin/kinWaiting";
+import type { KinWaitingControls } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { Chip } from "../../../components/ui/Chip";
 import { kinDraftKey } from "../state/kinDraftKey";
@@ -110,6 +117,22 @@ const KIN_SEND: ComposerSendPresentation = {
   action: null,
   alternate: null,
   offersFollowUpChoice: false,
+};
+
+// T3's press-and-hold menu: its "steer" goes into the running turn now, its "queue" waits.
+const CHOICE_ACTION = { now: "steer", wait: "queue" } as const satisfies Record<
+  KinSendChoice,
+  ActiveTurnComposerAction
+>;
+const KIN_SEND_CHOICE: ComposerSendPresentation = {
+  ...KIN_SEND,
+  action: CHOICE_ACTION[KIN_WAITING_DEFAULT],
+  alternate: CHOICE_ACTION[KIN_WAITING_DEFAULT === "now" ? "wait" : "now"],
+  offersFollowUpChoice: true,
+};
+const KIN_CHOICE_LABELS = {
+  steer: { title: KIN_WAITING_COPY.sendNow, subtitle: KIN_WAITING_COPY.sendNowDetail },
+  queue: { title: KIN_WAITING_COPY.wait, subtitle: KIN_WAITING_COPY.waitDetail },
 };
 
 /** Puts an unsent body back in the draft, ahead of anything typed since. */
@@ -165,6 +188,8 @@ export function KinComposer({
     readonly agentNames: ReadonlyMap<string, string>;
     readonly onStop: (wakeupId: string) => void;
   } | null;
+  /** While a direct chat's agent works: a message can wait for its reply instead. */
+  readonly waiting: Pick<KinWaitingControls, "add"> | null;
 }) {
   const draftKey = kinDraftKey(props.environmentId, props.orgId, props.chatId);
   const draft = useComposerDraft(draftKey);
@@ -234,6 +259,10 @@ export function KinComposer({
   const canAttach =
     useAtomValue(kinClient.send.permissionAtom(props.environmentId)) && serverConfig !== null;
   const [sending, setSending] = useState(false);
+  // The text a wait was refused for, and why: said until the box changes.
+  const [refused, setRefused] = useState<{ readonly text: string; readonly why: string } | null>(
+    null,
+  );
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const attach = useComposerAttachmentActions({
@@ -315,7 +344,9 @@ export function KinComposer({
           ? `${uploadBlock}.`
           : hasAttachments && !props.connected
             ? "Attachments send once the server is connected."
-            : null;
+            : refused?.text === draft.text
+              ? refused.why
+              : null;
 
   /** The uploads the host already holds for this draft, as the references a message carries. */
   const uploadedAttachments = async (
@@ -358,13 +389,35 @@ export function KinComposer({
     return references.length === fitted.attachments.length ? references : null;
   };
 
-  const send = async () => {
+  const send = async (choice: KinSendChoice = KIN_WAITING_DEFAULT) => {
     if (sending) return;
     await editorRef.current?.flushPendingInput();
     const snapshot = getComposerDraftSnapshot(draftKey);
     const body = snapshot.text.trim();
     if (body.length === 0 && snapshot.attachments.length === 0) return;
     if (body.length > KIN_MESSAGE_MAX_LENGTH) return;
+    if (choice === "wait" && props.waiting !== null) {
+      // A kept message is text only: uploads and doc links are the host's, not this phone's.
+      if (snapshot.attachments.length > 0 || appAtomRegistry.get(pendingAtom) !== null)
+        return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.onlyText });
+      // The same guard as Send: a second press while this one saves does nothing.
+      setSending(true);
+      const added = await (
+        body.length > 0 ? props.waiting.add(body) : Promise.resolve("notOffered" as const)
+      ).finally(() => setSending(false));
+      // Not saved on this phone: the text stays as typed, and the hint line says so.
+      if (added === "notSaved")
+        return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.notKept });
+      if (added === "added") {
+        // Only once it is kept; anything typed meanwhile stays.
+        const typed = getComposerDraftSnapshot(draftKey).text;
+        if (typed === snapshot.text) clearComposerDraftContent(draftKey);
+        else if (typed.startsWith(snapshot.text))
+          setComposerDraftText(draftKey, typed.slice(snapshot.text.length));
+        Haptics.selectionAsync().catch(() => undefined);
+        return;
+      }
+    }
     const attachments = await uploadedAttachments(snapshot.attachments);
     if (attachments === null) return;
     // The outbox entry owns the uploads from here; only this device's copies are swept below.
@@ -569,9 +622,22 @@ export function KinComposer({
               <SendActionButton
                 size={controlSize}
                 accessibilityLabel={hint ?? "Send"}
-                presentation={KIN_SEND}
+                presentation={
+                  props.waiting !== null && (length > 0 || hasAttachments)
+                    ? KIN_SEND_CHOICE
+                    : KIN_SEND
+                }
+                choiceLabels={KIN_CHOICE_LABELS}
                 disabled={!canSend}
-                onSend={() => void send()}
+                onSend={(followUp) =>
+                  void send(
+                    followUp === undefined
+                      ? KIN_WAITING_DEFAULT
+                      : followUp === CHOICE_ACTION.wait
+                        ? "wait"
+                        : "now",
+                  )
+                }
               />
             )}
           </View>

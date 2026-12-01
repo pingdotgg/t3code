@@ -20,7 +20,8 @@ export function kinAppGate(input: {
   readonly ownLevel: number;
 }): KinAppGate {
   const { requirement, ownLevel } = input;
-  if (requirement._tag === "Initial") return { _tag: "checking" };
+  // A held answer being read again (after a reconnect, or from another host) may be stale.
+  if (requirement._tag === "Initial" || requirement.waiting) return { _tag: "checking" };
   if (requirement._tag === "Failure")
     // Any other failure is no reason to hold the app; its own screens show what went wrong.
     return kinHostLacksCall(requirement.cause) ? { _tag: "hostOlder" } : { _tag: "ok" };

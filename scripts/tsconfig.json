@@ -5,5 +5,5 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "../apps/server/src/kin/lead/passiveAsk.ts"]
 }

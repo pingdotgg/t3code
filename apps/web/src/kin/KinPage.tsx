@@ -21,10 +21,12 @@ import { KinUpdatedLine } from "./KinUpdatedLine";
 import { KinSettingsButton, KinSettingsModalHost } from "./KinSettingsView";
 import { kinNewLeadTarget } from "./KinNewLeadButton";
 import { useKinHost } from "./useKinHost";
+import { kinWaitingWatcher } from "./kinWaitingWatcher";
 
 /** Kin's page: the open chat. The chat list is the app sidebar (see `KinSidebar`). */
 export function KinPage() {
   startKinOutbox();
+  kinWaitingWatcher.start();
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <KinUpdatedLine />
