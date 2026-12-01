@@ -32,6 +32,16 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (CGSize)measuredSizeForWidth:(CGFloat)width NS_SWIFT_NAME(measuredSize(forWidth:));
 
+/**
+ * Pre-parses and renders a non-streaming document on a background queue, then builds its warm
+ * segment views during idle main-thread frames when `isIdle` returns YES.
+ */
++ (void)prewarmMarkdown:(NSString *)markdown
+              styleJSON:(NSString *)styleJSON
+              linksJSON:(NSString *)linksJSON
+                  width:(CGFloat)width
+                 isIdle:(BOOL (^)(void))isIdle NS_SWIFT_NAME(prewarm(markdown:styleJSON:linksJSON:width:isIdle:));
+
 /** The content changed height without a setter (a code block's wrap toggled, an image loaded). */
 @property (nonatomic, copy, nullable) void (^onContentSizeInvalidated)(void);
 

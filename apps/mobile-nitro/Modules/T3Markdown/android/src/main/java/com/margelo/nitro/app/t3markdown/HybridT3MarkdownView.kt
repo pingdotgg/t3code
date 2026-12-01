@@ -32,6 +32,8 @@ private constructor(
 
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) = Unit
 
+  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) = Unit
+
   init {
     nativeState.bind(this)
   }

@@ -4,7 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageResolver } from "../../../i18n/messages.ts";
 import { commandError, formatQueryError, pullRequests } from "../../../state/forge.ts";
@@ -17,9 +17,9 @@ const POLL_MS = 5_000;
 const NO_GUIDE = Atom.make(AsyncResult.initial<PullRequestReviewGuideResult, never>(false));
 
 export function useReviewGuidesEnabled(params: PullRequestParams) {
-  return (
-    useAtomValue(serverEnvironment.settingsValueAtom(params.environmentId))?.reviewGuidesEnabled ===
-    true
+  return useAtomValue(
+    serverEnvironment.settingsValueAtom(params.environmentId),
+    (settings) => settings?.reviewGuidesEnabled === true,
   );
 }
 
@@ -28,9 +28,12 @@ export function useReviewGuidesEnabled(params: PullRequestParams) {
  * while an agent writes it.
  */
 export function useReviewGuide(params: PullRequestParams, visible = true) {
-  const target = pullRequestTarget(params);
+  const target = useMemo(() => pullRequestTarget(params), [params]);
   const enabled = useReviewGuidesEnabled(params);
-  const guideAtom = enabled ? pullRequests.reviewGuide(target) : NO_GUIDE;
+  const guideAtom = useMemo(
+    () => (enabled ? pullRequests.reviewGuide(target) : NO_GUIDE),
+    [enabled, target],
+  );
   const result = useAtomValue(guideAtom);
   const data = AsyncResult.getOrElse(result, () => null);
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
@@ -53,7 +56,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     return () => clearInterval(timer);
   }, [enabled, visible, running, guideAtom]);
 
-  const write = async () => {
+  const write = useCallback(async () => {
     if (!enabled || !canWrite || running || pending.current) return;
     pending.current = true;
     setStarting(true);
@@ -67,17 +70,12 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     pending.current = false;
     setStarting(false);
     setStartError(commandError(response));
-  };
-  return {
-    data,
-    error,
-    enabled,
-    canWrite,
-    running,
-    startError,
-    refresh: () => appAtomRegistry.refresh(guideAtom),
-    write,
-  };
+  }, [canWrite, enabled, running, setStartError, setStarting, target]);
+  const refresh = useCallback(() => appAtomRegistry.refresh(guideAtom), [guideAtom]);
+  return useMemo(
+    () => ({ data, error, enabled, canWrite, running, startError, refresh, write }),
+    [canWrite, data, enabled, error, refresh, running, startError, write],
+  );
 }
 
 export type GuideNoticeInput = Pick<

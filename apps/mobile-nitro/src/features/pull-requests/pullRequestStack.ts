@@ -8,7 +8,7 @@ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-r
 import type { PullRequestDetail, PullRequestStack } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { pullRequestStackAtom } from "../../state/forge.ts";
@@ -27,45 +27,65 @@ const NOT_ANSWERED = Atom.make(false);
  */
 export function usePullRequestStack(params: PullRequestParams, pr: PullRequestDetail | null) {
   const m = useMessages();
-  const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const supported =
-    threadPullRequestLinkMode(config?.environment.capabilities) === "multiple" &&
-    pr?.capabilities.stacks === true;
+  const linkMode = useAtomValue(serverEnvironment.configValueAtom(params.environmentId), (config) =>
+    threadPullRequestLinkMode(config?.environment.capabilities),
+  );
+  const supported = linkMode === "multiple" && pr?.capabilities.stacks === true;
   const host =
     params.host ?? (pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link.host : undefined);
   const reference = useMemo(
     () => ({ ...pullRequestTarget(params).input, ...(host ? { host } : {}) }),
     [params, host],
   );
-  const saved = useMemo(
+  const lastSavedRef = useRef<{ readonly key: string; readonly value: PullRequestStack | null }>({
+    key: "",
+    value: null,
+  });
+  const saved = useAtomValue(
+    environmentThreadShells.navigationThreadShellsAtom,
+    useCallback(
+      (threads) => {
+        const next = savedPullRequestStack(
+          threads
+            .filter((thread) => thread.environmentId === params.environmentId)
+            .flatMap((thread) => thread.pullRequests ?? []),
+          reference,
+        );
+        if (next === null) return null;
+        const serialized = JSON.stringify(next);
+        if (lastSavedRef.current.key === serialized) return lastSavedRef.current.value;
+        lastSavedRef.current = { key: serialized, value: next };
+        return next;
+      },
+      [params.environmentId, reference],
+    ),
+  );
+  const stackAtom = useMemo(
     () =>
-      savedPullRequestStack(
-        threads
-          .filter((thread) => thread.environmentId === params.environmentId)
-          .flatMap((thread) => thread.pullRequests ?? []),
-        reference,
-      ),
-    [threads, params.environmentId, reference],
+      supported
+        ? pullRequestStackAtom({ environmentId: params.environmentId, input: reference })
+        : NO_STACK,
+    [params.environmentId, reference, supported],
   );
-  const stackAtom = supported
-    ? pullRequestStackAtom({ environmentId: params.environmentId, input: reference })
-    : NO_STACK;
+  const answeredAtom = useMemo(
+    () =>
+      supported
+        ? pullRequestStackAtom.answered({ environmentId: params.environmentId, input: reference })
+        : NOT_ANSWERED,
+    [params.environmentId, reference, supported],
+  );
   const result = useAtomValue(stackAtom);
-  const answered = useAtomValue(
-    supported
-      ? pullRequestStackAtom.answered({ environmentId: params.environmentId, input: reference })
-      : NOT_ANSWERED,
-  );
+  const answered = useAtomValue(answeredAtom);
   const success = result._tag === "Success";
   const stack = success ? result.value : (AsyncResult.getOrElse(result, () => null) ?? saved);
-  return {
-    stack,
-    error: result._tag === "Failure" ? m(msg("Couldn't load the stack.")) : null,
-    isFresh: supported && success && !result.waiting && answered,
-    supportsStackActions: supported && pr?.capabilities.stackActions === true,
-    refresh: () => appAtomRegistry.refresh(stackAtom),
-  };
+  const error = result._tag === "Failure" ? m(msg("Couldn't load the stack.")) : null;
+  const isFresh = supported && success && !result.waiting && answered;
+  const supportsStackActions = supported && pr?.capabilities.stackActions === true;
+  const refresh = useCallback(() => appAtomRegistry.refresh(stackAtom), [stackAtom]);
+  return useMemo(
+    () => ({ stack, error, isFresh, supportsStackActions, refresh }),
+    [error, isFresh, refresh, stack, supportsStackActions],
+  );
 }
 
 export type PullRequestStackState = ReturnType<typeof usePullRequestStack>;

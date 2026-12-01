@@ -8,7 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 
 import { m as mNow } from "../../i18n/messages.ts";
@@ -45,28 +45,38 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
   });
 }
 
+const FORK_BUTTON_LAYOUT = {
+  width: 30,
+  height: 30,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+const SPINNER_LAYOUT = { width: 16, height: 16 } as const;
+
 /** apps/mobile's AssistantForkButton: a new thread that starts from this response. */
-export function ForkButton(props: {
+export const ForkButton = memo(function ForkButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { projectedItem } = props;
-  const canFork = useAtomValue(
-    environmentThreadDetails.threadAtom({
-      environmentId: props.threadRef.environmentId,
-      threadId: projectedItem.sourceThreadId,
+  const { projectedItem, threadRef } = props;
+  const sourceRef = useMemo(
+    () =>
+      projectedItem.sourceThreadId === threadRef.threadId
+        ? threadRef
+        : { environmentId: threadRef.environmentId, threadId: projectedItem.sourceThreadId },
+    [threadRef, projectedItem.sourceThreadId],
+  );
+  const canFork = useAtomValue(environmentThreadDetails.threadAtom(sourceRef), (scoped) =>
+    canForkProjectedAssistantItem({
+      projectedItem,
+      capabilities:
+        scoped === null
+          ? undefined
+          : resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId).providerSession
+              ?.capabilities,
     }),
-    (scoped) =>
-      canForkProjectedAssistantItem({
-        projectedItem,
-        capabilities:
-          scoped === null
-            ? undefined
-            : resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId).providerSession
-                ?.capabilities,
-      }),
   );
   const [busy, setBusy] = useState(false);
   const runId = projectedItem.item.runId;
@@ -124,13 +134,13 @@ export function ForkButton(props: {
       onPress={() => {
         if (!busy) void fork();
       }}
-      layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
+      layout={FORK_BUTTON_LAYOUT}
     >
       {busy ? (
-        <ActivityIndicator layout={{ width: 16, height: 16 }} />
+        <ActivityIndicator layout={SPINNER_LAYOUT} />
       ) : (
         <Icon name="arrow.triangle.branch" size={13} color={theme.iconSubtle} />
       )}
     </Pressable>
   );
-}
+});

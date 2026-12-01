@@ -68,25 +68,44 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  private var lastBottomSafeArea: CGFloat = -1
+
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
+    // On iOS 27 (Duo), navigation bar minimization animates top safe area every scroll frame;
+    // only bottom safe-area changes affect the composer and bottom list inset.
+    guard safeAreaInsets.bottom != lastBottomSafeArea else { return }
+    lastBottomSafeArea = safeAreaInsets.bottom
     setNeedsLayout()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
     let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
-    composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
+    let targetTransform = CGAffineTransform(
+      translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
+    if let composer, composer.transform != targetTransform {
+      composer.transform = targetTransform
+    }
+    let composerChanged = composer !== observedComposer
     observeComposer(composer)
-    disableNestedScrollInsets(in: composer)
+    if composerChanged {
+      disableNestedScrollInsets(in: composer)
+    }
     let side = KeyboardInsetHostView.scrollToEndSize
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
-    scrollToEnd.frame = CGRect(
+    let scrollToEndFrame = CGRect(
       x: (bounds.width - side) / 2, y: composerTop - side - 10, width: side, height: side)
-    bringSubviewToFront(scrollToEnd)
+    if scrollToEnd.frame != scrollToEndFrame {
+      scrollToEnd.frame = scrollToEndFrame
+    }
+    if subviews.last !== scrollToEnd {
+      bringSubviewToFront(scrollToEnd)
+    }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
     // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
     let totalInset: CGFloat

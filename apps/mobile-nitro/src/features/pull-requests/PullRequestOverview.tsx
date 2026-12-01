@@ -10,7 +10,7 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { Text, View } from "react-nitro-renderer";
 import { msg } from "gt-i18n";
@@ -194,7 +194,7 @@ function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
 }
 
 /** apps/mobile's PullRequestIdentity, then the Overview / Activity tabs. */
-export function PullRequestHeader(props: {
+export const PullRequestHeader = memo(function PullRequestHeader(props: {
   readonly pr: PullRequestHeaderIdentity;
   readonly nowMs: number;
 }) {
@@ -279,7 +279,7 @@ export function PullRequestHeader(props: {
       />
     </View>
   );
-}
+});
 
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
@@ -1119,15 +1119,27 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
 
 const COLLAPSED_HEIGHT = 240;
 
+function hasMoreLines(text: string, limit: number): boolean {
+  let count = 0;
+  let idx = -1;
+  while ((idx = text.indexOf("\n", idx + 1)) !== -1) {
+    count += 1;
+    if (count > limit) return true;
+  }
+  return false;
+}
+
 /** apps/mobile's PullRequestDescription: long ones clip behind "Show more"; reactions below. */
-export function PullRequestDescription(props: { readonly pr: PullRequestDetail }) {
+export const PullRequestDescription = memo(function PullRequestDescription(props: {
+  readonly pr: PullRequestDetail;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const { params, expanded, toggleExpanded, permissions, activity } = useOverview();
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
-  const long = body.length > 600 || body.split("\n").length > 12;
+  const long = body.length > 600 || hasMoreLines(body, 12);
   return (
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
@@ -1196,7 +1208,7 @@ export function PullRequestDescription(props: { readonly pr: PullRequestDetail }
       )}
     </View>
   );
-}
+});
 
 /** apps/mobile's PullRequestOverviewLoading: seeds known summary fields while full detail loads. */
 export function PullRequestOverviewLoading(props: {

@@ -884,6 +884,8 @@ final class ComposeTab: UIView {
     updateSelection(animated: false)
   }
 
+  private static var renderedTabIcons: [ObjectIdentifier: UIImage] = [:]
+
   /// SF Symbols at the bar's weight; bundled images (apps/mobile's pull-request glyph) as 24 pt
   /// templates, the size apps/mobile's tab bar draws them.
   private static func tabIcon(_ image: UIImage?) -> UIImage? {
@@ -892,10 +894,14 @@ final class ComposeTab: UIView {
       return image.applyingSymbolConfiguration(
         UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
     }
+    let key = ObjectIdentifier(image)
+    if let cached = renderedTabIcons[key] { return cached }
     let size = CGSize(width: 24, height: 24)
-    return UIGraphicsImageRenderer(size: size).image { _ in
+    let rendered = UIGraphicsImageRenderer(size: size).image { _ in
       image.draw(in: CGRect(origin: .zero, size: size))
     }.withRenderingMode(.alwaysTemplate)
+    renderedTabIcons[key] = rendered
+    return rendered
   }
 
   private func select(_ index: Int) {
@@ -910,7 +916,7 @@ final class ComposeTab: UIView {
   }
 
   private func updateSelection(animated: Bool) {
-    guard let controller else { return }
+    guard let controller, !usesRail else { return }
     let selected = controller.selectedIndex
     let children = controller.viewControllers ?? []
     for (index, button) in buttons.enumerated() {
@@ -934,13 +940,16 @@ final class ComposeTab: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    let rail = usesRail
     // A launch-time read of the rail or window safe area can be stale; layout catches both.
     let expectedOffset = controller.map { -barBottomOffset(windowBottom: windowBottomInset(for: $0)) }
-    if appliedRail != usesRail || (expectedOffset != nil && bottomConstraint?.constant != expectedOffset) {
+    if appliedRail != rail || (!rail && expectedOffset != nil && bottomConstraint?.constant != expectedOffset) {
       applyPlacement()
-    } else {
+    } else if !rail {
       syncTabRootInsets()
     }
+    // On iPhone Duo, the system rail owns the tabs while this floating capsule stays hidden.
+    guard !rail else { return }
     if buttons.count != (controller?.viewControllers?.count ?? 0) { rebuildButtons() }
     updateSelection(animated: false)
   }

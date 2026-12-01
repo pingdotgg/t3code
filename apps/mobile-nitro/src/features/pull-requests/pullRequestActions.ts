@@ -6,7 +6,7 @@ import type {
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 import { commandError, pullRequests } from "../../state/forge.ts";
@@ -106,60 +106,76 @@ export function usePullRequestAction(
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const term = changeRequestTerm(pr?.provider);
-  const available = (action: PullRequestAction) =>
-    pr !== null && !busy && permissions.canWrite && canPerformPullRequestAction(pr, action);
-  const perform = async (action: PullRequestAction, updateMethod?: PullRequestUpdateMethod) => {
-    if (pending.current || !available(action)) return;
-    pending.current = true;
-    setBusy(true);
-    const target = pullRequestTarget(params);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      pullRequests.runAction,
-      {
-        ...target,
-        input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
-      },
-      { reportFailure: false },
-    );
-    pending.current = false;
-    setBusy(false);
-    const failure = commandError(result);
-    if (failure !== null) {
-      showAlert(
+  const canWrite = permissions.canWrite;
+  const available = useCallback(
+    (action: PullRequestAction) =>
+      pr !== null && !busy && canWrite && canPerformPullRequestAction(pr, action),
+    [busy, canWrite, pr],
+  );
+  const perform = useCallback(
+    async (action: PullRequestAction, updateMethod?: PullRequestUpdateMethod) => {
+      if (pending.current || !available(action)) return;
+      pending.current = true;
+      setBusy(true);
+      const target = pullRequestTarget(params);
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        pullRequests.runAction,
+        {
+          ...target,
+          input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
+        },
+        { reportFailure: false },
+      );
+      pending.current = false;
+      setBusy(false);
+      const failure = commandError(result);
+      if (failure !== null) {
+        showAlert(
+          mNow(
+            msg(
+              "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
+              { term: changeRequestTermKind(term) },
+            ),
+          ),
+          failure,
+        );
+        return;
+      }
+      refreshPullRequest(params);
+    },
+    [available, params, term],
+  );
+  const confirm = useCallback(
+    (action: PullRequestAction, title: string, message: string) =>
+      void confirmAction({
+        title,
+        message,
+        actionTitle: title,
+        destructive: action === "close" || action === "delete-branch",
+      }).then((confirmed) => {
+        if (confirmed) void perform(action);
+      }),
+    [perform],
+  );
+  const confirmClose = useCallback(
+    () =>
+      confirm(
+        "close",
+        pullRequestActionLabel("close", term, mNow),
         mNow(
           msg(
-            "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
+            "Close this {term, select, mr {merge request} cr {change request} other {pull request}} without merging its changes?",
             { term: changeRequestTermKind(term) },
           ),
         ),
-        failure,
-      );
-      return;
-    }
-    refreshPullRequest(params);
-  };
-  const confirm = (action: PullRequestAction, title: string, message: string) =>
-    void confirmAction({
-      title,
-      message,
-      actionTitle: title,
-      destructive: action === "close" || action === "delete-branch",
-    }).then((confirmed) => {
-      if (confirmed) void perform(action);
-    });
-  const confirmClose = () =>
-    confirm(
-      "close",
-      pullRequestActionLabel("close", term, mNow),
-      mNow(
-        msg(
-          "Close this {term, select, mr {merge request} cr {change request} other {pull request}} without merging its changes?",
-          { term: changeRequestTermKind(term) },
-        ),
       ),
-    );
-  return { available, perform, confirm, confirmClose, busy, term };
+    [confirm, term],
+  );
+  return useMemo(
+    () => ({ available, perform, confirm, confirmClose, busy, term }),
+    [available, busy, confirm, confirmClose, perform, term],
+  );
 }
 
 export type PullRequestActionState = ReturnType<typeof usePullRequestAction>;

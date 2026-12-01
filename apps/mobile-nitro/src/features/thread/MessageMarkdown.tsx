@@ -11,7 +11,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { msg } from "gt-i18n";
 import { Image } from "react-nitro-renderer";
@@ -114,7 +114,7 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
 }
 
 /** An assistant message's markdown, with its links and images opening in the app. */
-export function MessageMarkdown(props: {
+export const MessageMarkdown = memo(function MessageMarkdown(props: {
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
@@ -133,7 +133,7 @@ export function MessageMarkdown(props: {
       renderImage={renderImage}
     />
   );
-}
+});
 
 /** apps/mobile's message image: left aligned, at most 480 pt, tapping opens the preview. */
 function MessageImage(props: {

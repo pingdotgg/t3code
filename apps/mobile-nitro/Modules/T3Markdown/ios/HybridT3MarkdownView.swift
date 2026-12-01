@@ -77,6 +77,16 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     view.onImagePress = listener.map { listener in { url in listener.callAndForget(url) } }
   }
 
+  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {
+    T3NitroMarkdownView.prewarm(
+      markdown: markdown,
+      styleJSON: styleJson,
+      linksJSON: linksJson,
+      width: CGFloat(width),
+      isIdle: { ListScrollActivity.phase == nil }
+    )
+  }
+
   // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
   private func invalidateLayout() {
     NLMarkDirty(layoutNode.ref)

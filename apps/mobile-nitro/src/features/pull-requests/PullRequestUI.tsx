@@ -47,10 +47,7 @@ export function CardGroup(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   const rows = Children.toArray(props.children);
   return (
-    <View
-      style={{ background: theme.groupedCard, cornerRadius: 22 }}
-      layout={{ overflow: "hidden" }}
-    >
+    <View style={{ background: theme.groupedCard, cornerRadius: 22 }}>
       {rows.map((row, index) => (
         <Fragment key={isValidElement(row) ? row.key : null}>
           {index === 0 ? null : (

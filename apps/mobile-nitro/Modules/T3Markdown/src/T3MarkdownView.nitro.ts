@@ -21,4 +21,6 @@ export declare class T3MarkdownView extends View {
   setOnLinkPress(listener?: (url: string) => void): void;
   /** An image the renderer draws itself was tapped. */
   setOnImagePress(listener?: (url: string) => void): void;
+  /** Pre-parses and pre-lays out a non-streaming document off the scroll critical path. */
+  prewarm(markdown: string, styleJson: string, linksJson: string, width: number): void;
 }

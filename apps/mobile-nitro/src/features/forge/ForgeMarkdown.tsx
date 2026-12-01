@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 
 import { openUrl } from "../../platform/native.ts";
@@ -14,7 +14,7 @@ const WEB_URL = /^(?:https?:)?\/\//i;
  * Markdown from a pull request or issue, its links opened like apps/mobile's useOpenPullRequest:
  * a change request in a project here opens in the app, other web links in Safari.
  */
-export function ForgeMarkdown(props: { readonly text: string }) {
+export const ForgeMarkdown = memo(function ForgeMarkdown(props: { readonly text: string }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as
     | { readonly environmentId?: EnvironmentId; readonly projectId?: string }
@@ -35,4 +35,4 @@ export function ForgeMarkdown(props: { readonly text: string }) {
     [navigation, environmentId, projectId],
   );
   return <Markdown text={props.text} onLinkPress={onLinkPress} />;
-}
+});

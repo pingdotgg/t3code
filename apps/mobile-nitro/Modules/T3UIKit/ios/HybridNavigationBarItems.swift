@@ -74,6 +74,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.statusIconColor = cssColor(statusIconColor) }
   }
 
+  func afterUpdate() {
+    view.applyIfNeeded()
+  }
+
   func setOnStatusTitlePressed(listener: (any Callback<(), Void>)?) throws {
     view.onStatusTitlePressed = listener
   }
@@ -97,31 +101,34 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
 
 /// Zero-size; once in a window it configures the navigation item of the screen hosting it.
 final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
-  var searchPlaceholder: String? { didSet { apply() } }
-  var filters: [NavigationFilter] = [] { didSet { apply() } }
+  private var dirty = true
+  var searchPlaceholder: String? { didSet { if searchPlaceholder != oldValue { dirty = true } } }
+  var filters: [NavigationFilter] = [] { didSet { dirty = true } }
   var onSearchTextChanged: (any Callback<(String), Void>)?
-  var actions: [NavigationAction] = [] { didSet { apply() } }
-  var menuItems: [NavigationMenuItem] = [] { didSet { apply() } }
-  var menuTitle: String? { didSet { apply() } }
+  var actions: [NavigationAction] = [] { didSet { dirty = true } }
+  var menuItems: [NavigationMenuItem] = [] { didSet { dirty = true } }
+  var menuTitle: String? { didSet { if menuTitle != oldValue { dirty = true } } }
   var onFilterSelected: (any Callback<(String), Void>)?
   var onActionSelected: (any Callback<(String), Void>)?
-  var leadingTitle: String? { didSet { apply() } }
-  var leadingTitleBrand = false { didSet { apply() } }
-  var titleMenu: [NavigationFilter] = [] { didSet { apply() } }
-  var leadingSubtitle: String? { didSet { apply() } }
-  var railCompose = false { didSet { apply() } }
-  var materialBackground = false { didSet { apply() } }
-  var minimization = "automatic" { didSet { apply() } }
+  var leadingTitle: String? { didSet { if leadingTitle != oldValue { dirty = true } } }
+  var leadingTitleBrand = false { didSet { if leadingTitleBrand != oldValue { dirty = true } } }
+  var titleMenu: [NavigationFilter] = [] { didSet { dirty = true } }
+  var leadingSubtitle: String? { didSet { if leadingSubtitle != oldValue { dirty = true } } }
+  var railCompose = false { didSet { if railCompose != oldValue { dirty = true } } }
+  var materialBackground = false { didSet { if materialBackground != oldValue { dirty = true } } }
+  var minimization = "automatic" { didSet { if minimization != oldValue { dirty = true } } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
-  var statusTitle: String? { didSet { apply() } }
-  var statusProgress = false { didSet { apply() } }
-  var statusColor: UIColor? { didSet { apply() } }
-  var statusIconColor: UIColor? { didSet { apply() } }
+  var statusTitle: String? { didSet { if statusTitle != oldValue { dirty = true } } }
+  var statusProgress = false { didSet { if statusProgress != oldValue { dirty = true } } }
+  var statusColor: UIColor? { didSet { if statusColor != oldValue { dirty = true } } }
+  var statusIconColor: UIColor? { didSet { if statusIconColor != oldValue { dirty = true } } }
   var onStatusTitlePressed: (any Callback<(), Void>)?
   private var statusButton: UIBarButtonItem?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
+  private var appliedActionKey: String?
+  private var appliedHasMenu = false
 
   private var composeButton: UIBarButtonItem?
 
@@ -133,7 +140,16 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       self, selector: #selector(railComposeChanged), name: RailCompose.changed, object: nil)
   }
 
-  @objc private func railComposeChanged() { apply() }
+  @objc private func railComposeChanged() {
+    dirty = true
+    applyIfNeeded()
+  }
+
+  func applyIfNeeded() {
+    guard dirty else { return }
+    dirty = false
+    apply()
+  }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
@@ -170,10 +186,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       item.searchController = nil
     }
     actionButtons = []
+    appliedActionKey = nil
+    appliedHasMenu = false
     filterButton = nil
     composeButton = nil
     statusButton = nil
     configuredItem = nil
+    dirty = true
   }
 
   private func hostViewController() -> UIViewController? {
@@ -261,8 +280,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   private func apply() {
-    guard window != nil, let controller = hostViewController() else { return }
+    guard window != nil, let controller = hostViewController() else {
+      dirty = true
+      return
+    }
+    dirty = false
     let item = controller.navigationItem
+    let itemChanged = configuredItem !== item
     configuredItem = item
 
     if let searchPlaceholder {
@@ -283,24 +307,42 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     applyMinimization(item, controller: controller)
 
     // Action buttons sit right of the filter button, in their given order.
-    let others = (item.rightBarButtonItems ?? []).filter { button in
-      !actionButtons.contains { $0 === button }
+    let hasMenu = !menuItems.isEmpty
+    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
+    let buttonsChanged =
+      appliedActionKey != actionKey || appliedHasMenu != hasMenu || itemChanged
+    if buttonsChanged {
+      appliedActionKey = actionKey
+      appliedHasMenu = hasMenu
+      let others = (item.rightBarButtonItems ?? []).filter { button in
+        !actionButtons.contains { $0 === button }
+      }
+      actionButtons = actions.map { action in
+        let button = UIBarButtonItem(
+          image: UIImage(systemName: action.systemImage),
+          primaryAction: UIAction(title: action.title) { [weak self] _ in
+            self?.onActionSelected?.callAndForget(action.id)
+          })
+        button.accessibilityLabel = action.title
+        return button
+      }
+      if hasMenu {
+        let deferred = UIMenu(children: [
+          UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.moreMenuElements() ?? [])
+          }
+        ])
+        let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
+        button.accessibilityLabel = menuTitle ?? "More"
+        actionButtons.append(button)
+      }
+      item.rightBarButtonItems = actionButtons.reversed() + others
+    } else if hasMenu, let menuButton = actionButtons.last {
+      let nextLabel = menuTitle ?? "More"
+      if menuButton.accessibilityLabel != nextLabel {
+        menuButton.accessibilityLabel = nextLabel
+      }
     }
-    actionButtons = actions.map { action in
-      let button = UIBarButtonItem(
-        image: UIImage(systemName: action.systemImage),
-        primaryAction: UIAction(title: action.title) { [weak self] _ in
-          self?.onActionSelected?.callAndForget(action.id)
-        })
-      button.accessibilityLabel = action.title
-      return button
-    }
-    if !menuItems.isEmpty {
-      let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu())
-      button.accessibilityLabel = menuTitle ?? "More"
-      actionButtons.append(button)
-    }
-    item.rightBarButtonItems = actionButtons.reversed() + others
 
     if filters.isEmpty {
       if let filterButton, item.rightBarButtonItems?.contains(filterButton) == true {
@@ -309,8 +351,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     } else {
       let button =
         filterButton
-        ?? UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease"), menu: nil)
-      button.menu = filterMenu()
+        ?? UIBarButtonItem(
+          image: UIImage(systemName: "line.3.horizontal.decrease"),
+          menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+              completion(self?.filterMenuElements() ?? [])
+            }
+          ]))
       filterButton = button
       if item.rightBarButtonItems?.contains(button) != true {
         item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
@@ -458,28 +505,29 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return search
   }
 
-  private func moreMenu() -> UIMenu {
-    UIMenu(
-      title: menuTitle ?? "",
-      children: menuItems.map { entry in
-        var attributes: UIMenuElement.Attributes = []
-        if entry.destructive { attributes.insert(.destructive) }
-        if entry.disabled { attributes.insert(.disabled) }
-        let action = UIAction(
-          title: entry.title, subtitle: entry.subtitle,
-          image: UIImage(systemName: entry.systemImage), attributes: attributes,
-          state: entry.on ? .on : .off
-        ) { [weak self] _ in
-          self?.onActionSelected?.callAndForget(entry.id)
-        }
-        return action
-      })
+  private func moreMenuElements() -> [UIMenuElement] {
+    let actions: [UIMenuElement] = menuItems.map { entry in
+      var attributes: UIMenuElement.Attributes = []
+      if entry.destructive { attributes.insert(.destructive) }
+      if entry.disabled { attributes.insert(.disabled) }
+      return UIAction(
+        title: entry.title, subtitle: entry.subtitle,
+        image: UIImage(systemName: entry.systemImage), attributes: attributes,
+        state: entry.on ? .on : .off
+      ) { [weak self] _ in
+        self?.onActionSelected?.callAndForget(entry.id)
+      }
+    }
+    if let title = menuTitle, !title.isEmpty {
+      return [UIMenu(title: title, options: .displayInline, children: actions)]
+    }
+    return actions
   }
 
-  private func filterMenu() -> UIMenu {
+  private func filterMenuElements() -> [UIMenuElement] {
     var groups: [String] = []
     for filter in filters where !groups.contains(filter.group) { groups.append(filter.group) }
-    let sections = groups.map { group in
+    return groups.map { group in
       UIMenu(
         title: group, options: .displayInline,
         children: filters.filter { $0.group == group }.map { filter in
@@ -488,7 +536,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           }
         })
     }
-    return UIMenu(children: sections)
   }
 
   func updateSearchResults(for searchController: UISearchController) {

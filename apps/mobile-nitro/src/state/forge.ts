@@ -283,13 +283,38 @@ export interface ForgeEnvironment {
   readonly issueLinkedThreads: boolean;
 }
 
+let lastForgeEnvironments: ReadonlyArray<ForgeEnvironment> = [];
+
+function sameForgeEnvironments(
+  a: ReadonlyArray<ForgeEnvironment>,
+  b: ReadonlyArray<ForgeEnvironment>,
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const left = a[index]!;
+    const right = b[index]!;
+    if (
+      left.environmentId !== right.environmentId ||
+      left.label !== right.label ||
+      left.connected !== right.connected ||
+      left.pullRequests !== right.pullRequests ||
+      left.pullRequestChecks !== right.pullRequestChecks ||
+      left.issues !== right.issues ||
+      left.issueLinkedThreads !== right.issueLinkedThreads
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Each saved environment, with whether its server lists pull requests and issues. Reads persisted
  * server configs too so cached PR queries open immediately before the live handshake finishes.
  */
 export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnvironment> => {
   const configs = get(environmentPresentations.serverConfigsAtom);
-  return [...get(environmentPresentations.presentationsAtom).values()]
+  const next = [...get(environmentPresentations.presentationsAtom).values()]
     .map((presentation) => {
       const environmentId = presentation.entry.target.environmentId;
       const capabilities = configs.get(environmentId)?.environment.capabilities;
@@ -304,6 +329,9 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
       };
     })
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
+  if (sameForgeEnvironments(lastForgeEnvironments, next)) return lastForgeEnvironments;
+  lastForgeEnvironments = next;
+  return next;
 });
 
 export type PullRequestListTarget = {

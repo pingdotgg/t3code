@@ -17,6 +17,9 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestActivity,
+  PullRequestComment,
+  PullRequestCommit,
+  PullRequestConversationThread,
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestReviewGuideStop,
@@ -70,6 +73,8 @@ import {
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import { prewarmMarkdown } from "../markdown/Markdown.tsx";
+import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
   changeRequestTerm,
@@ -100,8 +105,13 @@ import {
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
-import { pullRequestActivityEvents, type ActivityEvent } from "./pullRequestTimeline.ts";
-import { ActivityEventRow, ActivityFilters } from "./PullRequestTimeline.tsx";
+import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
+import {
+  ActivityFilters,
+  TimelineCommentRow,
+  TimelineCommitRow,
+  TimelineDiscussionRow,
+} from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
@@ -145,10 +155,18 @@ type Rows = {
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
   filesMore: { readonly busy: boolean };
   filters: { readonly filter: ActivityFilter; readonly hiddenCount: number };
-  event: {
-    readonly event: ActivityEvent;
+  eventComment: {
+    readonly comment: PullRequestComment;
     readonly pr: PullRequestDetail;
     readonly nowMs: number;
+    readonly expanded: boolean;
+  };
+  eventDiscussion: {
+    readonly thread: PullRequestConversationThread;
+    readonly nowMs: number;
+  };
+  eventCommit: {
+    readonly commit: PullRequestCommit;
   };
   note: { readonly message: string };
   guideNotice: {
@@ -275,18 +293,35 @@ function Note(props: Rows["note"]) {
   );
 }
 
-function EventRow(props: Rows["event"]) {
+function EventCommentRow(props: Rows["eventComment"]) {
   const overview = useContext(OverviewContext);
+  const toggleOverview = overview?.toggleExpanded;
+  const key = `comment:${props.comment.id}`;
+  const toggleExpanded = useCallback(() => toggleOverview?.(key), [toggleOverview, key]);
   if (overview === null) return null;
   return (
-    <ActivityEventRow
-      event={props.event}
+    <TimelineCommentRow
+      comment={props.comment}
       params={overview.params}
       pr={props.pr}
       permissions={overview.permissions}
       nowMs={props.nowMs}
+      expanded={props.expanded}
+      onToggleExpanded={toggleExpanded}
     />
   );
+}
+
+function EventDiscussionRow(props: Rows["eventDiscussion"]) {
+  const overview = useContext(OverviewContext);
+  if (overview === null) return null;
+  return (
+    <TimelineDiscussionRow thread={props.thread} params={overview.params} nowMs={props.nowMs} />
+  );
+}
+
+function EventCommitRow(props: Rows["eventCommit"]) {
+  return <TimelineCommitRow commit={props.commit} />;
 }
 
 function FiltersRow(props: Rows["filters"]) {
@@ -385,10 +420,14 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filesMore: (left, right) => left.data.busy === right.data.busy,
   filters: (left, right) =>
     left.data.filter === right.data.filter && left.data.hiddenCount === right.data.hiddenCount,
-  event: (left, right) =>
-    left.data.event.key === right.data.event.key &&
+  eventComment: (left, right) =>
+    left.data.comment === right.data.comment &&
     left.data.pr === right.data.pr &&
-    left.data.nowMs === right.data.nowMs,
+    left.data.nowMs === right.data.nowMs &&
+    left.data.expanded === right.data.expanded,
+  eventDiscussion: (left, right) =>
+    left.data.thread === right.data.thread && left.data.nowMs === right.data.nowMs,
+  eventCommit: (left, right) => left.data.commit === right.data.commit,
   note: (left, right) => left.data.message === right.data.message,
   guideNotice: (left, right) =>
     left.data.notice.kind === right.data.notice.kind &&
@@ -433,7 +472,9 @@ const renderers: ListRenderers<Rows> = {
   file: ({ item }) => <FileRow {...item.data} />,
   filesMore: ({ item }) => <FilesMore busy={item.data.busy} />,
   filters: ({ item }) => <FiltersRow {...item.data} />,
-  event: ({ item }) => <EventRow {...item.data} />,
+  eventComment: ({ item }) => <EventCommentRow {...item.data} />,
+  eventDiscussion: ({ item }) => <EventDiscussionRow {...item.data} />,
+  eventCommit: ({ item }) => <EventCommitRow {...item.data} />,
   note: ({ item }) => <Note message={item.data.message} />,
   guideNotice: ({ item }) => <GuideNoticeRow {...item.data} />,
   guideOutline: ({ item }) => <GuideOutlineHeader {...item.data} />,
@@ -558,16 +599,23 @@ export function PullRequestScreen() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
+  const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
   const baseDetail = AsyncResult.getOrElse(detailResult, () => null);
-  const environment = useAtomValue(forgeEnvironmentsAtom).find(
-    (candidate) => candidate.environmentId === params.environmentId,
+  const pullRequestChecksSupported = useAtomValue(
+    forgeEnvironmentsAtom,
+    useCallback(
+      (environments) =>
+        environments.find((candidate) => candidate.environmentId === params.environmentId)
+          ?.pullRequestChecks === true,
+      [params.environmentId],
+    ),
   );
-  const liveChecksSupported = environment?.pullRequestChecks === true && baseDetail !== null;
+  const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
   const pr = useMemo(
@@ -823,8 +871,32 @@ export function PullRequestScreen() {
         data: { filter, hiddenCount: filtered.hiddenCount },
       });
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
-      for (const event of events)
-        items.push({ type: "event", key: event.key, data: { event, pr, nowMs: nowMinuteMs } });
+      for (const event of events) {
+        if (event.kind === "comment") {
+          items.push({
+            type: "eventComment",
+            key: event.key,
+            data: {
+              comment: event.comment,
+              pr,
+              nowMs: nowMinuteMs,
+              expanded: expanded.has(`comment:${event.comment.id}`),
+            },
+          });
+        } else if (event.kind === "discussion") {
+          items.push({
+            type: "eventDiscussion",
+            key: event.key,
+            data: { thread: event.thread, nowMs: nowMinuteMs },
+          });
+        } else {
+          items.push({
+            type: "eventCommit",
+            key: event.key,
+            data: { commit: event.commit },
+          });
+        }
+      }
       if (events.length === 0)
         items.push({
           type: "note",
@@ -847,6 +919,7 @@ export function PullRequestScreen() {
     diff.nextCursor,
     diff.parsed,
     diff.pending,
+    expanded,
     filter,
     guideRows,
     identity,
@@ -859,6 +932,30 @@ export function PullRequestScreen() {
     term,
     viewed,
   ]);
+
+  useEffect(() => {
+    if (embedWidth <= 0) return;
+    if (section === "overview") {
+      if (pr && pr.body.trim().length > 0) {
+        prewarmMarkdown(pr.body, theme, m, { width: embedWidth });
+      }
+      return;
+    }
+    if (section === "activity" && activity !== null) {
+      // TimelineComment sits inside a 32pt rail + 12pt gap + 24pt card horizontal padding.
+      const commentWidth = Math.max(0, embedWidth - 68);
+      const filtered = filterPullRequestActivity(activity, filter);
+      const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
+      let prewarmed = 0;
+      for (const event of events) {
+        if (event.kind !== "comment") continue;
+        if (event.comment.body.trim().length === 0) continue;
+        prewarmMarkdown(event.comment.body, theme, m, { width: commentWidth });
+        prewarmed += 1;
+        if (prewarmed >= 30) break;
+      }
+    }
+  }, [activity, embedWidth, filter, m, pr, section, theme]);
 
   const refresh = () => {
     if (refreshing) return;

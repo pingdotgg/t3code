@@ -481,7 +481,7 @@ index 037ae357e39..069d7eb2fa7 100644
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -120,10 +148,179 @@ final class NativeListCollectionView: UICollectionView {
+@@ -120,10 +148,190 @@ final class NativeListCollectionView: UICollectionView {
      if crossAxisChanged {
        flowLayout.invalidateLayout()
      }
@@ -524,6 +524,8 @@ index 037ae357e39..069d7eb2fa7 100644
 +  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count.
 +  private func updatePinnedFromScroll() {
 +    guard anchorsToEnd, isTracking || isDragging || isDecelerating else { return }
++    let approxEnd = max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height)
++    if !pinnedToEnd && contentOffset.y < approxEnd - 120 { return }
 +    pinnedToEnd = contentOffset.y >= endOffset - 4
 +  }
 +
@@ -557,6 +559,7 @@ index 037ae357e39..069d7eb2fa7 100644
 +
 +  override func layoutSubviews() {
 +    let held = heldRow.map { (itemId: $0.itemId, minY: $0.minY - contentOffset.y) }
++    let heightBefore = contentSize.height
 +    if isDragging || isDecelerating {
 +      ListScrollActivity.activeList = self
 +      if #available(iOS 18.0, *), let link = scrollUpdateLink as? UIUpdateLink, !link.isEnabled {
@@ -564,27 +567,35 @@ index 037ae357e39..069d7eb2fa7 100644
 +      }
 +    }
 +    super.layoutSubviews()
-+    if let held, anchorsToEnd, !pinnedToEnd, !isTracking { keepStill(held) }
++    let heightChanged = contentSize.height != heightBefore
++    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking { keepStill(held) }
 +    updatePinnedFromScroll()
 +    // Rows measure themselves as they appear and UIKit keeps its first visible row in place while
 +    // they do, both of which move a pinned list off its end; settle it back after every pass.
 +    followEnd()
-+    heldRow = middleRow()
++    if anchorsToEnd, !pinnedToEnd, !isHorizontal {
++      let midY = contentOffset.y + bounds.height / 2
++      if heightChanged || heldRow == nil || midY < heldRow!.minY || midY > heldRow!.maxY {
++        heldRow = middleRow()
++      }
++    } else if heldRow != nil {
++      heldRow = nil
++    }
 +  }
 +
 +  /// The row in the middle of a chat scrolled away from its end, in content coordinates, as of the
 +  /// last layout pass. UIKit keeps the first visible row still while rows above self-size, but a
 +  /// chat's first row can be its own "load earlier" control, which stays put as history arrives
 +  /// above what is being read. Prepending also re-estimates every row, so the row is held by id.
-+  private var heldRow: (itemId: String, minY: CGFloat)?
++  private var heldRow: (itemId: String, minY: CGFloat, maxY: CGFloat)?
 +
-+  private func middleRow() -> (itemId: String, minY: CGFloat)? {
++  private func middleRow() -> (itemId: String, minY: CGFloat, maxY: CGFloat)? {
 +    guard anchorsToEnd, !pinnedToEnd, !isHorizontal else { return nil }
 +    let line = CGRect(x: 0, y: contentOffset.y + bounds.height / 2, width: max(bounds.width, 1), height: 1)
 +    guard let attributes = collectionViewLayout.layoutAttributesForElements(in: line)?
 +      .first(where: { $0.representedElementCategory == .cell }),
 +      let itemId = diffableDataSource.itemIdentifier(for: attributes.indexPath) else { return nil }
-+    return (itemId, attributes.frame.minY)
++    return (itemId, attributes.frame.minY, attributes.frame.maxY)
 +  }
 +
 +  private func keepStill(_ held: (itemId: String, minY: CGFloat)) {
@@ -661,7 +672,7 @@ index 037ae357e39..069d7eb2fa7 100644
    }
  
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -141,13 +338,29 @@ final class NativeListCollectionView: UICollectionView {
+@@ -141,13 +349,29 @@ final class NativeListCollectionView: UICollectionView {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -692,7 +703,7 @@ index 037ae357e39..069d7eb2fa7 100644
      }
    }
  
-@@ -201,10 +414,45 @@ final class NativeListCollectionView: UICollectionView {
+@@ -201,10 +425,45 @@ final class NativeListCollectionView: UICollectionView {
      guard renderableIds.contains(itemId), let cellRenderer, let cellId = cell.cellId, let index = indices[itemId] else { return }
      let itemIndex = Double(index)
      let arguments: (Double, any HybridViewSpec, String, Double) = (cellId, cell.container, itemId, itemIndex)

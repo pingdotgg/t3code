@@ -1,5 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
-import { type ReactNode, useCallback, useContext } from "react";
+import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
   registerView,
   RootLayoutContext,
@@ -8,8 +8,8 @@ import {
   viewPropsSetters,
 } from "react-nitro-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type Theme, useTheme } from "../../ui/theme.ts";
 import { type MarkdownImage, markdownLinksJson, markdownParts } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson } from "./markdownStyle.ts";
 
@@ -42,6 +42,31 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+let prewarmHost: T3MarkdownView | null = null;
+
+/** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
+export function prewarmMarkdown(
+  text: string,
+  theme: Theme,
+  m: MessageResolver,
+  options?: { readonly splitImages?: boolean; readonly width?: number },
+): void {
+  if (text.trim().length === 0) return;
+  prewarmHost ??= new T3MarkdownView();
+  const styleJson = markdownStyleJson(theme, m);
+  const fileColor = fileLinkColor(theme);
+  const width = options?.width ?? 0;
+  if (options?.splitImages) {
+    const parts = markdownParts(text);
+    for (const part of parts) {
+      if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
+      prewarmHost.prewarm(part.text, styleJson, markdownLinksJson(part.text, fileColor), width);
+    }
+    return;
+  }
+  prewarmHost.prewarm(text, styleJson, markdownLinksJson(text, fileColor), width);
+}
+
 export type { MarkdownImage };
 
 export interface MarkdownProps {
@@ -53,8 +78,11 @@ export interface MarkdownProps {
   readonly renderImage?: (image: MarkdownImage) => ReactNode;
 }
 
+const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
+const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
+
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
-export function Markdown(props: MarkdownProps) {
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const parts = props.renderImage ? markdownParts(props.text) : null;
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
@@ -65,10 +93,10 @@ export function Markdown(props: MarkdownProps) {
     );
   }
   return (
-    <View layout={{ gap: 8, alignItems: "stretch" }}>
+    <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
-          <View key={part.line} layout={{ alignItems: "flex-start" }}>
+          <View key={part.line} layout={IMAGE_PART_LAYOUT}>
             {props.renderImage!(part.image)}
           </View>
         ) : (
@@ -82,9 +110,9 @@ export function Markdown(props: MarkdownProps) {
       )}
     </View>
   );
-}
+});
 
-function MarkdownText(props: {
+const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
@@ -122,4 +150,4 @@ function MarkdownText(props: {
       ref={bind}
     />
   );
-}
+});

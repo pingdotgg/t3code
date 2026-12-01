@@ -45,6 +45,7 @@ import {
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
@@ -68,6 +69,8 @@ import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import { prewarmMarkdown } from "../markdown/Markdown.tsx";
+import { useTimelineEmbedWidth } from "./embedWidth.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -227,6 +230,7 @@ export function ThreadScreen() {
   const linkedPullRequests = shell?.pullRequests?.length ?? 0;
   const m = useMessages();
   const locale = useLocale();
+  const embedWidth = useTimelineEmbedWidth();
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...(linkedPullRequests > 0
@@ -373,10 +377,36 @@ export function ThreadScreen() {
         return !sameEntryRow(previous, item);
       })
     ) {
+      if (rows.itemCount > 0 && isListScrolling()) {
+        let cancelled = false;
+        void waitForScrollIdle().then(() => {
+          if (!cancelled) rows.replaceData(listed);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
       rows.replaceData(listed);
+    }
+    // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
+    if (embedWidth > 0) {
+      let prewarmed = 0;
+      for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
+        const entry = presented[index]!;
+        if (
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          !entry.message.streaming &&
+          entry.message.text.trim().length > 0
+        ) {
+          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmed += 1;
+        }
+      }
     }
   }, [
     activeWorkStartedAt,
+    embedWidth,
     expandedGroups,
     expandedRows,
     expandedRuns,
@@ -391,6 +421,7 @@ export function ThreadScreen() {
     projection,
     rows,
     runlessWorkStartedAt,
+    theme,
   ]);
 
   const actions = useMemo<TimelineActions>(
@@ -417,7 +448,7 @@ export function ThreadScreen() {
       <List
         dataSource={rows}
         renderers={renderers}
-        estimatedItemSize={60}
+        estimatedItemSize={140}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: insets.left,
