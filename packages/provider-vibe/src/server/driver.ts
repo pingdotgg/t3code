@@ -2,6 +2,7 @@ import { VibeSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -21,11 +22,11 @@ import {
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
+  enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
-  makeManualOnlyProviderMaintenanceCapabilities,
   resolveProviderMaintenanceCapabilitiesEffect,
-  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import { fetchLatestVibeVersionFromPypi, makeVibeMaintenanceResolver } from "./maintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
@@ -36,22 +37,13 @@ import { vibeUsageReader, type VibeUsageEnv } from "./usage.ts";
 
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
 const DRIVER_KIND = VIBE_PROVIDER;
-// Vibe is a uv/pip tool; updates stay manual from T3 Code.
-const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
-  resolve: () =>
-    Effect.succeed(
-      makeManualOnlyProviderMaintenanceCapabilities({
-        provider: DRIVER_KIND,
-        packageName: null,
-      }),
-    ),
-};
 
 export type VibeDriverEnv =
   | VibeAdapterV2Env
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path
   | ProviderHost.ProviderHost;
@@ -76,6 +68,8 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const httpClient = yield* HttpClient.HttpClient;
+    const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const path = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
     const { cwd } = host.paths;
@@ -92,11 +86,20 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       continuationGroupKey: continuationIdentity.continuationKey,
     });
     const effectiveConfig = { ...config, enabled } satisfies VibeSettings;
+    // Vibe ships as the PyPI package `mistral-vibe`; only an installer proven to own the effective
+    // `vibe-app-server` binary (uv's receipt, Homebrew's keg) gets an executable update command.
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-      resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        binaryPath: effectiveConfig.binaryPath,
-        env: processEnv,
-      }).pipe(
+      resolveProviderMaintenanceCapabilitiesEffect(
+        makeVibeMaintenanceResolver(
+          fetchLatestVibeVersionFromPypi().pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          ),
+        ),
+        {
+          binaryPath: effectiveConfig.binaryPath,
+          env: processEnv,
+        },
+      ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -139,7 +142,17 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       initialSnapshot: (settings) =>
         buildInitialVibeProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
-      enrichSnapshot: () => Effect.void,
+      enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
+        resolveMaintenance().pipe(
+          Effect.flatMap((maintenanceCapabilities) =>
+            enrichProviderSnapshotWithVersionAdvisory(currentSnapshot, maintenanceCapabilities, {
+              enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+            }),
+          ),
+          Effect.flatMap(publishSnapshot),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+        ),
     }).pipe(
       Effect.mapError(
         (cause) =>
