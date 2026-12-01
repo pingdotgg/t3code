@@ -5,6 +5,7 @@ import {
   decodeAwardEmojiJson,
   decodeRepositoryBlobsJson,
   decodeCommitsJson,
+  decodeDiscussionsJson,
   decodeGraphqlListSupportJson,
   decodeMergeRequestGraphqlListJson,
   decodeMergeMessagesJson,
@@ -587,6 +588,29 @@ describe("decodeNotesJson", () => {
     );
 
     expect(notes.comments[0]?.path).toBe("src/old.ts");
+  });
+
+  it("keeps a filename's leading and trailing spaces in notes and discussion threads", () => {
+    const position = {
+      position_type: "text",
+      new_path: " test.ts ",
+      old_path: " test.ts ",
+      new_line: 2,
+      old_line: null,
+    };
+    const note = {
+      id: 9,
+      type: "DiffNote",
+      body: "check this",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const notes = expectSuccess(decodeNotesJson(JSON.stringify([{ ...note, position }])));
+    expect(notes.comments[0]?.path).toBe(" test.ts ");
+
+    const discussions = expectSuccess(
+      decodeDiscussionsJson(JSON.stringify([{ id: "d1", notes: [{ ...note, position }] }])),
+    );
+    expect(discussions.threads[0]).toMatchObject({ path: " test.ts ", line: 2, side: "right" });
   });
 });
 
