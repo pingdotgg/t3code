@@ -881,6 +881,18 @@ Third}`;
     );
   });
 
+  it("resets italic inside an ODT span styled at normal font style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="I">Italic <text:span text:style-name="N">upright</text:span> italic</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><em>Italic <span data-odf-normal-style>upright</span> italic</em></span></p>",
+    );
+  });
+
   it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
     const archive = new JSZip().file(
       "content.xml",
