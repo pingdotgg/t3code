@@ -67,6 +67,11 @@ import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -93,6 +98,7 @@ import {
   formatInlineContextReference,
 } from "../../lib/composerContextReferences";
 import {
+  asKnownContextRecord,
   buildMessageContext,
   previewAnnotationContextReference,
   responseContextReference,
@@ -1764,6 +1770,34 @@ export function useComposerSend(input: ComposerSendInput) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
         const failedText = sendSnapshot.draftText;
         const hasText = failedText.trim().length > 0;
+        // Its chips copy as context records, so pasting the message brings its attachments back.
+        const failedContextIds = new Set(collectInlineContextIds(failedText));
+        for (const candidate of outgoingMessageContext?.records ?? []) {
+          const record = asKnownContextRecord(candidate);
+          if (
+            record?.kind === "preview-annotation" &&
+            record.screenshotContextId &&
+            failedContextIds.has(record.contextId)
+          ) {
+            failedContextIds.add(record.screenshotContextId);
+          }
+        }
+        const failedRecords = (outgoingMessageContext?.records ?? []).filter((record) =>
+          failedContextIds.has(record.contextId),
+        );
+        const failedFragment =
+          failedRecords.length === 0
+            ? null
+            : encodeComposerContextFragment({
+                version: 1,
+                source: { environmentId, threadId: threadIdForSend },
+                records: failedRecords,
+              });
+        const failedFiles = new Map(
+          composerAttachmentsSnapshot.flatMap((attachment) =>
+            attachment.file ? [[attachment.id, attachment.file] as const] : [],
+          ),
+        );
         // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
           stackedThreadToast({
@@ -1782,13 +1816,22 @@ export function useComposerSend(input: ComposerSendInput) {
                   actionProps: {
                     children: m(msg("Copy message")),
                     onClick: () => {
-                      void writeTextToClipboard(failedText, {
-                        target: "failed message",
-                        unavailableMessage: msg(
-                          "Clipboard API is unavailable while copying failed message.",
-                        ),
-                        failureMessage: msg("Failed to copy failed message to the clipboard."),
-                      }).catch(() => undefined);
+                      if (failedFragment) {
+                        rememberCopiedComposerAttachments(environmentId, failedFiles);
+                      }
+                      void writeTextToClipboard(
+                        failedText,
+                        {
+                          target: "failed message",
+                          unavailableMessage: msg(
+                            "Clipboard API is unavailable while copying failed message.",
+                          ),
+                          failureMessage: msg("Failed to copy failed message to the clipboard."),
+                        },
+                        failedFragment
+                          ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
+                          : undefined,
+                      ).catch(() => undefined);
                     },
                   },
                 }
