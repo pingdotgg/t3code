@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { useStore } from "zustand";
 import { ChatCanvasContext } from "./ChatCanvasContext";
-import type { ChatCanvasPreview } from "./chatCanvasLayout";
+import { DETAILS_CARD_CLEARANCE, type ChatCanvasPreview } from "./chatCanvasLayout";
 import {
   resolveChatCanvasModel,
   selectCanvasMeasurements,
@@ -174,6 +174,13 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
+  const inlineDetailsCard = detailsCardInlineOpen ? model.detailsCardPlacement : null;
+  const bannerInsetEnd = inlineDetailsCard
+    ? Math.max(
+        layout.chat.insetEnd,
+        inlineDetailsCard.right + inlineDetailsCard.width + DETAILS_CARD_CLEARANCE,
+      )
+    : layout.chat.insetEnd;
   const htmlPreviewLane =
     layout.htmlPreview.width > layout.chat.width
       ? {
@@ -194,6 +201,7 @@ export function ChatCanvas({
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
             "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+            "--chat-banner-inset-end": `${bannerInsetEnd}px`,
             ...htmlPreviewLane,
           } as CSSProperties
         }
