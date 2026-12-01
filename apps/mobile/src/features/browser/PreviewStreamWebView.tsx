@@ -230,6 +230,7 @@ function AuthorizedPreviewStream({
 function PreviewStreamDocumentView({
   ref,
   configuration,
+  interactive,
   background,
   compact,
   pdfUri,
@@ -245,6 +246,7 @@ function PreviewStreamDocumentView({
   onRecoverProcess,
 }: Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
   readonly configuration: string;
+  readonly interactive: boolean;
   readonly background: string;
   readonly onUnauthorized: () => boolean;
   readonly onRetry: () => void;
@@ -378,7 +380,8 @@ function PreviewStreamDocumentView({
           contentInsetAdjustmentBehavior="never"
           setSupportMultipleWindows={false}
           // Tap probes often answer after the finger lifts; iOS would then refuse the keyboard.
-          keyboardDisplayRequiresUserAction={false}
+          // react-native-webview applies `false` app-wide for good, so only a typing view sets it.
+          keyboardDisplayRequiresUserAction={!interactive}
           allowsInlineMediaPlayback
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
