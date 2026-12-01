@@ -22,6 +22,7 @@ import {
   createVoiceInputTarget,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
+  type VoiceRecordingMicrophone,
   type VoiceRecordingSample,
 } from "./voiceInputSession";
 
@@ -29,7 +30,7 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "configureRecording" | "releaseRecording" | "sampleRecording"
+      "configureRecording" | "releaseRecording" | "sampleRecording" | "readRecordingMicrophone"
     >
   >,
 ) {
@@ -387,6 +388,58 @@ describe("global voice input", () => {
       session.dispose();
       expect(releaseKeepAwake).toHaveBeenCalledTimes(2);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes the mic during a take and ignores a result from a cancelled take", async () => {
+    vi.useFakeTimers();
+    const first = Promise.withResolvers<VoiceRecordingMicrophone>();
+    const changed = Promise.withResolvers<VoiceRecordingMicrophone>();
+    const stale = Promise.withResolvers<VoiceRecordingMicrophone>();
+    const next = Promise.withResolvers<VoiceRecordingMicrophone>();
+    const readRecordingMicrophone = vi
+      .fn<() => Promise<VoiceRecordingMicrophone | null>>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(changed.promise)
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(next.promise);
+    let durationMillis = 0;
+    const { session, recorder } = createSession({
+      readRecordingMicrophone,
+      sampleRecording: () => ({ durationMillis, metering: undefined }),
+    });
+    const draft = createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 });
+    const builtIn = { kind: "current", name: "Built-in microphone" } as const;
+    const headset = { kind: "current", name: "Headset microphone" } as const;
+    try {
+      await session.start(draft);
+      expect(recorder.record).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().microphone).toBeNull();
+      first.resolve(builtIn);
+      await first.promise;
+      expect(session.getSnapshot().microphone).toEqual(builtIn);
+
+      durationMillis = 1_000;
+      await vi.advanceTimersByTimeAsync(80);
+      changed.resolve(headset);
+      await changed.promise;
+      expect(session.getSnapshot().microphone).toEqual(headset);
+
+      durationMillis = 2_000;
+      await vi.advanceTimersByTimeAsync(80);
+      await session.controller.cancel();
+      expect(session.getSnapshot().microphone).toBeNull();
+
+      durationMillis = 0;
+      await session.start(draft);
+      next.resolve(builtIn);
+      await next.promise;
+      stale.resolve(headset);
+      await stale.promise;
+      expect(session.getSnapshot().microphone).toEqual(builtIn);
+    } finally {
+      session.dispose();
       vi.useRealTimers();
     }
   });
