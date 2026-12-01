@@ -76,6 +76,7 @@ describe("noteSnapshotRecords", () => {
       repository: "owner/repo",
       text: "Investigate the flaky login test.",
       truncated: false,
+      fileContextIds: [],
       instruction: expect.stringContaining(
         'read_issue({"key":"2026-12-01-abc12345","projectId":"project-1"})',
       ),
@@ -247,7 +248,7 @@ describe("decodeSentNote", () => {
   const sentRecord = noteSnapshotRecords(sentRef, sentSnapshot).note;
   const sentPayload = payloadOf(sentRecord);
 
-  it("returns exactly the six snapshot fields, including the raw title and body", () => {
+  it("returns exactly the snapshot fields, including the raw title and body", () => {
     expect(decodeSentNote(sentRecord)).toStrictEqual({
       key: "release-checklist",
       title: "[Tighten] the release checklist",
@@ -255,6 +256,58 @@ describe("decodeSentNote", () => {
       repository: "acme/widgets",
       text: "    Review the build\n\nThen verify the checksums.\n",
       truncated: false,
+      fileContextIds: [],
+    });
+  });
+
+  it("reads back the context ids of the note's file records, images and other files", () => {
+    const { note: record, files } = noteSnapshotRecords(sentRef, {
+      ...sentSnapshot,
+      attachments: [
+        { attachmentId: "a", name: "a.png", kind: "image", mimeType: "image/png", sizeBytes: 1 },
+        {
+          attachmentId: "b",
+          name: "b.pdf",
+          kind: "file",
+          mimeType: "application/pdf",
+          sizeBytes: 2,
+        },
+      ],
+    });
+
+    expect(files).toHaveLength(2);
+    expect(decodeSentNote(record)?.fileContextIds).toEqual(files.map((file) => file.contextId));
+  });
+
+  it("keeps the file context ids when the body is cut to fit the payload limit", () => {
+    const attachments = Array.from({ length: 20 }, (_, index) => ({
+      attachmentId: `attachment-${index}`,
+      name: `image-${index}.png`,
+      kind: "image" as const,
+      mimeType: "image/png",
+      sizeBytes: 1,
+    }));
+    const { note: record, files } = noteSnapshotRecords(sentRef, {
+      ...sentSnapshot,
+      body: "\n".repeat(48_000),
+      attachments,
+    });
+
+    expect(JSON.stringify(record.payload).length).toBeLessThanOrEqual(64_000);
+    expect(decodeSentNote(record)?.fileContextIds).toEqual(files.map((file) => file.contextId));
+  });
+
+  it.each([
+    { name: "absent", fileContextIds: undefined },
+    { name: "null", fileContextIds: null },
+    { name: "a string", fileContextIds: "image_x" },
+    { name: "an object", fileContextIds: { 0: "image_x" } },
+    { name: "a list with a non-string", fileContextIds: ["image_x", 1] },
+  ])("reads $name file context ids as no files, never as a throw", ({ fileContextIds }) => {
+    const payload = { ...sentPayload, fileContextIds };
+    expect(decodeSentNote({ ...sentRecord, payload })).toMatchObject({
+      title: "[Tighten] the release checklist",
+      fileContextIds: [],
     });
   });
 
@@ -267,7 +320,10 @@ describe("decodeSentNote", () => {
       text: "Record start and end times.",
       truncated: false,
     };
-    expect(decodeSentNote({ ...sentRecord, payload })).toStrictEqual(payload);
+    expect(decodeSentNote({ ...sentRecord, payload })).toStrictEqual({
+      ...payload,
+      fileContextIds: [],
+    });
   });
 
   it("preserves a null repository and an empty body", () => {
