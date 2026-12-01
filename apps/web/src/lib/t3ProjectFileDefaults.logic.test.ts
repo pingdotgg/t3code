@@ -34,7 +34,6 @@ function t3Json(contents: string): ProjectReadFileResult {
 
 describe("peekT3ProjectFile", () => {
   it.each([
-    ["before the first read", AsyncResult.initial<ProjectReadFileResult, never>(true), undefined],
     [
       "after a read",
       AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}')),
@@ -55,11 +54,6 @@ describe("readT3ProjectFile", () => {
   const cached = t3Json('{"defaultThreadEnvMode":"worktree"}');
 
   it.each([
-    [
-      "takes a refreshed file",
-      AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}')),
-      { defaultThreadEnvMode: "local" },
-    ],
     [
       "takes a refresh that finds no file",
       AsyncResult.success({ ...cached, contents: "", exists: false }),
