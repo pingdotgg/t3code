@@ -15,7 +15,8 @@ const MARKDOWN = [
   "| a | b |\n| --- | --- |\n| 1 | 2 |",
   "---",
   // Jira text that only looks like markdown stays literal.
-  String.raw`Typed \*stars\*, \_under\_ but snake_case, \~\~gone\~\~, \[box\] \<b> \& a \\ \`tick\``,
+  String.raw`Typed \*stars\*, \_under\_ but snake_case, \~\~gone\~\~, &lbrack;box&rbrack; \<b> \& a \\ \`tick\``,
+  "[&lbrack;Reference&rbrack;](https://example.test/docs)",
   "\\# heading\n\\> quote\n\\- list\n\\+ list\n1\\. list\n2\\) list\n\\=== setext",
   // Code holding backticks gets a longer fence.
   "Run ``a ` b`` or `` `edge` `` or `  padded  `.",
@@ -85,6 +86,19 @@ describe("adf", () => {
         ],
       },
     ]);
+  });
+
+  it("keeps Jira email warnings in prose instead of TeX delimiters", () => {
+    const warning =
+      "You don't often get email from sender@example.test. Learn why at https://example.test/sender";
+    const paragraph = { type: "paragraph", content: [{ type: "text", text: `[${warning}]` }] };
+    const markdown = adfToMarkdown({ type: "doc", content: [paragraph] });
+    expect(markdown).toBe(`&lbrack;${warning}&rbrack;`);
+    expect(
+      markdownToAdf(markdown)
+        .content?.[0]?.content?.map((node) => node.text)
+        .join(""),
+    ).toBe(`[${warning}]`);
   });
 
   // https://github.com/pingdotgg/t3code/pull/38003#discussion_r4717362382
