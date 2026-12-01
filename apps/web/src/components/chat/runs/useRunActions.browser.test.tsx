@@ -237,10 +237,8 @@ it.each([["closed"], ["closing"]] as const)(
 
     await expect.element(initiativeTitle()).toBeVisible();
     await expect.element(page.getByText("Close this pair?")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("radio", { name: "Unverified" })).toBeChecked();
-    await expect
-      .element(page.getByRole("radio", { name: "Verified", exact: true }))
-      .not.toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^Unverified/ })).toBeChecked();
+    await expect.element(page.getByRole("radio", { name: /^Verified/ })).not.toBeChecked();
     await expect.element(page.getByText("This command will run")).toBeVisible();
     expect(initiativeCommand()).toContain("dp initiative close checkout");
     expect(initiativeCommand()).toContain("--unverified");
