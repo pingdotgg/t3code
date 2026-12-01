@@ -4026,7 +4026,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     let activity = 0;
     const unsubscribe = yield* subscribe((event) => {
       if (event.threadId !== threadId || event.terminalId !== terminalId) return Effect.void;
-      activity += 1;
+      if (event.type !== "activity") activity += 1;
       return getSession(threadId, terminalId).pipe(
         Effect.flatMap((session) =>
           settled(session) ? Deferred.succeed(ready, undefined) : Effect.void,
@@ -4034,14 +4034,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Effect.asVoid,
       );
     });
-    // A startup prompt (fnm, nvm) runs as a child process, so a busy shell keeps waiting for the user.
+    // Shells without the marker (bash < 5.1) are released once quiet. Subprocess state is no
+    // signal: a background job started by an rc file counts as running at an idle prompt.
     const quiet = Effect.gen(function* () {
       while (true) {
         const seen = activity;
         yield* Effect.sleep(SHELL_QUIET_FALLBACK);
         if (activity !== seen) continue;
         const session = yield* getSession(threadId, terminalId);
-        if (Option.isNone(session) || !session.value.hasRunningSubprocess) return;
+        if (Option.isNone(session) || session.value.status !== "starting") return;
       }
     });
     yield* getSession(threadId, terminalId).pipe(

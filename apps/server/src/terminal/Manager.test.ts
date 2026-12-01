@@ -1226,6 +1226,45 @@ it.layer(
   );
 
   it.effect(
+    "releases a held write to a quiet shell without the marker despite a background job",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "bash" },
+            { pid: 100, ppid: 9000, name: "sleep" },
+          ]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        const busy = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "activity" && event.hasRunningSubprocess
+            ? Deferred.succeed(busy, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        yield* manager.open(openInput());
+        const shell = ptyAdapter.processes[0]!;
+        shell.emitData("$ ");
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(busy);
+
+        yield* manager
+          .write({
+            threadId: "thread-1",
+            terminalId: DEFAULT_TERMINAL_ID,
+            data: "printf 'ok\\n'\r",
+            afterShellStartup: true,
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        expect(shell.writes).toEqual([]);
+        yield* TestClock.adjust("3 seconds");
+        expect(shell.writes).toEqual(["printf 'ok\\n'\r"]);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
     () =>
       Effect.gen(function* () {
