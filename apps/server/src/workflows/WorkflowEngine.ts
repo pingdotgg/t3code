@@ -460,6 +460,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
     Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
+  const openedPoll = yield* Semaphore.make(1);
   /**
    * Start a run for each issue or pull request opened since the trigger last looked. The first
    * look only notes the time, so a workflow never starts on everything that was already there.
@@ -518,10 +519,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // The key is the address, so an issue seen twice is still one run. One the
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
-                if (
-                  !turnedDown.has(key) &&
-                  (yield* store.runByKey(definition.name, key)) === undefined
-                ) {
+                if (!turnedDown.has(key) && !(yield* store.openedRunSeen(definition.name, key))) {
                   yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
@@ -557,7 +555,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         );
       }
     }
-  }).pipe(Effect.withSpan("Workflows.fireOpened"));
+  }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
 
   const noChecksSince = new Map<string, number>();
   /** End each wait on a pull request that has got where the wait wanted it. */

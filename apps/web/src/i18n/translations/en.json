@@ -3905,6 +3905,8 @@
   "60f6d357c1931589": "Subagent of",
   "0e22e485a6f4865c": "Open parent thread",
   "8dc9cb559533afef": "Load earlier turns",
+  "d149ada86af5b474": "Loading skipped turns…",
+  "10eae1717513e34e": "Load skipped turns",
   "b7a2793bd723a6b5": "Loading earlier turns…",
   "5b7dfaf95a5da994": "{title} {before} → {after} tokens",
   "9f53a68da14181e5": "Couldn't load work. Click to retry.",
