@@ -311,6 +311,7 @@ const make = Effect.gen(function* () {
     row: AskRow,
     ending: Ending | "due",
     now: number,
+    passive = false,
   ) {
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
@@ -338,7 +339,7 @@ const make = Effect.gen(function* () {
     if (ending === "withdrawn" || ending === "replaced") {
       yield* publish(row.askerChatId);
     } else {
-      yield* publish(row.chatId);
+      yield* publish(row.chatId, passive);
       if (row.chatId !== row.askerChatId) yield* publish(row.askerChatId, true);
     }
   });
@@ -390,6 +391,8 @@ const make = Effect.gen(function* () {
       };
       readonly replacedBy?: KinWidgetId;
       readonly retiring?: true;
+      /** Its event wakes no agent (`passiveAsk`): a Pulse pass offers what comes next. */
+      readonly passive?: true;
     },
   ) {
     const answer = extra?.answer;
@@ -455,7 +458,7 @@ const make = Effect.gen(function* () {
           hub.publish({ type: "waiting.updated", orgId: row.orgId, item: resolved }),
         );
     }
-    if (!extra?.retiring) yield* outbox(row, ending, now);
+    if (!extra?.retiring) yield* outbox(row, ending, now, extra?.passive === true);
   });
 
   const end = Effect.fn("KinAsks.end")(function* (
@@ -884,7 +887,13 @@ const make = Effect.gen(function* () {
         : undefined;
     if (ran !== undefined && "_tag" in ran) {
       if (ran.fact !== undefined) yield* retell(row.orgId, ran.fact);
-      yield* end(row, "moot", now, { title: "No longer needed", text: ran.error.message });
+      yield* end(
+        row,
+        "moot",
+        now,
+        { title: "No longer needed", text: ran.error.message },
+        ran.fact === undefined ? undefined : { passive: true },
+      );
       return ran.error;
     }
     if (ran === undefined) yield* beginEnding(row, "answered");

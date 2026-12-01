@@ -396,7 +396,10 @@ it.effect(
           FROM kin_pulse_facts f WHERE org_id = ${orgId} AND fact_key = ${fact}`,
         [{ wokeAt: null, told: 0 }],
       );
-      yield* (yield* KinEventQueue).finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
+      // The next pass offers the fresh card: closing this one readies no agent to draw another.
+      const queue = yield* KinEventQueue;
+      yield* queue.finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
+      assert.deepStrictEqual(yield* queue.readyLeads(orgId), []);
       const fresh = yield* proposeMoney(yield* askTurn("bank-check again", direct.chatId), {
         kind: "record_payment",
         target: credit.key,
@@ -607,6 +610,16 @@ it.effect(
       assert.strictEqual(
         below.message,
         "INV/26-27/031 carries ₹45.00 of tax, so its amount can't be less than that. Nothing was put to anyone.",
+      );
+      // Nothing is settled on it: zero is refused for what it is, not as below what came in.
+      const zero = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "0",
+      }).pipe(Effect.flip);
+      assert.strictEqual(
+        zero.message,
+        "An invoice's amount must be more than zero, so INV/26-27/031 can't be ₹0.00. Nothing was put to anyone.",
       );
     }).pipe(Effect.provide(layer)),
 );

@@ -1089,7 +1089,9 @@ const invoiceAmountEntry = define({
       return yield* refuse(`${number} is ${formatMoney(from)} already. Nothing was put to anyone.`);
     if (to.minor <= 0 || to.minor < row.paid)
       return yield* refuse(
-        `${formatMoney({ minor: row.paid, currency })} of ${number} is settled already, so its amount can't go below that. Nothing was put to anyone.`,
+        to.minor < row.paid
+          ? `${formatMoney({ minor: row.paid, currency })} of ${number} is settled already, so its amount can't go below that. Nothing was put to anyone.`
+          : `An invoice's amount must be more than zero, so ${number} can't be ${formatMoney(to)}. Nothing was put to anyone.`,
       );
     // The tax stays: an amount below it would leave a taxable figure under nothing.
     const tax = taxOf(row.fieldsJson);
