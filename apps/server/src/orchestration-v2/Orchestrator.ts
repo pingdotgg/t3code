@@ -16033,6 +16033,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
+      const parentThreadId = childControls.thread.lineage.parentThreadId;
+      // Check for an existing transfer before reading the result history and parent task details.
+      const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
+        "contextTransfers",
+      ]);
+      const existingResultTransfer = childTransfers.contextTransfers.find(
+        (transfer) =>
+          transfer.type === "subagent_result" &&
+          transfer.sourceThreadId === childThreadId &&
+          transfer.targetThreadId === parentThreadId &&
+          (transfer.sourcePoint.runId === childRun.id ||
+            (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
+      );
+      if (existingResultTransfer !== undefined) {
+        return;
+      }
+
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
       let reportRuns = delegatedTaskReportRuns(childControls, reportFrom);
@@ -16074,7 +16091,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurns: [...childResult.providerTurns, ...steeredTurns],
         attempts: childResult.attempts,
       };
-      const parentThreadId = childControls.thread.lineage.parentThreadId;
       // The task's node and turn item share its id.
       const parentTask = yield* projectionStore.getThreadRecords(
         parentThreadId,
@@ -16109,22 +16125,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       if ((cancelled || stopped) && terminalStatus === "completed")
         outcome = terminalStatus = "interrupted";
-      // Every result the child sent is among its own transfers, far fewer than the parent's.
-      const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
-        "contextTransfers",
-      ]);
-      const existingResultTransfer = childTransfers.contextTransfers.find(
-        (transfer) =>
-          transfer.type === "subagent_result" &&
-          transfer.sourceThreadId === childThreadId &&
-          transfer.targetThreadId === parentThreadId &&
-          (transfer.sourcePoint.runId === childRun.id ||
-            (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
-      );
-      if (existingResultTransfer !== undefined) {
-        return;
-      }
-
       const now = yield* DateTime.now;
       const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
