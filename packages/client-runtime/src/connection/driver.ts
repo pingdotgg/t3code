@@ -154,11 +154,8 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
 ) {
   const reportProgress = options.reportProgress ?? (() => Effect.void);
   const routes = usableRoutes(entry);
-  const earlyIndex =
-    routes.length === 1
-      ? -1
-      : routes.findIndex((route) => connectionRouteId(route.target) === options.earlyRouteId);
   const attemptScope = yield* Scope.Scope;
+  const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const dial = Effect.fnUntraced(function* (
     route: ConnectionRoute,
@@ -171,6 +168,15 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       Effect.result,
     );
   });
+  // One route has no other route to wait for: no checks and no head start.
+  if (routes.length === 1) {
+    const result = yield* dial(routes[0]!, yield* Scope.fork(attemptScope), reportProgress);
+    if (result._tag === "Failure") return yield* result.failure;
+    return { ...result.success, refusedRouteIds };
+  }
+  const earlyIndex = routes.findIndex(
+    (route) => connectionRouteId(route.target) === options.earlyRouteId,
+  );
   // The early route reads its own descriptor as it connects, so it gets no check.
   const early =
     earlyIndex <= 0
@@ -183,14 +189,11 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
           );
           return { routeScope, fiber, adopt: held.adopt };
         });
-  const checks =
-    routes.length === 1
-      ? []
-      : yield* Effect.forEach(routes, (route, index) =>
-          index === earlyIndex && early !== undefined
-            ? Effect.undefined
-            : Effect.forkChild(checkRoute(route)),
-        );
+  const checks = yield* Effect.forEach(routes, (route, index) =>
+    index === earlyIndex && early !== undefined
+      ? Effect.undefined
+      : Effect.forkChild(checkRoute(route)),
+  );
   // In two parts: a busy JS thread runs a late timer before the answers that queued behind it.
   // The second part gives a check that answered in time its turn before the route goes silent.
   const headStart = yield* Effect.forkChild(
@@ -203,7 +206,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
-  const refusedRouteIds: Array<string> = [];
   let earlyAdopted = false;
   // Failures count in route order, when the loop reaches the route, even for the early one.
   const record = (

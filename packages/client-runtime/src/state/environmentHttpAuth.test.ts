@@ -227,14 +227,7 @@ const LOADERS: ReadonlyArray<{
     path: "/api/orchestration/shell",
     response: SHELL,
     expected: SHELL,
-    load: (input: HttpInput) =>
-      fetchEnvironmentShellSnapshot(input).pipe(
-        Effect.map((answer) => {
-          if ("resumable" in answer) return answer;
-          const { loadPullRequests: _links, ...snapshot } = answer;
-          return snapshot;
-        }),
-      ),
+    load: fetchEnvironmentShellSnapshot,
   },
   {
     name: "thread transcript",

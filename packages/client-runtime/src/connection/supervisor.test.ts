@@ -387,7 +387,7 @@ describe("EnvironmentSupervisor", () => {
     }),
   );
 
-  it.effect("publishes a session early while it synchronizes and withdraws it if it fails", () =>
+  it.effect("publishes an opening session while it synchronizes and withdraws it if it fails", () =>
     Effect.gen(function* () {
       const configs = [yield* Deferred.make<void, ConnectionAttemptError>()];
       configs.push(yield* Deferred.make<void, ConnectionAttemptError>());
@@ -397,36 +397,30 @@ describe("EnvironmentSupervisor", () => {
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
-      const earlySession = supervisor.earlySession!;
-      const awaitEarly = (present: boolean) =>
-        SubscriptionRef.changes(earlySession).pipe(
+      const openingSession = supervisor.openingSession!;
+      const awaitOpening = (present: boolean) =>
+        SubscriptionRef.changes(openingSession).pipe(
           Stream.filter((value) => Option.isSome(value) === present),
           Stream.runHead,
           Effect.map((value) => Option.getOrThrow(Option.flatten(value))),
         );
 
-      const rejected = yield* awaitEarly(true);
+      const rejected = yield* awaitOpening(true);
       expect(yield* SubscriptionRef.get(supervisor.session)).toEqual(Option.none());
       yield* Deferred.fail(configs[0]!, hostRefusal());
-      yield* SubscriptionRef.changes(earlySession).pipe(
+      yield* SubscriptionRef.changes(openingSession).pipe(
         Stream.filter(Option.isNone),
         Stream.runHead,
       );
 
       yield* supervisor.retryNow;
-      const accepted = yield* awaitEarly(true);
+      const accepted = yield* awaitOpening(true);
       expect(accepted).not.toBe(rejected);
-      const publications = yield* SubscriptionRef.changes(earlySession).pipe(
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
       yield* Deferred.succeed(configs[1]!, undefined);
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(yield* SubscriptionRef.get(supervisor.session)).toEqual(Option.some(accepted));
-      // Going live does not publish the early session again.
-      expect(publications.pollUnsafe()).toBeUndefined();
-      yield* Fiber.interrupt(publications);
+      // A validated session is published as `session` only.
+      expect(yield* SubscriptionRef.get(openingSession)).toEqual(Option.none());
     }),
   );
 
@@ -448,7 +442,7 @@ describe("EnvironmentSupervisor", () => {
 
       yield* TestClock.adjust("100 millis");
       expect(yield* Ref.get(harness.prepareCount)).toBe(1);
-      expect(yield* SubscriptionRef.get(supervisor.earlySession!)).toEqual(Option.none());
+      expect(yield* SubscriptionRef.get(supervisor.openingSession!)).toEqual(Option.none());
 
       yield* TestClock.adjust("400 millis");
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");

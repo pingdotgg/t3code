@@ -318,7 +318,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
  * get a short list by default and search for the rest. These providers have
  * small official catalogs, so all their current models are listed.
  */
-const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse", "grok"]);
+const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
 /**
@@ -3046,8 +3046,26 @@ const make = Effect.gen(function* () {
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
       ) {
-        // A plain project folder has no commit of its own; `HEAD` leaves each repository on its default branch.
-        workspaceStrategy = { type: "worktree", baseRef: "HEAD" };
+        const repositories = yield* threadLaunch
+          .childWorktreeRepositories({
+            projectId: parent.thread.projectId,
+            parentWorktreePath: parent.thread.worktreePath,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "invalid_request",
+                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+              ),
+            ),
+          );
+        // A plain project folder has no commit of its own: each repository starts from the
+        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: parent.thread.branch ?? "HEAD",
+          ...(repositories === undefined ? {} : { repositories }),
+        };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver

@@ -69,7 +69,7 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
   const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
   );
-  const earlySession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+  const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
@@ -78,7 +78,7 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
     target: TARGET,
     state,
     session: activeSession,
-    earlySession,
+    openingSession,
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -86,16 +86,16 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   return {
     activeSession,
-    earlySession,
+    openingSession,
     retryCount,
     supervisor,
   };
 });
 
-const LIFECYCLE_VALUE = { source: "early" } as unknown as ServerLifecycleStreamEvent;
+const LIFECYCLE_VALUE = { source: "opening" } as unknown as ServerLifecycleStreamEvent;
 
 /** A session whose subscription sends one value at once, and whose config arrives on `ready`. */
-const makeEarlySession = Effect.fn("TestEnvironmentRpc.makeEarlySession")(function* (
+const makeOpeningSession = Effect.fn("TestEnvironmentRpc.makeOpeningSession")(function* (
   ready: Effect.Effect<void, ConnectionAttemptError>,
 ) {
   const sent = yield* Queue.unbounded<void>();
@@ -251,63 +251,63 @@ describe("environment RPC", () => {
     }),
   );
 
-  it.effect("sends an early subscription before the config and holds its items until then", () =>
+  it.effect("subscribes on an opening session and holds its items until it is published", () =>
     Effect.gen(function* () {
       const configArrived = yield* Deferred.make<void>();
-      const early = yield* makeEarlySession(Deferred.await(configArrived));
-      const { activeSession, earlySession, supervisor } = yield* makeHarness();
+      const opening = yield* makeOpeningSession(Deferred.await(configArrived));
+      const { activeSession, openingSession, supervisor } = yield* makeHarness();
       const received = yield* Queue.unbounded<unknown>();
       const subscription = yield* subscribe(
         WS_METHODS.subscribeServerLifecycle,
         {},
-        { early: true },
+        { includeOpeningSession: true, holdUntilPublished: true },
       ).pipe(
         Stream.runForEach((value) => Queue.offer(received, value)),
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.forkChild,
       );
 
-      yield* SubscriptionRef.set(earlySession, Option.some(early.session));
-      yield* Queue.take(early.sent);
+      yield* SubscriptionRef.set(openingSession, Option.some(opening.session));
+      yield* Queue.take(opening.sent);
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(received)).toBe(0);
 
       yield* Deferred.succeed(configArrived, undefined);
-      yield* SubscriptionRef.set(activeSession, Option.some(early.session));
+      yield* SubscriptionRef.set(activeSession, Option.some(opening.session));
       expect(yield* Queue.take(received)).toBe(LIFECYCLE_VALUE);
       // Publishing the validated session does not subscribe it a second time.
-      expect(yield* Queue.size(early.sent)).toBe(0);
+      expect(yield* Queue.size(opening.sent)).toBe(0);
       yield* Fiber.interrupt(subscription);
     }),
   );
 
-  it.effect("ends an early subscription whose config fails validation, applying nothing", () =>
+  it.effect("applies nothing from an opening session that fails validation", () =>
     Effect.gen(function* () {
-      const rejected = yield* makeEarlySession(
+      const rejected = yield* makeOpeningSession(
         Effect.fail(
           new ConnectionBlockedError({ reason: "unsupported", detail: "Wrong environment." }),
         ),
       );
-      const replacement = yield* makeEarlySession(Effect.void);
-      const { activeSession, earlySession, supervisor } = yield* makeHarness();
+      const replacement = yield* makeOpeningSession(Effect.void);
+      const { activeSession, openingSession, supervisor } = yield* makeHarness();
       const received = yield* Queue.unbounded<RpcSession.RpcSession>();
       const subscription = yield* subscribeDynamicWithSession(
         WS_METHODS.subscribeServerLifecycle,
         () => Effect.succeed({}),
-        { early: true },
+        { includeOpeningSession: true, holdUntilPublished: true },
       ).pipe(
         Stream.runForEach(([producer]) => Queue.offer(received, producer)),
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.forkChild,
       );
 
-      yield* SubscriptionRef.set(earlySession, Option.some(rejected.session));
+      yield* SubscriptionRef.set(openingSession, Option.some(rejected.session));
       yield* Queue.take(rejected.sent);
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(received)).toBe(0);
       expect(subscription.pollUnsafe()).toBeUndefined();
 
-      yield* SubscriptionRef.set(earlySession, Option.some(replacement.session));
+      yield* SubscriptionRef.set(openingSession, Option.some(replacement.session));
       yield* Queue.take(replacement.sent);
       yield* SubscriptionRef.set(activeSession, Option.some(replacement.session));
       expect(yield* Queue.take(received)).toBe(replacement.session);
@@ -365,6 +365,64 @@ describe("environment RPC", () => {
 
       expect(subscriptions).toEqual(["first", "second"]);
       expect(yield* Ref.get(retryCount)).toBe(0);
+    }),
+  );
+
+  it.effect("keeps durable subscriptions alive when a failed opening route closes its client", () =>
+    Effect.gen(function* () {
+      const subscriptions: string[] = [];
+      const subscriptionChanges = yield* Queue.make<void>();
+      // Stands in for the opening route's RpcClient, whose scope fails open stream queues with
+      // an interrupt when the route attempt fails.
+      const openingStream = yield* Queue.unbounded<never, Cause.NoSuchElementError>();
+      const openingClient = {
+        [WS_METHODS.subscribeTerminalMetadata]: () => {
+          subscriptions.push("opening");
+          Queue.offerUnsafe(subscriptionChanges, undefined);
+          return Stream.fromQueue(openingStream);
+        },
+      } as unknown as WsRpcProtocolClient;
+      const fallbackClient = {
+        [WS_METHODS.subscribeTerminalMetadata]: () => {
+          subscriptions.push("fallback");
+          Queue.offerUnsafe(subscriptionChanges, undefined);
+          return Stream.never;
+        },
+      } as unknown as WsRpcProtocolClient;
+      const { activeSession, supervisor } = yield* makeHarness();
+      const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+        Option.none(),
+      );
+
+      const subscriptionFiber = yield* subscribe(
+        WS_METHODS.subscribeTerminalMetadata,
+        {},
+        { includeOpeningSession: true },
+      ).pipe(
+        Stream.runDrain,
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+          ...supervisor,
+          openingSession,
+        }),
+        Effect.forkChild,
+      );
+      yield* SubscriptionRef.set(openingSession, Option.some(session(openingClient)));
+      while (subscriptions.length < 1) {
+        yield* Queue.take(subscriptionChanges);
+      }
+      // The route scope closes before the supervisor clears the opening session.
+      yield* Queue.failCause(openingStream, Cause.interrupt(1));
+      yield* Effect.yieldNow;
+      yield* SubscriptionRef.set(openingSession, Option.none());
+      yield* SubscriptionRef.set(activeSession, Option.some(session(fallbackClient)));
+      yield* Effect.yieldNow;
+
+      expect(
+        subscriptionFiber.pollUnsafe(),
+        "durable subscription ended when the failed opening route's client closed",
+      ).toBeUndefined();
+      expect(subscriptions).toEqual(["opening", "fallback"]);
+      yield* Fiber.interrupt(subscriptionFiber);
     }),
   );
 

@@ -1,44 +1,72 @@
+import * as NodeModule from "node:module";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const native = {
-  selectPlural: Intl.PluralRules.prototype.select,
+  PluralRules: Intl.PluralRules,
   localeCompare: String.prototype.localeCompare,
   toLocaleString: Date.prototype.toLocaleString,
   toLocaleDateString: Date.prototype.toLocaleDateString,
   toLocaleTimeString: Date.prototype.toLocaleTimeString,
+  displayNames: Object.getOwnPropertyDescriptor(Intl, "DisplayNames"),
+  pluralRules: Object.getOwnPropertyDescriptor(Intl, "PluralRules"),
 };
 const timeZone = process.env.TZ;
 
-describe("Intl polyfill caches", () => {
+function restoreIntlProperty(
+  key: "DisplayNames" | "PluralRules",
+  descriptor: PropertyDescriptor | undefined,
+) {
+  if (descriptor) Object.defineProperty(Intl, key, descriptor);
+  else delete (Intl as Partial<typeof Intl>)[key];
+}
+
+describe("intl-polyfills", () => {
   beforeAll(async () => {
     await import("./intl-polyfills");
   });
   afterAll(() => {
-    Intl.PluralRules.prototype.select = native.selectPlural;
     String.prototype.localeCompare = native.localeCompare;
     Date.prototype.toLocaleString = native.toLocaleString;
     Date.prototype.toLocaleDateString = native.toLocaleDateString;
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
+    restoreIntlProperty("DisplayNames", native.displayNames);
+    restoreIntlProperty("PluralRules", native.pluralRules);
     if (timeZone === undefined) delete process.env.TZ;
     else process.env.TZ = timeZone;
   });
 
+  it("installs DisplayNames and PluralRules directly via polyfill-force with locale data", () => {
+    const require = NodeModule.createRequire(import.meta.url);
+    expect(
+      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill")]),
+    ).toBe(false);
+    expect(
+      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
+    ).toBe(false);
+    expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
+    expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
+    expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
+    expect(new Intl.PluralRules("pl").select(2)).toBe("few");
+  });
+
   it("selects the plural category each set of options gives", () => {
-    const rules = [
-      new Intl.PluralRules("en"),
-      new Intl.PluralRules("en", { type: "ordinal" }),
+    const cases: ReadonlyArray<readonly [string, Intl.PluralRulesOptions?]> = [
+      ["en"],
+      ["en", { type: "ordinal" }],
       // English "1.0" is `other`; the count 1 alone would say `one`.
-      new Intl.PluralRules("en", { minimumFractionDigits: 1 }),
-      new Intl.PluralRules("ru"),
-      new Intl.PluralRules("pl"),
+      ["en", { minimumFractionDigits: 1 }],
+      ["ru"],
+      ["pl"],
     ];
-    for (const rule of rules) {
+    for (const [locale, options] of cases) {
+      const rule = new Intl.PluralRules(locale, options);
+      const expected = new native.PluralRules(locale, options);
       for (const n of [0, 1, 2, 3, 5, 11, 21, 22, 100, 101, 1.5, -1, Number.NaN]) {
         // Twice, so the second answer comes from the cache.
-        expect(rule.select(n)).toBe(native.selectPlural.call(rule, n));
-        expect(rule.select(n)).toBe(native.selectPlural.call(rule, n));
+        expect(rule.select(n)).toBe(expected.select(n));
+        expect(rule.select(n)).toBe(expected.select(n));
       }
     }
   });

@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
@@ -1119,6 +1120,50 @@ describe("instance-scoped model selection", () => {
         .get(pi.instanceId)
         ?.map((option) => option.slug),
     ).toEqual(["default", "demo/demo-model", "unknown/model"]);
+  });
+});
+
+describe("resolveAppModelSelectionState in a project scope", () => {
+  it("skips a provider the project turned off", () => {
+    const projectId = ProjectId.make("project");
+    const codex = ProviderInstanceId.make("codex");
+    const lab = ProviderInstanceId.make("lab");
+    // The registry's shape for a provider it could not start.
+    const unavailableClaude: ServerProvider = {
+      ...provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
+      enabled: false,
+      installed: false,
+      status: "error",
+      auth: { status: "unknown" },
+      availability: "unavailable",
+    };
+    const providers = [
+      provider({ instanceId: "codex", models: ["gpt-6-luna"] }),
+      unavailableClaude,
+      provider({ instanceId: "lab", models: ["gpt-6-sol"] }),
+    ];
+    const environmentSettings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [lab]: { driver: ProviderDriverKind.make("codex"), enabled: true } },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [codex]: { enabled: false } } },
+      },
+      textGenerationModelSelection: createModelSelection(codex, "gpt-6-luna"),
+    };
+    // What Settings → Threads receives for the project scope.
+    const settings = {
+      ...environmentSettings,
+      textGenerationModelSelection: resolveProjectSettings(environmentSettings, projectId).settings
+        .textGenerationModelSelection,
+    };
+
+    expect(
+      resolveAppModelSelectionState(
+        settings,
+        providers,
+        providerInstanceEntriesFor(providers, settings, projectId),
+      ),
+    ).toEqual(createModelSelection(lab, "gpt-6-sol"));
   });
 });
 
