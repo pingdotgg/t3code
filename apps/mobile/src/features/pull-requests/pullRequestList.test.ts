@@ -245,6 +245,39 @@ describe("all-environment PR list", () => {
       [1, mbp],
     ]);
   });
+  it("finds a Forgejo title whose accents use combining marks", () => {
+    const host = "codeberg.org";
+    const forgejo = {
+      ...page([
+        entry(1, {
+          provider: SourceControlProviderKind.make("forgejo"),
+          host,
+          title: "cafe\u0301 menu",
+        }),
+      ]),
+      providers: [
+        {
+          host,
+          kind: SourceControlProviderKind.make("forgejo"),
+          searchesOnHost: false,
+          projectCount: 1,
+          configured: true,
+          detail: null,
+        },
+      ],
+    };
+    const merged = mergeEnvironmentPullRequestPages([
+      { environmentId: cups, pages: pullRequestListHead(null, forgejo) },
+    ]);
+    const rows = filterPullRequestList(
+      merged.entries,
+      DEFAULT_PR_LIST_CONTROLS,
+      merged.viewers,
+      "caf\u00e9",
+      merged.localSearchHosts,
+    );
+    expect(rows.map((row) => row.number)).toEqual([1]);
+  });
   it("scopes a project to its owning environment even if another has the same project id", () => {
     const merged = mergeEnvironmentPullRequestPages([
       { environmentId: cups, pages: pullRequestListHead(null, page([entry(1)])) },
@@ -385,6 +418,20 @@ describe("withoutScratchProjectScope", () => {
 });
 
 describe("pullRequestLabelColors", () => {
+  it("keeps own colors for labels named constructor or __proto__", () => {
+    const colors = pullRequestLabelColors([
+      { name: "constructor", color: "ff0000" },
+      { name: "__proto__", color: "00ff00" },
+      { name: "normal", color: "112233" },
+      { name: "CONSTRUCTOR", color: "000000" },
+      { name: "__PROTO__", color: "000000" },
+    ]);
+    expect(Object.keys(colors)).toEqual(["constructor", "__proto__", "normal"]);
+    expect(colors.constructor).toBe("#ff0000");
+    expect(colors.__proto__).toBe("#00ff00");
+    expect(colors.normal).toBe("#112233");
+  });
+
   it("keeps the first usable color each label name carries", () => {
     expect(
       pullRequestLabelColors([

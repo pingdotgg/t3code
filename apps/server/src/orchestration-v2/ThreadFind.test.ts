@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -417,7 +418,7 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("skips the empty-response fallback the timeline hides beside an HTML render", () =>
+  it.effect.each(["", "\n", "\t\u00a0"])("skips a blank reply with a render (%j)", (text) =>
     Effect.gen(function* () {
       const projection = yield* setup;
       const shownRunId = RunId.make("run:shown");
@@ -430,8 +431,8 @@ describe("V2 thread find", () => {
           input: {},
           output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
         },
-        item("hidden", 1, ""),
-        { ...item("shown", 2, ""), runId: shownRunId },
+        item("hidden", 1, text),
+        { ...item("shown", 2, text), runId: shownRunId },
       ]);
       const result = yield* projection.searchThread({ threadId, query: "empty" });
       assert.equal(result.totalMatches, 1);
@@ -937,14 +938,194 @@ describe("V2 history materialization", () => {
           items.slice(0, 30).map((entry) => entry.id),
         );
         assert.isFalse(earlier.hasMoreHistory);
-        const capped = yield* projection.getThreadHistoryPage(threadId, cursor, "message:0");
-        assert.equal(capped.items[0]?.sourceItemId, "user:5");
+        // A client that can hold a gap gets the same rows for a target this near.
+        const near = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+          "message:10",
+          false,
+          "detached",
+        );
+        assert.isUndefined(near.detached);
+        assert.equal(near.items[0]?.sourceItemId, "user:10");
+        // However far back the target is, one page reaches it.
+        const farthest = yield* projection.getThreadHistoryPage(threadId, cursor, "message:0");
+        assert.equal(farthest.items[0]?.sourceItemId, "user:0");
+        assert.isFalse(farthest.hasMoreHistory);
         const absent = yield* projection.getThreadHistoryPage(
           threadId,
           cursor,
           "another-thread-message",
         );
         assert.deepEqual(absent, ordinary);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("takes the page around a match far back without reading the whole thread", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const items = Array.from({ length: 600 }, (_, turn) => [
+        item(`user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
+        {
+          ...item(`answer:${turn}`, turn * 3 + 1, `answer ${turn}`),
+          messageId: MessageId.make(`message:${turn}`),
+        },
+        {
+          ...item(`note:${turn}`, turn * 3 + 2, `note ${turn}`),
+          type: "command_execution" as const,
+          input: "echo note",
+          output: "note",
+          exitCode: 0,
+        },
+      ]).flat();
+      yield* putItems(items);
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("note:599"),
+        position: 0,
+      });
+      const spans: Array<string> = [];
+      const around = yield* projection
+        .getThreadHistoryPage(threadId, cursor, "message:100", false, "detached")
+        .pipe(
+          Effect.withTracer(
+            Tracer.make({
+              span: (options) => {
+                spans.push(options.name);
+                return new Tracer.NativeSpan(options);
+              },
+            }),
+          ),
+        );
+      assert.isTrue(around.detached);
+      // It runs seventeen turns past the match and keeps three before it.
+      assert.deepEqual(
+        [around.items[0]?.sourceItemId, around.items.at(-1)?.sourceItemId],
+        ["user:97", "note:116"],
+      );
+      assert.isTrue(around.hasMoreHistory);
+      assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+      const conversation = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "message:100",
+        true,
+        "detached",
+      );
+      assert.isTrue(conversation.detached);
+      assert.deepEqual(
+        conversation.items.map((row) => row.sourceItemId),
+        around.items
+          .filter((row) => row.item.type !== "command_execution")
+          .map((row) => row.sourceItemId),
+      );
+      // The rows above it page on from its cursor.
+      const above = yield* projection.getThreadHistoryPage(threadId, around.nextCursor!);
+      assert.equal(above.items.at(-1)?.sourceItemId, "note:96");
+
+      // A match near the cursor, or an entry the thread lacks, loads as a jump always has.
+      const near = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "message:590",
+        false,
+        "detached",
+      );
+      assert.isUndefined(near.detached);
+      assert.deepEqual(
+        [near.items[0]?.sourceItemId, near.items.at(-1)?.sourceItemId],
+        ["user:590", "answer:599"],
+      );
+      const absent = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "nothing",
+        false,
+        "detached",
+      );
+      assert.isUndefined(absent.detached);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds a targeted history page by projected UTF-8 bytes", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const text = "漢".repeat(1_000_000);
+      const items = Array.from({ length: 4 }, (_, ordinal) =>
+        item(`wide:${ordinal}`, ordinal, text),
+      );
+      yield* putItems(items);
+      const snapshot = yield* projection.getThreadSnapshot(threadId);
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: snapshot.snapshotSequence,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: items.length,
+      });
+      const fullPayloadReads: number[] = [];
+      const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0").pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+            fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
+          }
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.deepEqual(
+        page.items.map((row) => row.sourceItemId),
+        ["wide:2", "wide:3"],
+      );
+      assert.deepEqual(fullPayloadReads, [2, 1]);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(page.items)), 8 * 1_048_576);
+      assert.isTrue(page.hasMoreHistory);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([false, true])(
+    "bounds detached payload reads even if the page anchor rolled back (%s)",
+    (rollback) =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const cutoffRun = RunId.make("run:detached-cutoffs");
+        const text = "漢".repeat(200_000);
+        const items = Array.from({ length: 1_500 }, (_, ordinal) => {
+          const entry = item(`jump:${ordinal}`, ordinal, ordinal < 4 ? text : `Answer ${ordinal}`);
+          return ordinal === 35 || ordinal === 355 ? { ...entry, runId: cutoffRun } : entry;
+        });
+        yield* commit([run(threadId, cutoffRun, 2)]);
+        yield* putItems(items);
+        if (rollback)
+          yield* commit([{ ...run(threadId, cutoffRun, 2, "rolled_back"), type: "run.updated" }]);
+
+        const cursor = encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: "jump:1499",
+          position: 1499,
+        });
+        const payloadIds = new Set<string>();
+        const page = yield* projection
+          .getThreadHistoryPage(threadId, cursor, "jump:4", false, "detached")
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              const [query, params] = statement.compile();
+              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+                for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
+                  payloadIds.add(source.id);
+              }
+              return Effect.succeed(statement);
+            }),
+          );
+        assert.isTrue(page.detached);
+        assert.isTrue(page.items.some((row) => row.sourceItemId === "jump:4"));
+        assert.isTrue(payloadIds.has("jump:3"));
+        assert.isFalse(payloadIds.has("jump:0"));
+        assert.isAtMost(
+          Buffer.byteLength(JSON.stringify(page.items)),
+          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 
