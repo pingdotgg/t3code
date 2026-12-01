@@ -2,7 +2,9 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   claimThreadOpen,
+  getLocalThreadOpensVersion,
   nextShownOrder,
+  subscribeLocalThreadOpens,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -16,7 +18,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
-import { createContext, use, useState } from "react";
+import { createContext, use, useState, useSyncExternalStore } from "react";
 import { useGT, useMessages } from "gt-react";
 
 import {
@@ -110,6 +112,10 @@ function useConnectedThreadSearch(query: string) {
 
 type PaletteActiveThread = { readonly environmentId: EnvironmentId; readonly id: ThreadId };
 
+function withLocalOpensVersion<T>(value: ReadonlyArray<T>, _version: number): ReadonlyArray<T> {
+  return value.slice();
+}
+
 /**
  * Every visible thread as a palette item. Its own hook, so the rows are cached on the
  * threads alone and keep their identity while the query changes.
@@ -121,7 +127,12 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const rawThreads = useVisibleThreadShells();
+  const localOpensVersion = useSyncExternalStore(
+    subscribeLocalThreadOpens,
+    getLocalThreadOpensVersion,
+  );
+  const threads = withLocalOpensVersion(rawThreads, localOpensVersion);
   const delegatedUnderParent = useDelegatedUnderParent();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
