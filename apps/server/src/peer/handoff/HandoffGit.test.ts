@@ -384,6 +384,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           })
           .pipe(Effect.flip);
         assert.equal(refused._tag, "HandoffGitStepError");
+        assert.equal(refused._tag === "HandoffGitStepError" && refused.step, "check-ref-format");
         assert.equal(yield* sh(box, ["rev-parse", "release"]), release);
         assert.equal(yield* sh(box, ["worktree", "list", "--porcelain"]), worktreesBefore);
         assert.equal(yield* sh(box, ["for-each-ref", "refs/heads/-Brelease", "refs/t3code"]), "");
