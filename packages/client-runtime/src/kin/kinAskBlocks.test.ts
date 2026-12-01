@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
+  kinAskEnded,
   kinAskInPlace,
   kinAskRefStatus,
   kinAskTapInput,
@@ -164,6 +165,61 @@ describe("kinAskView", () => {
     expect(kinAskRefStatus(line({ ending: "expired", at: "2026-12-09T23:00:00.000Z" }))).toMatch(
       /^No answer by .*(9.*Dec|Dec.*9)/,
     );
+  });
+
+  it("an ended card keeps what was asked and says what was answered, and by whom", () => {
+    const tapped = card(payment, {
+      answer: {
+        optionId: "record",
+        personId: "meera",
+        via: "tap",
+        emoji: null,
+        answeredAt: "2026-11-30T08:00:00.000Z",
+      },
+      decidedBy: { personId: "meera", name: "Meera" },
+      outcome: { title: "Answered", text: "Record it" },
+    } as Partial<KinChoiceCardState>);
+    const chose = (viewer: KinAskViewer) =>
+      kinAskEnded(blocksOf(kinAskView(tapped, viewer, toOwners)), viewer.personId, {
+        answer: { label: "Record it", personId: "meera" as KinPersonId },
+        outcome: { text: "Record it", refused: false },
+        closedLine: "Expired",
+      });
+    expect(chose(rhea)).toEqual({
+      question: "Record Juniper Cold Chain's payment?",
+      outcome: "Meera chose “Record it”.",
+    });
+    expect(chose(meera).outcome).toBe("You chose “Record it”.");
+
+    // A plan's own outcome follows the choice; words are the person's own, as Kin took them.
+    const ran = kinAskEnded(blocksOf(kinAskView(tapped, rhea, toOwners)), rhea.personId, {
+      answer: { label: "Record it", personId: "meera" as KinPersonId },
+      outcome: { text: "Recorded 25,000 against INV-7.", refused: false },
+      closedLine: "Expired",
+    });
+    expect(ran.outcome).toBe("Meera chose “Record it”. Recorded 25,000 against INV-7.");
+    const words = card(payment, {
+      decidedBy: { personId: "rhea", name: "Rhea" },
+      answerWords: "Friday works, after the audit.",
+      outcome: { title: "Answered", text: "Replied in words" },
+    } as Partial<KinChoiceCardState>);
+    expect(
+      kinAskEnded(blocksOf(kinAskView(words, zoya, to("rhea"))), zoya.personId, {
+        answer: null,
+        outcome: null,
+        closedLine: "Replied in words",
+      }).outcome,
+    ).toBe("Rhea replied: “Friday works, after the audit.”");
+    expect(
+      kinAskEnded(blocksOf(kinAskView(card(payment), rhea, to("rhea"))), rhea.personId, {
+        answer: null,
+        outcome: null,
+        closedLine: "Withdrawn by Finance.",
+      }),
+    ).toEqual({
+      question: "Record Juniper Cold Chain's payment?",
+      outcome: "Withdrawn by Finance.",
+    });
   });
 
   it("a malformed or future blocks value draws the legacy question and options", () => {

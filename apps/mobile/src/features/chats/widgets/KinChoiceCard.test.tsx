@@ -505,6 +505,51 @@ it("a stale tap that still reaches Kin says so on the card once it closes", asyn
   expect(screen.text("Withdrawn by Dispatch.")).not.toBeNull();
 });
 
+it("an ended ask keeps what was asked and says who chose it; words keep the person's own", () => {
+  using screen = setup();
+  const ended = (change: Record<string, unknown>) =>
+    ({
+      ...oneAsk(paymentBlocks, change),
+      revision: 2,
+      closedAt: "2026-11-30T09:00:00.000Z",
+    }) as KinWidget;
+  screen.render(
+    card(
+      ended({
+        answer: {
+          optionId: "record",
+          personId: "meera",
+          via: "tap",
+          emoji: null,
+          answeredAt: "2026-11-30T09:00:00.000Z",
+        },
+        decidedBy: { personId: "meera", name: "Meera Shah" },
+        outcome: { title: "Payment corrected", text: "Recorded ₹1,16,820 with the fee." },
+        toldTo: "Dispatch",
+      }),
+    ),
+  );
+  expect(screen.text("Correct the Juniper Cold Chain payment?")).not.toBeNull();
+  expect(
+    screen.text("Meera Shah chose “Record correction”. Recorded ₹1,16,820 with the fee."),
+  ).not.toBeNull();
+  expect(screen.text("Dispatch is told Meera Shah answered.")).not.toBeNull();
+  expect(screen.buttons()).toEqual([]);
+
+  screen.render(
+    card(
+      ended({
+        decidedBy: { personId: "rhea", name: "Rhea Kapoor" },
+        answerWords: "Leave it, the fee is theirs to cover.",
+        outcome: { title: "Answered", text: "Replied in words" },
+      }),
+    ),
+  );
+  expect(screen.text("Correct the Juniper Cold Chain payment?")).not.toBeNull();
+  expect(screen.text("You replied: “Leave it, the fee is theirs to cover.”")).not.toBeNull();
+  expect(screen.text("Replied in words")).toBeNull();
+});
+
 it("Zoya's tap on the line in the group opens the ask in a sheet; Arjun's line has no tap target", async () => {
   const zoyasAsk = oneAsk(paymentBlocks, { addressedTo: { kind: "person", personId: "zoya" } });
   {

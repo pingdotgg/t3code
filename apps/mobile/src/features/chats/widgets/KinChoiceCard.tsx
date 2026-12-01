@@ -6,6 +6,7 @@ import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, KinPersonId, KinSendTry } from "@t3tools/contracts";
 import { Image as ExpoImage } from "expo-image";
 import {
+  kinAskEnded,
   kinAskTapInput,
   type KinAskButtonView,
   type KinAskFilled,
@@ -799,6 +800,81 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
     { pending, status },
   );
 
+  const undoBlock = (
+    <>
+      {undoOffer === null ? null : (
+        <View className="items-start gap-0.5 pt-1">
+          <Button
+            label={undoOffer.label}
+            accessibilityHint={undoOffer.line}
+            tone="outline"
+            size="compact"
+            loading={undoOffer.busy}
+            disabled={undoOffer.disabled}
+            onPress={() => void undo()}
+          />
+          <Text
+            textRole="footnote"
+            className="px-1 text-foreground-muted"
+            importantForAccessibility="no"
+            accessibilityElementsHidden
+          >
+            {undoOffer.line}
+          </Text>
+          {noticeLine(undoOffer.notice)}
+        </View>
+      )}
+      {undone === null ? null : (
+        <Text textRole="footnote" className="text-foreground-muted">
+          {undone}
+        </Text>
+      )}
+    </>
+  );
+  // An ended ask is two quiet lines: what was asked, and what came of it.
+  const ended =
+    blocks !== null && phase !== "dismissed" && (answered !== null || phase === "expired")
+      ? kinAskEnded(blocks, props.viewerPersonId, {
+          answer:
+            choice.answer !== null
+              ? { label: choice.answer.label, personId: choice.answer.personId }
+              : sentLabel !== null && props.viewerPersonId !== null
+                ? { label: sentLabel, personId: props.viewerPersonId }
+                : null,
+          outcome:
+            choice.outcome === null
+              ? null
+              : { text: choice.outcome.text, refused: choice.outcome.refused },
+          closedLine: kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs)),
+        })
+      : null;
+  if (ended !== null)
+    return (
+      <View className="gap-1.5 rounded-[20px] border border-border bg-card-alt p-4">
+        <KinAskEndedQuestion text={ended.question} />
+        {notice}
+        <Text textRole="footnote" className="text-foreground-secondary">
+          {ended.outcome}
+        </Text>
+        {props.ask?.told == null ? null : (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {props.ask.told}
+          </Text>
+        )}
+        {made === null ? null : (
+          <View className="flex-row">
+            <Button
+              tone="text"
+              size="compact"
+              label={KIN_CHOICE_OPEN_LABEL}
+              onPress={() => openMade(made)}
+            />
+          </View>
+        )}
+        {undoBlock}
+      </View>
+    );
+
   if (phase === "dismissed" && dismissed !== null)
     return (
       <View className="gap-1 px-1">
@@ -1076,33 +1152,27 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
           {blocks.status}
         </Text>
       )}
-      {undoOffer === null ? null : (
-        <View className="items-start gap-0.5 pt-1">
-          <Button
-            label={undoOffer.label}
-            accessibilityHint={undoOffer.line}
-            tone="outline"
-            size="compact"
-            loading={undoOffer.busy}
-            disabled={undoOffer.disabled}
-            onPress={() => void undo()}
-          />
-          <Text
-            textRole="footnote"
-            className="px-1 text-foreground-muted"
-            importantForAccessibility="no"
-            accessibilityElementsHidden
-          >
-            {undoOffer.line}
-          </Text>
-          {noticeLine(undoOffer.notice)}
-        </View>
-      )}
-      {undone === null ? null : (
-        <Text textRole="footnote" className="text-foreground-muted">
-          {undone}
-        </Text>
-      )}
+      {undoBlock}
     </View>
   );
 });
+
+/** An ended ask's question on one line; a press shows the whole of it. */
+function KinAskEndedQuestion(props: { readonly text: string }) {
+  const [whole, setWhole] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: whole }}
+      onPress={() => setWhole((current) => !current)}
+    >
+      <Text
+        textRole="body"
+        numberOfLines={whole ? undefined : 1}
+        className="font-t3-medium text-foreground"
+      >
+        {props.text}
+      </Text>
+    </Pressable>
+  );
+}
