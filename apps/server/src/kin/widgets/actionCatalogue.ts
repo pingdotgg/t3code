@@ -1341,6 +1341,10 @@ export const runTap = Effect.fn("KinActionCatalogue.runTap")(function* (
       Effect.as(undefined),
       Effect.catchTags({ KinCardStale: (one: CardStale) => Effect.succeed(one) }),
     );
-  if (refused !== undefined) return refused.outcome ?? nothingDone(refused.why);
+  // A stale refusal is stale in its entry's own words too: an ask ends as stale, never answered.
+  if (refused !== undefined)
+    return refused.outcome === undefined
+      ? nothingDone(refused.why)
+      : markStalePlan(refused.outcome);
   return yield* entry.run(plan, ctx);
 });

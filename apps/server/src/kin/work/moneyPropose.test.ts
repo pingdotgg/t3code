@@ -759,3 +759,55 @@ it.effect("a stale payment ask does nothing and still tells its payment again", 
     );
   }).pipe(Effect.provide(layer)),
 );
+
+// A bill tap refused because the bill changed since the card was drawn ends as stale, like every
+// other stale tap: never as an answer.
+it.effect("a stale bill ask ends as stale, not answered", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "expenses" }), started);
+    const { row: bill } = yield* records.create(orgId, writer, {
+      list: "expenses",
+      title: "Office rent",
+      owner,
+      amount: { minor: 450_00, currency: "INR" },
+      dateAt: started + 2 * DAY_MS,
+      fields: { vendor: "Office rent" },
+      originKey: "bill",
+    });
+    yield* sql`UPDATE kin_records SET confirmed = 0, state = 'open'
+      WHERE org_id = ${orgId} AND record_id = ${bill.recordId}`;
+    const lead = yield* askTurn("bill-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_bill", target: bill.key });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    // The bill changes after the card was drawn.
+    yield* records.update(orgId, writer, bill.key, { notes: "Renewal period checked." });
+    yield* chat
+      .act(rhea, {
+        widgetId: widget.widgetId,
+        revision: widget.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "stale-bill",
+      })
+      .pipe(Effect.exit);
+    assert.strictEqual((yield* records.get(orgId, bill.key))!.confirmed, 0, "nothing was recorded");
+    const after = decode((yield* chat.readAsk([rhea], opened.askId)).widget.state);
+    const events = yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+      WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${opened.askId}:%`} ORDER BY rowid`;
+    assert.deepStrictEqual(
+      {
+        refused: after.outcome?.refused,
+        decidedBy: after.decidedBy?.name,
+        events: events.map((one) => one.key),
+      },
+      { refused: true, decidedBy: undefined, events: [`ask:${opened.askId}:stale`] },
+    );
+  }).pipe(Effect.provide(layer)),
+);
