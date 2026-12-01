@@ -23,16 +23,18 @@ export function MiddleTruncate({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
+    const label = element?.parentElement;
+    const suffix = element?.nextElementSibling;
     // A new head can keep the same box size, so refit here, not only on resize.
-    if (!element || head === undefined) return;
+    if (!element || !label || !suffix || head === undefined) return;
     scheduleFit(element);
-    return observeResize(element, () => scheduleFit(element));
+    return observeResize([element, label, suffix], () => scheduleFit(element));
   }, [head]);
   return (
     <span
       {...(showTitle ? { title: value } : {})}
       className={cn(
-        "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
+        "relative inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
         variant === "cap-aligned" &&
           // Padding keeps descenders inside the box, so the cut does not clip them.
           "overflow-x-clip overflow-y-visible [&>span]:[text-box:trim-both_cap_alphabetic] [&>span]:-mb-1 [&>span]:pb-1 [&>span]:overflow-x-clip [&>span]:overflow-y-visible",
@@ -43,11 +45,18 @@ export function MiddleTruncate({
       {split ? (
         <>
           {/* The tail carries the ellipsis so it sits flush; a CSS ellipsis leaves a ragged gap. */}
-          <span ref={headRef} className="peer min-w-0 overflow-hidden whitespace-pre">
+          <span
+            ref={headRef}
+            className="peer min-w-0 overflow-hidden whitespace-pre data-end-truncate:invisible"
+          >
             {split.head}
           </span>
-          <span className="shrink-0 whitespace-pre peer-data-overflow:before:content-['…']">
+          <span className="shrink-0 whitespace-pre peer-data-end-truncate:invisible peer-data-overflow:before:content-['…']">
             {split.tail}
+          </span>
+          {/* Keep the split spans in layout so resizing can restore middle truncation. */}
+          <span className="absolute inset-x-0 top-0 hidden peer-data-end-truncate:block">
+            <span className="block truncate">{value}</span>
           </span>
         </>
       ) : (
@@ -80,8 +89,21 @@ function fitPendingHeads() {
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
   heads.forEach((head, index) => head.toggleAttribute("data-overflow", overflowing[index]));
-  const slacks = heads.map((head, index) => (overflowing[index] ? measureSlack(head) : 0));
+  const endTruncates = heads.map((head, index) => {
+    const tail = head.nextElementSibling;
+    const label = head.parentElement;
+    return (
+      overflowing[index] &&
+      tail instanceof HTMLElement &&
+      label &&
+      tail.offsetWidth > label.clientWidth
+    );
+  });
+  const slacks = heads.map((head, index) =>
+    overflowing[index] && !endTruncates[index] ? measureSlack(head) : 0,
+  );
   heads.forEach((head, index) => {
+    head.toggleAttribute("data-end-truncate", Boolean(endTruncates[index]));
     const slack = slacks[index]!;
     head.style.clipPath = slack > 0 ? `inset(-0.25em ${slack}px -0.25em 0)` : "";
     const tail = head.nextElementSibling;
