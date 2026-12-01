@@ -34,12 +34,22 @@ function parseCloneUrl(url: string): {
 }
 
 /**
- * Drops what an HTTP(S) remote can carry as a login: userinfo and the query. SSH URLs keep
- * their user, which is part of the address.
+ * Drops what a remote can carry as a login: an HTTP(S) URL's userinfo and query, and any other
+ * URL's password. SSH URLs keep their user, which is part of the address; other URLs drop it too.
+ * Git's `<helper>::<address>` form is cleaned inside its address.
  */
 export function withoutRemoteUrlCredentials(url: string): string {
-  if (!/^https?:\/\//i.test(url)) return url;
-  return url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/\?[^#]*/, "");
+  const helper = /^([a-z][a-z0-9+.-]*::)([\s\S]*)$/i.exec(url);
+  if (helper) return helper[1]! + withoutRemoteUrlCredentials(helper[2]!);
+  if (/^https?:\/\//i.test(url)) {
+    return url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/\?[^#]*/, "");
+  }
+  // Userinfo may contain `@`; the last one before the first slash separates the host.
+  const userinfo = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)@/i.exec(url);
+  if (!userinfo) return url;
+  const [prefix, scheme = "", login = ""] = userinfo;
+  const user = /ssh/i.test(scheme) ? login.split(":", 1)[0]! : "";
+  return `${scheme}${user ? `${user}@` : ""}${url.slice(prefix.length)}`;
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
