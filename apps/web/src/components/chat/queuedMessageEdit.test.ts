@@ -7,7 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
@@ -19,6 +19,11 @@ import {
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+  getPreparingComposerImages,
+} from "./preparingComposerImages";
 import {
   matchRestorableQueuedAttachment,
   prepareQueuedEditAttachments,
@@ -156,6 +161,38 @@ describe("queued message file edits", () => {
       environmentContexts: [machine],
       replyTo: reply,
     });
+  });
+
+  it("keeps an image still preparing with the edit returned to the thread draft", () => {
+    const store = useComposerDraftStore.getState();
+    const threadKey = scopedThreadKey(threadTarget);
+    using _images = {
+      [Symbol.dispose]: () => {
+        cancelPreparingComposerImages(editTarget);
+        cancelPreparingComposerImages(threadKey);
+      },
+    };
+    store.setPrompt(editTarget, "Edited message");
+    addPreparingComposerImages(editTarget, [
+      {
+        id: image.id,
+        name: image.name,
+        file: image.file,
+        hidden: false,
+      },
+    ]);
+
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Edited message");
+    expect(getPreparingComposerImages(threadKey).map(({ name }) => name)).toEqual(["screen.png"]);
+
+    // A discarded edit drops its image rather than leaving it to finish into a cleared draft.
+    const [preparing] = getPreparingComposerImages(threadKey);
+    store.setPrompt(editTarget, "Edited again");
+    addPreparingComposerImages(editTarget, [{ ...preparing!, id: "image:other" }]);
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("discarded");
+    expect(getPreparingComposerImages(editTarget)).toEqual([]);
+    expect(getPreparingComposerImages(threadKey)).toEqual([preparing]);
   });
 
   it.each([
