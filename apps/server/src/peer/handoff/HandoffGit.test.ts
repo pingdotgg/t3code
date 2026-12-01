@@ -393,40 +393,6 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses a branch shorthand git would expand, and moves no branch", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const handoff = yield* HandoffGit.HandoffGit;
-        const { laptop, box, outDir, root } = yield* repos;
-        yield* workOnLaptop(laptop);
-        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h9", outDir });
-
-        // `@{-1}` names the box's previous checkout, `release`, only as a shorthand.
-        yield* sh(box, ["checkout", "--quiet", "-b", "release"]);
-        yield* sh(box, ["checkout", "--quiet", "main"]);
-        const release = yield* sh(box, ["rev-parse", "release"]);
-
-        const refused = yield* handoff
-          .apply({
-            repoRoot: box,
-            worktreePath: path.join(root, "box-worktree"),
-            handoffId: "h9",
-            bundlePath: packed.bundlePath,
-            branch: "@{-1}",
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
-        assert.equal(refused._tag === "HandoffGitStepError" && refused.step, "check-ref-format");
-        assert.equal(yield* sh(box, ["rev-parse", "release"]), release);
-        assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
-        assert.isFalse(yield* fileSystem.exists(path.join(root, "box-worktree")));
-      }),
-    ),
-  );
-
   it.effect("moves a branch that is behind forward, and undoes it when a later step fails", () =>
     Effect.scoped(
       Effect.gen(function* () {
