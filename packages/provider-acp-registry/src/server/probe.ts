@@ -40,6 +40,7 @@ import {
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { isLocalOmp } from "./ompAcp.ts";
 
 const MAX_AUTH_METHODS = 32;
 const MAX_MODELS = 256;
@@ -299,39 +300,78 @@ export function acpRegistryAdvertisesModelCatalog(
   );
 }
 
-export function normalizeAcpRegistryCommands(
+function normalizeAcpRegistryCommandsWithSkillPrefix(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+  skillPrefix?: "skill:",
 ): AcpRegistryAvailableCommands {
-  const seen = new Set<string>();
+  const seenSlashCommands = new Set<string>();
+  const seenSkills = new Map<
+    string,
+    { readonly index: number; readonly isOmpSkillPrefix: boolean }
+  >();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
   const skills: Array<ServerProviderSkill> = [];
+  const toSkill = (name: string, description: string): ServerProviderSkill => ({
+    name,
+    ...(description ? { description } : {}),
+    path: `acp://skill/${encodeURIComponent(name)}`,
+    scope: "agent",
+    enabled: true,
+  });
   for (const command of commands) {
     const name = boundedOpaqueValue(command.name, MAX_ID_LENGTH);
     if (name === undefined) continue;
+    // OMP advertises skills as `skill:<name>`; the T3 skill picker inserts `$<name>`.
+    const matchedOmpSkillPrefix =
+      skillPrefix !== undefined && name.startsWith(skillPrefix) ? skillPrefix : undefined;
+    const skillPrefixLength = name.startsWith("$") ? 1 : matchedOmpSkillPrefix?.length;
+    const isOmpSkillPrefix = matchedOmpSkillPrefix !== undefined;
+    const skillName =
+      skillPrefixLength === undefined
+        ? undefined
+        : boundedOpaqueValue(name.slice(skillPrefixLength), MAX_ID_LENGTH);
+    if (skillPrefixLength !== undefined && skillName === undefined) continue;
+    if (skillName !== undefined) {
+      const key = `skill:${skillName.toLowerCase()}`;
+      const existing = seenSkills.get(key);
+      if (existing !== undefined) {
+        if (isOmpSkillPrefix && !existing.isOmpSkillPrefix) {
+          skills[existing.index] = toSkill(
+            skillName,
+            boundedText(command.description, MAX_DESCRIPTION_LENGTH),
+          );
+          seenSkills.set(key, { ...existing, isOmpSkillPrefix: true });
+        }
+        continue;
+      }
+      seenSkills.set(key, { index: skills.length, isOmpSkillPrefix });
+      skills.push(toSkill(skillName, boundedText(command.description, MAX_DESCRIPTION_LENGTH)));
+      continue;
+    }
     const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (seenSlashCommands.has(key)) continue;
+    seenSlashCommands.add(key);
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
-    if (name.startsWith("$")) {
-      const skillName = boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH);
-      if (skillName === undefined) continue;
-      skills.push({
-        name: skillName,
-        ...(description ? { description } : {}),
-        path: `acp://skill/${encodeURIComponent(skillName)}`,
-        scope: "agent",
-        enabled: true,
-      });
-    } else {
-      slashCommands.push({
-        name,
-        ...(description ? { description } : {}),
-        ...(hint ? { input: { hint } } : {}),
-      });
-    }
+    slashCommands.push({
+      name,
+      ...(description ? { description } : {}),
+      ...(hint ? { input: { hint } } : {}),
+    });
   }
   return { slashCommands, skills };
+}
+
+export function normalizeAcpRegistryCommands(
+  commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+): AcpRegistryAvailableCommands {
+  return normalizeAcpRegistryCommandsWithSkillPrefix(commands);
+}
+
+export function normalizeOmpAcpRegistryCommands(
+  commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+): AcpRegistryAvailableCommands {
+  return normalizeAcpRegistryCommandsWithSkillPrefix(commands, "skill:");
 }
 
 export function acpRegistryProbeResult(
@@ -516,6 +556,10 @@ const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekP
 
 export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeConfiguration")(
   function* (input: AcpRegistryConfigurationProbeInput) {
+    const isOmp = isLocalOmp(input.settings);
+    const normalizeCommands = isOmp
+      ? normalizeOmpAcpRegistryCommands
+      : normalizeAcpRegistryCommands;
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const probeTimeoutMs = resolveProviderProbeTimeoutMs(
       "acp_registry",
@@ -623,7 +667,17 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
+          const commands = normalizeCommands(update.availableCommands);
+          return Ref.set(commandsRef, commands).pipe(
+            Effect.andThen(
+              isOmp
+                ? Option.match(runtimeCoordinator, {
+                    onNone: () => Effect.void,
+                    onSome: (coordinator) =>
+                      coordinator.publishAvailableCommands(input.instanceId, commands),
+                  })
+                : Effect.void,
+            ),
             Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
             Effect.asVoid,
           );

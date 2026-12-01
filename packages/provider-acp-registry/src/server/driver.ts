@@ -9,6 +9,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
+import { isLocalOmp } from "./ompAcp.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -611,6 +612,21 @@ export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
   | Digest.Digest
   | ProviderHost.ProviderHost;
+export const reseedOmpProbeCommands = Effect.fn("AcpRegistryDriver.reseedOmpProbeCommands")(
+  function* (
+    settings: Pick<AcpRegistrySettings, "source" | "commandPath">,
+    instanceId: ServerProvider["instanceId"],
+    commands: AcpRegistryAvailableCommands,
+  ) {
+    if (!isLocalOmp(settings)) return;
+    const runtimeCoordinator = yield* Effect.serviceOption(
+      AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
+    );
+    if (Option.isSome(runtimeCoordinator)) {
+      yield* runtimeCoordinator.value.publishAvailableCommands(instanceId, commands);
+    }
+  },
+);
 
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
   driverKind: DRIVER_KIND,
@@ -1055,6 +1071,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   if (cleared) {
                     if (runtimeChanged) {
                       yield* clearLiveState;
+                      yield* reseedOmpProbeCommands(effectiveConfig, instanceId, {
+                        slashCommands: provider.slashCommands,
+                        skills: provider.skills,
+                      });
                     }
                     if (authoritativeProbe) {
                       yield* Ref.set(lastAcceptedCatalog, probedBuiltIn);

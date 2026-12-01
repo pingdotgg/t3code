@@ -22,6 +22,8 @@ import {
   makeAcpRegistryTextGeneration,
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
+  normalizeOmpAcpRegistryCommands,
+  rewriteOmpSkillMentions,
   probeAcpRegistryConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -338,26 +340,44 @@ describe("ACP Registry probe", () => {
     expect(commands.skills.map((skill) => skill.name)).toEqual(["late-skill"]);
   });
 
-  it("routes dollar-prefixed ACP commands to the provider skill menu", () => {
-    expect(
-      normalizeAcpRegistryCommands([
-        { name: "$workspace-skill", description: "Run the workspace skill" },
-        { name: "$WORKSPACE-SKILL", description: "duplicate" },
-        { name: "$", description: "empty" },
-        { name: "review", description: "Review changes" },
-      ]),
-    ).toEqual({
+  it("keeps skill:-prefixed commands in the slash menu outside omp", () => {
+    expect(normalizeAcpRegistryCommands([{ name: "skill:archify", description: "" }])).toEqual({
+      slashCommands: [{ name: "skill:archify" }],
+      skills: [],
+    });
+  });
+
+  it("routes and de-duplicates omp skills by normalized identity", () => {
+    const commands = normalizeOmpAcpRegistryCommands([
+      { name: "$ARCHIFY", description: "dollar form" },
+      { name: "skill:Archify", description: " Create validated diagrams " },
+      { name: "skill:archify", description: "duplicate" },
+      { name: "skill:", description: "empty" },
+      { name: "review", description: "Review changes" },
+    ]);
+    expect(commands).toEqual({
       slashCommands: [{ name: "review", description: "Review changes" }],
       skills: [
         {
-          name: "workspace-skill",
-          description: "Run the workspace skill",
-          path: "acp://skill/workspace-skill",
+          name: "Archify",
+          description: "Create validated diagrams",
+          path: "acp://skill/Archify",
           scope: "agent",
           enabled: true,
         },
       ],
     });
+  });
+
+  it("rewrites known omp skill mentions to native slash syntax", () => {
+    expect(
+      rewriteOmpSkillMentions(
+        "Please use $archify now, leave $unknown and $5 literal, then $ARCHIFY here",
+        [{ name: "Archify" }],
+      ),
+    ).toBe(
+      "Please use /skill:Archify now, leave $unknown and $5 literal, then /skill:Archify here",
+    );
   });
 
   it.effect("lists native sessions and logs out through generic ACP lifecycle methods", () => {

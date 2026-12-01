@@ -35,12 +35,15 @@ import {
   checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
+  reseedOmpProbeCommands,
 } from "./driver.ts";
 import {
   acpRegistryAdvertisesModelCatalog,
   acpRegistryProbeResult,
   normalizeAcpRegistryLiveConfiguration,
+  normalizeOmpAcpRegistryCommands,
 } from "./probe.ts";
+import { rewriteOmpSkillMentions } from "./ompAcp.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -945,6 +948,56 @@ describe("acpRegistryAdvertisesModelCatalog", () => {
       }),
     ).toBe(true);
   });
+});
+describe("OMP ACP skill routing", () => {
+  it("deduplicates dollar and skill: advertisements by skill identity", () => {
+    expect(
+      normalizeOmpAcpRegistryCommands([
+        { name: "$foo", description: "dollar" },
+        { name: "skill:foo", description: "native" },
+        { name: "skill:FOO", description: "duplicate" },
+        { name: "foo", description: "ordinary command" },
+      ]),
+    ).toEqual({
+      slashCommands: [{ name: "foo", description: "ordinary command" }],
+      skills: [
+        {
+          name: "foo",
+          description: "native",
+          path: "acp://skill/foo",
+          scope: "agent",
+          enabled: true,
+        },
+      ],
+    });
+  });
+
+  it("rewrites known dollar mentions to OMP skill commands", () => {
+    expect(rewriteOmpSkillMentions("$foo now, then $unknown and $5", [{ name: "foo" }])).toBe(
+      "/skill:foo now, then $unknown and $5",
+    );
+  });
+
+  it.effect("re-seeds OMP probe commands after a runtime state clear", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acpRegistry_omp_reseed");
+      const coordinator = yield* Effect.service(
+        AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
+      );
+      const commands = normalizeOmpAcpRegistryCommands([
+        { name: "skill:Archify", description: "Create validated diagrams" },
+      ]);
+      yield* coordinator.clearAvailableCommands(instanceId);
+      yield* reseedOmpProbeCommands(
+        decodeSettings({ source: "local", commandPath: "omp" }),
+        instanceId,
+        commands,
+      );
+      const published = yield* coordinator.getAvailableCommands(instanceId);
+      if (Option.isNone(published)) throw new Error("OMP probe commands were not restored");
+      expect(published.value).toEqual(commands);
+    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+  );
 });
 
 const fakeAgentSource = `

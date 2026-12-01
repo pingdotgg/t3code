@@ -1,7 +1,34 @@
 import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type { AcpRegistrySettings } from "../settings.ts";
 import * as Schema from "effect/Schema";
 
+export function isLocalOmp(settings: Pick<AcpRegistrySettings, "source" | "commandPath">): boolean {
+  return (
+    settings.source === "local" &&
+    /^omp(?:\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "")
+  );
+}
+
+export function rewriteOmpSkillMentions(
+  text: string,
+  skills: ReadonlyArray<{ readonly name: string }>,
+): string {
+  if (!text.includes("$") || skills.length === 0) return text;
+
+  const nativeNames = new Map<string, string>();
+  for (const skill of skills) {
+    const key = skill.name.toLowerCase();
+    if (!nativeNames.has(key)) nativeNames.set(key, skill.name);
+  }
+  return text.replace(
+    /(^|\s)\$([^\s/]+(?:\/[^\s/]+)?)(?=\s|$)/gu,
+    (mention, boundary: string, name: string) => {
+      const nativeName = nativeNames.get(name.toLowerCase());
+      return nativeName === undefined ? mention : `${boundary}/skill:${nativeName}`;
+    },
+  );
+}
 const isForm = Schema.is(
   Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }),
 );

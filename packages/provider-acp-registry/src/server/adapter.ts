@@ -11,7 +11,7 @@ import {
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
-import { extractOmpElicitationForm } from "./ompAcp.ts";
+import { extractOmpElicitationForm, isLocalOmp, rewriteOmpSkillMentions } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
@@ -44,6 +44,7 @@ import {
   acpRegistryLiveCatalogKey,
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
+  normalizeOmpAcpRegistryCommands,
   normalizeAcpRegistryWebUrl,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -203,9 +204,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
-  const isOmp =
-    options.settings.source === "local" &&
-    /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
+  const isOmp = isLocalOmp(options.settings);
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -304,6 +303,22 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                 ),
             ),
         }),
+    // The `$` menu is UI syntax; OMP invokes these commands as `/skill:<name>`.
+    ...(isOmp
+      ? {
+          rewriteUserText: (text) =>
+            runtimeCoordinator === undefined
+              ? Effect.succeed(text)
+              : runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
+                  Effect.map(
+                    Option.match({
+                      onNone: () => text,
+                      onSome: (commands) => rewriteOmpSkillMentions(text, commands.skills),
+                    }),
+                  ),
+                ),
+        }
+      : {}),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
     ...(isClaude
       ? {
@@ -355,7 +370,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           onAvailableCommandsUpdate: (commands) =>
             runtimeCoordinator.publishAvailableCommands(
               options.instanceId,
-              normalizeAcpRegistryCommands(commands),
+              isOmp
+                ? normalizeOmpAcpRegistryCommands(commands)
+                : normalizeAcpRegistryCommands(commands),
             ),
           // A new Copilot session starts at its own effort, not the one the composer shows.
           ...(isCopilot
