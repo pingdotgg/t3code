@@ -1,5 +1,5 @@
 diff --git a/Sources/ReactNitroRenderer/Components/HybridLabel.swift b/Sources/ReactNitroRenderer/Components/HybridLabel.swift
-index 017556ae92a..9b7163ed75d 100644
+index 017556a..9b7163e 100644
 --- a/Sources/ReactNitroRenderer/Components/HybridLabel.swift
 +++ b/Sources/ReactNitroRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -374,8 +374,298 @@ index 017556ae92a..9b7163ed75d 100644
      NLMarkDirty(layoutNode.ref)
      needsTextUpdate = false
    }
+diff --git a/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift b/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
+index b2635ed..eab5d38 100644
+--- a/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
++++ b/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
+@@ -85,7 +85,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+ 
+   override func layoutSubviews() {
+     super.layoutSubviews()
+-    guard window != nil, bounds.size != attachedSize else { return }
++    guard (window != nil || layer.superlayer != nil), bounds.size != attachedSize else { return }
+     attachedSize = bounds.size
+     do {
+       try delegate?.layoutSizeDidChange()
+@@ -97,7 +97,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+     super.traitCollectionDidChange(previousTraitCollection)
+     if traitCollection.displayScale != previousTraitCollection?.displayScale { updateShadowRasterizationScale() }
+-    guard window != nil, let attachedTraits, attachedTraits != traitCollection else { return }
++    guard window != nil, let attachedTraits else { return }
++    let styleChanged = attachedTraits.userInterfaceStyle != traitCollection.userInterfaceStyle
++    let scaleChanged = attachedTraits.displayScale != traitCollection.displayScale
++    guard styleChanged || scaleChanged else { return }
+     self.attachedTraits = traitCollection
+     do {
+       try delegate?.displayTraitsDidChange()
+diff --git a/Sources/ReactNitroRenderer/Components/Image/HybridImageLoader.swift b/Sources/ReactNitroRenderer/Components/Image/HybridImageLoader.swift
+index e3df4ec..892a0e8 100644
+--- a/Sources/ReactNitroRenderer/Components/Image/HybridImageLoader.swift
++++ b/Sources/ReactNitroRenderer/Components/Image/HybridImageLoader.swift
+@@ -6,9 +6,23 @@
+ //
+ 
+ import Foundation
++import QuartzCore
+ import UIKit
+ internal import NitroModules
+ 
++private struct ImageCacheKey: Hashable {
++  let target: ImageDecodeTarget?
++  let userInterfaceStyle: Int
++  let displayScale: Int
++
++  init(target: ImageDecodeTarget?, traits: UITraitCollection) {
++    self.target = target
++    self.userInterfaceStyle = traits.userInterfaceStyle.rawValue
++    let scale = traits.displayScale > 0 ? traits.displayScale : UIScreen.main.scale
++    self.displayScale = Int((scale * 100).rounded())
++  }
++}
++
+ final class HybridImageLoader: HybridImageLoaderSpec {
+   typealias LoadFunc = any Callback<(), any Promise<ImageSource>>
+ 
+@@ -16,7 +30,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+   private let allowCaching: Bool
+   let decodeOnLoad: Bool
+   private var sourceTask: Task<ImageLoaderSource, Error>?
+-  private var cached: (target: ImageDecodeTarget?, traits: UITraitCollection, result: any Promise<any HybridImageSpec>)?
++  private var promiseCache: [ImageCacheKey: any Promise<any HybridImageSpec>] = [:]
++  private var decodedCache: [ImageCacheKey: UIImage] = [:]
+   private var cacheToken = ImageRequestToken()
+   private let requests = NSMapTable<UIImageView, ImageRequestToken>.weakToStrongObjects()
+ 
+@@ -62,7 +77,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+     cacheToken = ImageRequestToken()
+     requests.removeAllObjects()
+     sourceTask = nil
+-    cached = nil
++    promiseCache.removeAll()
++    decodedCache.removeAll()
+   }
+ 
+   func loadImage() throws -> any Promise<any HybridImageSpec> {
+@@ -74,25 +90,24 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+ 
+   @MainActor
+   private func image(for target: ImageDecodeTarget?, traits: UITraitCollection) -> any Promise<any HybridImageSpec> {
+-    if let cached, cached.target == target, cached.traits == traits { return cached.result }
++    let key = ImageCacheKey(target: target, traits: traits)
++    if allowCaching, let cached = promiseCache[key] { return cached }
+     let input = source()
+-    let token = ImageRequestToken()
+-    cacheToken = token
++    let token = cacheToken
+     let prepare = decodeOnLoad
+     let result: any Promise<any HybridImageSpec> = .async { @MainActor [weak self] in
+       do {
+         let source = try await input.value
++        let resolved: any HybridImageSpec
+         switch source {
+         case .image(let image):
+           // Keep the selected representation of a caller-supplied image.
+           if self?.cacheToken === token { self?.sourceTask = nil }
+-          if prepare { return try await Self.decode(image, for: traits) }
+-          return image
++          resolved = prepare ? try await Self.decode(image, for: traits) : image
+         case .encoded(let data):
+           let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
+           let image = try HybridImage(uiImage: decoded.image)
+-          if prepare && !decoded.isThumbnail { return try await Self.decode(image, for: traits) }
+-          return image
++          resolved = (prepare && !decoded.isThumbnail) ? try await Self.decode(image, for: traits) : image
+         case .resource(let name):
+           let variant = try await Self.resource(named: name, traits: traits)
+           if let target, let size = target.thumbnailSize(for: variant) {
+@@ -100,21 +115,30 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+               throw RuntimeError("Could not decode the image resource at the requested size.")
+             }
+             let image = thumbnail.withRenderingMode(variant.renderingMode)
+-            return try HybridImage(uiImage: image)
++            resolved = try HybridImage(uiImage: image)
++          } else {
++            let image = try HybridImage(uiImage: variant)
++            resolved = prepare ? try await Self.decode(image, for: traits) : image
+           }
+-          let image = try HybridImage(uiImage: variant)
+-          if prepare { return try await Self.decode(image, for: traits) }
+-          return image
+         }
++        if let self, self.allowCaching, self.cacheToken === token {
++          if self.decodedCache.count >= 8 { self.decodedCache.removeAll(keepingCapacity: true) }
++          self.decodedCache[key] = resolved.uiImage
++        }
++        return resolved
+       } catch {
+-        if self?.cacheToken === token {
+-          self?.sourceTask = nil
+-          self?.cached = nil
++        if let self, self.cacheToken === token {
++          self.sourceTask = nil
++          self.promiseCache.removeValue(forKey: key)
++          self.decodedCache.removeValue(forKey: key)
+         }
+         throw error
+       }
+     }
+-    if allowCaching { cached = (target, traits, result) }
++    if allowCaching {
++      if promiseCache.count >= 8 { promiseCache.removeAll(keepingCapacity: true) }
++      promiseCache[key] = result
++    }
+     return result
+   }
+ 
+@@ -145,27 +169,71 @@ final class HybridImageLoader: HybridImageLoaderSpec {
+     return try HybridImage(uiImage: prepared)
+   }
+ 
++  private func decodeTarget(for view: any HybridImageViewSpec) -> (valid: Bool, target: ImageDecodeTarget?) {
++    if view.decodeSize != .original && view.resizeMode != .center {
++      let imageView = view.view
++      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else { return (false, nil) }
++      let rawScale = imageView.traitCollection.displayScale
++      let scale = rawScale > 0 ? rawScale : UIScreen.main.scale
++      let width = ceil(imageView.bounds.width * scale)
++      let height = ceil(imageView.bounds.height * scale)
++      return (true, ImageDecodeTarget(width: width, height: height, contain: view.resizeMode == .contain))
++    }
++    return (true, nil)
++  }
++
++  /// Applies a cached decoded bitmap synchronously during cell recycle so recycled images never flash blank.
++  func applyCachedImageIfAvailable(forView view: any HybridImageViewSpec) -> Bool {
++    guard allowCaching else { return false }
++    let (valid, target) = decodeTarget(for: view)
++    guard valid else { return false }
++    let imageView = view.view
++    let key = ImageCacheKey(target: target, traits: imageView.traitCollection)
++    guard let cachedImage = decodedCache[key] else { return false }
++    let request = ImageRequestToken()
++    requests.setObject(request, forKey: imageView)
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    if imageView.image !== cachedImage {
++      imageView.image = cachedImage
++    }
++    CATransaction.commit()
++    return true
++  }
++
++  /// Cancels any pending load for `view` without blanking its current bitmap (caller will replace or clear).
++  func cancelRequest(forView view: any HybridImageViewSpec) {
++    requests.removeObject(forKey: view.view)
++  }
++
+   func requestImage(forView view: any HybridImageViewSpec) throws {
+     let imageView = view.view
+     let request = ImageRequestToken()
+     requests.setObject(request, forKey: imageView)
+ 
+-    var target: ImageDecodeTarget?
+-    if view.decodeSize != .original && view.resizeMode != .center {
+-      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else { return }
+-      let scale = imageView.traitCollection.displayScale
+-      let width = ceil(imageView.bounds.width * scale)
+-      let height = ceil(imageView.bounds.height * scale)
+-      target = ImageDecodeTarget(width: width, height: height, contain: view.resizeMode == .contain)
+-    }
++    let (valid, target) = decodeTarget(for: view)
++    guard valid else { return }
+     let traits = imageView.traitCollection
++    let key = ImageCacheKey(target: target, traits: traits)
++    if allowCaching, let cachedImage = decodedCache[key] {
++      CATransaction.begin()
++      CATransaction.setDisableActions(true)
++      if imageView.image !== cachedImage {
++        imageView.image = cachedImage
++      }
++      CATransaction.commit()
++      return
++    }
+     Task { @MainActor [weak self, weak imageView] in
+       let isCurrent = { imageView.map { self?.requests.object(forKey: $0) === request } == true }
+       do {
+         guard isCurrent(), let promise = self?.image(for: target, traits: traits) else { return }
+         let image = try await promise.await()
+         guard isCurrent() else { return }
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
+         imageView?.image = image.uiImage
++        CATransaction.commit()
+       } catch {
+         guard isCurrent() else { return }
+         UIErrorHandler.report(error)
+diff --git a/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift b/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
+index 3ee8efc..e996745 100644
+--- a/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
++++ b/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
+@@ -78,24 +78,39 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
+   }
+ 
+   private func updateImage() throws {
+-    if let previousLoader = imageLoader {
+-      imageLoader = nil
+-      try previousLoader.dropImage(forView: self)
+-    }
+-    if resetImageBeforeLoad {
+-      view.image = nil
+-      resetImageBeforeLoad = false
+-    }
++    let previousLoader = imageLoader
++    imageLoader = nil
++    let shouldClear = resetImageBeforeLoad
++    resetImageBeforeLoad = false
+ 
+     switch image {
+     case .first(let image):
++      if let previousNative = previousLoader as? HybridImageLoader {
++        previousNative.cancelRequest(forView: self)
++      } else {
++        try previousLoader?.dropImage(forView: self)
++      }
+       view.image = image.uiImage
+     case .second(let loader):
+       imageLoader = loader
+-      if view.window != nil {
++      let attached = view.window != nil || view.layer.superlayer != nil
++      if let previousNative = previousLoader as? HybridImageLoader {
++        previousNative.cancelRequest(forView: self)
++      } else {
++        try previousLoader?.dropImage(forView: self)
++      }
++      if let nativeLoader = loader as? HybridImageLoader,
++         nativeLoader.applyCachedImageIfAvailable(forView: self) {
++        return
++      }
++      if previousLoader != nil || shouldClear {
++        view.image = nil
++      }
++      if attached {
+         try loader.requestImage(forView: self)
+       }
+     case nil:
++      try previousLoader?.dropImage(forView: self)
+       view.image = nil
+     }
+   }
+diff --git a/Sources/ReactNitroRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/ReactNitroRenderer/Components/Image/ImageDecodeTarget.swift
+index ac64704..55d4c5f 100644
+--- a/Sources/ReactNitroRenderer/Components/Image/ImageDecodeTarget.swift
++++ b/Sources/ReactNitroRenderer/Components/Image/ImageDecodeTarget.swift
+@@ -2,7 +2,7 @@ internal import ImageIO
+ internal import NitroModules
+ internal import UIKit
+ 
+-struct ImageDecodeTarget: Equatable {
++struct ImageDecodeTarget: Hashable {
+   let width: CGFloat
+   let height: CGFloat
+   let contain: Bool
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
-index a7f41407330..7f27eb29375 100644
+index a7f4140..62f0622 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -412,15 +702,28 @@ index a7f41407330..7f27eb29375 100644
    }
  
    override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+@@ -48,6 +59,9 @@ final class NativeListCell: UICollectionViewCell {
+       size.height = collectionView.crossAxisSize
+     }
+     attributes.size = size
++    if let itemId {
++      collectionView?.recordMeasuredSize(size, forItemId: itemId)
++    }
+     return attributes
+   }
+ 
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-index 037ae357e39..069d7eb2fa7 100644
+index 037ae35..a2765b6 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-@@ -2,7 +2,15 @@ internal import Dispatch
+@@ -1,14 +1,62 @@
+ internal import Dispatch
  internal import NitroModules
++internal import QuartzCore
  internal import UIKit
  
 -final class NativeListCollectionView: UICollectionView {
+-  private let flowLayout: UICollectionViewFlowLayout
 +/// A List that can pin to its end like a chat, set from native modules that wrap it.
 +public protocol EndAnchoredList: AnyObject {
 +  var anchorsToEnd: Bool { get set }
@@ -429,11 +732,56 @@ index 037ae357e39..069d7eb2fa7 100644
 +  func scrollToEnd(animated: Bool)
 +}
 +
-+final class NativeListCollectionView: UICollectionView, EndAnchoredList {
-   private let flowLayout: UICollectionViewFlowLayout
++private final class NativeListFlowLayout: UICollectionViewFlowLayout {
++  override func invalidationContext(
++    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
++    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
++  ) -> UICollectionViewLayoutInvalidationContext {
++    let context = super.invalidationContext(
++      forPreferredLayoutAttributes: preferredAttributes,
++      withOriginalAttributes: originalAttributes
++    )
++    guard let cv = collectionView as? NativeListCollectionView, !cv.isHorizontal else {
++      return context
++    }
++    let deltaH = preferredAttributes.size.height - originalAttributes.size.height
++    guard abs(deltaH) > 0.5 else { return context }
++
++    let minOffset = -cv.adjustedContentInset.top
++    guard cv.contentOffset.y > minOffset + 1, !cv.isPinnedToEnd else { return context }
++
++    // Adjust contentOffset inside UIKit's layout pass when a cell entering from or sitting above
++    // the top edge self-sizes, so visible content stays anchored without fighting deceleration.
++    let strictlyAbove = originalAttributes.frame.maxY <= cv.bounds.minY + 1
++    let enteringFromTopWhileScrolling =
++      (cv.isDragging || cv.isDecelerating)
++      && originalAttributes.frame.minY < cv.bounds.minY + 1
++      && originalAttributes.frame.midY < cv.bounds.midY
++    if strictlyAbove || enteringFromTopWhileScrolling {
++      let clampedDelta = max(minOffset - cv.contentOffset.y, deltaH)
++      if abs(context.contentOffsetAdjustment.y - clampedDelta) > 0.5 {
++        context.contentOffsetAdjustment = CGPoint(
++          x: context.contentOffsetAdjustment.x,
++          y: clampedDelta
++        )
++      }
++    }
++    return context
++  }
++}
++
++final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
++  private let flowLayout: NativeListFlowLayout
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var snapshot: NativeListSnapshot?
-@@ -17,6 +25,7 @@ final class NativeListCollectionView: UICollectionView {
+   // UIKit can request outgoing identifiers until an animated snapshot finishes.
+   private var itemsById: [String: ListItemDescriptor] = [:]
+   private var indices: [String: Int] = [:]
++  private var measuredSizes: [String: CGSize] = [:]
+   private var renderableIds: Set<String> = []
+   private var registeredTypes: Set<String> = []
+   private var nextCellId = 0.0
+@@ -17,21 +65,36 @@ final class NativeListCollectionView: UICollectionView {
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
    private var hasScheduledLayoutInvalidation = false
@@ -441,9 +789,13 @@ index 037ae357e39..069d7eb2fa7 100644
    private(set) var crossAxisSize: CGFloat = 0
  
    init() {
-@@ -26,12 +35,25 @@ final class NativeListCollectionView: UICollectionView {
+-    let layout = UICollectionViewFlowLayout()
++    let layout = NativeListFlowLayout()
+     layout.minimumLineSpacing = 0
+     layout.minimumInteritemSpacing = 0
      flowLayout = layout
      super.init(frame: .zero, collectionViewLayout: layout)
++    delegate = self
      backgroundColor = .clear
 -    contentInsetAdjustmentBehavior = .never
 +    // UIKit insets the list for the navigation bar, toolbars and home indicator, so its scroll edge
@@ -468,7 +820,7 @@ index 037ae357e39..069d7eb2fa7 100644
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -76,6 +98,12 @@ final class NativeListCollectionView: UICollectionView {
+@@ -76,6 +139,12 @@ final class NativeListCollectionView: UICollectionView {
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -481,8 +833,15 @@ index 037ae357e39..069d7eb2fa7 100644
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -120,10 +148,190 @@ final class NativeListCollectionView: UICollectionView {
+@@ -115,15 +184,244 @@ final class NativeListCollectionView: UICollectionView {
+       cellRenderer = nil
+       onApplied = nil
+       renderableIds.removeAll()
++      measuredSizes.removeAll()
+       animated = false
+     }
      if crossAxisChanged {
++      measuredSizes.removeAll()
        flowLayout.invalidateLayout()
      }
 +    let anchor = captureAnchor()
@@ -568,11 +927,17 @@ index 037ae357e39..069d7eb2fa7 100644
 +    }
 +    super.layoutSubviews()
 +    let heightChanged = contentSize.height != heightBefore
-+    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking { keepStill(held) }
++    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking, !isDecelerating {
++      if keepStill(held) {
++        super.layoutSubviews()
++      }
++    }
 +    updatePinnedFromScroll()
 +    // Rows measure themselves as they appear and UIKit keeps its first visible row in place while
 +    // they do, both of which move a pinned list off its end; settle it back after every pass.
-+    followEnd()
++    if followEnd() {
++      super.layoutSubviews()
++    }
 +    if anchorsToEnd, !pinnedToEnd, !isHorizontal {
 +      let midY = contentOffset.y + bounds.height / 2
 +      if heightChanged || heldRow == nil || midY < heldRow!.minY || midY > heldRow!.maxY {
@@ -598,19 +963,23 @@ index 037ae357e39..069d7eb2fa7 100644
 +    return (itemId, attributes.frame.minY, attributes.frame.maxY)
 +  }
 +
-+  private func keepStill(_ held: (itemId: String, minY: CGFloat)) {
++  @discardableResult
++  private func keepStill(_ held: (itemId: String, minY: CGFloat)) -> Bool {
 +    guard let indexPath = diffableDataSource.indexPath(for: held.itemId),
-+      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return }
++      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return false }
 +    let target = attributes.frame.minY - held.minY
-+    guard abs(target - contentOffset.y) > 0.5 else { return }
++    guard abs(target - contentOffset.y) > 0.5 else { return false }
 +    contentOffset.y = target
++    return true
 +  }
 +
-+  private func followEnd() {
-+    guard anchorsToEnd, pinnedToEnd, !isTracking, !isDecelerating, contentSize.height > 0 else { return }
++  @discardableResult
++  private func followEnd() -> Bool {
++    guard anchorsToEnd, pinnedToEnd, !isTracking, !isDecelerating, contentSize.height > 0 else { return false }
 +    let target = endOffset
-+    guard abs(target - contentOffset.y) > 0.5 else { return }
++    guard abs(target - contentOffset.y) > 0.5 else { return false }
 +    contentOffset.y = target
++    return true
 +  }
 +
 +  /// The offset that shows the content's end. The flow layout updates contentSize a pass after the
@@ -669,13 +1038,53 @@ index 037ae357e39..069d7eb2fa7 100644
 +    var offset = contentOffset
 +    if isHorizontal { offset.x = target } else { offset.y = target }
 +    contentOffset = offset
++    layoutIfNeeded()
++  }
++
++  func recordMeasuredSize(_ size: CGSize, forItemId itemId: String) {
++    guard crossAxisSize > 0, size.width.isFinite, size.height.isFinite else { return }
++    measuredSizes[itemId] = size
++  }
++
++  func collectionView(
++    _ collectionView: UICollectionView,
++    layout collectionViewLayout: UICollectionViewLayout,
++    sizeForItemAt indexPath: IndexPath
++  ) -> CGSize {
++    let estimate = flowLayout.estimatedItemSize
++    guard crossAxisSize > 0,
++      let itemId = diffableDataSource.itemIdentifier(for: indexPath)
++    else {
++      return estimate
++    }
++    if let cached = measuredSizes[itemId] {
++      if isHorizontal {
++        return CGSize(width: cached.width, height: crossAxisSize)
++      }
++      return CGSize(width: crossAxisSize, height: cached.height)
++    }
++    if let item = itemsById[itemId] {
++      if isHorizontal {
++        let w = item.width.map { CGFloat($0) } ?? estimate.width
++        let h = item.height.map { CGFloat($0) } ?? crossAxisSize
++        return CGSize(width: w, height: h)
++      } else {
++        let w = item.width.map { CGFloat($0) } ?? crossAxisSize
++        let h = item.height.map { CGFloat($0) } ?? estimate.height
++        return CGSize(width: w, height: h)
++      }
++    }
++    return estimate
    }
  
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -141,13 +349,29 @@ final class NativeListCollectionView: UICollectionView {
+@@ -141,13 +439,32 @@ final class NativeListCollectionView: UICollectionView {
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
++    if let itemId = cell.itemId {
++      recordMeasuredSize(size, forItemId: itemId)
++    }
 +    if !resizedCells.contains(where: { $0 === cell }) {
 +      resizedCells.append(cell)
 +    }
@@ -703,15 +1112,47 @@ index 037ae357e39..069d7eb2fa7 100644
      }
    }
  
-@@ -201,10 +425,45 @@ final class NativeListCollectionView: UICollectionView {
-     guard renderableIds.contains(itemId), let cellRenderer, let cellId = cell.cellId, let index = indices[itemId] else { return }
-     let itemIndex = Double(index)
-     let arguments: (Double, any HybridViewSpec, String, Double) = (cellId, cell.container, itemId, itemIndex)
+@@ -157,9 +474,13 @@ final class NativeListCollectionView: UICollectionView {
+       itemsById = snapshot.itemsById
+       indices = snapshot.indices
+       renderableIds = Set(snapshot.indices.keys)
++      if measuredSizes.count > renderableIds.count + 64 {
++        measuredSizes = measuredSizes.filter { renderableIds.contains($0.key) }
++      }
+     } else {
+       itemsById.removeAll()
+       indices.removeAll()
++      measuredSizes.removeAll()
+     }
+     let completion = onApplied
+     onApplied = nil
+@@ -197,14 +518,55 @@ final class NativeListCollectionView: UICollectionView {
+     } else {
+       width = width ?? Double(crossAxisSize)
+     }
+-    cell.setLayoutConstraints(width: width, height: height)
+-    guard renderableIds.contains(itemId), let cellRenderer, let cellId = cell.cellId, let index = indices[itemId] else { return }
+-    let itemIndex = Double(index)
+-    let arguments: (Double, any HybridViewSpec, String, Double) = (cellId, cell.container, itemId, itemIndex)
+-    do {
+-      try cellRenderer.callSync(arguments)
+-    } catch {
+-      UIErrorHandler.report(error)
 +    let start = CACurrentMediaTime()
-     do {
-       try cellRenderer.callSync(arguments)
-     } catch {
-       UIErrorHandler.report(error)
++    UIView.performWithoutAnimation {
++      CATransaction.begin()
++      CATransaction.setDisableActions(true)
++      defer { CATransaction.commit() }
++      cell.setLayoutConstraints(width: width, height: height)
++      guard renderableIds.contains(itemId), let cellRenderer, let cellId = cell.cellId, let index = indices[itemId] else { return }
++      let itemIndex = Double(index)
++      let arguments: (Double, any HybridViewSpec, String, Double) = (cellId, cell.container, itemId, itemIndex)
++      do {
++        try cellRenderer.callSync(arguments)
++      } catch {
++        UIErrorHandler.report(error)
++      }
++      recordMeasuredSize(cell.container.view.bounds.size, forItemId: itemId)
      }
 +    ListBindLog.record(type: item.type, start: start, end: CACurrentMediaTime())
 +  }
@@ -750,7 +1191,7 @@ index 037ae357e39..069d7eb2fa7 100644
    }
  }
 diff --git a/Sources/ReactNitroRenderer/Components/View.swift b/Sources/ReactNitroRenderer/Components/View.swift
-index 3395e865c36..2814fda4090 100644
+index 3395e86..2814fda 100644
 --- a/Sources/ReactNitroRenderer/Components/View.swift
 +++ b/Sources/ReactNitroRenderer/Components/View.swift
 @@ -206,9 +206,14 @@ public extension View {
@@ -772,7 +1213,7 @@ index 3395e865c36..2814fda4090 100644
  
    func afterUpdate() {}
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index af2fa86dd17..c9124b03de3 100644
+index af2fa86..c9124b0 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
@@ -918,16 +1359,16 @@ index af2fa86dd17..c9124b03de3 100644
 -  view.afterUpdate();
  });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 1f1c5427aac..8c1a14a7f76 100644
+index 1f1c542..f09977b 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
 -import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-+import { memo, useCallback, useContext, useLayoutEffect, useState, type ContextType, type ReactNode } from 'react'
++import { memo, useCallback, useContext, useState, useSyncExternalStore, type ContextType, type ReactNode } from 'react'
  import { RendererContext } from '../../contexts/RendererContext'
  import { RootLayoutContext } from '../../contexts/RootLayoutContext'
  import type { RefreshControl } from '../RefreshControl'
-@@ -9,12 +9,35 @@ import type { SharedViewProps } from '../View'
+@@ -9,12 +9,34 @@ import type { SharedViewProps } from '../View'
  import type { ListDataSource, ListDataSourceEntry, ListDataSourceSnapshot, ListItem } from './ListDataSource'
  import { ListHost } from './ListHost'
  
@@ -941,7 +1382,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
 +}
 +
 +class CellSlot<Types> {
-+  private readonly listeners = new Set<(binding: CellBinding<Types>) => void>()
++  private readonly listeners = new Set<() => void>()
 +
 +  constructor(
 +    readonly id: number,
@@ -952,9 +1393,8 @@ index 1f1c5427aac..8c1a14a7f76 100644
 +
 +  getBinding = () => this.binding
 +
-+  subscribe(listener: (binding: CellBinding<Types>) => void) {
++  subscribe = (listener: () => void) => {
 +    this.listeners.add(listener)
-+    listener(this.binding)
 +    return () => {
 +      this.listeners.delete(listener)
 +    }
@@ -962,12 +1402,12 @@ index 1f1c5427aac..8c1a14a7f76 100644
 +
 +  bind(binding: CellBinding<Types>) {
 +    this.binding = binding
-+    for (const listener of this.listeners) listener(binding)
++    for (const listener of this.listeners) listener()
 +  }
  }
  
  /** Renderers for {@linkcode List}. Component state belongs to the recycled cell. */
-@@ -66,14 +89,23 @@ function renderItem<Types, Type extends keyof Types & string>(
+@@ -66,14 +88,22 @@ function renderItem<Types, Type extends keyof Types & string>(
    return render({ item: item, index: index })
  }
  
@@ -981,8 +1421,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
 -  return useMemo(() => renderItem(renderers, entry.item, index), [entry, index, renderers])
 +  renderer: NonNullable<ContextType<typeof RendererContext>>
 +}): ReactNode {
-+  const [{ entry, index }, setBinding] = useState(slot.getBinding)
-+  useLayoutEffect(() => slot.subscribe(setBinding), [slot])
++  const { entry, index } = useSyncExternalStore(slot.subscribe, slot.getBinding)
 +  const content = (
 +    <RootLayoutContext.Provider value={slot.requestLayout}>
 +      {renderItem(renderers, entry.item, index)}
@@ -996,7 +1435,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -140,24 +172,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -140,24 +170,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -1031,7 +1470,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
        }, () => {
          if (connected === false) {
            return
-@@ -172,12 +201,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -172,12 +199,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
              entries.delete(id)
            }
          }
@@ -1050,7 +1489,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
          applying = false
          const next = pending
          pending = undefined
-@@ -202,14 +235,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -202,14 +233,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals = []
    for (const slot of slots.values()) {
@@ -1067,7 +1506,7 @@ index 1f1c5427aac..8c1a14a7f76 100644
  
    return (
 diff --git a/src/index.ts b/src/index.ts
-index eb394a48916..9038e225f08 100644
+index eb394a4..9038e22 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -28,6 +28,7 @@ export {

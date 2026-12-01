@@ -108,6 +108,7 @@ import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
+  commentPreviewMarkdown,
   TimelineCommentRow,
   TimelineCommitRow,
   TimelineDiscussionRow,
@@ -950,7 +951,9 @@ export function PullRequestScreen() {
       for (const event of events) {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
-        prewarmMarkdown(event.comment.body, theme, m, { width: commentWidth });
+        prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
+          width: commentWidth,
+        });
         prewarmed += 1;
         if (prewarmed >= 30) break;
       }

@@ -283,7 +283,9 @@ function EventHeader(props: {
 
 const COLLAPSED_LENGTH = 1200;
 
-function collapsedMarkdown(body: string) {
+export function commentPreviewMarkdown(body: string): string {
+  const long = body.length > 450 || hasMoreLines(body, 8);
+  if (!long) return body;
   return body.slice(
     0,
     splitsSurrogatePair(body, COLLAPSED_LENGTH) ? COLLAPSED_LENGTH - 1 : COLLAPSED_LENGTH,
@@ -335,7 +337,7 @@ const TimelineComment = memo(function TimelineComment(props: {
         <View layout={COMMENT_CARD_LAYOUT} style={styles.card}>
           <View layout={long && !expanded ? COMMENT_COLLAPSED_LAYOUT : COMMENT_EXPANDED_LAYOUT}>
             <ForgeMarkdown
-              text={long && !expanded ? collapsedMarkdown(comment.body) : comment.body}
+              text={long && !expanded ? commentPreviewMarkdown(comment.body) : comment.body}
             />
           </View>
           {long ? (

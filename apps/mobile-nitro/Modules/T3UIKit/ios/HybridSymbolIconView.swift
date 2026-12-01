@@ -1,4 +1,5 @@
 internal import NitroModules
+internal import QuartzCore
 internal import ReactNitroRenderer
 internal import UIKit
 
@@ -58,11 +59,21 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
     updateImage()
   }
 
+  private func setLayerContents(_ contents: Any?, scale: CGFloat? = nil) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let scale, view.layer.contentsScale != scale {
+      view.layer.contentsScale = scale
+    }
+    view.layer.contents = contents
+    CATransaction.commit()
+  }
+
   private func updateImage() {
     guard !name.isEmpty, size > 0 else {
       if appliedKey != nil {
         appliedKey = nil
-        view.layer.contents = nil
+        setLayerContents(nil)
       }
       return
     }
@@ -80,8 +91,7 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
     appliedKey = key
 
     if let cached = Self.rasterCache[key] {
-      if view.layer.contentsScale != scale { view.layer.contentsScale = scale }
-      view.layer.contents = cached
+      setLayerContents(cached, scale: scale)
       return
     }
 
@@ -90,7 +100,7 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
       UIImage(systemName: name, withConfiguration: config)
       ?? UIImage(systemName: Self.fallbackName, withConfiguration: config)
     else {
-      view.layer.contents = nil
+      setLayerContents(nil)
       return
     }
 
@@ -117,12 +127,11 @@ final class HybridSymbolIconView: HybridSymbolIconViewSpec {
       tinted.draw(in: CGRect(origin: .zero, size: targetSize))
     }
     guard let cgImage = rendered.cgImage else {
-      view.layer.contents = nil
+      setLayerContents(nil)
       return
     }
     if Self.rasterCache.count >= 512 { Self.rasterCache.removeAll(keepingCapacity: true) }
     Self.rasterCache[key] = cgImage
-    if view.layer.contentsScale != scale { view.layer.contentsScale = scale }
-    view.layer.contents = cgImage
+    setLayerContents(cgImage, scale: scale)
   }
 }

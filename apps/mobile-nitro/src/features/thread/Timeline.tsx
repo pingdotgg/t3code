@@ -281,7 +281,8 @@ export const CopyButton = memo(function CopyButton(props: {
   readonly size?: number;
 }) {
   const theme = useTheme();
-  const [copied, setCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const copied = copiedText === props.text && props.text.length > 0;
   const size = props.size ?? 28;
   const layout =
     size === 28
@@ -297,10 +298,14 @@ export const CopyButton = memo(function CopyButton(props: {
   return (
     <Pressable
       onPress={() => {
-        if (props.text.length === 0) return;
-        t3Platform().copyText(props.text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+        const text = props.text;
+        if (text.length === 0) return;
+        t3Platform().copyText(text);
+        setCopiedText(text);
+        setTimeout(
+          () => setCopiedText((current) => (current === text ? null : current)),
+          COPY_FEEDBACK_MS,
+        );
       }}
       layout={layout}
     >
@@ -806,7 +811,8 @@ const WorkRow = memo(function WorkRow(props: {
   const m = useMessages();
   const { toggleRow, threadRef } = useActions();
   const { row, expanded } = props;
-  const [copied, setCopied] = useState(false);
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
@@ -833,9 +839,13 @@ const WorkRow = memo(function WorkRow(props: {
           else if (canExpand) toggleRow(row.id, row.groupStandIn?.groupId);
         }}
         onLongPress={() => {
+          const id = row.id;
           t3Platform().copyText(row.getCopyText());
-          setCopied(true);
-          setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+          setCopiedRowId(id);
+          setTimeout(
+            () => setCopiedRowId((current) => (current === id ? null : current)),
+            COPY_FEEDBACK_MS,
+          );
         }}
         layout={WORK_TOGGLE_ROW}
       >

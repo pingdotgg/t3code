@@ -455,6 +455,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   CGFloat _lastLaidOutHeight;
   CGFloat _lastViewportScrollY;
   BOOL _viewportSettled;
+  BOOL _needsSegmentViewportSync;
 }
 
 static void *kT3MarkdownGeometryContext = &kT3MarkdownGeometryContext;
@@ -484,19 +485,32 @@ static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id targe
   }
 }
 
-static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOOL refresh)
+static void T3SyncTextSegmentViewport(EnrichedMarkdownInternalText *text, ENRMVisibleArea *area, BOOL forceLayout,
+                                      BOOL refresh)
+{
+  text.visibleArea = area;
+  // Prewarmed views have their frame set off-window, so layoutSubviews never ran and
+  // ENRMTextViewport._contentFrame (and UITextView's canvas) can still be uninitialized.
+  if (forceLayout || (text.bounds.size.width > 0 && text.textView.bounds.size.width <= 0)) {
+    [text setNeedsLayout];
+    [text layoutIfNeeded];
+    [text.textView setNeedsLayout];
+    [text.textView layoutIfNeeded];
+  }
+  if (refresh) {
+    [text refreshAfterWindowAttach];
+  } else {
+    [text updateViewport];
+  }
+}
+
+static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
 {
   for (UIView *subview in view.subviews) {
     if ([subview isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)subview;
-      text.visibleArea = area;
-      if (refresh) {
-        [text refreshAfterWindowAttach];
-      } else {
-        [text updateViewport];
-      }
+      T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)subview, area, forceLayout, refresh);
     } else if (![subview isKindOfClass:[UITextView class]]) {
-      T3UpdateNestedTextViewports(subview, area, refresh);
+      T3UpdateNestedTextViewports(subview, area, forceLayout, refresh);
     }
   }
 }
@@ -1017,7 +1031,9 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
       for (UIView *view in _segmentViews) {
         [self attachSegmentView:view];
         [self addSubview:view];
+        [view setNeedsLayout];
       }
+      _needsSegmentViewportSync = YES;
       [self setNeedsLayout];
       return;
     }
@@ -1114,6 +1130,7 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
     }
   }];
   os_signpost_interval_end(log, signpost, "Markdown reconcile views");
+  _needsSegmentViewportSync = YES;
   [self setNeedsLayout];
 }
 
@@ -1207,6 +1224,8 @@ static CGFloat sLastMeasuredWidth = 0;
       CGRect frame = _segmentFrames[index];
       if (!CGRectEqualToRect(segment.frame, frame)) {
         segment.frame = frame;
+      } else if (_needsSegmentViewportSync) {
+        [segment setNeedsLayout];
       }
     }
     // Text draws only its on-screen part and starts following scrolling when it first works that
@@ -1229,6 +1248,7 @@ static CGFloat sLastMeasuredWidth = 0;
     _viewportSettled = NO;
     return;
   }
+  _needsSegmentViewportSync = YES;
   [self updateDrawnSegments];
 }
 
@@ -1237,6 +1257,7 @@ static CGFloat sLastMeasuredWidth = 0;
   for (CALayer *layer in _observedLayers) {
     [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
     [layer removeObserver:self forKeyPath:@"bounds" context:kT3MarkdownGeometryContext];
+    [layer removeObserver:self forKeyPath:@"hidden" context:kT3MarkdownGeometryContext];
   }
   if (NSThread.isMainThread) {
     [self stashCurrentSegmentsInWarmCache];
@@ -1244,8 +1265,8 @@ static CGFloat sLastMeasuredWidth = 0;
 }
 
 /// Text follows its scroll view's bounds, but a list also moves or resizes cells (e.g. expanding a
-/// collapsed description) without scrolling. Observing position and bounds up to the scroll view
-/// keeps the drawn tiles synced across layout changes.
+/// collapsed description) without scrolling. Observing position, bounds and hidden up to the scroll
+/// view keeps the drawn tiles synced across layout and cell-recycle visibility changes.
 - (void)observeGeometry
 {
   NSMutableArray<CALayer *> *layers = [NSMutableArray array];
@@ -1271,11 +1292,13 @@ static CGFloat sLastMeasuredWidth = 0;
   for (CALayer *layer in _observedLayers) {
     [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
     [layer removeObserver:self forKeyPath:@"bounds" context:kT3MarkdownGeometryContext];
+    [layer removeObserver:self forKeyPath:@"hidden" context:kT3MarkdownGeometryContext];
   }
   _observedLayers = layers;
   for (CALayer *layer in layers) {
     [layer addObserver:self forKeyPath:@"position" options:0 context:kT3MarkdownGeometryContext];
     [layer addObserver:self forKeyPath:@"bounds" options:0 context:kT3MarkdownGeometryContext];
+    [layer addObserver:self forKeyPath:@"hidden" options:0 context:kT3MarkdownGeometryContext];
   }
 }
 
@@ -1289,6 +1312,7 @@ static CGFloat sLastMeasuredWidth = 0;
     return;
   }
   if (self.window == nil || self.hidden || _enclosingCell.hidden) {
+    _viewportSettled = NO;
     return;
   }
   [self updateDrawnSegments];
@@ -1299,10 +1323,11 @@ static CGFloat sLastMeasuredWidth = 0;
 - (void)updateDrawnSegmentsFromScroll
 {
   if (self.window == nil || self.hidden || _enclosingCell.hidden) {
+    _viewportSettled = NO;
     return;
   }
   UIScrollView *scrollView = _enclosingScrollView;
-  if (_viewportSettled && scrollView != nil) {
+  if (_viewportSettled && !_needsSegmentViewportSync && scrollView != nil) {
     CGFloat scrollY = scrollView.contentOffset.y;
     if (fabs(scrollY - _lastViewportScrollY) < 96.0) {
       return;
@@ -1316,17 +1341,23 @@ static CGFloat sLastMeasuredWidth = 0;
   if (self.window == nil || _segmentViews.count == 0) {
     return;
   }
+  if (self.hidden || _enclosingCell.hidden) {
+    _viewportSettled = NO;
+    return;
+  }
+  const BOOL forceLayout = _needsSegmentViewportSync;
+  if (self.bounds.size.width > 0) {
+    _needsSegmentViewportSync = NO;
+  }
   if (_enclosingScrollView != nil) {
     _lastViewportScrollY = _enclosingScrollView.contentOffset.y;
-    _viewportSettled = YES;
+    _viewportSettled = (self.bounds.size.width > 0);
   }
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
-      text.visibleArea = _visibleArea;
-      [text updateViewport];
+      T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)segment, _visibleArea, forceLayout, NO);
     } else {
-      T3UpdateNestedTextViewports(segment, _visibleArea, NO);
+      T3UpdateNestedTextViewports(segment, _visibleArea, forceLayout, NO);
     }
   }
 }
@@ -1336,17 +1367,23 @@ static CGFloat sLastMeasuredWidth = 0;
   if (self.window == nil || _segmentViews.count == 0) {
     return;
   }
+  if (self.hidden || _enclosingCell.hidden) {
+    _viewportSettled = NO;
+    return;
+  }
+  const BOOL forceLayout = _needsSegmentViewportSync;
+  if (self.bounds.size.width > 0) {
+    _needsSegmentViewportSync = NO;
+  }
   if (_enclosingScrollView != nil) {
     _lastViewportScrollY = _enclosingScrollView.contentOffset.y;
-    _viewportSettled = YES;
+    _viewportSettled = (self.bounds.size.width > 0);
   }
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
-      text.visibleArea = _visibleArea;
-      [text refreshAfterWindowAttach];
+      T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)segment, _visibleArea, forceLayout, YES);
     } else {
-      T3UpdateNestedTextViewports(segment, _visibleArea, YES);
+      T3UpdateNestedTextViewports(segment, _visibleArea, forceLayout, YES);
     }
   }
 }
