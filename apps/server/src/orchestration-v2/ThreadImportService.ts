@@ -9,6 +9,7 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpImportedMessage,
+  OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
   type ProviderInteractionMode,
@@ -37,6 +38,23 @@ import * as ImportedHistory from "./importedHistory.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
+
+/**
+ * Opens a refusal raised while preparing the checkout of a thread that does not exist yet. A
+ * sender that lost an earlier reply may release its copy only on this one: the thread-exists and
+ * link refusals carry the same code and say nothing about what the destination holds.
+ */
+export const REFUSED_BEFORE_WRITE = "Nothing was created there. ";
+
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+
+const refusedBeforeWrite = <E>(error: E): E | OrchestratorMcpFailure =>
+  isMcpFailure(error)
+    ? new OrchestratorMcpFailure({
+        code: error.code,
+        message: `${REFUSED_BEFORE_WRITE}${error.message}`,
+      })
+    : error;
 
 /** What a moved thread starts with when its move names nothing else and brings git work. */
 export const DEFAULT_CONTINUATION =
@@ -134,7 +152,10 @@ export class ThreadImportService extends Context.Service<
   {
     readonly importThread: <E = never>(
       input: ImportInput<E>,
-    ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
+    ) => Effect.Effect<
+      OrchestratorMcpThreadImportResult,
+      ThreadImportError | E | OrchestratorMcpFailure
+    >;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -524,13 +545,14 @@ const make = Effect.gen(function* () {
             input.workspace === undefined
               ? undefined
               : yield* fallback === undefined
-                  ? input.workspace
+                  ? input.workspace.pipe(Effect.mapError(refusedBeforeWrite))
                   : input.workspace.pipe(
                       Effect.provideService(ReturningCheckout, {
                         _tag: "FreshBranch",
                         branch: fallback.branch,
                         reason: fallback.reason,
                       }),
+                      Effect.mapError(refusedBeforeWrite),
                     );
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {

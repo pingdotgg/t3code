@@ -39,6 +39,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import {
   DEFAULT_CONTINUATION,
   DEFAULT_CONVERSATION_CONTINUATION,
+  REFUSED_BEFORE_WRITE,
 } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -482,7 +483,12 @@ const make = Effect.gen(function* () {
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
-        uncertain = false;
+        uncertain =
+          handoff.confirmingImport === true &&
+          !(
+            reply.failure.code === "invalid_request" &&
+            reply.failure.message.startsWith(REFUSED_BEFORE_WRITE)
+          );
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;
