@@ -967,6 +967,26 @@ const make = Effect.gen(function* () {
       const firstForkRead = yield* recordCachePartTurn(row, threadId, lastRequestAt).pipe(
         provideSql,
       );
+      // A throwaway that sent its parent chat's saved summary used it up once its request went
+      // out: today that wake resets the chat. One that never sent leaves the summary as it was.
+      if (
+        threadId.startsWith(OWNER_FORK_THREAD_PREFIX) &&
+        lastRequestAt !== null &&
+        sessionContext !== undefined
+      ) {
+        const [own] = yield* sql<{ summarized: number | null; chatId: string | null }>`SELECT
+            json_extract(w.carry_json, '$.reason') = 'summary'
+              AND json_type(w.carry_json, '$.throwaway') = 'true' AS summarized,
+            t.chat_id AS "chatId"
+          FROM kin_wakeups w
+          JOIN kin_agent_threads t ON t.org_id = w.org_id AND t.thread_id = w.thread_id
+          WHERE w.org_id = ${row.orgId} AND w.wakeup_id = ${row.wakeupId}`;
+        const parent =
+          own?.summarized === 1 && own.chatId !== null
+            ? yield* ownerThreadOf(row.orgId, row.agentId, own.chatId)
+            : undefined;
+        if (parent !== undefined) yield* sessionContext.forget(parent).pipe(provideSql);
+      }
       const { now, wallNow } = yield* carryClocks;
       const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
       const [shadow] = yield* sql<{
@@ -1822,6 +1842,7 @@ const make = Effect.gen(function* () {
       json_type(carry_json, '$.missed') IS 'true' AS missed, started_at AS "startedAt"
       FROM kin_wakeups WHERE org_id = ${orgId} AND agent_id = ${agentId}
         AND kind = 'turn' AND json_extract(carry_json, '$.sent') = 'fork'
+        AND last_request_at IS NOT NULL
       ORDER BY started_at DESC, wakeup_id DESC LIMIT 2`;
     const [latest, earlier] = recent;
     if (latest?.missed !== 1 || earlier?.missed !== 1) return false;
@@ -3023,8 +3044,6 @@ const make = Effect.gen(function* () {
                 beside,
                 seen,
                 forkSource,
-                // A summary saved while this wake waited for the chat goes with it, once.
-                consumesSummary: parentThread !== undefined && summarized,
               };
             });
             const send = yield* (
@@ -3040,7 +3059,6 @@ const make = Effect.gen(function* () {
                   beside: undefined,
                   seen: undefined,
                   forkSource: undefined,
-                  consumesSummary: false,
                 };
                 if (parentThread === undefined)
                   return Effect.logWarning("Kin session carry shadow recording failed", {
@@ -3195,10 +3213,6 @@ const make = Effect.gen(function* () {
             row = { ...row, runId: run.id };
             yield* sql`UPDATE kin_wakeups SET run_id = ${run.id}, launched_at = ${yield* Clock.currentTimeMillis}
               WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId} AND agent_id = ${agentId} AND status = 'running'`;
-            // Dispatched with the parent's summary: today this wake resets the chat, so the session
-            // it summarized is not offered again. A wake that fails before dispatch leaves it.
-            if (send.consumesSummary && parentThread !== undefined)
-              yield* sessionContext?.forget(parentThread).pipe(provideSql) ?? Effect.void;
             // A pause or a join that landed during launch found no run to stop; stop it here.
             if ((yield* paused(orgId)) || (yield* isAborted(row)))
               yield* threads.interruptThread({
