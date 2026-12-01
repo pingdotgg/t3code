@@ -4077,9 +4077,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         for (let i = state.startBuffered; i <= state.endBuffered; i++) {
           const item = groupedFeed[i];
           if (!item) continue;
-          const displayed =
-            disclosure.isMoving() &&
-            state.elementAtIndex(i)?.firstElementChild?.getBoundingClientRect().top;
+          const displayed = disclosure.isMoving()
+            ? state.elementAtIndex(i)?.firstElementChild?.getBoundingClientRect().top
+            : undefined;
           positions.set(
             item.id,
             displayed != null && anchorTop !== undefined
