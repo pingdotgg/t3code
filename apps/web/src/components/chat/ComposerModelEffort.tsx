@@ -493,12 +493,17 @@ function OptionSwitchRow(props: {
   const gt = useGT();
   const { descriptor, traits } = props;
   const checked = descriptor.currentValue === true;
+  const stateLabel = checked
+    ? gt("On", { $context: "option state" })
+    : gt("Off", { $context: "option state" });
   return (
     <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
       <OptionRowText
         label={descriptor.label}
         value={
-          checked ? gt("On", { $context: "option state" }) : gt("Off", { $context: "option state" })
+          descriptor.id === "maxMode" && descriptor.description
+            ? `${stateLabel} · ${descriptor.description}`
+            : stateLabel
         }
       />
       <Switch

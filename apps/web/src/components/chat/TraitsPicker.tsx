@@ -477,6 +477,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           <MenuGroup>
             <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
               {descriptor.label}
+              {descriptor.id === "maxMode" && descriptor.description ? (
+                <span className="ms-2 font-normal">{descriptor.description}</span>
+              ) : null}
             </div>
             <MenuRadioGroup
               value={descriptor.currentValue === true ? "on" : "off"}

@@ -1,4 +1,5 @@
 import {
+  ProviderSetupError,
   type ServerProviderAuth,
   type ServerProviderModel,
   type TraeCliSettings,
@@ -15,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import { reasoningEffortLabel } from "./CodexProvider.ts";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 
 export function normalizeTraeCliPayload(method: string, payload: unknown): unknown {
   if (!Predicate.isObject(payload) || Array.isArray(payload)) return payload;
@@ -82,7 +84,11 @@ const TraeCliModelListResponse = Schema.Struct({
       businessMetadata: Schema.optionalKey(
         Schema.Struct({
           variants: Schema.optionalKey(
-            Schema.Struct({ max_key: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+            Schema.Struct({
+              max_key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+              standard_context_window: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+              max_context_window: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+            }),
           ),
         }),
       ),
@@ -101,40 +107,63 @@ export const parseTraeCliModels = Effect.fn("TraeCliProvider.parseModels")(funct
   response: unknown,
 ) {
   const page = yield* decodeModels(response);
-  const models: ReadonlyArray<ServerProviderModel> = page.data.map((model) => ({
-    slug: model.model,
-    name: model.displayName,
-    isCustom: false,
-    isDefault: model.isDefault,
-    supportsTextGeneration: false,
-    capabilities: createModelCapabilities({
-      optionDescriptors: [
-        ...(model.supportedReasoningEfforts?.length
-          ? [
-              {
-                id: "reasoningEffort",
-                label: "Reasoning",
-                type: "select" as const,
-                ...(model.defaultReasoningEffort
-                  ? { currentValue: model.defaultReasoningEffort }
-                  : {}),
-                options: model.supportedReasoningEfforts.map((effort) => ({
-                  id: effort.reasoningEffort,
-                  label: reasoningEffortLabel(effort.reasoningEffort),
-                  description: effort.description,
-                  isDefault: effort.reasoningEffort === model.defaultReasoningEffort,
-                })),
-              },
-            ]
-          : []),
-        ...(model.businessMetadata?.variants?.max_key?.trim()
-          ? [{ id: "maxMode", label: "Max Mode", type: "boolean" as const, currentValue: false }]
-          : []),
-      ],
-    }),
-  }));
+  const models: ReadonlyArray<ServerProviderModel> = page.data.map((model) => {
+    const variants = model.businessMetadata?.variants;
+    const standardWindow = variants?.standard_context_window;
+    const maxWindow = variants?.max_context_window;
+    const maxDescription =
+      standardWindow != null && standardWindow > 0 && maxWindow != null && maxWindow > 0
+        ? `${formatTokens(standardWindow)} → ${formatTokens(maxWindow)}`
+        : undefined;
+    return {
+      slug: model.model,
+      name: model.displayName,
+      isCustom: false,
+      isDefault: model.isDefault,
+      supportsTextGeneration: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          ...(model.supportedReasoningEfforts?.length
+            ? [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select" as const,
+                  ...(model.defaultReasoningEffort
+                    ? { currentValue: model.defaultReasoningEffort }
+                    : {}),
+                  options: model.supportedReasoningEfforts.map((effort) => ({
+                    id: effort.reasoningEffort,
+                    label: reasoningEffortLabel(effort.reasoningEffort),
+                    description: effort.description,
+                    isDefault: effort.reasoningEffort === model.defaultReasoningEffort,
+                  })),
+                },
+              ]
+            : []),
+          ...(model.businessMetadata?.variants?.max_key?.trim()
+            ? [
+                {
+                  id: "maxMode",
+                  label: "Max Mode",
+                  type: "boolean" as const,
+                  currentValue: false,
+                  ...(maxDescription ? { description: maxDescription } : {}),
+                },
+              ]
+            : []),
+        ],
+      }),
+    };
+  });
   return { models, nextCursor: page.nextCursor };
 });
+
+export function traeCliModelBackendVariant(modelSelection: ModelSelection): "max" | "standard" {
+  return getModelSelectionBooleanOptionValue(modelSelection, "maxMode") === true
+    ? "max"
+    : "standard";
+}
 
 export const applyTraeCliModelSelection = Effect.fn("TraeCliProvider.applyModelSelection")(
   function* (
@@ -143,14 +172,28 @@ export const applyTraeCliModelSelection = Effect.fn("TraeCliProvider.applyModelS
     modelSelection: ModelSelection | undefined,
   ) {
     if (modelSelection === undefined) return;
-    yield* client.raw.request("thread/settings/update", {
-      threadId,
-      model: modelSelection.model,
-      modelBackendVariant:
-        getModelSelectionBooleanOptionValue(modelSelection, "maxMode") === true
-          ? "max"
-          : "standard",
-    });
+    yield* client.raw
+      .request("thread/settings/update", {
+        threadId,
+        model: modelSelection.model,
+        modelBackendVariant: traeCliModelBackendVariant(modelSelection),
+      })
+      .pipe(
+        Effect.catchTags({
+          CodexAppServerRequestError: (cause) => {
+            if (cause.code !== -32601) return Effect.fail(cause);
+            return Effect.fail(
+              new ProviderSetupError({
+                instanceId: modelSelection.instanceId,
+                operation: "model-settings",
+                detail:
+                  "This TRAE CLI does not support the required model settings API. Run `traecli update` on the server to install the latest version, then retry.",
+                cause,
+              }),
+            );
+          },
+        }),
+      );
   },
 );
 

@@ -5,6 +5,8 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   parseTraeCliAccount,
   parseTraeCliModels,
@@ -19,6 +21,56 @@ const decodeSettings = Schema.decodeSync(TraeCliSettings);
 const customSettings = decodeSettings({ customModels: ["custom-model"] });
 
 describe("TRAE native protocol", () => {
+  it.effect.each([
+    { maxMode: false, code: -32601 },
+    { maxMode: true, code: -32601 },
+    { maxMode: false, code: -32602 },
+  ])("handles unavailable settings updates (Max: $maxMode, code: $code)", ({ maxMode, code }) =>
+    Effect.gen(function* () {
+      const client = yield* CodexClient.CodexAppServerClient;
+      const result = yield* applyTraeCliModelSelection(client, "legacy-thread", {
+        instanceId: ProviderInstanceId.make("traecli"),
+        model: "GPT-5.6-Luna",
+        options: [{ id: "maxMode", value: maxMode }],
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result));
+      if (!Result.isFailure(result)) return;
+      if (code === -32601) {
+        const failure = makeProviderFailure({ cause: result.failure });
+        assert.include(failure.message, "traecli update");
+        assert.notInclude(failure.message, "Private CLI detail");
+      } else {
+        assert.equal(result.failure._tag, "CodexAppServerRequestError");
+      }
+    }).pipe(
+      Effect.provide(
+        CodexReplay.layerReplay({
+          provider: "codex",
+          protocol: "codex.app-server",
+          version: "0.144.0",
+          scenario: "trae-legacy-settings",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: {
+                id: 1,
+                method: "thread/settings/update",
+                params: {
+                  threadId: "legacy-thread",
+                  model: "GPT-5.6-Luna",
+                  modelBackendVariant: maxMode ? "max" : "standard",
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: { id: 1, error: { code, message: "Private CLI detail" } },
+            },
+          ],
+        }),
+      ),
+    ),
+  );
   it.effect("switches Max per thread and explicitly restores the standard backend", () =>
     Effect.gen(function* () {
       const selections = [
@@ -137,7 +189,13 @@ describe("TRAE native protocol", () => {
               { reasoningEffort: "high", description: "Thorough" },
             ],
             traeBusiness: { backendVariants: ["native"] },
-            businessMetadata: { variants: { max_key: "seed-code__max" } },
+            businessMetadata: {
+              variants: {
+                max_key: "seed-code__max",
+                standard_context_window: 200_000,
+                max_context_window: 1_000_000,
+              },
+            },
           },
         ],
         nextCursor: "page-2",
@@ -161,6 +219,7 @@ describe("TRAE native protocol", () => {
         label: "Max Mode",
         type: "boolean",
         currentValue: false,
+        description: "200K → 1M",
       });
       for (const businessMetadata of [undefined, { variants: { max_key: null } }]) {
         const standard = yield* parseTraeCliModels({

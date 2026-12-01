@@ -262,6 +262,7 @@ function DisclosureRow(props: {
 
 function SwitchRow(props: {
   readonly label: string;
+  readonly description?: string;
   readonly value: boolean;
   readonly onValueChange: (value: boolean) => void;
   readonly isLast?: boolean;
@@ -273,7 +274,12 @@ function SwitchRow(props: {
         !props.isLast && "border-b border-border-subtle",
       )}
     >
-      <Text className="text-sm font-t3-medium text-foreground">{props.label}</Text>
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm font-t3-medium text-foreground">{props.label}</Text>
+        {props.description ? (
+          <Text className="text-xs text-foreground-muted">{props.description}</Text>
+        ) : null}
+      </View>
       <ThemedSwitch
         accessibilityLabel={props.label}
         onValueChange={props.onValueChange}
@@ -1033,6 +1039,7 @@ function ThreadSettingsOptionsItem(props: {
             >
               <SwitchRow
                 label={descriptor.label}
+                description={descriptor.id === "maxMode" ? descriptor.description : undefined}
                 value={descriptor.currentValue ?? false}
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
               />

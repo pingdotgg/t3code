@@ -89,7 +89,13 @@ function Column({ maxOnly = false }: { maxOnly?: boolean }) {
               isCustom: false,
               capabilities: createModelCapabilities({
                 optionDescriptors: [
-                  { id: "maxMode", label: "Max Mode", type: "boolean", currentValue: false },
+                  {
+                    id: "maxMode",
+                    label: "Max Mode",
+                    type: "boolean",
+                    currentValue: false,
+                    description: "200K → 1M",
+                  },
                 ],
               }),
             },
@@ -114,11 +120,13 @@ function Column({ maxOnly = false }: { maxOnly?: boolean }) {
 it("keeps Max Mode usable without reasoning levels and allows switching it back off", async () => {
   await using screen = await render(<Column maxOnly />, { router: false }); // no routes involved
   const toggle = screen.getByRole("switch", { name: "Max Mode" });
+  await expect.element(screen.getByText("Off · 200K → 1M", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode Off");
   await expect.element(toggle).toHaveAttribute("aria-checked", "false");
   await userEvent.click(screen.getByText("Max Mode", { exact: true }));
   await expect.element(toggle).toHaveAttribute("aria-checked", "true");
   await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode On");
+  await expect.element(screen.getByText("On · 200K → 1M", { exact: true })).toBeVisible();
   await userEvent.click(screen.getByText("Max Mode", { exact: true }));
   await expect.element(toggle).toHaveAttribute("aria-checked", "false");
   await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode Off");

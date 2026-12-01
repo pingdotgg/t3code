@@ -218,11 +218,14 @@ managed runtimes without a `PATH` entry.
 TRAE connects through its native app-server. It reads your existing
 TRAE login and models. To use another account or configuration, set **TRAE_HOME
 path** on that provider instance and sign in with `TRAE_HOME` set to the same
-directory. Update the CLI with `traecli update` on the server's machine.
+directory. Use the latest TRAE CLI; update it with `traecli update` on the
+server's machine. Older versions without the required model settings API
+are not supported.
 
 For TRAE models that offer a larger context window, enable **Max Mode** in the
 model options. The choice is saved with the thread; turn it off to return to the
 standard backend. Models without a Max backend do not show this option.
+The options show the standard and Max context limits when TRAE reports them.
 
 T3 Code warns when a provider version has known compatibility problems with your
 release. Check **Settings → Providers** on that environment for the recommended

@@ -1,6 +1,9 @@
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { applyTraeCliModelSelection } from "../../provider/TraeCliProvider.ts";
+import {
+  applyTraeCliModelSelection,
+  traeCliModelBackendVariant,
+} from "../../provider/TraeCliProvider.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -351,7 +354,7 @@ function appServerProtocolError(
 }
 
 const CODEX_THREAD_IN_USE_MESSAGE =
-  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
+  "This conversation is open in another TRAE client. Close it there, then send your message again.";
 
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 
@@ -543,7 +546,7 @@ function codexDynamicToolOutput(
   return item.success === false ? { success: false } : undefined;
 }
 
-const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(function* (
+const projectCodexDynamicToolItem = Effect.fn("TraeCliAdapterV2.projectDynamicToolItem")(function* (
   item: CodexDynamicToolItem,
 ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
   const output =
@@ -774,7 +777,7 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
-const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
+const buildCodexTurnStartParams = Effect.fn("TraeCliAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
     readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
@@ -889,13 +892,13 @@ function providerSession(input: {
   };
 }
 
-const getNativeThreadId = Effect.fn("CodexAdapterV2.getNativeThreadId")(function* (
+const getNativeThreadId = Effect.fn("TraeCliAdapterV2.getNativeThreadId")(function* (
   providerThread: OrchestrationV2ProviderThread,
 ) {
   const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
   if (nativeThreadId === undefined || nativeThreadId === null) {
     return yield* appServerProtocolError(
-      `Provider thread ${providerThread.id} is missing a native Codex thread id.`,
+      `Provider thread ${providerThread.id} is missing a native TRAE thread id.`,
       undefined,
       providerThread.driver,
     );
@@ -957,7 +960,7 @@ class CodexGoalObjectiveTooLongError extends Schema.TaggedError<CodexGoalObjecti
   { length: Schema.Number, limit: Schema.Number },
 ) {
   override get message() {
-    return `The goal objective is ${this.length} characters; Codex supports at most ${this.limit}. Shorten it and send /goal again. The current goal was not changed.`;
+    return `The goal objective is ${this.length} characters; TRAE supports at most ${this.limit}. Shorten it and send /goal again. The current goal was not changed.`;
   }
 }
 
@@ -1026,30 +1029,30 @@ const countTerminalTurnsAfterBoundary = (
   ).length;
 };
 
-const resolveCodexForkRollbackTurnCount = Effect.fn("CodexAdapterV2.resolveForkRollbackTurnCount")(
-  function* (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput) {
-    if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
-      return 0;
-    }
+const resolveCodexForkRollbackTurnCount = Effect.fn(
+  "TraeCliAdapterV2.resolveForkRollbackTurnCount",
+)(function* (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput) {
+  if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
+    return 0;
+  }
 
-    const rollbackTurnCount = countTerminalTurnsAfterBoundary(
-      providerTurnsForThread(input.sourceProviderTurns, input.sourceProviderThread),
-      input.providerTurnId,
-    );
-    if (rollbackTurnCount === null) {
-      return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
-        driver: input.sourceProviderThread.driver,
-        providerThreadId: input.sourceProviderThread.id,
-        cause: `Cannot fork Codex thread from provider turn ${input.providerTurnId}: source turn was not found in provider thread ${input.sourceProviderThread.id}.`,
-      });
-    }
+  const rollbackTurnCount = countTerminalTurnsAfterBoundary(
+    providerTurnsForThread(input.sourceProviderTurns, input.sourceProviderThread),
+    input.providerTurnId,
+  );
+  if (rollbackTurnCount === null) {
+    return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
+      driver: input.sourceProviderThread.driver,
+      providerThreadId: input.sourceProviderThread.id,
+      cause: `Cannot fork TRAE thread from provider turn ${input.providerTurnId}: source turn was not found in provider thread ${input.sourceProviderThread.id}.`,
+    });
+  }
 
-    return rollbackTurnCount;
-  },
-);
+  return rollbackTurnCount;
+});
 
 /** Codex lastTurnId is inclusive, atomically omitting later turns even in paginated threads. */
-const resolveCodexForkBoundary = Effect.fn("CodexAdapterV2.resolveForkBoundary")(function* (
+const resolveCodexForkBoundary = Effect.fn("TraeCliAdapterV2.resolveForkBoundary")(function* (
   input: ProviderAdapter.ProviderAdapterV2ForkThreadInput,
 ) {
   const rollbackTurnCount = yield* resolveCodexForkRollbackTurnCount(input);
@@ -1078,7 +1081,7 @@ const CodexThreadHistoryMetadata = Schema.Struct({
 });
 const decodeCodexThreadHistoryMetadata = Schema.decodeUnknownEffect(CodexThreadHistoryMetadata);
 
-const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapterV2.readThreadHistoryMetadata")(
+const readCodexThreadHistoryMetadata = Effect.fn("TraeCliAdapterV2.readThreadHistoryMetadata")(
   function* (
     raw: Pick<CodexClient.CodexAppServerClient["Service"]["raw"], "request">,
     threadId: string,
@@ -1100,7 +1103,7 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapterV2.readThreadHisto
   },
 );
 
-const resolveCodexRollbackTurnCount = Effect.fn("CodexAdapterV2.resolveRollbackTurnCount")(
+const resolveCodexRollbackTurnCount = Effect.fn("TraeCliAdapterV2.resolveRollbackTurnCount")(
   function* (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) {
     const providerTurns = input.providerThreadTurns;
     switch (input.target.type) {
@@ -1111,7 +1114,7 @@ const resolveCodexRollbackTurnCount = Effect.fn("CodexAdapterV2.resolveRollbackT
           return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
             driver: input.providerThread.driver,
             providerThreadId: input.providerThread.id,
-            cause: `Cannot roll back Codex thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn belongs to provider thread ${input.target.providerTurn.providerThreadId}.`,
+            cause: `Cannot roll back TRAE thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn belongs to provider thread ${input.target.providerTurn.providerThreadId}.`,
           });
         }
 
@@ -1123,7 +1126,7 @@ const resolveCodexRollbackTurnCount = Effect.fn("CodexAdapterV2.resolveRollbackT
           return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
             driver: input.providerThread.driver,
             providerThreadId: input.providerThread.id,
-            cause: `Cannot roll back Codex thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn was not found in durable provider turn history.`,
+            cause: `Cannot roll back TRAE thread ${input.providerThread.id} to provider turn ${input.target.providerTurn.id}: target turn was not found in durable provider turn history.`,
           });
         }
 
@@ -1500,7 +1503,7 @@ function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
-  readonly modelSelection?: { readonly model: string };
+  readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }): {
   readonly cwd?: string;
@@ -1521,6 +1524,9 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(input.modelSelection === undefined
+        ? {}
+        : { model_backend_variant: traeCliModelBackendVariant(input.modelSelection) }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}
@@ -1806,13 +1812,13 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
-    getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
+    getCapabilities: Effect.fn("TraeCliAdapterV2.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilitiesV2);
     }),
-    planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
+    planSelectionTransition: Effect.fn("TraeCliAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
-    openSession: Effect.fn("CodexAdapterV2.openSession")(
+    openSession: Effect.fn("TraeCliAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
         const resolvedRuntime =
@@ -1843,7 +1849,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
-        const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
+        const restoreAdditionalContext = Effect.fn("TraeCliAdapterV2.restoreAdditionalContext")(
           function* (threadId: string) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
             if (!context) return;
@@ -1871,7 +1877,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
           Effect.timeout("10 seconds"),
           Effect.catch((cause) =>
-            Effect.logWarning("Failed to restore Codex additional context after compaction.", {
+            Effect.logWarning("Failed to restore TRAE additional context after compaction.", {
               cause,
             }),
           ),
@@ -1919,7 +1925,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     const error = new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: CODEX_PROVIDER,
                       providerSessionId: input.providerSessionId,
-                      cause: `Codex app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}.`,
+                      cause: `TRAE app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}.`,
                     });
                     return Ref.set(initializeTimeout, error).pipe(
                       Effect.andThen(Queue.fail(events, error)),
@@ -1937,7 +1943,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               version &&
               brokenRuntimeError({
                 instanceId: adapterOptions.instanceId,
-                name: "Codex",
+                name: "TRAE",
                 version,
                 advisory,
               });
@@ -1959,7 +1965,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             ),
             Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
+              Effect.logDebug("TRAE config read failed.").pipe(
                 Effect.as<ReadonlyArray<string>>([]),
               ),
             ),
@@ -2060,7 +2066,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
         const appliedThreadNames = new Map<string, string>();
-        const applyThreadName = Effect.fn("CodexAdapterV2.applyThreadName")(function* (
+        const applyThreadName = Effect.fn("TraeCliAdapterV2.applyThreadName")(function* (
           threadId: string,
           name: string,
         ) {
@@ -2108,7 +2114,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         if (adapterOptions.watchCommandStops !== undefined) {
           yield* adapterOptions.watchCommandStops({
             variable: CODEX_COMMAND_ITEM_ENV,
-            onStop: Effect.fn("CodexAdapterV2.onCommandStop")(function* (itemId) {
+            onStop: Effect.fn("TraeCliAdapterV2.onCommandStop")(function* (itemId) {
               const running = yield* Ref.get(runningCommandItemsByTurn);
               if (![...running.values()].some((items) => items.has(itemId))) return;
               yield* Ref.update(userStoppedCommandItemIds, (current) =>
@@ -2183,7 +2189,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
         // Delegated threads share this session but have no one typing, so they never sample.
-        const samplePromptSuggestion = Effect.fn("CodexAdapterV2.samplePromptSuggestion")(
+        const samplePromptSuggestion = Effect.fn("TraeCliAdapterV2.samplePromptSuggestion")(
           function* (
             context: ActiveCodexTurnContext,
             nativeThreadId: string,
@@ -2214,7 +2220,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             });
           },
           Effect.catchCause((cause) =>
-            Effect.logDebug("orchestration-v2.codex-prompt-suggestion-failed", { cause }),
+            Effect.logDebug("orchestration-v2.traecli-prompt-suggestion-failed", { cause }),
           ),
         );
 
@@ -2232,7 +2238,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             });
           });
 
-        const clearImageWork = Effect.fn("CodexAdapterV2.clearImageWork")(function* (
+        const clearImageWork = Effect.fn("TraeCliAdapterV2.clearImageWork")(function* (
           context: ActiveCodexTurnContext,
         ) {
           for (const [id, input] of imageTurns.get(context.nativeTurnId)?.running ?? []) {
@@ -2283,7 +2289,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           yield* emitGoalUpdate(nativeThreadId);
         });
 
-        const emitMcpStartupFailures = Effect.fn("CodexAdapterV2.emitMcpStartupFailures")(
+        const emitMcpStartupFailures = Effect.fn("TraeCliAdapterV2.emitMcpStartupFailures")(
           function* (context: ActiveCodexTurnContext) {
             const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
             if (nativeThreadId == null) return;
@@ -2350,10 +2356,10 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
             turnItem: codexRetryTurnItem(context, providerRetry, "completed", updatedAt),
-          }).pipe(Effect.withSpan("CodexAdapterV2.completeProviderRetry"));
+          }).pipe(Effect.withSpan("TraeCliAdapterV2.completeProviderRetry"));
         });
 
-        const registerRootTurn = Effect.fn("CodexAdapterV2.registerRootTurn")(function* (input: {
+        const registerRootTurn = Effect.fn("TraeCliAdapterV2.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
@@ -2632,7 +2638,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
          * turn.terminal so the projection never keeps a forever-running command card.
          */
         const terminalizeRunningCommandItems = Effect.fn(
-          "CodexAdapterV2.terminalizeRunningCommandItems",
+          "TraeCliAdapterV2.terminalizeRunningCommandItems",
         )(function* (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
@@ -2704,48 +2710,44 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           }
         });
 
-        const terminateBackgroundTerminal = Effect.fn("CodexAdapterV2.terminateBackgroundTerminal")(
-          function* (nativeThreadId: string, processId: string) {
-            const response = yield* client.raw
-              .request("thread/backgroundTerminals/terminate", {
-                threadId: nativeThreadId,
-                processId,
-              })
-              .pipe(
-                Effect.catchTags({
-                  CodexAppServerProcessExitedError: () => Effect.succeed({ terminated: true }),
-                  CodexAppServerInputStreamEndedError: () => Effect.succeed({ terminated: true }),
-                  // Unloading kills terminals, so "thread not found" means nothing remains to stop.
-                  CodexAppServerRequestError: (error) =>
-                    isCodexThreadNotFoundError(error)
-                      ? Effect.succeed({ terminated: true })
-                      : Effect.fail(error),
-                }),
+        const terminateBackgroundTerminal = Effect.fn(
+          "TraeCliAdapterV2.terminateBackgroundTerminal",
+        )(function* (nativeThreadId: string, processId: string) {
+          const response = yield* client.raw
+            .request("thread/backgroundTerminals/terminate", {
+              threadId: nativeThreadId,
+              processId,
+            })
+            .pipe(
+              Effect.catchTags({
+                CodexAppServerProcessExitedError: () => Effect.succeed({ terminated: true }),
+                CodexAppServerInputStreamEndedError: () => Effect.succeed({ terminated: true }),
+                // Unloading kills terminals, so "thread not found" means nothing remains to stop.
+                CodexAppServerRequestError: (error) =>
+                  isCodexThreadNotFoundError(error)
+                    ? Effect.succeed({ terminated: true })
+                    : Effect.fail(error),
+              }),
+            );
+          const result = yield* decodeCodexBackgroundTerminalTerminateResponse(response);
+          if (result.terminated) return;
+          let cursor: string | null = null;
+          while (true) {
+            const response: unknown = yield* client.raw.request("thread/backgroundTerminals/list", {
+              threadId: nativeThreadId,
+              ...(cursor === null ? {} : { cursor }),
+            });
+            const page: CodexBackgroundTerminalsListPage =
+              yield* decodeCodexBackgroundTerminalsListResponse(response);
+            if (page.data.some((terminal) => terminal.processId === processId)) {
+              return yield* toProtocolError(
+                `TRAE background terminal ${processId} remained active after termination.`,
               );
-            const result = yield* decodeCodexBackgroundTerminalTerminateResponse(response);
-            if (result.terminated) return;
-            let cursor: string | null = null;
-            while (true) {
-              const response: unknown = yield* client.raw.request(
-                "thread/backgroundTerminals/list",
-                {
-                  threadId: nativeThreadId,
-                  ...(cursor === null ? {} : { cursor }),
-                },
-              );
-              const page: CodexBackgroundTerminalsListPage =
-                yield* decodeCodexBackgroundTerminalsListResponse(response);
-              if (page.data.some((terminal) => terminal.processId === processId)) {
-                return yield* toProtocolError(
-                  `Codex background terminal ${processId} remained active after termination.`,
-                );
-              }
-              if (page.nextCursor === null) return;
-              cursor = page.nextCursor;
             }
-          },
-          Effect.timeout("10 seconds"),
-        );
+            if (page.nextCursor === null) return;
+            cursor = page.nextCursor;
+          }
+        }, Effect.timeout("10 seconds"));
 
         /**
          * Yielded exec cells can start MCP / dynamic tools that never receive
@@ -2753,7 +2755,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
          * can outlive the root turn and must stay running.
          */
         const terminalizeRunningDynamicTools = Effect.fn(
-          "CodexAdapterV2.terminalizeRunningDynamicTools",
+          "TraeCliAdapterV2.terminalizeRunningDynamicTools",
         )(function* (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
@@ -2966,7 +2968,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   })
                   .pipe(
                     Effect.catch((cause) =>
-                      Effect.logWarning("orchestration-v2.codex-late-subagent-interrupt-failed", {
+                      Effect.logWarning("orchestration-v2.traecli-late-subagent-interrupt-failed", {
                         nativeThreadId,
                         nativeTurnId: turn.nativeTurnId,
                         cause,
@@ -2976,7 +2978,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                       duration: "10 seconds",
                       orElse: () =>
                         Effect.logWarning(
-                          "orchestration-v2.codex-late-subagent-interrupt-timeout",
+                          "orchestration-v2.traecli-late-subagent-interrupt-timeout",
                           {
                             nativeThreadId,
                             nativeTurnId: turn.nativeTurnId,
@@ -3569,7 +3571,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             return planId;
           });
 
-        const resolveCodexAttachment = Effect.fn("CodexAdapterV2.resolveCodexAttachment")(
+        const resolveCodexAttachment = Effect.fn("TraeCliAdapterV2.resolveCodexAttachment")(
           function* (attachment: ChatAttachment) {
             const attachmentPath = resolveAttachmentPath({
               attachmentsDir: serverConfig.attachmentsDir,
@@ -3596,7 +3598,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
         );
 
-        const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
+        const toCodexInput = Effect.fn("TraeCliAdapterV2.toCodexInput")(function* (
           turnInput: Pick<
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
@@ -3766,7 +3768,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           reasoningParts.set(key, { turnId, nativeItemId, stream, index });
           return key;
         };
-        const appendReasoning = Effect.fn("CodexAdapterV2.appendReasoning")(function* (
+        const appendReasoning = Effect.fn("TraeCliAdapterV2.appendReasoning")(function* (
           payload: { turnId: string; itemId: string; delta: string },
           stream: "summary" | "content",
           index: number,
@@ -3779,7 +3781,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           yield* resolveItemOrdinal(context, itemId);
           yield* reasoningDeltas.append({ turnId: payload.turnId, itemId, delta: payload.delta });
         });
-        const completeReasoning = Effect.fn("CodexAdapterV2.completeReasoning")(function* (
+        const completeReasoning = Effect.fn("TraeCliAdapterV2.completeReasoning")(function* (
           turnId: string,
           item: { id: string; summary?: ReadonlyArray<string>; content?: ReadonlyArray<string> },
         ) {
@@ -3924,7 +3926,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           });
 
         const buildCommandExecutionArtifacts = Effect.fn(
-          "CodexAdapterV2.buildCommandExecutionArtifacts",
+          "TraeCliAdapterV2.buildCommandExecutionArtifacts",
         )(function* (
           context: ActiveCodexTurnContext,
           item: Extract<
@@ -3993,7 +3995,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           return { node, turnItem };
         });
 
-        const buildFileChangeArtifacts = Effect.fn("CodexAdapterV2.buildFileChangeArtifacts")(
+        const buildFileChangeArtifacts = Effect.fn("TraeCliAdapterV2.buildFileChangeArtifacts")(
           function* (
             context: ActiveCodexTurnContext,
             item: Extract<
@@ -4064,7 +4066,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
         );
 
-        const buildWebSearchArtifacts = Effect.fn("CodexAdapterV2.buildWebSearchArtifacts")(
+        const buildWebSearchArtifacts = Effect.fn("TraeCliAdapterV2.buildWebSearchArtifacts")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly item: CodexWebSearchItem;
@@ -4123,7 +4125,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
         );
 
-        const buildDynamicToolArtifacts = Effect.fn("CodexAdapterV2.buildDynamicToolArtifacts")(
+        const buildDynamicToolArtifacts = Effect.fn("TraeCliAdapterV2.buildDynamicToolArtifacts")(
           function* (context: ActiveCodexTurnContext, item: CodexDynamicToolItem) {
             const updatedAt = yield* DateTime.now;
             const status = codexItemStatus(item.status);
@@ -4178,7 +4180,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
         );
 
-        const emitImageGenerationItem = Effect.fn("CodexAdapterV2.emitImageGenerationItem")(
+        const emitImageGenerationItem = Effect.fn("TraeCliAdapterV2.emitImageGenerationItem")(
           function* (
             context: ActiveCodexTurnContext,
             item: Extract<
@@ -4233,7 +4235,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
          * ingestion open past turn/completed; it runs off the notification
          * reader so a slow server cannot stall other events.
          */
-        const captureMcpApp = Effect.fn("CodexAdapterV2.captureMcpApp")(function* (
+        const captureMcpApp = Effect.fn("TraeCliAdapterV2.captureMcpApp")(function* (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
           item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
@@ -4344,7 +4346,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             }),
           );
 
-        const terminalizeMcpAppCaptures = Effect.fn("CodexAdapterV2.terminalizeMcpAppCaptures")(
+        const terminalizeMcpAppCaptures = Effect.fn("TraeCliAdapterV2.terminalizeMcpAppCaptures")(
           function* (context: ActiveCodexTurnContext, nativeTurnId: string) {
             const captures = (yield* Ref.get(pendingMcpAppCaptures)).get(nativeTurnId);
             if (captures === undefined) return;
@@ -4474,7 +4476,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             }, Effect.orDie),
         });
 
-        const buildTodoListArtifacts = Effect.fn("CodexAdapterV2.buildTodoListArtifacts")(
+        const buildTodoListArtifacts = Effect.fn("TraeCliAdapterV2.buildTodoListArtifacts")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly nativeItemId: string;
@@ -4550,7 +4552,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         );
 
         const buildApprovalRequestArtifacts = Effect.fn(
-          "CodexAdapterV2.buildApprovalRequestArtifacts",
+          "TraeCliAdapterV2.buildApprovalRequestArtifacts",
         )(function* (input: {
           readonly context: ActiveCodexTurnContext;
           readonly nativeItemId: string;
@@ -4647,7 +4649,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
         });
 
         const buildUserInputRequestArtifacts = Effect.fn(
-          "CodexAdapterV2.buildUserInputRequestArtifacts",
+          "TraeCliAdapterV2.buildUserInputRequestArtifacts",
         )(function* (input: {
           readonly context: ActiveCodexTurnContext;
           readonly nativeItemId: string;
@@ -4893,7 +4895,9 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterrupts(cause),
             (cause) =>
-              Effect.logWarning("orchestration-v2.codex-usage-limit-reset-read-failed", { cause }),
+              Effect.logWarning("orchestration-v2.traecli-usage-limit-reset-read-failed", {
+                cause,
+              }),
           ),
         );
 
@@ -5046,7 +5050,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               (goalsByNativeThread.get(payload.threadId)?.status === "active" ||
                 goalStops.has(payload.threadId))
             ) {
-              yield* Effect.logWarning("orchestration-v2.codex-goal-turn-without-run", {
+              yield* Effect.logWarning("orchestration-v2.traecli-goal-turn-without-run", {
                 nativeThreadId: payload.threadId,
                 nativeTurnId: payload.turn.id,
               });
@@ -5054,7 +5058,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 .request("thread/goal/set", { threadId: payload.threadId, status: "paused" })
                 .pipe(
                   Effect.catch((cause) =>
-                    Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
+                    Effect.logWarning("orchestration-v2.traecli-goal-pause-failed", { cause }),
                   ),
                   Effect.andThen(
                     client.request("turn/interrupt", {
@@ -5063,7 +5067,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     }),
                   ),
                   Effect.catch((cause) =>
-                    Effect.logWarning("orchestration-v2.codex-goal-turn-stop-failed", { cause }),
+                    Effect.logWarning("orchestration-v2.traecli-goal-turn-stop-failed", { cause }),
                   ),
                   Effect.forkIn(scope),
                 );
@@ -5189,7 +5193,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           }).pipe(Effect.orDie),
         );
 
-        const emitCompactionItem = Effect.fn("CodexAdapterV2.emitCompactionItem")(function* (
+        const emitCompactionItem = Effect.fn("TraeCliAdapterV2.emitCompactionItem")(function* (
           context: ActiveCodexTurnContext,
           nativeItemId: string,
           status: "running" | "completed" | "failed" | "interrupted" | "cancelled",
@@ -5779,7 +5783,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for approval turn ${payload.turnId}.`,
+                `No active TRAE turn context for approval turn ${payload.turnId}.`,
                 payload,
               );
             }
@@ -5850,7 +5854,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for file change approval turn ${payload.turnId}.`,
+                `No active TRAE turn context for file change approval turn ${payload.turnId}.`,
                 payload,
               );
             }
@@ -5922,7 +5926,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
+                `No active TRAE turn context for permissions approval turn ${payload.turnId}.`,
                 payload,
               );
             }
@@ -5996,7 +6000,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 : yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               yield* Effect.logWarning(
-                "Cancelled an MCP elicitation without an active Codex turn context.",
+                "Cancelled an MCP elicitation without an active TRAE turn context.",
                 { serverName: payload.serverName },
               );
               return {
@@ -6067,7 +6071,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for exec approval thread ${payload.conversationId}.`,
+                `No active TRAE turn context for exec approval thread ${payload.conversationId}.`,
                 payload,
               );
             }
@@ -6136,7 +6140,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for apply patch approval thread ${payload.conversationId}.`,
+                `No active TRAE turn context for apply patch approval thread ${payload.conversationId}.`,
                 payload,
               );
             }
@@ -6204,7 +6208,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
-                `No active Codex turn context for user input request turn ${payload.turnId}.`,
+                `No active TRAE turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
             }
@@ -6256,7 +6260,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           }).pipe(Effect.orDie),
         );
 
-        const makeRootTerminalEvent = Effect.fn("CodexAdapterV2.makeRootTerminalEvent")(
+        const makeRootTerminalEvent = Effect.fn("TraeCliAdapterV2.makeRootTerminalEvent")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly status: OrchestrationV2ProviderTurn["status"];
@@ -6438,7 +6442,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           }
         });
 
-        const emitOrDeferRootTerminal = Effect.fn("CodexAdapterV2.emitOrDeferRootTerminal")(
+        const emitOrDeferRootTerminal = Effect.fn("TraeCliAdapterV2.emitOrDeferRootTerminal")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly nativeTurnId: string;
@@ -6533,7 +6537,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           waitsForWake: boolean,
         ) {
           if (!waitsForWake) {
-            yield* Effect.logWarning("orchestration-v2.codex-goal-continuation-expired", {
+            yield* Effect.logWarning("orchestration-v2.traecli-goal-continuation-expired", {
               nativeThreadId,
             });
           }
@@ -6549,7 +6553,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 return emitGoalUpdate(nativeThreadId);
               }),
               Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
+                Effect.logWarning("orchestration-v2.traecli-goal-pause-failed", { cause }),
               ),
               Effect.ensuring(
                 turnTerminalizationPermit.withPermits(1)(settleGoalHold(hold, "completed")),
@@ -6598,7 +6602,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           yield* settleGoalHold(hold, "completed");
         });
 
-        const flushReadyRootTerminals = Effect.fn("CodexAdapterV2.flushReadyRootTerminals")(
+        const flushReadyRootTerminals = Effect.fn("TraeCliAdapterV2.flushReadyRootTerminals")(
           function* () {
             const activeTurnContexts = Array.from((yield* Ref.get(activeTurns)).values());
             const readyEvents = yield* Ref.modify(deferredRootTerminals, (current) => {
@@ -6625,7 +6629,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           },
         );
 
-        const projectGeneratedImages = Effect.fn("CodexAdapterV2.projectGeneratedImages")(
+        const projectGeneratedImages = Effect.fn("TraeCliAdapterV2.projectGeneratedImages")(
           function* (context: ActiveCodexTurnContext, nativeTurnId: string) {
             const state = imageTurns.get(nativeTurnId);
             const firstImageItemId = state?.saved.keys().next().value;
@@ -7029,7 +7033,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           );
 
         // A retry that ends on 429 is the same exhaustion responseTooManyFailedAttempts reports.
-        const failStalledProviderRetry = Effect.fn("CodexAdapterV2.failStalledProviderRetry")(
+        const failStalledProviderRetry = Effect.fn("TraeCliAdapterV2.failStalledProviderRetry")(
           function* (
             context: ActiveCodexTurnContext,
             state: ActiveCodexProviderRetry,
@@ -7060,7 +7064,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               .pipe(
                 Effect.timeout("10 seconds"),
                 Effect.catch((cause) =>
-                  Effect.logWarning("orchestration-v2.codex-stalled-retry-interrupt-failed", {
+                  Effect.logWarning("orchestration-v2.traecli-stalled-retry-interrupt-failed", {
                     nativeThreadId,
                     nativeTurnId: context.nativeTurnId,
                     cause,
@@ -7072,7 +7076,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
 
         // Codex can end an overloaded turn without retry advice. Continue its
         // persisted history with empty input instead of resending the user message.
-        const retryCapacityFailure = Effect.fn("CodexAdapterV2.retryCapacityFailure")(function* (
+        const retryCapacityFailure = Effect.fn("TraeCliAdapterV2.retryCapacityFailure")(function* (
           terminal: Parameters<typeof finalizeCodexTurn>[0],
         ) {
           const context = terminal.context;
@@ -7182,7 +7186,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                         Effect.gen(function* () {
                           if (yield* Deferred.isDone(pending)) return;
                           yield* Effect.logWarning(
-                            "orchestration-v2.codex-capacity-retry-start-failed",
+                            "orchestration-v2.traecli-capacity-retry-start-failed",
                             {
                               providerTurnId: context.providerTurnId,
                               cause,
@@ -7393,7 +7397,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     ),
                   ),
                   Effect.catch((cause) =>
-                    Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
+                    Effect.logWarning("orchestration-v2.traecli-goal-pause-failed", { cause }),
                   ),
                 );
             }
@@ -7431,7 +7435,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
 
         // Codex refuses to resume a session archived elsewhere until it is unarchived, and
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
-        const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
+        const resumeNativeThread = Effect.fn("TraeCliAdapterV2.resumeNativeThread")(function* (
           threadId: string,
           params: Record<string, unknown>,
         ) {
@@ -7458,7 +7462,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           );
         });
 
-        const startNativeTurn = Effect.fn("CodexAdapterV2.startNativeTurn")(
+        const startNativeTurn = Effect.fn("TraeCliAdapterV2.startNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
@@ -7471,7 +7475,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               .pipe(
                 Effect.map((response) => response.config.model_reasoning_summary ?? undefined),
                 Effect.catch(() =>
-                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+                  Effect.logDebug("TRAE config read failed.").pipe(Effect.as(undefined)),
                 ),
               );
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -7516,7 +7520,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CODEX_PROVIDER,
                 detail:
-                  "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
+                  "TRAE returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
               });
             }
             // A turn/started notification may have registered and completed this turn already.
@@ -7590,7 +7594,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
          * turn configuration (approvals, sandbox, model, plan mode), since a
          * turn Codex starts on its own reuses the last turn's settings.
          */
-        const runGoalCommand = Effect.fn("CodexAdapterV2.runGoalCommand")(
+        const runGoalCommand = Effect.fn("TraeCliAdapterV2.runGoalCommand")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
             command: OrchestrationV2GoalCommand,
@@ -7716,7 +7720,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             ),
           );
         const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
-          listTools: Effect.fn("CodexAdapterV2.listTools")(
+          listTools: Effect.fn("TraeCliAdapterV2.listTools")(
             function* (toolsInput) {
               const threadId = yield* getNativeThreadId(toolsInput.providerThread);
               const response = yield* withLoadedThread(
@@ -7735,9 +7739,9 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               const server = response.data.find((entry) => entry.name === toolsInput.server);
               return Object.values(server?.tools ?? {});
             },
-            Effect.mapError(mcpAppsError("Failed to list Codex MCP tools.")),
+            Effect.mapError(mcpAppsError("Failed to list TRAE MCP tools.")),
           ),
-          callTool: Effect.fn("CodexAdapterV2.callTool")(
+          callTool: Effect.fn("TraeCliAdapterV2.callTool")(
             function* (callInput) {
               const threadId = yield* getNativeThreadId(callInput.providerThread);
               const response = yield* withLoadedThread(
@@ -7763,9 +7767,9 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ...(response._meta === undefined ? {} : { _meta: response._meta }),
               };
             },
-            Effect.mapError(mcpAppsError("Codex MCP tool call failed.")),
+            Effect.mapError(mcpAppsError("TRAE MCP tool call failed.")),
           ),
-          readResource: Effect.fn("CodexAdapterV2.readResource")(
+          readResource: Effect.fn("TraeCliAdapterV2.readResource")(
             function* (readInput) {
               const threadId = yield* getNativeThreadId(readInput.providerThread);
               const response = yield* withLoadedThread(
@@ -7783,12 +7787,12 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               );
               return { contents: response.contents };
             },
-            Effect.mapError(mcpAppsError("Codex MCP resource read failed.")),
+            Effect.mapError(mcpAppsError("TRAE MCP resource read failed.")),
           ),
         };
 
         // turn/steer carries no settings, and the turns Codex starts on its own reuse the thread's.
-        const applyServiceTier = Effect.fn("CodexAdapterV2.applyServiceTier")(function* (
+        const applyServiceTier = Effect.fn("TraeCliAdapterV2.applyServiceTier")(function* (
           threadId: string,
           modelSelection: ModelSelection | undefined,
         ) {
@@ -7803,7 +7807,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
             .pipe(
               Effect.as(true),
               Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.codex-service-tier-update-failed", {
+                Effect.logWarning("orchestration-v2.traecli-service-tier-update-failed", {
                   cause,
                 }).pipe(Effect.as(false)),
               ),
@@ -7913,7 +7917,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   }),
               ),
             ),
-          resumeThread: Effect.fn("CodexAdapterV2.resumeThread")(
+          resumeThread: Effect.fn("TraeCliAdapterV2.resumeThread")(
             function* (threadInput) {
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
@@ -7984,7 +7988,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          compactThread: Effect.fn("CodexAdapterV2.compactThread")(
+          compactThread: Effect.fn("TraeCliAdapterV2.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               yield* Ref.update(pendingRootTurns, (current) =>
@@ -8015,7 +8019,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          injectHistory: Effect.fn("CodexAdapterV2.injectHistory")(
+          injectHistory: Effect.fn("TraeCliAdapterV2.injectHistory")(
             function* (input) {
               const threadId = yield* getNativeThreadId(input.providerThread);
               return yield* client
@@ -8078,7 +8082,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               ),
             );
           },
-          steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(
+          steerTurn: Effect.fn("TraeCliAdapterV2.steerTurn")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
@@ -8151,14 +8155,14 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          applyThreadTitle: Effect.fn("CodexAdapterV2.applyThreadTitle")(function* ({
+          applyThreadTitle: Effect.fn("TraeCliAdapterV2.applyThreadTitle")(function* ({
             providerThread,
             title,
           }) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
             if (nativeThreadId != null) yield* applyThreadName(nativeThreadId, title);
           }),
-          applyModelSelection: Effect.fn("CodexAdapterV2.applyModelSelection")(
+          applyModelSelection: Effect.fn("TraeCliAdapterV2.applyModelSelection")(
             function* ({ providerThread, modelSelection }) {
               const threadId = providerThread.nativeThreadRef?.nativeId;
               if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
@@ -8174,7 +8178,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
           ),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
-          unloadThread: Effect.fn("CodexAdapterV2.unloadThread")(
+          unloadThread: Effect.fn("TraeCliAdapterV2.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
@@ -8214,13 +8218,13 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     ? cause
                     : new ProviderAdapter.ProviderAdapterProtocolError({
                         driver: CODEX_PROVIDER,
-                        detail: `Failed to unload Codex thread for provider thread ${unloadInput.providerThread.id}`,
+                        detail: `Failed to unload TRAE thread for provider thread ${unloadInput.providerThread.id}`,
                         cause,
                       }),
                 ),
               ),
           ),
-          interruptTurn: Effect.fn("CodexAdapterV2.interruptTurn")(
+          interruptTurn: Effect.fn("TraeCliAdapterV2.interruptTurn")(
             function* (requestedInput) {
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;
               const capacityRetry =
@@ -8237,7 +8241,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 );
                 if (Option.isNone(started))
                   return yield* toProtocolError(
-                    "Codex did not start the capacity retry within 10 seconds; Stop could not be delivered.",
+                    "TRAE did not start the capacity retry within 10 seconds; Stop could not be delivered.",
                   );
               }
               const { turnInput, goalTurns } = yield* resolveGoalStopTarget(requestedInput);
@@ -8382,7 +8386,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                         ).pipe(
                           Effect.catch((cause) =>
                             Effect.logWarning(
-                              "orchestration-v2.codex-remaining-lineage-interrupt-failed",
+                              "orchestration-v2.traecli-remaining-lineage-interrupt-failed",
                               {
                                 nativeTurnId: context.nativeTurnId,
                                 providerSessionId: input.providerSessionId,
@@ -8395,7 +8399,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     ).pipe(Effect.timeoutOption("10 seconds"));
                     if (Option.isNone(completed)) {
                       yield* Effect.logWarning(
-                        "orchestration-v2.codex-remaining-lineage-interrupt-timeout",
+                        "orchestration-v2.traecli-remaining-lineage-interrupt-timeout",
                         {
                           nativeTurnIds: newlyDiscovered.map((context) => context.nativeTurnId),
                           providerSessionId: input.providerSessionId,
@@ -8443,7 +8447,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ).pipe(Effect.timeoutOption("10 seconds"));
                 if (Option.isNone(completed)) {
                   yield* Effect.logWarning(
-                    "orchestration-v2.codex-late-descendant-interrupt-timeout",
+                    "orchestration-v2.traecli-late-descendant-interrupt-timeout",
                     {
                       nativeTurnIds: activeLineage.map((context) => context.nativeTurnId),
                       providerSessionId: input.providerSessionId,
@@ -8454,7 +8458,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
 
               const containedTerminalKeys = new Set<string>();
               const attemptedTerminalKeys = new Set<string>();
-              const collectTrackedTerminals = Effect.fn("CodexAdapterV2.collectTrackedTerminals")(
+              const collectTrackedTerminals = Effect.fn("TraeCliAdapterV2.collectTrackedTerminals")(
                 function* (targets: typeof interruptTargets) {
                   const trackedTerminals = new Map<
                     string,
@@ -8477,7 +8481,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 },
               );
               const terminateTrackedTerminals = Effect.fn(
-                "CodexAdapterV2.terminateTrackedTerminals",
+                "TraeCliAdapterV2.terminateTrackedTerminals",
               )(function* (targets: typeof interruptTargets) {
                 const trackedTerminals = yield* collectTrackedTerminals(targets);
                 const pendingTerminals = Array.from(trackedTerminals.entries())
@@ -8552,7 +8556,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 );
                 if (roots.length === 0) return false;
                 for (const { context } of roots) {
-                  yield* Effect.logWarning("orchestration-v2.codex-interrupt-timeout", {
+                  yield* Effect.logWarning("orchestration-v2.traecli-interrupt-timeout", {
                     providerSessionId: input.providerSessionId,
                     providerThreadId: context.providerThread.id,
                     providerTurnId: context.providerTurnId,
@@ -8567,7 +8571,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   Effect.catchCause((cause) =>
                     Cause.hasInterruptsOnly(cause)
                       ? Effect.void
-                      : Effect.logWarning("orchestration-v2.codex-late-stop-settle-failed", {
+                      : Effect.logWarning("orchestration-v2.traecli-late-stop-settle-failed", {
                           providerSessionId: input.providerSessionId,
                           cause,
                         }),
@@ -8597,7 +8601,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     );
                     if (Option.isNone(ready)) {
                       return yield* toProtocolError(
-                        "Codex did not start the queued turn within 10 seconds; Stop could not be delivered.",
+                        "TRAE did not start the queued turn within 10 seconds; Stop could not be delivered.",
                       );
                     }
                   }
@@ -8678,7 +8682,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          respondToRuntimeRequest: Effect.fn("CodexAdapterV2.respondToRuntimeRequest")(
+          respondToRuntimeRequest: Effect.fn("TraeCliAdapterV2.respondToRuntimeRequest")(
             function* (requestInput) {
               const pending = (yield* Ref.get(pendingRuntimeRequests)).get(
                 String(requestInput.requestId),
@@ -8688,7 +8692,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   driver: CODEX_PROVIDER,
                   requestId: requestInput.requestId,
                   cause: toProtocolError(
-                    `No pending Codex runtime request ${requestInput.requestId}.`,
+                    `No pending TRAE runtime request ${requestInput.requestId}.`,
                   ),
                 });
               }
@@ -8698,7 +8702,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                     driver: CODEX_PROVIDER,
                     requestId: requestInput.requestId,
                     cause: toProtocolError(
-                      `Codex user input request ${requestInput.requestId} requires answers.`,
+                      `TRAE user input request ${requestInput.requestId} requires answers.`,
                     ),
                   });
                 }
@@ -8710,7 +8714,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   driver: CODEX_PROVIDER,
                   requestId: requestInput.requestId,
                   cause: toProtocolError(
-                    `Codex ${pending.requestKind} request ${requestInput.requestId} requires an approval decision.`,
+                    `TRAE ${pending.requestKind} request ${requestInput.requestId} requires an approval decision.`,
                   ),
                 });
               }
@@ -8729,7 +8733,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          uploadFeedback: Effect.fn("CodexAdapterV2.uploadFeedback")(
+          uploadFeedback: Effect.fn("TraeCliAdapterV2.uploadFeedback")(
             function* (feedbackInput) {
               const threadId = yield* getNativeThreadId(feedbackInput.providerThread);
               const response = yield* ensureInitialized.pipe(
@@ -8748,13 +8752,13 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
               (cause) =>
                 new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CODEX_PROVIDER,
-                  detail: "Failed to upload Codex thread feedback.",
+                  detail: "Failed to upload TRAE thread feedback.",
                   payload: cause,
                 }),
             ),
           ),
           mcpApps,
-          readThreadSnapshot: Effect.fn("CodexAdapterV2.readThreadSnapshot")(
+          readThreadSnapshot: Effect.fn("TraeCliAdapterV2.readThreadSnapshot")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
               const response = yield* ensureInitialized.pipe(
@@ -8789,7 +8793,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          rollbackThread: Effect.fn("CodexAdapterV2.rollbackThread")(
+          rollbackThread: Effect.fn("TraeCliAdapterV2.rollbackThread")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
               const numTurns = yield* resolveCodexRollbackTurnCount(threadInput);
@@ -8816,7 +8820,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
                   driver: CODEX_PROVIDER,
                   providerThreadId: threadInput.providerThread.id,
-                  cause: `Cannot roll back Codex thread ${threadId}: the thread uses legacy history, which Codex 0.156 cannot revert.`,
+                  cause: `Cannot roll back TRAE thread ${threadId}: the thread uses legacy history, which this TRAE version cannot revert.`,
                 });
               }
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
@@ -8865,7 +8869,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                 ),
               ),
           ),
-          forkThread: Effect.fn("CodexAdapterV2.forkThread")(
+          forkThread: Effect.fn("TraeCliAdapterV2.forkThread")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
@@ -8916,7 +8920,7 @@ export const makeTraeCliAdapterV2 = Effect.fn("makeTraeCliAdapterV2")(function* 
                   return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
                     driver: CODEX_PROVIDER,
                     providerThreadId: threadInput.sourceProviderThread.id,
-                    cause: `Cannot fork Codex thread ${threadId} at provider turn ${threadInput.providerTurnId}: the source turn has no native Codex turn reference, and the forked thread uses legacy history which Codex 0.156 cannot revert.`,
+                    cause: `Cannot fork TRAE thread ${threadId} at provider turn ${threadInput.providerTurnId}: the source turn has no native TRAE turn reference, and the forked thread uses legacy history which this TRAE version cannot revert.`,
                   });
                 }
                 forkedThread = (yield* ensureInitialized.pipe(
