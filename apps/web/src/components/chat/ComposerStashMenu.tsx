@@ -107,16 +107,6 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     ) {
       return;
     }
-    const origin = drawerFocusOrigin.current;
-    if (origin && drawer?.contains(document.activeElement)) {
-      drawerFocusOrigin.current = null;
-      // Let the browser focus the clicked target before recovering focus from the body.
-      requestAnimationFrame(() => {
-        if (document.activeElement === document.body && origin.isConnected) {
-          origin.focus({ preventScroll: true });
-        }
-      });
-    }
     onClose();
   });
 
