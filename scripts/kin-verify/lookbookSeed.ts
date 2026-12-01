@@ -106,9 +106,9 @@ async function checkInTurn(
 }
 
 /**
- * Waits until no agent is working or about to (an event due within five minutes, longer than the
- * capture after it), and nothing has changed for longer than two of the pulse's 5 s scans, so
- * what posts next lands in the same order every run.
+ * Waits out running turns and queued fixture work due within five minutes, then two pulse scans.
+ * Automatic check-ins never run a fixture script. They can wait for the owner's chat to go quiet
+ * even with no `not_before`; only count them once a turn actually starts.
  */
 export async function lookbookSettle(instance: Instance, quietMs = 12_000, timeoutMs = 360_000) {
   const db = database(instance);
@@ -121,7 +121,9 @@ export async function lookbookSettle(instance: Instance, quietMs = 12_000, timeo
         .prepare(
           `SELECT (SELECT COUNT(*) FROM kin_wakeups WHERE status = 'running')
               + (SELECT COUNT(*) FROM kin_events e WHERE state = 'queued'
-                  AND NOT ${passiveAsk("e")} AND COALESCE(not_before, 0) <= ?) AS working,
+                  AND NOT ${passiveAsk("e")}
+                  AND NOT (e.tag = 'pulse' AND json_type(e.json, '$.checkIn.day') IS 'text')
+                  AND COALESCE(not_before, 0) <= ?) AS working,
             (SELECT COUNT(*) FROM kin_messages) AS messages`,
         )
         .get(Date.now() + 5 * 60_000) as { working: number; messages: number };
