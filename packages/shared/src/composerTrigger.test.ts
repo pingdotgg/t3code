@@ -103,8 +103,24 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("keeps pull-request search active for titles with combining marks", () => {
+    expect(detectComposerTrigger("#cafe\u0301", 6)).toEqual({
+      kind: "pull-request",
+      query: "cafe\u0301",
+      rangeStart: 0,
+      rangeEnd: 6,
+    });
+    expect(detectComposerTrigger("#नमस्ते", "#नमस्ते".length)).toEqual({
+      kind: "pull-request",
+      query: "नमस्ते",
+      rangeStart: 0,
+      rangeEnd: 7,
+    });
+  });
+
   it.each([
     "# Heading",
+    "#\u0301",
     "issue#123",
     "https://example.com/#123",
     "(#123)",
@@ -193,6 +209,7 @@ describe("serializeComposerFileLink", () => {
     ["notes/[TODO].md", "[TODO].md"],
     ["notes/~~draft~~.md", "~~draft~~.md"],
     ["notes/&#91;TODO&#93;.md", "&#91;TODO&#93;.md"],
+    ["src/a` b `.txt", "a` b `.txt"],
   ])("renders the mention of %j with its file name as the label", (path, basename) => {
     expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
   });

@@ -264,6 +264,32 @@ describe("toolCallDiff", () => {
     expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
   });
 
+  it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {
+    // Captured from OpenCode 1.19.4 apply_patch.
+    const file = (path: string, hunk = "") =>
+      `Index: ${path}\n${"=".repeat(67)}\n--- ${path}\n+++ ${path}\n${hunk}\n`;
+    const added = file("/w/new.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const add = { operation: "add", path: "/w/new.txt" };
+    for (const [diffStr, second] of [
+      [added + file("/w/empty.txt"), { operation: "add", path: "/w/empty.txt" }],
+      [
+        added + file("/w/a.txt", "@@ -1 +1 @@\n-old\n+changed\n"),
+        { operation: "move", path: "/w/b.txt", oldPath: "/w/a.txt" },
+      ],
+      [
+        `${added}\nIndex: /w/cut.txt\n${"=".repeat(67)}\n--- /w/cut.txt\n+++ /w/c`,
+        { operation: "add", path: "/w/cut.txt" },
+      ],
+    ] as const) {
+      expect(toolCallDiff({ fileName: add.path, diffStr, changes: [add, second] }).patch).toBe(
+        diffStr,
+      );
+    }
+    expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
+      "+Index: /w/new.txt\n",
+    );
+  });
+
   it("wraps one added file whose content repeats its own hunk-less header", () => {
     const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
       "\n",
