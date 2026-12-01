@@ -277,11 +277,17 @@ vi.mock("./ProviderReplayHarness.ts", async (importOriginal) => {
         out,
       };
       fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify(plan, null, 2));
-      const code = await new Promise<number | null>((resolve) => {
-        const child = cp.spawn(CONFIG.driverBinary, [path.join(dir, "plan.json")], {
-          stdio: ["ignore", "ignore", fs.openSync(path.join(dir, "driver.log"), "w")],
-        });
-        child.on("exit", (status) => resolve(status));
+      const code = await new Promise<number | null>((resolve, reject) => {
+        const log = fs.openSync(path.join(dir, "driver.log"), "w");
+        try {
+          const child = cp.spawn(CONFIG.driverBinary, [path.join(dir, "plan.json")], {
+            stdio: ["ignore", "ignore", log],
+          });
+          child.once("error", reject);
+          child.once("exit", resolve);
+        } finally {
+          fs.closeSync(log);
+        }
       });
       let raw = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : { error: "no result (exit " + code + ")" };
       // T3's Claude harness pins the session id to the recording's (nativeSessionIdFor), and

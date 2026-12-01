@@ -1335,11 +1335,13 @@ for (const scenario of plan) {
   tsResults.forEach((r, k) => {
     const theirs = rustResults[k];
     if (theirs === undefined) return;
-    // The snapshot's rows: TS returns empty lists; the Rust side reports their lengths.
-    const ours =
-      r.method === "rollbackThread"
-        ? { providerThread: r.output.providerThread, providerTurns: r.output.providerTurns.length, messages: r.output.messages.length, runtimeRequests: r.output.runtimeRequests.length }
-        : r.output;
+    const ours = r.output;
+    // The Rust driver reports row counts. Preserve missing and new fields for the comparison.
+    if (r.method === "rollbackThread" && ours && typeof ours === "object") {
+      for (const key of ["providerTurns", "messages", "runtimeRequests"]) {
+        if (Array.isArray(ours[key])) ours[key] = ours[key].length;
+      }
+    }
     for (const d of diffPaths(stable(ours), stable(theirs.output))) add("result", { method: r.method, ...d });
   });
   for (const d of diffs) {

@@ -17,6 +17,10 @@ export CAPTURE_OUT_DIR="${CAPTURE_OUT_DIR:-$crate/testdata/ts}"
 mkdir -p "$CAPTURE_OUT_DIR"
 CAPTURE_OUT_DIR="$(cd "$CAPTURE_OUT_DIR" && pwd)"
 CAPTURE_CLI_DIR="$(cd "$CAPTURE_CLI_DIR" && pwd)"
+if [ -n "${CAPTURE_LOG_DIR:-}" ]; then
+  mkdir -p "$CAPTURE_LOG_DIR"
+  CAPTURE_LOG_DIR="$(cd "$CAPTURE_LOG_DIR" && pwd)"
+fi
 
 # Sealed: T3's code runs with a throwaway HOME and only what node needs from the shell, so it
 # finds no real ~/.claude and no ANTHROPIC_*, CLAUDE_* or token variable.

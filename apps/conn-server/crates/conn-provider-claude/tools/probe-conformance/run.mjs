@@ -425,28 +425,25 @@ const runs = (scenario, side, parent) => {
     .map((r) => scrub({ argv: r.argv, env: r.env, cwd: r.cwd, stdin: r.stdin, signals: r.signals, guide: r.guide }, scenario, side));
 };
 
-// The bundled TS guide predates T3 #41972 (16acd718). Compare each side's settings
-// transport and policy with its own contract; compare the rest of argv byte for byte.
+// Validate the guide policy on both sides before comparing the model and remaining arguments.
 function checkGuide(run, side, problems) {
   const args = [...run.argv];
   const valueOf = (flag) => args.indexOf(flag) + 1;
   const sources = valueOf("--setting-sources");
   const settings = valueOf("--settings");
-  const legacy = side === "ts" && args[sources] === "user";
   const shape = { ...run.guide };
   delete shape.model;
   const expected = {
-    storage: legacy ? "inline" : "file", mode: legacy ? null : 0o600, disableAllHooks: true,
-    user: !legacy, launch: true, permissionKeys: legacy ? ["allow", "deny"] : ["deny"],
-    launchGrant: legacy, deny: legacy ? ["Bash(rm:*)"] : ["Read(/private)", "Bash(rm:*)"],
+    storage: "file", mode: 0o600, disableAllHooks: true,
+    user: true, launch: true, permissionKeys: ["deny"],
+    launchGrant: false, deny: ["Read(/private)", "Bash(rm:*)"],
   };
-  if (!sources || !settings || args[sources] !== (legacy ? "user" : "") ||
+  if (!sources || !settings || args[sources] !== "" ||
       JSON.stringify(canonical(shape)) !== JSON.stringify(canonical(expected))) {
     problems.push(`${side} guide policy differs: ${JSON.stringify(shape)}; --setting-sources ${JSON.stringify(args[sources])}`);
   }
   // Keep compared model settings visible even though the enclosing file paths differ.
-  args[settings] = JSON.stringify(canonical(run.guide?.model));
-  args[sources] = "<validated-guide-source>";
+  if (settings) args[settings] = JSON.stringify(canonical(run.guide?.model));
   return args;
 }
 
