@@ -652,7 +652,8 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   return {
     ...machineSnapshot,
     skills,
-    // Until the workspace answers, the machine probe's commands are the best known list.
+    // With no answer from the workspace (a failed probe or a deleted worktree), the machine
+    // probe's commands are the best known list.
     slashCommands: dedupeSlashCommands([
       COMPACT_SLASH_COMMAND,
       ...(capabilities?.slashCommands ?? machineSnapshot.slashCommands),

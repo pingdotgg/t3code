@@ -73,11 +73,16 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
   Effect.gen(function* () {
     const snapshot = yield* probeClaudeWorkspaceSnapshot(
       yield* decodeClaudeSettings({}),
-      { skills: [], slashCommands: [] } as unknown as ServerProvider,
+      { skills: [], slashCommands: [{ name: "code-review" }] } as unknown as ServerProvider,
       "/nonexistent/t3-deleted-worktree",
       { HOME: "/nonexistent/t3-home" },
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
+    // Nothing will ever rescan this cwd, so the machine's commands are all it gets.
+    assert.deepEqual(
+      snapshot.slashCommands.map((command) => command.name),
+      ["compact", "code-review"],
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
