@@ -835,6 +835,10 @@ it.effect("pruning keeps the keys of runs opened issues and pull requests starte
         yield* Effect.forEach(keys, (key) => store.openedRunSeen("intake", key)),
         [true, true, false, false],
       );
+      assert.deepStrictEqual(
+        yield* Effect.forEach(keys, (key) => store.runSeen("intake", key)),
+        [true, true, true, true],
+      );
     }),
   ),
 );

@@ -342,6 +342,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
+      if (earlier === undefined && (yield* store.runSeen(name, options.idempotencyKey))) {
+        return { runId };
+      }
       yield* store.runStarted({
         runId,
         workflow: definition.name,
@@ -647,7 +650,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         (yield* random.uuidV4());
       const idempotencyKey = `hook:${hook.hookId}:${key}`;
       // A retry of a run that exists starts nothing, so it takes none of the minute.
-      if ((yield* store.runByKey(hook.workflow, idempotencyKey)) === undefined) {
+      if (!(yield* store.runSeen(hook.workflow, idempotencyKey))) {
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const recent = (hookStarts.get(hook.hookId) ?? []).filter((at) => now - at < 60_000);
         if (recent.length >= HOOK_RUNS_PER_MINUTE) {

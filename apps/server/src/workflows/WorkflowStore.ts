@@ -432,6 +432,7 @@ export class WorkflowStore extends Context.Service<
     readonly openedRunSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
+    readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -1173,17 +1174,10 @@ export const make = Effect.gen(function* () {
           if (ids.length === 0) continue;
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              // An empty or failed poll may leave the cursor behind a run that already started.
-              const prefixes = openedRunKeyPrefixes(workflow);
               yield* sql`
                 INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key)
                 SELECT workflow, idempotency_key FROM workflow_runs
                 WHERE ${sql.in("run_id", ids)}
-                  AND ${sql.or(
-                    prefixes.map(
-                      (prefix) => sql`substr(idempotency_key, 1, length(${prefix})) = ${prefix}`,
-                    ),
-                  )}
                 ON CONFLICT DO NOTHING
               `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
@@ -1499,6 +1493,22 @@ export const make = Effect.gen(function* () {
       return rows[0];
     }),
     openedRunSeen: Effect.fn("WorkflowStore.openedRunSeen")(function* (workflow, key) {
+      const prefixes = openedRunKeyPrefixes(workflow);
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
+        UNION ALL
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
+          AND ${sql.or(
+            prefixes.map(
+              (prefix) => sql`substr(idempotency_key, 1, length(${prefix})) = ${prefix}`,
+            ),
+          )}
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    runSeen: Effect.fn("WorkflowStore.runSeen")(function* (workflow, key) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
         UNION ALL
