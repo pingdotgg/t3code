@@ -23,12 +23,15 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as CodexHistorySync from "./CodexHistorySync.ts";
+import * as NativeHistorySync from "./NativeHistorySync.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { importedMessageEvents } from "./importedHistory.ts";
@@ -244,7 +247,7 @@ it.effect(
       completeInventory: true as const,
     };
     let readCount = 0;
-    const testLayer = CodexHistorySync.layer.pipe(
+    const testLayer = NativeHistorySync.layer.pipe(
       Layer.provideMerge(
         dependencies(({ providerThread: thread, previousHead }) => {
           assert.strictEqual(thread.nativeThreadRef?.nativeId, nativeThreadRef.nativeId);
@@ -255,7 +258,7 @@ it.effect(
     );
     return Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
-      const sync = yield* CodexHistorySync.CodexHistorySync;
+      const sync = yield* NativeHistorySync.NativeHistorySync;
       const projection = yield* ProjectionStore.ProjectionStoreV2;
       yield* sink.write({ events: [created, binding, ...localTurn("A", 1), ...localTurn("C", 2)] });
 
@@ -312,9 +315,9 @@ it.effect(
         ["A", "C", "D", "D reply"],
       );
       const beforeLocalRewind = yield* sink.latestSequence({ threadId });
-      yield* CodexHistorySync.CodexHistorySync.use((restarted) =>
+      yield* NativeHistorySync.NativeHistorySync.use((restarted) =>
         restarted.syncThread(threadId),
-      ).pipe(Effect.provide(Layer.fresh(CodexHistorySync.layer)));
+      ).pipe(Effect.provide(Layer.fresh(NativeHistorySync.layer)));
       assert.strictEqual(yield* sink.latestSequence({ threadId }), beforeLocalRewind);
 
       native = {
@@ -341,7 +344,7 @@ it.effect("rewinds, restores, and rewinds the same Codex mirror after a T3 check
       completedTurns: ["A", external, "C"].map(nativeTurn),
       completeInventory: true as const,
     };
-    const testLayer = CodexHistorySync.layer.pipe(
+    const testLayer = NativeHistorySync.layer.pipe(
       Layer.provideMerge(
         dependencies(({ previousHead }) =>
           Effect.gen(function* () {
@@ -359,7 +362,7 @@ it.effect("rewinds, restores, and rewinds the same Codex mirror after a T3 check
 
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
-      const sync = yield* CodexHistorySync.CodexHistorySync;
+      const sync = yield* NativeHistorySync.NativeHistorySync;
       const projection = yield* ProjectionStore.ProjectionStoreV2;
       const eventStore = yield* EventStore.EventStoreV2;
       const sql = yield* SqlClient.SqlClient;
@@ -486,7 +489,7 @@ it.effect("aligns an older import that includes injected Codex setup context", (
     completedTurns: ["A", "B"].map(nativeTurn),
     prefix,
   };
-  const testLayer = CodexHistorySync.layer.pipe(
+  const testLayer = NativeHistorySync.layer.pipe(
     Layer.provideMerge(
       dependencies(({ previousPrefix }) => {
         if (native.reusedPrefix) assert.deepStrictEqual(previousPrefix, prefix);
@@ -496,7 +499,7 @@ it.effect("aligns an older import that includes injected Codex setup context", (
   );
   return Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
-    const sync = yield* CodexHistorySync.CodexHistorySync;
+    const sync = yield* NativeHistorySync.NativeHistorySync;
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const imported = (
       [
@@ -564,7 +567,7 @@ it.effect("does not persist a history read after the bound thread changes", () =
   Effect.gen(function* () {
     const reading = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const testLayer = CodexHistorySync.layer.pipe(
+    const testLayer = NativeHistorySync.layer.pipe(
       Layer.provideMerge(
         dependencies(() =>
           Deferred.succeed(reading, undefined).pipe(
@@ -580,7 +583,7 @@ it.effect("does not persist a history read after the bound thread changes", () =
     );
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
-      const sync = yield* CodexHistorySync.CodexHistorySync;
+      const sync = yield* NativeHistorySync.NativeHistorySync;
       yield* sink.write({ events: [created, binding, ...localTurn("A", 1)] });
       const syncing = yield* sync.syncThread(threadId).pipe(Effect.forkScoped);
       yield* Deferred.await(reading);
@@ -602,4 +605,31 @@ it.effect("does not persist a history read after the bound thread changes", () =
       assert.strictEqual(yield* sink.latestSequence({ threadId }), sequence);
     }).pipe(Effect.provide(testLayer));
   }),
+);
+
+it.effect(
+  "shares reads, retries failures, stops after the last viewer, and catches up on reopen",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("shared-conversation");
+      let reads = 0;
+      const watch = yield* NativeHistorySync.makeNativeHistoryWatcher(() =>
+        Effect.suspend(() => (++reads === 1 ? Effect.fail("offline") : Effect.void)),
+      );
+      const first = yield* Scope.make();
+      const second = yield* Scope.make();
+      yield* watch(threadId).pipe(Scope.provide(first));
+      yield* watch(threadId).pipe(Scope.provide(second));
+      yield* TestClock.adjust(0);
+      assert.strictEqual(reads, 1);
+      yield* Scope.close(first, Exit.void);
+      yield* TestClock.adjust("15 seconds");
+      assert.strictEqual(reads, 2);
+      yield* Scope.close(second, Exit.void);
+      yield* TestClock.adjust("1 minute");
+      assert.strictEqual(reads, 2);
+      yield* watch(threadId);
+      yield* TestClock.adjust(0);
+      assert.strictEqual(reads, 3);
+    }),
 );

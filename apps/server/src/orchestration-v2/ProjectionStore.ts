@@ -3327,7 +3327,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${event.threadId}
                   AND provider_thread_id = ${event.payload.providerThreadId}
                   AND run_id IS NULL
-                  AND turn_item_id GLOB 'codex-history:*'
+                  AND turn_item_id GLOB 'native-history:*'
                   AND type IN ('user_message', 'assistant_message')
                   AND EXISTS (
                     SELECT 1
@@ -3344,7 +3344,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   DELETE FROM orchestration_v2_projection_messages
                   WHERE thread_id = ${event.threadId}
                     AND run_id IS NULL
-                    AND message_id GLOB 'codex-history:*'
+                    AND message_id GLOB 'native-history:*'
                     AND message_id IN (SELECT value FROM json_each(${messageIds}))
                 `;
               }

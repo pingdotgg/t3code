@@ -90,7 +90,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
-import * as CodexHistorySync from "./orchestration-v2/CodexHistorySync.ts";
+import * as NativeHistorySync from "./orchestration-v2/NativeHistorySync.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -913,7 +913,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
-  Layer.mock(CodexHistorySync.CodexHistorySync)({}),
+  Layer.mock(NativeHistorySync.NativeHistorySync)({}),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
@@ -2471,7 +2471,7 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     yield* insert(0, "provider-session.detached", detached);
     yield* insert(1, "native-history.items-removed", {
       providerThreadId: "provider:deleted-resume",
-      items: [{ turnItemId: "codex-history:removed", messageId: "message:removed" }],
+      items: [{ turnItemId: "native-history:removed", messageId: "message:removed" }],
     });
     yield* insert(2, "thread.deleted", {
       createdBy: "user",
@@ -2852,7 +2852,7 @@ it.effect.each(["live", "reconnect"] as const)(
       const at = yield* DateTime.now;
       const providerThreadId = ProviderThreadId.make("codex:external");
       const messageId = MessageId.make("external-reply");
-      const turnItemId = TurnItemId.make("codex-history:external");
+      const turnItemId = TurnItemId.make("native-history:external");
       yield* sink.write({
         events: [
           {

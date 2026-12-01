@@ -342,7 +342,7 @@ it.effect("reconnects a guest to a fresh snapshot after a native history removal
             providerThreadId: ProviderThreadId.make("codex:guest-thread"),
             items: [
               {
-                turnItemId: TurnItemId.make("codex-history:guest"),
+                turnItemId: TurnItemId.make("native-history:guest"),
                 messageId: MessageId.make("guest-reply"),
               },
             ],

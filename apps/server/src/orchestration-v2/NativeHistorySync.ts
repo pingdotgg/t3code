@@ -18,15 +18,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
+import * as Schedule from "effect/Schedule";
 
-import { codexHistoryRemovalEvent } from "./CodexHistoryRemoval.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { makeCodexHistoryWatcher } from "./watchCodexHistory.ts";
 
-const SYNC_ITEM_PREFIX = "codex-history:";
+const SYNC_ITEM_PREFIX = "native-history:";
 const IMPORT_ITEM_PREFIX = "agent-session-import:v2:turn-item:";
 const ACTIVE_RUN_STATUSES = [
   "queued",
@@ -58,6 +58,62 @@ const tupleKey = (...parts: ReadonlyArray<string>) => parts.map(encodeURICompone
 
 const isVisibleMessage = (item: OrchestrationV2TurnItem): item is VisibleMessage =>
   item.type === "user_message" || item.type === "assistant_message";
+
+function historyRemovalEvent(input: {
+  readonly threadId: ThreadId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly nativeTurnIds: ReadonlyArray<string>;
+  readonly occurredAt: DateTime.Utc;
+}):
+  | Omit<Extract<OrchestrationV2DomainEvent, { type: "native-history.items-removed" }>, "id">
+  | undefined {
+  const { threadId, providerThread, turnItems, nativeTurnIds, occurredAt } = input;
+  const nativeThread = providerThread.nativeThreadRef;
+  if (
+    providerThread.appThreadId !== threadId ||
+    nativeThread?.strength !== "strong" ||
+    !nativeThread.nativeId
+  ) {
+    return undefined;
+  }
+
+  const nativeThreadPrefix = encodeURIComponent(nativeThread.nativeId) + ":";
+  const mirrorPrefix =
+    SYNC_ITEM_PREFIX + [threadId, providerThread.id].map(encodeURIComponent).join(":") + ":";
+  const nativeTurns = new Set(nativeTurnIds.map((id) => encodeURIComponent(id)));
+  const items = turnItems.flatMap((item) => {
+    if (
+      item.threadId !== threadId ||
+      item.providerThreadId !== providerThread.id ||
+      item.runId !== null ||
+      !item.id.startsWith(mirrorPrefix) ||
+      (item.type !== "user_message" && item.type !== "assistant_message")
+    ) {
+      return [];
+    }
+    const ref = item.nativeItemRef;
+    const key = ref?.fingerprint;
+    if (
+      ref?.driver !== providerThread.driver ||
+      ref.strength !== "strong" ||
+      !key?.startsWith(nativeThreadPrefix) ||
+      nativeTurns.has(key.slice(nativeThreadPrefix.length))
+    ) {
+      return [];
+    }
+    return [{ turnItemId: item.id, messageId: item.messageId }];
+  });
+
+  const [first, ...rest] = items;
+  if (first === undefined) return undefined;
+  return {
+    type: "native-history.items-removed",
+    threadId,
+    occurredAt,
+    payload: { providerThreadId: providerThread.id, items: [first, ...rest] },
+  };
+}
 
 function importBoundary(
   items: ReadonlyArray<VisibleMessage>,
@@ -179,7 +235,7 @@ function syncEvents(input: {
   });
 }
 
-function planCodexHistorySync(
+function planNativeHistorySync(
   records: HistoryRecords,
   providerThread: OrchestrationV2ProviderThread,
   history: NativeHistory,
@@ -230,7 +286,7 @@ function planCodexHistorySync(
   );
   const removal =
     history.completeInventory && !linkedFork
-      ? codexHistoryRemovalEvent({
+      ? historyRemovalEvent({
           threadId: thread.id,
           providerThread,
           turnItems: missingMirrors,
@@ -294,6 +350,22 @@ function planCodexHistorySync(
   return { events, turnItemsAfterRun, importBoundary: baseline };
 }
 
+// Every client already scopes a detail subscription to the conversation it is viewing.
+// Share one read loop across viewers and stop it as soon as the last subscription closes.
+export const makeNativeHistoryWatcher = Effect.fn("NativeHistorySync.makeWatcher")(function* <E>(
+  sync: (threadId: ThreadId) => Effect.Effect<void, E>,
+) {
+  const watches = yield* RcMap.make({
+    lookup: (threadId: ThreadId) =>
+      sync(threadId).pipe(
+        Effect.catch((cause) => Effect.logDebug("Native history read failed", { threadId, cause })),
+        Effect.repeat(Schedule.spaced("15 seconds")),
+        Effect.forkScoped,
+      ),
+  });
+  return (threadId: ThreadId) => RcMap.get(watches, threadId).pipe(Effect.asVoid);
+});
+
 const make = Effect.gen(function* () {
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -311,7 +383,7 @@ const make = Effect.gen(function* () {
     }
   >();
 
-  const readBinding = Effect.fn("CodexHistorySync.readBinding")(function* (threadId: ThreadId) {
+  const readBinding = Effect.fn("NativeHistorySync.readBinding")(function* (threadId: ThreadId) {
     const appThread = yield* projection.findThread(threadId);
     if (appThread === null || appThread.deletedAt !== null) return null;
     const { thread, providerThreads, runs } = yield* projection.getThreadRecords(
@@ -333,7 +405,7 @@ const make = Effect.gen(function* () {
           : undefined
         : owned.find((candidate) => candidate.id === thread.activeProviderThreadId);
     if (
-      providerThread?.driver !== "codex" ||
+      providerThread === undefined ||
       providerThread.nativeThreadRef?.strength !== "strong" ||
       !providerThread.nativeThreadRef.nativeId ||
       providerThread.status === "closed" ||
@@ -358,11 +430,11 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const syncThread = Effect.fn("CodexHistorySync.syncThread")(function* (threadId: ThreadId) {
+  const syncThread = Effect.fn("NativeHistorySync.syncThread")(function* (threadId: ThreadId) {
     const before = yield* readBinding(threadId);
     if (before === null) return;
     const adapter = yield* registry.get(before.providerThread.providerInstanceId);
-    if (adapter.driver !== "codex" || adapter.readNativeHistory === undefined) return;
+    if (adapter.readNativeHistory === undefined) return;
     const candidate = cachedHeads.get(threadId);
     const cached = candidate?.source === before.source ? candidate : undefined;
     const history = yield* adapter.readNativeHistory({
@@ -382,7 +454,7 @@ const make = Effect.gen(function* () {
           ["runs", "attempts", "providerTurns", "turnItems", "contextTransfers"],
           { turnItemTypes: ["user_message", "assistant_message"] },
         );
-        const plan = planCodexHistorySync(
+        const plan = planNativeHistorySync(
           records,
           current.providerThread,
           history,
@@ -421,13 +493,13 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const watchThread = yield* makeCodexHistoryWatcher(syncThread);
+  const watchThread = yield* makeNativeHistoryWatcher(syncThread);
   return { syncThread, watchThread };
 });
 
-export class CodexHistorySync extends Context.Service<
-  CodexHistorySync,
+export class NativeHistorySync extends Context.Service<
+  NativeHistorySync,
   Effect.Success<typeof make>
->()("t3/orchestration-v2/CodexHistorySync") {}
+>()("t3/orchestration-v2/NativeHistorySync") {}
 
-export const layer = Layer.effect(CodexHistorySync, make);
+export const layer = Layer.effect(NativeHistorySync, make);
