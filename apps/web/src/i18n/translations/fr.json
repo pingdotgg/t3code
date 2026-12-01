@@ -2055,7 +2055,7 @@
   "3d117a49eb32d0cb": "Réduire le diff",
   "cadc29aaf9f0fd05": "Automatique",
   "ec520ada4398caa3": "Commit {sha}",
-  "cf34b1bdf8179c16": "Locales",
+  "cf34b1bdf8179c16": "Non commitées",
   "d85877d9ef77c50c": "Modifications",
   "b816058fba61e4d6": "Tour {count}",
   "646de37e0bec85f8": "Appel d’outil",
@@ -2107,7 +2107,7 @@
   "e797245c587e7e29": "Redimensionner les fichiers modifiés",
   "99c76aa12c632a36": "Fichiers : {section}",
   "3e9ddb26c2c59bcc": "Modifications",
-  "d293587abc871e7c": "Locales",
+  "d293587abc871e7c": "Non commitées",
   "8f3906e1adcda127": "Dernier tour",
   "c35ff689e28afdcf": "Tour",
   "b736ae3cc48c6809": [
