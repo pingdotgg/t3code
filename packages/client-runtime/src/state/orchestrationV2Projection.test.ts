@@ -9,6 +9,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
   NodeId,
   ProviderThreadId,
   ProviderTurnId,
@@ -41,7 +42,11 @@ const run = {
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
 
-function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
+function commandItem(
+  id: string,
+  output = "done",
+  ordinal = 1,
+): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
   return {
     id: TurnItemId.make(id),
     threadId,
@@ -455,6 +460,43 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         ...steerItems.map((item) => item.id),
       ]);
       expect(projection?.turnItems.map((item) => item.id)).toContain(queuedReply.id);
+    });
+
+    it("inserts newly discovered native messages in the loaded range without loading older rows", () => {
+      const first = runItem("first", runId, 100);
+      const last = runItem("last", steerRunId, 300);
+      const projection = windowOf([run, steerRun], [first, last]);
+      const nativeMessage = {
+        ...commandItem("native-reply"),
+        type: "assistant_message",
+        runId: null,
+        messageId: MessageId.make("native-reply"),
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: "reply",
+          strength: "strong",
+        },
+        text: "Reply from Codex",
+        streaming: false,
+        ordinal: 200,
+      } as const;
+      const options = { partialTimeline: true, latestLocalTurnOrdinal: last.ordinal };
+      const next = applyOrchestrationV2ProjectionEvent(
+        projection,
+        itemEvent(nativeMessage),
+        options,
+      );
+      expect(next?.visibleTurnItems.map((row) => row.item.id)).toEqual([
+        first.id,
+        nativeMessage.id,
+        last.id,
+      ]);
+      const prior = applyOrchestrationV2ProjectionEvent(
+        projection,
+        itemEvent({ ...nativeMessage, ordinal: 50 }),
+        options,
+      );
+      expect(prior).toBe(projection);
     });
 
     it("keeps a running run's item when the window starts after its earlier items", () => {

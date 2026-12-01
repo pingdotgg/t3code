@@ -1234,6 +1234,15 @@ export function applyToProjection(
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
       });
+    case "native-history.items-removed": {
+      const itemIds = new Set(event.payload.items.map((item) => item.turnItemId));
+      const messageIds = new Set(event.payload.items.map((item) => item.messageId));
+      return withLocalVisibleTurnItems({
+        ...base,
+        turnItems: base.turnItems.filter((item) => !itemIds.has(item.id)),
+        messages: base.messages.filter((message) => !messageIds.has(message.id)),
+      });
+    }
     case "plan.updated":
       return {
         ...base,
@@ -1382,6 +1391,11 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeNativeHistoryRemovalItems = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ turnItemId: TurnItemId, messageId: MessageId })),
+  ),
+);
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -3304,6 +3318,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
+              break;
+            }
+            case "native-history.items-removed": {
+              const candidates = yield* encodeNativeHistoryRemovalItems(event.payload.items);
+              const items = yield* sql<{ message_id: string }>`
+                DELETE FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${event.threadId}
+                  AND provider_thread_id = ${event.payload.providerThreadId}
+                  AND run_id IS NULL
+                  AND turn_item_id GLOB 'codex-history:*'
+                  AND type IN ('user_message', 'assistant_message')
+                  AND EXISTS (
+                    SELECT 1
+                    FROM json_each(${candidates}) AS candidate
+                    WHERE json_extract(candidate.value, '$.turnItemId') = turn_item_id
+                      AND json_extract(candidate.value, '$.messageId') =
+                        json_extract(payload_json, '$.messageId')
+                  )
+                RETURNING json_extract(payload_json, '$.messageId') AS message_id
+              `;
+              if (items.length > 0) {
+                const messageIds = encodeIdList(items.map((item) => item.message_id));
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${event.threadId}
+                    AND run_id IS NULL
+                    AND message_id GLOB 'codex-history:*'
+                    AND message_id IN (SELECT value FROM json_each(${messageIds}))
+                `;
+              }
               break;
             }
             case "checkpoint-scope.created": {

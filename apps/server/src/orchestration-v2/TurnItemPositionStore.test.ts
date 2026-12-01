@@ -54,6 +54,10 @@ it.effect("reuses an item's position without attempting another allocation inser
       yield* positions.allocate({ ...input, threadId: ThreadId.make("thread:other") }),
       1,
     );
+    const mirror = { ...input, turnItemId: TurnItemId.make("item:codex-history") };
+    assert.equal(yield* positions.allocate({ ...mirror, afterRunOrdinal: 1 }), 1_900_000);
+    assert.equal(yield* positions.allocate({ ...mirror, afterRunOrdinal: 1 }), 1_900_000);
+    assert.equal(yield* positions.allocate({ ...mirror, afterRunOrdinal: 2 }), 2_900_000);
   }).pipe(Effect.provide(layerTest)),
 );
 

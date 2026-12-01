@@ -154,6 +154,14 @@ function shouldDropMissingPartialTurnItem(
     return false;
   }
   if (item.runId === null) {
+    // Native messages can be discovered after a later T3 run is already on screen.
+    if (
+      (item.type === "user_message" || item.type === "assistant_message") &&
+      item.nativeItemRef?.strength === "strong"
+    ) {
+      const oldest = oldestLocalTurnOrdinal(projection.visibleTurnItems);
+      return oldest !== null && item.ordinal < oldest;
+    }
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
   // A queued run keeps the ordinal it got when queued, so a steer sent later
@@ -448,6 +456,18 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
     case "message.updated":
       return { ...base, messages: upsertEntity(base.messages, event.payload) };
+    case "native-history.items-removed": {
+      const itemIds = new Set(event.payload.items.map((item) => item.turnItemId));
+      const messageIds = new Set(event.payload.items.map((item) => item.messageId));
+      return {
+        ...base,
+        turnItems: base.turnItems.filter((item) => !itemIds.has(item.id)),
+        visibleTurnItems: base.visibleTurnItems.filter(
+          (row) => row.sourceThreadId !== event.threadId || !itemIds.has(row.sourceItemId),
+        ),
+        messages: base.messages.filter((message) => !messageIds.has(message.id)),
+      };
+    }
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {

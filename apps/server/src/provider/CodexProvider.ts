@@ -924,6 +924,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
+      readonly acquireTimeout?: Duration.Input;
     },
     use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
   ) {
@@ -938,7 +939,24 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       (key) => !Equal.equals(key, launch),
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
-    return yield* RcMap.get(helpers, launch).pipe(
+    const acquire = RcMap.get(helpers, launch);
+    return yield* (
+      input.acquireTimeout === undefined
+        ? acquire
+        : acquire.pipe(
+            Effect.timeoutOrElse({
+              duration: input.acquireTimeout,
+              orElse: () =>
+                Effect.fail(
+                  CodexErrors.CodexAppServerRequestError.internalError(
+                    "Codex did not initialize its helper process.",
+                    undefined,
+                    { method: "initialize", operation: "receive-response" },
+                  ),
+                ),
+            }),
+          )
+    ).pipe(
       Effect.flatMap(use),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.

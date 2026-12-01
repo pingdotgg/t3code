@@ -154,8 +154,7 @@ export const layer: Layer.Layer<
       readonly restoreFiles?: boolean;
       readonly requestId?: CommandId;
     }) {
-      // A leftover folder set aside for a new checkout, kept until the session opens: the
-      // provider can still change (reconcile) until then, and any failure puts the folder back.
+      // Keep a leftover folder until the provider accepts the rewind, so failure puts it back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
       yield* Effect.addFinalizer(() => {
         if (setAside === undefined) return Effect.void;
@@ -421,6 +420,28 @@ export const layer: Layer.Layer<
               initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
             }),
       });
+
+      // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
+      const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
+      const providerThreadTurns = context.providerTurns.filter(
+        (turn) =>
+          turn.providerThreadId === providerThread.id &&
+          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+      );
+
+      const checkCodexHead =
+        providerThread.driver === "codex" &&
+        providerThread.nativeThreadRef?.strength === "strong" &&
+        rollbackTarget.type === "provider_turn" &&
+        rollbackTarget.providerTurn.nativeTurnRef?.strength === "strong";
+      const snapshot =
+        runsToRollback.length > 0 || checkCodexHead
+          ? yield* session.rollbackThread({
+              providerThread,
+              target: rollbackTarget,
+              providerThreadTurns,
+            })
+          : { providerThread };
       if (setAside !== undefined) {
         const { aside } = setAside;
         setAside = undefined;
@@ -435,22 +456,6 @@ export const layer: Layer.Layer<
         );
       }
 
-      // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
-      const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
-      const providerThreadTurns = context.providerTurns.filter(
-        (turn) =>
-          turn.providerThreadId === providerThread.id &&
-          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
-      );
-
-      const snapshot =
-        runsToRollback.length === 0
-          ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }

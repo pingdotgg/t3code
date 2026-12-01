@@ -140,6 +140,7 @@ function shouldPublishAgentAwarenessEvent(
           turnItemCanChangeUserWait(event.payload))
       );
     case "message.updated":
+    case "native-history.items-removed":
     case "plan.updated":
     case "checkpoint-scope.created":
     case "checkpoint.captured":

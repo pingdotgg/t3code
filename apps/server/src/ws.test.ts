@@ -90,6 +90,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as CodexHistorySync from "./orchestration-v2/CodexHistorySync.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -912,6 +913,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
+  Layer.mock(CodexHistorySync.CodexHistorySync)({}),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
@@ -2467,7 +2469,10 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     `;
     const detached = { providerSessionId: "session:deleted-resume", detachedAt: now };
     yield* insert(0, "provider-session.detached", detached);
-    yield* insert(1, "provider-session.detached", detached);
+    yield* insert(1, "native-history.items-removed", {
+      providerThreadId: "provider:deleted-resume",
+      items: [{ turnItemId: "codex-history:removed", messageId: "message:removed" }],
+    });
     yield* insert(2, "thread.deleted", {
       createdBy: "user",
       creationSource: "web",
@@ -2835,6 +2840,95 @@ const seedAcpThread = Effect.fn(function* (
   yield* sink.write({ events });
   return threadId;
 });
+
+it.effect.each(["live", "reconnect"] as const)(
+  "refreshes a %s client's snapshot after a native turn disappears",
+  (mode) =>
+    Effect.gen(function* () {
+      const threadId = yield* seedAcpThread("history-removal", { imported: false, ran: false });
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const at = yield* DateTime.now;
+      const providerThreadId = ProviderThreadId.make("codex:external");
+      const messageId = MessageId.make("external-reply");
+      const turnItemId = TurnItemId.make("codex-history:external");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("mirror"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: at,
+            payload: {
+              type: "assistant_message",
+              id: turnItemId,
+              threadId,
+              providerThreadId,
+              messageId,
+              runId: null,
+              nodeId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              status: "completed",
+              text: "External reply",
+              streaming: false,
+              startedAt: at,
+              updatedAt: at,
+              completedAt: at,
+            },
+          },
+        ],
+      });
+      const cursor = yield* store.latestAgentSequence(threadId);
+      const remove = sink.write({
+        events: [
+          {
+            id: EventId.make("remove"),
+            type: "native-history.items-removed",
+            threadId,
+            occurredAt: at,
+            payload: { providerThreadId, items: [{ turnItemId, messageId }] },
+          },
+        ],
+      });
+      if (mode === "reconnect") yield* remove;
+      const subscription = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        ...(mode === "reconnect" ? { afterSequence: cursor } : {}),
+      }).pipe(
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          getThreadSnapshot: projections.getThreadSnapshot,
+          streamStoredEventsFrom: (input: { threadId: ThreadId; afterSequence: number }) =>
+            store.readAgentEvents(input),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      );
+      if (mode === "live") yield* remove;
+      const removedAt = yield* store.latestAgentSequence(threadId);
+      const items = yield* Stream.runCollect(subscription);
+      assert.deepEqual(
+        items.map((item) =>
+          item.kind === "snapshot"
+            ? [item.snapshotSequence, item.projection.visibleTurnItems.map((row) => row.item.id)]
+            : item.kind,
+        ),
+        mode === "live"
+          ? [
+              [cursor, [turnItemId]],
+              [removedAt, []],
+            ]
+          : [[removedAt, []]],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(EventSink.layer.pipe(Layer.provideMerge(acpStores)), ReplayTestLayer),
+      ),
+    ),
+);
 
 it.effect("ACP session RPCs list a thread missing its history and repair it on import", () =>
   Effect.gen(function* () {

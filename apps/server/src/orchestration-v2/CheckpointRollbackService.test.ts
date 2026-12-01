@@ -658,7 +658,11 @@ const seedRollbackHistory = Effect.gen(function* () {
     providerSessionId,
     appThreadId: threadId,
     ownerNodeId: null,
-    nativeThreadRef: null,
+    nativeThreadRef: {
+      driver,
+      nativeId: "rollback-history-native-thread",
+      strength: "strong" as const,
+    },
     nativeConversationHeadRef: null,
     status: "idle" as const,
     firstRunOrdinal: 1,
@@ -1007,6 +1011,18 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         ["ready", "stale"],
       );
       assert.deepEqual(history.discardedRepositoryOrdinals, [3, 4, 5, 6]);
+    }),
+  );
+
+  it.effect("checks Codex before restoring the newest checkpoint with no later T3 run", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+
+      yield* history.rollback(6);
+
+      assert.deepEqual(history.rollbackCounts, [0]);
+      assert.deepEqual(history.restored, [history.checkpointId(6)]);
+      assert.isFalse(history.committed.some((event) => event.type === "run.updated"));
     }),
   );
 

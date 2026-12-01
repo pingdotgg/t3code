@@ -9829,18 +9829,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadInput.target.type === "provider_turn"
                   ? threadInput.target.providerTurn.nativeTurnRef
                   : null;
-              if (numTurns === 0) {
-                return {
-                  providerThread: {
-                    ...threadInput.providerThread,
-                    nativeConversationHeadRef,
-                    status: "idle" as const,
-                  },
-                  messages: [],
-                  runtimeRequests: [],
-                };
-              }
               const keptNativeTurnId = nativeConversationHeadRef?.nativeId ?? null;
+              const unchanged = () => ({
+                providerThread: {
+                  ...threadInput.providerThread,
+                  nativeConversationHeadRef,
+                  status: "idle" as const,
+                },
+                messages: [],
+                runtimeRequests: [],
+              });
+              // Codex can have newer turns even when T3 has no later run to roll back.
+              if (
+                numTurns === 0 &&
+                (nativeConversationHeadRef?.strength !== "strong" || keptNativeTurnId === null)
+              ) {
+                return unchanged();
+              }
               const nativeTurnIds = rollbackTurns.flatMap(
                 (turn) => turn.nativeTurnRef?.nativeId ?? [],
               );
@@ -9855,6 +9860,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
               if (historyMode !== "paginated") {
+                if (numTurns === 0) {
+                  const latest = yield* client
+                    .request("thread/turns/list", {
+                      threadId,
+                      cursor: null,
+                      limit: 1,
+                      sortDirection: "desc",
+                      itemsView: "notLoaded",
+                    })
+                    .pipe(
+                      Effect.map((page) => page.data[0]),
+                      Effect.orElseSucceed(() => undefined),
+                    );
+                  if (latest?.id === keptNativeTurnId && latest.status !== "inProgress") {
+                    return unchanged();
+                  }
+                }
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
                   driver: CODEX_PROVIDER,
                   providerThreadId: threadInput.providerThread.id,

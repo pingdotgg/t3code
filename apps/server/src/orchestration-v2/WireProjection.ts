@@ -406,6 +406,9 @@ export function makeLiveBodyDeduper(): (
     if (item.kind === "snapshot") {
       // The client now holds exactly these records; their bodies are never blanked.
       const { messages, checkpoints, subagents: records } = item.projection;
+      messageText.clear();
+      checkpointFiles.clear();
+      subagents.clear();
       for (const message of messages) remember(messageText, message.id, message.text);
       for (const checkpoint of checkpoints)
         remember(checkpointFiles, checkpoint.id, checkpoint.files);

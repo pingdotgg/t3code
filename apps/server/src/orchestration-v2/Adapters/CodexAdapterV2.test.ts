@@ -13165,6 +13165,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expected: ["imported-turn"],
     },
     {
+      name: "to the latest T3 turn drops a newer external turn",
+      nativeTurns: ["kept", "external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      expected: ["kept"],
+    },
+    {
+      name: "drops an external turn between the kept and reverted T3 turns",
+      nativeTurns: ["kept", "external", "later"],
+      target: "kept",
+      turns: [
+        { id: "kept", ordinal: 1, nativeId: "kept" },
+        { id: "later", ordinal: 2, nativeId: "later" },
+      ],
+      expected: ["kept"],
+    },
+    {
+      name: "rejects a latest T3 checkpoint absent from the native history",
+      nativeTurns: ["external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      expected: null,
+    },
+    {
+      name: "to a legacy checkpoint preserves a verified current native head",
+      nativeTurns: ["kept"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      historyMode: "legacy",
+      expected: ["kept"],
+    },
+    {
+      name: "rejects a legacy checkpoint behind an external turn",
+      nativeTurns: ["kept", "external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      historyMode: "legacy",
+      expected: null,
+    },
+    {
       name: "to a control turn reverts the later recorded turns",
       nativeTurns: ["kept", "later", "latest"],
       target: "goal-control",
@@ -13190,7 +13230,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     },
   ])(
     "rewinding Codex twice $name",
-    ({ nativeTurns: initialNativeTurns, target, turns, expected }) =>
+    ({ nativeTurns: initialNativeTurns, target, turns, historyMode, expected }) =>
       Effect.gen(function* () {
         const scenario = "codex-rewind-retry";
         const nativeThreadId = "rewind-retry-thread";
@@ -13234,7 +13274,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   }
                   if (method === "thread/read" || method === "thread/revert") {
                     yield* emit({
-                      thread: { ...thread.thread, projectId: null, historyMode: "paginated" },
+                      thread: {
+                        ...thread.thread,
+                        projectId: null,
+                        historyMode: historyMode ?? "paginated",
+                      },
                     });
                     return;
                   }

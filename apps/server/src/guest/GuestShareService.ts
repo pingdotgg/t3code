@@ -570,6 +570,15 @@ const make = Effect.gen(function* () {
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
         Stream.map(threadStreamEventItem),
+        // EOF reconnects an EventSource through authorization and a fresh guest snapshot.
+        Stream.takeWhile(({ event }) => {
+          if (event.type !== "native-history.items-removed") return true;
+          const replies = sentImageReplies.get(share.id)?.replies;
+          for (const item of event.payload.items) {
+            replies?.delete(`${thread.id}\u0000${item.turnItemId}`);
+          }
+          return false;
+        }),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,

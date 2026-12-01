@@ -14,6 +14,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -322,6 +323,48 @@ it.effect("refuses guest requests once T3 Connect no longer serves the link's ho
       guestShares.submit(session, { shareId, text: "Hello" }, []),
     );
     assert.isTrue(Exit.isFailure(submitted));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reconnects a guest to a fresh snapshot after a native history removal", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const { token } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const stream = yield* guestShares.stream(token);
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("remove-native-guest-reply"),
+          type: "native-history.items-removed",
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            providerThreadId: ProviderThreadId.make("codex:guest-thread"),
+            items: [
+              {
+                turnItemId: TurnItemId.make("codex-history:guest"),
+                messageId: MessageId.make("guest-reply"),
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const before = yield* Stream.runCollect(stream);
+    const after = yield* Stream.runCollect(Stream.take(yield* guestShares.stream(token), 2));
+    for (const items of [before, after]) {
+      assert.deepEqual(
+        items.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
+        ["view", "snapshot"],
+      );
+    }
+    const sequence = (events: ReadonlyArray<GuestStreamEvent>) =>
+      events.flatMap((event) =>
+        event.type === "thread" && event.item.kind === "snapshot"
+          ? [event.item.snapshotSequence]
+          : [],
+      )[0]!;
+    assert.isAbove(sequence(after), sequence(before));
   }).pipe(Effect.provide(layerTest)),
 );
 
