@@ -106,6 +106,8 @@ export type ComposerCommandItem =
       description: string;
     };
 
+const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
@@ -139,20 +141,38 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal opened over the menu hides it from the DOM (aria-hidden/inert), which must close the portaled tooltip too
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
+    const doc = list.ownerDocument;
+    const owner = `[aria-controls="${CSS.escape(props.listId)}"]`;
+    const isOwn = (node: EventTarget | null) =>
+      node instanceof Element && (list.contains(node) || node.closest(owner) !== null);
+    const ac = new AbortController();
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isOwn(event.target) || list.closest(HIDDEN_BY_MODAL)) return;
+      const vp = list.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!vp || vp.scrollTop === highlightScrollTopRef.current) setDescriptionDismissed(false);
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (isOwn(event.target) && !isOwn(event.relatedTarget)) setDescriptionDismissed(true);
+    };
     const observer = new MutationObserver(() => {
-      if (list.closest('[aria-hidden="true"], [inert]')) setDescriptionDismissed(true);
+      if (list.closest(HIDDEN_BY_MODAL)) setDescriptionDismissed(true);
     });
-    observer.observe(list.ownerDocument.body, {
+    observer.observe(doc.body, {
       subtree: true,
       attributes: true,
       attributeFilter: ["aria-hidden", "inert"],
     });
-    return () => observer.disconnect();
-  }, []);
+    doc.addEventListener("focusin", onFocusIn, { capture: true, signal: ac.signal });
+    doc.addEventListener("focusout", onFocusOut, { capture: true, signal: ac.signal });
+    return () => {
+      observer.disconnect();
+      ac.abort();
+    };
+  }, [props.listId]);
 
   return (
     <Command
