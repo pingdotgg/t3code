@@ -1109,17 +1109,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
 
+        // A thread with no data writes what HTTP answers, and a 404 removes its cache, so it
+        // waits for the config that validates the session. A session that fails validation
+        // stays here until the subscription ends it. A held thread subscribes without waiting.
+        const config = Option.isNone(current.data)
+          ? yield* session.initialConfig.pipe(Effect.catch(() => Effect.never))
+          : undefined;
+
         // A server that pages snapshots sends the same bounded window over the
-        // socket, so a cold open can skip the HTTP round trip. Only that open reads
-        // the config: a held thread subscribes without waiting for it.
+        // socket, so a cold open can skip the HTTP round trip.
         const socketOnly =
           !recheckDeletion &&
-          Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(
-            yield* Effect.option(session.initialConfig),
-            (value) => value.threadSnapshotPagination === true,
-          ) &&
+          config?.threadSnapshotPagination === true &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 

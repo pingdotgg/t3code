@@ -23,7 +23,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   PrimaryConnectionTarget,
+  type ConnectionAttemptError,
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1188,6 +1190,8 @@ describe("environment shell cold start", () => {
       readonly holdLoads?: boolean | "uninterruptible";
       readonly snapshotSequence?: number;
     },
+    // Set for a session that is open but not validated: only its config publishes it.
+    validation?: Effect.Effect<object, ConnectionAttemptError>,
   ) {
     yield* TestClock.setTime(NOW);
     const subscriptions = yield* Queue.unbounded<{
@@ -1221,8 +1225,18 @@ describe("environment shell cold start", () => {
           }),
         ),
     } as unknown as WsRpcProtocolClient;
+    const opened: RpcSession.RpcSession | undefined =
+      validation === undefined
+        ? undefined
+        : {
+            ...session(client),
+            initialConfig: validation as never,
+            ready: Effect.asVoid(validation),
+          };
     const activeSession = yield* SubscriptionRef.make(
-      early === undefined ? Option.some(session(client)) : Option.none<RpcSession.RpcSession>(),
+      early === undefined && opened === undefined
+        ? Option.some(session(client))
+        : Option.none<RpcSession.RpcSession>(),
     );
     const prepared = yield* SubscriptionRef.make(
       Option.some(early === undefined ? PREPARED : { ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
@@ -1231,6 +1245,9 @@ describe("environment shell cold start", () => {
       target: TARGET,
       state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
       session: activeSession,
+      ...(opened === undefined
+        ? {}
+        : { earlySession: yield* SubscriptionRef.make(Option.some(opened)) }),
       prepared,
       connect: Effect.void,
       disconnect: Effect.void,
@@ -1560,6 +1577,25 @@ describe("environment shell cold start", () => {
       yield* Queue.offer(second.events, { kind: "synchronized" });
       yield* h.liveAt(HTTP_SEQUENCE + 1);
       expect(yield* Queue.size(h.subscriptions)).toBe(0);
+    }),
+  );
+
+  it.effect("loads nothing over HTTP on a session whose config fails validation", () =>
+    Effect.gen(function* () {
+      const config = yield* Deferred.make<object, ConnectionAttemptError>();
+      const h = yield* makeColdStart(undefined, undefined, Deferred.await(config));
+      // Lets the subscription run on to its wait for the config.
+      yield* TestClock.adjust("1 millis");
+      yield* Deferred.fail(
+        config,
+        new ConnectionBlockedError({ reason: "authentication", detail: "Another host." }),
+      );
+      yield* TestClock.adjust("1 millis");
+      // Another host's rows would replace the held ones, and the cache with them.
+      expect(yield* Ref.get(h.httpLoads)).toBe(0);
+      expect(yield* SubscriptionRef.get(h.shellState)).toMatchObject({
+        snapshot: Option.some({ snapshotSequence: CACHED_SEQUENCE }),
+      });
     }),
   );
 

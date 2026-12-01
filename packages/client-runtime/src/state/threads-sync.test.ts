@@ -38,7 +38,9 @@ import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2Pendi
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   PrimaryConnectionTarget,
+  type ConnectionAttemptError,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
@@ -134,6 +136,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
+  /** The session opens early: `publishSession` publishes it as validated. */
+  readonly earlyConfig?: Effect.Effect<object, ConnectionAttemptError>;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
@@ -198,8 +202,17 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const sessionConfig =
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
-  const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+  const earlyConfig = options?.earlyConfig;
+  const firstSession: RpcSession.RpcSession =
+    earlyConfig === undefined
+      ? testSession(client, sessionConfig)
+      : {
+          ...testSession(client),
+          initialConfig: earlyConfig as never,
+          ready: Effect.asVoid(earlyConfig),
+        };
+  const supervisorSession = yield* SubscriptionRef.make(
+    earlyConfig === undefined ? Option.some(firstSession) : Option.none<RpcSession.RpcSession>(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -220,6 +233,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     target: TARGET,
     state: supervisorState,
     session: supervisorSession,
+    ...(earlyConfig === undefined
+      ? {}
+      : { earlySession: yield* SubscriptionRef.make(Option.some(firstSession)) }),
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -319,6 +335,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     savedThreads,
     removedThreads,
     wakeups,
+    publishSession: SubscriptionRef.set(supervisorSession, Option.some(firstSession)),
     replaceSession: SubscriptionRef.set(
       supervisorSession,
       Option.some(testSession(client, sessionConfig)),
@@ -1105,6 +1122,39 @@ describe("EnvironmentThreads", () => {
         (value) => value.status === "deleted",
       );
       expect(settled.status).toBe("deleted");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+    }),
+  );
+
+  it.effect.each([
+    { label: "has not validated yet", historyPaging: "no-http", fails: false },
+    { label: "failed validation", historyPaging: "enabled", fails: true },
+  ] as const)("asks HTTP nothing on a session that $label", ({ historyPaging, fails }) =>
+    Effect.gen(function* () {
+      const config = yield* Deferred.make<object, ConnectionAttemptError>();
+      const harness = yield* makeHarness({
+        httpSnapshot: { _tag: "missing" },
+        historyPaging,
+        earlyConfig: Deferred.await(config),
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "synchronizing");
+      if (fails) {
+        yield* Deferred.fail(
+          config,
+          new ConnectionBlockedError({ reason: "authentication", detail: "Another host." }),
+        );
+      }
+      // Lets the subscription run on as far as it can without a validated session.
+      yield* TestClock.adjust("1 millis");
+      // Another host's 404 would mark the thread deleted and remove its cache.
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+      expect(yield* Ref.get(harness.removedThreads)).toEqual([]);
+      expect((yield* Ref.get(harness.latest)).status).toBe("synchronizing");
+      if (fails) return;
+
+      yield* Deferred.succeed(config, {});
+      yield* harness.publishSession;
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
       expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
     }),
   );

@@ -28,7 +28,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
+import {
+  connectionProjectionPhase,
+  type ConnectionAttemptError,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -140,8 +144,8 @@ type ShellOriginIdentity = Omit<Persistence.ShellCacheOrigin, "snapshotAt">;
 
 interface ShellSubscription {
   readonly session: RpcSession;
-  /** What a snapshot from this subscription descends from; null when the server did not say. */
-  readonly identity: ShellOriginIdentity | null;
+  /** What a snapshot from this subscription descends from. */
+  readonly identity: ShellOriginIdentity;
 }
 
 function shellIdentity(
@@ -688,7 +692,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   const sessionConfig = yield* Ref.make<{
     readonly session: RpcSession;
-    readonly identity: Fiber.Fiber<ShellOriginIdentity | null>;
+    readonly identity: Fiber.Fiber<ShellOriginIdentity, ConnectionAttemptError>;
   } | null>(null);
 
   const resubscriptions = Stream.merge(
@@ -714,11 +718,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             session,
             identity: yield* session.initialConfig.pipe(
               Effect.map((value) => shellIdentity(value.environment, value)),
-              Effect.orElseSucceed(() => null),
               // Subscriptions before the config used the descriptor's identity; one reload
               // per session replaces what they loaded if the config disagrees.
               Effect.tap((live) =>
-                described !== null && live !== null && !sameShellIdentity(described, live)
+                described !== null && !sameShellIdentity(described, live)
                   ? Queue.offer(reloadRequests, undefined)
                   : Effect.void,
               ),
@@ -727,17 +730,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           };
           yield* Ref.set(sessionConfig, config);
         }
+        // A session whose config failed is not validated. It loads nothing over HTTP and
+        // stays here until the subscription ends it.
+        const validated = Fiber.join(config.identity).pipe(Effect.catch(() => Effect.never));
         // The config arrives a round trip after the socket opens. A descriptor that names the
         // shell flags lets the subscription go out without waiting for it.
-        const arrived = config.identity.pollUnsafe();
         const identity =
-          arrived !== undefined && Exit.isSuccess(arrived)
-            ? arrived.value
-            : (described ?? (yield* Fiber.join(config.identity)));
-        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
-          omitIdleSubagents: false,
-          omitOlderSettled: false,
-        };
+          config.identity.pollUnsafe() === undefined
+            ? (described ?? (yield* validated))
+            : yield* validated;
+        const { omitIdleSubagents, omitOlderSettled } = identity;
         const early = yield* useEarlyLoad(
           Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared)),
           session,
