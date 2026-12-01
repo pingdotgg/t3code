@@ -623,17 +623,19 @@ const make = Effect.gen(function* () {
     };
 
     // A symlinked file (dotfiles) changes in its target's directory, which the watch below never sees.
-    const linkTargetPath = yield* resolveSymlinkTarget(keybindingsConfigPath).pipe(
+    const resolveLinkTarget = resolveSymlinkTarget(keybindingsConfigPath).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.orElseSucceed(() => keybindingsConfigPathResolved),
     );
     const linkTargetReady = yield* Deferred.make<void>();
-    const isLinked = linkTargetPath !== keybindingsConfigPathResolved;
-    if (!isLinked) yield* Deferred.succeed(linkTargetReady, undefined);
-    const linkTargetEvents = !isLinked
-      ? Stream.empty
-      : watchDirectoryReplacements(
+    const linkTargetWatch = Stream.unwrap(
+      Effect.gen(function* () {
+        const linkTargetPath = yield* resolveLinkTarget;
+        if (linkTargetPath === keybindingsConfigPathResolved) {
+          return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
+        }
+        return watchDirectoryReplacements(
           (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
           Stream.unwrap(
             Effect.gen(function* () {
@@ -646,11 +648,20 @@ const make = Effect.gen(function* () {
                   Deferred.await(registered).pipe(
                     Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
                   ),
-                ).pipe(Stream.drain),
+                ).pipe(
+                  Stream.filter((completedStartup) => !completedStartup),
+                  Stream.as(undefined),
+                ),
               );
             }),
           ),
         );
+      }),
+    );
+    const linkTargetEvents = watchDirectoryReplacements(
+      (ready) => watchFileChanges(keybindingsConfigPath, ready),
+      linkTargetWatch,
+    );
 
     // Saves emit multiple events; fs.watch may fire before content is flushed.
     const keybindingsEvents = fs.watch(keybindingsConfigDir).pipe(
