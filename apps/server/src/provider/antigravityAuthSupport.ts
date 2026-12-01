@@ -253,6 +253,48 @@ const antigravityUserConfigFiles = [
   ["config", "skills.json"],
 ] as const;
 
+/**
+ * agy reads ~/.agents/skills only beside a gemini dir named .gemini. Its stand-in, <gemini-dir>/skills,
+ * outranks ~/.gemini/config/skills, so each skill is linked on its own and names ~/.gemini has stay out.
+ */
+const linkableAgentSkills = Effect.fn("linkableAgentSkills")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+  readonly geminiSkills: string;
+}): Effect.fn.Return<
+  ReadonlyArray<readonly [string, string]>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const agentsSkills = path.join(input.userHome, ".agents", "skills");
+  const profileSkills = path.join(input.profileDirectory, "skills");
+  const list = (directory: string) =>
+    fs.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const isLink = (link: string) =>
+    fs.readLink(link).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  // Links are made inside this folder, so it must not lead into the user's own.
+  if (yield* isLink(profileSkills)) yield* fs.remove(profileSkills).pipe(Effect.ignore);
+  const shadowed = new Set(yield* list(input.geminiSkills));
+  const wanted = new Set<string>();
+  for (const name of yield* list(agentsSkills)) {
+    if (shadowed.has(name)) continue;
+    const info = yield* fs.stat(path.join(agentsSkills, name)).pipe(Effect.option);
+    if (info._tag === "Some" && info.value.type === "Directory") wanted.add(name);
+  }
+  for (const name of yield* list(profileSkills)) {
+    const link = path.join(profileSkills, name);
+    if (!wanted.has(name) && (yield* isLink(link))) yield* fs.remove(link).pipe(Effect.ignore);
+  }
+  return [...wanted].map(
+    (name) => [path.join(profileSkills, name), path.join(agentsSkills, name)] as const,
+  );
+});
+
 /** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real home. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
@@ -265,16 +307,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   const links = antigravityUserSkillDirectories(path, input.profileDirectory);
   const targets = antigravityUserSkillDirectories(path, userGemini);
   const directoryType = input.platform === "win32" ? "junction" : "dir";
+  const agentSkillLinks = yield* linkableAgentSkills({ ...input, geminiSkills: targets[0] });
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
-    // agy reads ~/.agents/skills only beside a gemini dir named .gemini; it reads <gemini-dir>/skills
-    // at the same precedence instead.
-    [
-      path.join(input.profileDirectory, "skills"),
-      path.join(input.userHome, ".agents", "skills"),
-      directoryType,
-    ],
+    ...agentSkillLinks.map(([link, target]) => [link, target, directoryType] as const),
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
