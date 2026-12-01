@@ -886,9 +886,25 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    artifacts: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Artifacts",
+        description:
+          "Lets Claude publish pages to claude.ai from a thread. Turn it off to stop sending the Artifact tools with every request.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "homePath", "autoCompactWindow", "idleCompaction", "launchArgs"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "autoCompactWindow",
+      "idleCompaction",
+      "artifacts",
+      "launchArgs",
+    ],
   },
 );
 export type ClaudeSettings = typeof ClaudeSettings.Type;

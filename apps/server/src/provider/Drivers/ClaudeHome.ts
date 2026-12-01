@@ -48,6 +48,8 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
 
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
 // that session: its session id, messaging socket and token, and effort.
+const CLAUDE_ARTIFACT_VARIABLE = "CLAUDE_CODE_ARTIFACT";
+
 const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDECODE",
   "CLAUDE_CODE_SESSION_ID",
@@ -68,7 +70,7 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
-  config: Pick<ClaudeSettings, "homePath" | "enabled">,
+  config: Pick<ClaudeSettings, "homePath" | "enabled"> & Partial<Pick<ClaudeSettings, "artifacts">>,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
@@ -77,6 +79,15 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
+  // Claude Code only leaves its Artifact tools off for its SDK entrypoints, and ours is not one.
+  // The instance's own environment is merged over this below, so a value set there still wins.
+  if (config.artifacts === false) {
+    // Windows reads variable names without regard to case.
+    for (const name of Object.keys(baseEnvironment)) {
+      if (name.toUpperCase() === CLAUDE_ARTIFACT_VARIABLE) delete baseEnvironment[name];
+    }
+    baseEnvironment[CLAUDE_ARTIFACT_VARIABLE] = "0";
+  }
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;

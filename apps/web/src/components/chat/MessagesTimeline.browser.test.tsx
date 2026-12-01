@@ -2010,6 +2010,58 @@ const CITATION_REQUEST = {
   },
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
+describe("MessagesTimeline Claude artifact card", () => {
+  const artifactEntry = (artifact: { url: string; title: string; description?: string }) =>
+    ({
+      id: "claude-artifact:publish",
+      kind: "claude-artifact",
+      createdAt: CREATED_AT,
+      runId: RunId.make("run-artifact"),
+      artifact,
+    }) satisfies TimelineProps["timelineEntries"][number];
+
+  it("shows the published page with its address and opens it in the browser", async () => {
+    await using screen = await renderTimeline([
+      artifactEntry({
+        url: "https://claude.ai/artifact/1qDjHfddKeKXwhCaGKyk5Z",
+        title: "Plan des réglages",
+        description: "Trois sections.",
+      }),
+    ]);
+    await expect.element(screen.getByText("Plan des réglages")).toBeVisible();
+    await expect
+      .element(screen.getByText("claude.ai/artifact/1qDjHfddKeKXwhCaGKyk5Z"))
+      .toBeVisible();
+    await expect.element(screen.getByText("Trois sections.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy link" })).toBeVisible();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "Open" }));
+      await vi.waitFor(() =>
+        expect(open).toHaveBeenCalledWith(
+          "https://claude.ai/artifact/1qDjHfddKeKXwhCaGKyk5Z",
+          "_blank",
+          "noopener,noreferrer",
+        ),
+      );
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it("keeps a long title and a narrow lane inside the card", async () => {
+    await using screen = await renderTimeline([
+      artifactEntry({
+        url: "https://claude.ai/artifact/1qDjHfddKeKXwhCaGKyk5Z",
+        title: "T".repeat(300),
+      }),
+    ]);
+    const card = document.querySelector("[data-claude-artifact-card]");
+    await expect.element(screen.getByRole("button", { name: "Open" })).toBeVisible();
+    expect(card?.scrollWidth).toBeLessThanOrEqual((card?.clientWidth ?? 0) + 1);
+  });
+});
+
 describe("MessagesTimeline citations", () => {
   it("offers Cite for text an agent sent with send_to_user", async () => {
     const text = "The draft the next question refers to";

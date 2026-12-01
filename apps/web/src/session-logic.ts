@@ -20,6 +20,10 @@ import {
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
+import {
+  claudeArtifactFromToolItem,
+  type ClaudeArtifactReference,
+} from "@t3tools/shared/claudeArtifact";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -146,6 +150,13 @@ export type TimelineEntry = (
       readonly itemId: TurnItemId;
       readonly revision: string;
       readonly mcpApp: McpAppReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "claude-artifact";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly artifact: ClaudeArtifactReference;
     }
   | {
       readonly id: string;
@@ -788,6 +799,22 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         itemId: row.sourceItemId,
         revision: turnItemDetailRevision(item),
         mcpApp,
+        ...attemptMetadata,
+      });
+    }
+
+    const claudeArtifact =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? claudeArtifactFromToolItem(item)
+        : undefined;
+    if (claudeArtifact !== undefined) {
+      entries.push({
+        id: `claude-artifact:${item.id}`,
+        kind: "claude-artifact",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        artifact: claudeArtifact,
         ...attemptMetadata,
       });
     }

@@ -1,15 +1,19 @@
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { ExternalLinkIcon, FileCodeIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
+import { m } from "~/i18n/messages";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
@@ -396,4 +400,70 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
       />
     </div>
   );
+}
+
+export function ClaudeArtifactTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "claude-artifact" }>;
+}) {
+  const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const openInSystemBrowser = useOpenInSystemBrowser(ctx.activeThreadEnvironmentId);
+  const { artifact } = row;
+  const address = artifactAddress(artifact.url);
+  const open = () =>
+    openInSystemBrowser(artifact.url).catch((cause: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to open in browser"),
+        description: thrownErrorMessage(cause, m) ?? gt("An error occurred."),
+      });
+    });
+
+  return (
+    <div className="min-w-0 px-1">
+      <div
+        data-claude-artifact-card
+        className="flex min-w-0 max-w-xl flex-col gap-1.5 rounded-lg border border-border bg-card px-3 py-2.5 text-card-foreground"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <span
+            aria-hidden
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+          >
+            <FileCodeIcon className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 basis-40">
+            <p className="truncate text-sm font-medium">{artifact.title}</p>
+            <p className="truncate text-xs text-muted-foreground">{address}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <MessageCopyButton
+              text={artifact.url}
+              label={gt("Copy link")}
+              size="icon-xs"
+              variant="ghost"
+            />
+            <Button size="xs" variant="outline" onClick={open}>
+              <ExternalLinkIcon />
+              {gt("Open", { $context: "opens a page Claude published, in the browser" })}
+            </Button>
+          </div>
+        </div>
+        {artifact.description ? (
+          <p className="text-xs text-muted-foreground sm:pl-11">{artifact.description}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function artifactAddress(url: string) {
+  try {
+    const { host, pathname } = new URL(url);
+    return `${host}${pathname}`;
+  } catch {
+    return url;
+  }
 }

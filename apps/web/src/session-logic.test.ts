@@ -1581,6 +1581,35 @@ describe("HTML renders in the timeline", () => {
     expect(turn(send("running")).some((entry) => entry.kind === "sent-message")).toBe(false);
   });
 
+  it("shows a link card after Claude's Artifact publish, and only once it finished and published", () => {
+    const url = "https://claude.ai/artifact/1qDjHfddKeKXwhCaGKyk5Z";
+    const publish = (
+      status: OrchestrationV2TurnItem["status"],
+      input: Record<string, unknown> = {},
+      output: unknown = `Published /tmp/plan.html at ${url} (Version 1)`,
+    ): OrchestrationV2TurnItem => ({
+      ...base("render", 2),
+      status,
+      type: "dynamic_tool",
+      toolName: "Artifact",
+      input: { file_path: "/tmp/plan-reglages.html", ...input },
+      output,
+    });
+    const entries = turn(publish("completed", { description: "Trois sections." }));
+    expect(entries.find((entry) => entry.kind === "claude-artifact")).toMatchObject({
+      id: "claude-artifact:render",
+      runId,
+      artifact: { url, title: "Plan reglages", description: "Trois sections." },
+    });
+    expect(rowsFor(entries, false)).toEqual(["message", "turn-fold", "claude-artifact", "message"]);
+    const noCard = (items: OrchestrationV2TurnItem) =>
+      turn(items).some((entry) => entry.kind === "claude-artifact");
+    expect(noCard(publish("running"))).toBe(false);
+    expect(noCard(publish("failed"))).toBe(false);
+    expect(noCard(publish("completed", { action: "list" }))).toBe(false);
+    expect(noCard(publish("completed", {}, "Rejected: a newer version exists."))).toBe(false);
+  });
+
   it("hosts a captured MCP app after its tool row, from any provider's tool", () => {
     const mcpApp = {
       attachmentId: "render-thread-app-html",

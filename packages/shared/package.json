@@ -175,6 +175,10 @@
       "types": "./src/appLinks.ts",
       "import": "./src/appLinks.ts"
     },
+    "./claudeArtifact": {
+      "types": "./src/claudeArtifact.ts",
+      "import": "./src/claudeArtifact.ts"
+    },
     "./htmlRender": {
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
