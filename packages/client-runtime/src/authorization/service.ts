@@ -32,7 +32,7 @@ import {
   type ConnectionAttemptError,
   type DirectDpopConnection,
 } from "../connection/model.ts";
-import { isNearbyAddress } from "../connection/routes.ts";
+import { addressKeepsItsHost, isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -55,14 +55,23 @@ import {
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
 
+export type DescriptorCheck = Effect.Effect<ExecutionEnvironmentDescriptor, ConnectionAttemptError>;
+
 export interface AuthorizedRemoteEnvironment {
   readonly environmentId: EnvironmentId;
-  readonly label: string;
+  /** Missing when the socket opens before the descriptor names the host. */
+  readonly label?: string;
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /**
+   * Set instead of `descriptor` when the socket may open before the descriptor
+   * answers. The connect still awaits it, so a failed read or another
+   * environment ends the attempt.
+   */
+  readonly checkDescriptor?: DescriptorCheck;
 }
 
 interface RemoteSocket {
@@ -208,6 +217,11 @@ export const make = Effect.gen(function* () {
   const headerRefusingHosts = new Set<string>();
   const sendsUpgradeHeaders = (httpBaseUrl: string) =>
     upgradeHeaders && !headerRefusingHosts.has(httpBaseUrl);
+  // TLS or loopback names the machine that answers, and the server checks the protocol
+  // and the first config names the environment, so the descriptor need not answer first.
+  // Any other plain http address can belong to another machine, so it must answer first.
+  const opensBeforeDescriptor = (httpBaseUrl: string) =>
+    sendsUpgradeHeaders(httpBaseUrl) && addressKeepsItsHost(httpBaseUrl);
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -268,6 +282,21 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const described = (descriptor: ExecutionEnvironmentDescriptor) => ({
+    environmentId: descriptor.environmentId,
+    label: descriptor.label,
+    descriptor,
+  });
+
+  const describeDirectEndpoint = Effect.fnUntraced(function* (
+    input: Parameters<typeof verifyDirectEndpoint>[0],
+  ) {
+    const check = verifyDirectEndpoint(input);
+    return opensBeforeDescriptor(input.httpBaseUrl)
+      ? { environmentId: input.expectedEnvironmentId, checkDescriptor: check }
+      : described(yield* check);
+  });
+
   const authorizeBearer = Effect.fn("clientRuntime.connection.remote.authorizeBearer")(
     function* (input: {
       readonly expectedEnvironmentId: Parameters<
@@ -278,7 +307,7 @@ export const make = Effect.gen(function* () {
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
     }) {
-      const descriptor = yield* verifyDirectEndpoint(input);
+      const description = yield* describeDirectEndpoint(input);
       const socket: RemoteSocket = sendsUpgradeHeaders(input.httpBaseUrl)
         ? yield* resolveRemoteWebSocketHeaderConnection({
             wsBaseUrl: input.wsBaseUrl,
@@ -299,16 +328,14 @@ export const make = Effect.gen(function* () {
             ),
           };
       return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
+        ...description,
         httpBaseUrl: input.httpBaseUrl,
         ...socket,
-        descriptor,
         httpAuthorization: {
           _tag: "Bearer" as const,
           token: input.bearerToken,
         },
-      };
+      } satisfies AuthorizedRemoteEnvironment;
     },
   );
 
@@ -665,7 +692,7 @@ export const make = Effect.gen(function* () {
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
-      const descriptor = yield* verifyDirectEndpoint({
+      const description = yield* describeDirectEndpoint({
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
@@ -691,13 +718,11 @@ export const make = Effect.gen(function* () {
           : mapRemoteDpopEnvironmentError(failure, "direct");
       }
       return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
+        ...description,
         httpBaseUrl: input.httpBaseUrl,
         ...socket.success,
-        descriptor,
         httpAuthorization: directHttpAuthorization(connection, credential),
-      };
+      } satisfies AuthorizedRemoteEnvironment;
     },
   );
 
@@ -720,10 +745,10 @@ export const make = Effect.gen(function* () {
   ) {
     const endpoint = input.directEndpoint;
     const connectionMethod = endpoint === undefined ? "relay" : "direct";
-    const directDescriptor =
+    const directDescription =
       endpoint === undefined
         ? undefined
-        : yield* verifyDirectEndpoint({
+        : yield* describeDirectEndpoint({
             expectedEnvironmentId: input.expectedEnvironmentId,
             httpBaseUrl: endpoint.httpBaseUrl,
             connectionMethod: "direct",
@@ -731,12 +756,24 @@ export const make = Effect.gen(function* () {
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
       socket: RemoteSocket,
-      descriptor: ExecutionEnvironmentDescriptor,
+      description: ReturnType<typeof described> | { readonly checkDescriptor: DescriptorCheck },
     ): AuthorizedRemoteEnvironment => ({
       ...httpAuthorization(token, endpoint?.httpBaseUrl),
       ...socket,
-      descriptor,
+      ...description,
     });
+    const checkRelayDescriptor = (token: TokenStore.RemoteDpopAccessToken) =>
+      fetchDescriptor(token.endpoint.httpBaseUrl, "relay").pipe(
+        Effect.filterOrElse(
+          (descriptor) => descriptor.environmentId === input.expectedEnvironmentId,
+          (descriptor) =>
+            environmentMismatchError({
+              expected: input.expectedEnvironmentId,
+              actual: descriptor.environmentId,
+            }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     const openSocket = Effect.fnUntraced(function* (issued: IssuedDpopToken, timeoutMs?: number) {
@@ -746,7 +783,13 @@ export const make = Effect.gen(function* () {
         connectionMethod,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       }).pipe(Effect.result);
-      const known = directDescriptor ?? issued.descriptor;
+      const known =
+        directDescription ??
+        (issued.descriptor !== undefined
+          ? described(issued.descriptor)
+          : opensBeforeDescriptor(issued.token.endpoint.httpBaseUrl)
+            ? { checkDescriptor: checkRelayDescriptor(issued.token) }
+            : undefined);
       if (known !== undefined) {
         return Result.map(yield* socket, (opened) => authorized(issued.token, opened, known));
       }
@@ -759,7 +802,9 @@ export const make = Effect.gen(function* () {
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      return Result.succeed(authorized(issued.token, opened.success, yield* Fiber.join(reading)));
+      return Result.succeed(
+        authorized(issued.token, opened.success, described(yield* Fiber.join(reading))),
+      );
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {

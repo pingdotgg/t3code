@@ -257,9 +257,9 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
 const requestsTo = (harness: Effect.Success<ReturnType<typeof makeHarness>>, path: string) =>
   harness.fetch.calls.filter(([url]) => String(url).endsWith(path)).length;
 
-const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBearer")(function* (
+const directBearerResolver = Effect.fn("TestRemoteAuthorization.directBearerResolver")(function* (
   harness: Effect.Success<ReturnType<typeof makeHarness>>,
-  times: number,
+  endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string } = ENDPOINT,
 ) {
   const target = new BearerConnectionTarget({
     environmentId: ENVIRONMENT_ID,
@@ -273,8 +273,8 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
         connectionId: target.connectionId,
         environmentId: ENVIRONMENT_ID,
         label: target.label,
-        httpBaseUrl: ENDPOINT.httpBaseUrl,
-        wsBaseUrl: ENDPOINT.wsBaseUrl,
+        httpBaseUrl: endpoint.httpBaseUrl,
+        wsBaseUrl: endpoint.wsBaseUrl,
       }),
     ),
     enabled: true,
@@ -306,6 +306,14 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
     ),
   );
   const resolver = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layer));
+  return { resolver, entry };
+});
+
+const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBearer")(function* (
+  harness: Effect.Success<ReturnType<typeof makeHarness>>,
+  times: number,
+) {
+  const { resolver, entry } = yield* directBearerResolver(harness);
   return yield* Effect.forEach(Array.from({ length: times }), () =>
     resolver.prepare(entry).pipe(Effect.result),
   );
@@ -378,7 +386,55 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(yield* Ref.get(harness.proofInputs)).toEqual([
         { method: "GET", url: `${ENDPOINT.httpBaseUrl}/ws`, accessToken: "cached-access-token" },
       ]);
-      expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(0);
+      // The tunnel is HTTPS, so the descriptor is read beside the upgrade, not before it.
+      expect(harness.fetch.calls).toHaveLength(0);
+      expect(yield* authorized.checkDescriptor ?? Effect.die("no check")).toMatchObject({
+        environmentId: ENVIRONMENT_ID,
+      });
+    }),
+  );
+
+  it.effect("opens an HTTPS socket before its descriptor answers, and still checks it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [],
+        descriptor: { ...DESCRIPTOR, environmentId: "environment-2" },
+        upgradeHeaders: true,
+      });
+      const { resolver, entry } = yield* directBearerResolver(harness);
+
+      const { prepared, described } = yield* resolver.prepareConnect(entry);
+      expect(harness.fetch.calls).toHaveLength(0);
+      expect(prepared).toMatchObject({
+        label: DESCRIPTOR.label,
+        socketHeaders: { authorization: "Bearer bearer-token" },
+      });
+      expect(prepared.descriptor).toBeUndefined();
+
+      expect(yield* Effect.flip(described)).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "configuration",
+      });
+      expect(requestsTo(harness, "/.well-known/t3/environment")).toBe(1);
+    }),
+  );
+
+  it.effect("checks a plain http address before it builds the socket credential", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [],
+        descriptor: { ...DESCRIPTOR, environmentId: "environment-2" },
+        upgradeHeaders: true,
+      });
+      const { resolver, entry } = yield* directBearerResolver(harness, {
+        httpBaseUrl: "http://192.168.1.20:3773",
+        wsBaseUrl: "ws://192.168.1.20:3773",
+      });
+
+      const error = yield* Effect.flip(resolver.prepareConnect(entry));
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+      expect(requestsTo(harness, "/.well-known/t3/environment")).toBe(1);
     }),
   );
 

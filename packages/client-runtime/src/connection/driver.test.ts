@@ -38,6 +38,11 @@ const ENTRY: ConnectionCatalogEntry = {
 
 const HOST = "https://host.example.test";
 
+const described = (prepared: PreparedConnection) => ({
+  prepared,
+  described: Effect.succeed(prepared),
+});
+
 /** Connects one route whose host refuses upgrade headers and takes tickets. */
 const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHeaderStrippingHost")(
   function* (tokens: ReadonlyArray<string>) {
@@ -47,10 +52,10 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(ConnectionResolver.ConnectionResolver)({
-            prepare: (entry) =>
+            prepareConnect: (entry) =>
               Effect.sync(() => {
                 const token = tokens[Math.min(opened.length, tokens.length - 1)]!;
-                return {
+                return described({
                   environmentId: entry.target.environmentId,
                   label: entry.target.label,
                   httpBaseUrl: HOST,
@@ -60,7 +65,7 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
                     : { socketHeaders: { authorization: `Bearer ${token}` } }),
                   httpAuthorization: { _tag: "Bearer", token },
                   target: entry.target,
-                } satisfies PreparedConnection;
+                });
               }),
           }),
           Layer.mock(RpcSession.RpcSessionFactory)({
@@ -104,6 +109,60 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
 );
 
 describe("ConnectionDriver", () => {
+  it.effect("ends an attempt whose descriptor fails after its socket started opening", () =>
+    Effect.gen(function* () {
+      const stages: Array<string> = [];
+      let socketClosed = false;
+      const mismatch = new ConnectionBlockedError({
+        reason: "configuration",
+        detail: "Another environment answered.",
+      });
+      const driver = yield* ConnectionDriver.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ConnectionResolver.ConnectionResolver)({
+              prepareConnect: (entry) =>
+                Effect.succeed({
+                  prepared: {
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl: HOST,
+                    socketUrl: "wss://host.example.test/ws",
+                    socketHeaders: { authorization: "Bearer token" },
+                    httpAuthorization: { _tag: "Bearer", token: "token" },
+                    target: entry.target,
+                  },
+                  described: Effect.fail(mismatch),
+                }),
+            }),
+            Layer.mock(RpcSession.RpcSessionFactory)({
+              connect: () =>
+                Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    socketClosed = true;
+                  }),
+                ).pipe(Effect.as({ ...({} as RpcSession.RpcSession), ready: Effect.void })),
+            }),
+            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const error = yield* driver
+        .connect({ target: sshTarget("only"), profile: Option.none(), enabled: true }, (progress) =>
+          Effect.sync(() => {
+            stages.push(progress.stage);
+          }),
+        )
+        .pipe(Effect.scoped, Effect.flip);
+
+      expect(error).toBe(mismatch);
+      expect(stages).not.toContain("synchronizing");
+      expect(socketClosed).toBe(true);
+    }),
+  );
+
   it.effect("retries a refused header upgrade with a ticket and keeps tickets for that host", () =>
     Effect.gen(function* () {
       const { lease, opened, refusing } = yield* connectBehindHeaderStrippingHost(["token"]);
@@ -130,15 +189,17 @@ describe("ConnectionDriver", () => {
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(ConnectionResolver.ConnectionResolver)({
-              prepare: (entry) =>
-                Effect.succeed({
-                  environmentId: entry.target.environmentId,
-                  label: entry.target.label,
-                  httpBaseUrl: "http://127.0.0.1:1",
-                  socketUrl: "ws://127.0.0.1:1/ws",
-                  httpAuthorization: null,
-                  target: entry.target,
-                } satisfies PreparedConnection),
+              prepareConnect: (entry) =>
+                Effect.succeed(
+                  described({
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl: "http://127.0.0.1:1",
+                    socketUrl: "ws://127.0.0.1:1/ws",
+                    httpAuthorization: null,
+                    target: entry.target,
+                  }),
+                ),
             }),
             Layer.mock(RpcSession.RpcSessionFactory)({
               connect: () =>

@@ -135,8 +135,17 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
  * a network change, so an answer from it is not kept.
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
-  if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
-  return connectionRouteKind(route) === "loopback";
+  const httpBaseUrl = routeHttpBaseUrl(route);
+  return httpBaseUrl !== null && addressKeepsItsHost(httpBaseUrl);
+}
+
+export function addressKeepsItsHost(httpBaseUrl: string): boolean {
+  try {
+    const url = new URL(httpBaseUrl);
+    return url.protocol === "https:" || isLocalLoopbackHost(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /** A loopback or LAN host answers within a few seconds or is not there. */

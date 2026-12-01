@@ -283,14 +283,16 @@ export const make = Effect.gen(function* () {
     // Each socket gets its own scope, so a refused one closes before the ticket retry.
     const openRoute = Effect.fnUntraced(function* (route: ConnectionRoute) {
       yield* reportProgress({ stage: "preparing" });
-      const prepared = yield* resolver.prepare(routeEntry(entry, route));
+      const { prepared, described } = yield* resolver.prepareConnect(routeEntry(entry, route));
       yield* reportProgress({ stage: "opening", prepared });
       const socketScope = yield* Scope.fork(yield* Scope.Scope);
       const opened = yield* Effect.gen(function* () {
         const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared, session });
+        // Subscriptions wait for the descriptor, which usually answers before the upgrade.
+        const ready = yield* described;
+        yield* reportProgress({ stage: "synchronizing", prepared: ready, session });
         yield* session.ready;
-        return session;
+        return { prepared: ready, session };
       }).pipe(Scope.provide(socketScope), Effect.result);
       if (Result.isFailure(opened)) yield* Scope.close(socketScope, Exit.void);
       return { prepared, opened };
@@ -315,15 +317,16 @@ export const make = Effect.gen(function* () {
           }
         }
         if (Result.isFailure(opened)) return yield* opened.failure;
-        const session = opened.success;
+        const connection: RouteConnection = opened.success;
+        const authorization = connection.prepared.httpAuthorization;
         // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
+        if (authorization?._tag === "Dpop") {
           yield* remote
             .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
+              expectedEnvironmentId: connection.prepared.environmentId,
+              expiresAtEpochMs: authorization.expiresAtEpochMs,
+              ...(authorization.directConnection
+                ? { directConnection: authorization.directConnection }
                 : {}),
             })
             .pipe(
@@ -333,7 +336,7 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        return connection;
       }),
     );
   });
