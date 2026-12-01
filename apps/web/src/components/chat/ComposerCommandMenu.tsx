@@ -129,7 +129,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
   if (highlightedItemId !== props.activeItemId) {
     setHighlightedItemId(props.activeItemId);
-    if (!focusOutside) setDescriptionDismissed(false);
+    setDescriptionDismissed(false);
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
