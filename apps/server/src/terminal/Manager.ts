@@ -3710,6 +3710,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    // The history was written at the PTY's current grid, so the snapshot carries that grid
+    // and the resize follows it as the next event. The viewer replays the history at the
+    // old grid and then resizes, as a live terminal would, so a prompt the shell marked is
+    // cleared before the shell redraws it at the new size.
+    const attached = snapshot(session, input.supportsSnapshotSequenceState);
     if (
       session.process &&
       session.status === "running" &&
@@ -3722,7 +3727,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return attached;
   });
 
   const listMetadata = readManagerState.pipe(
