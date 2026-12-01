@@ -1833,6 +1833,324 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect(
+    "bounds deferred outcome checks and lets Stop claim the turn before a hidden failure",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-deferred-outcome");
+        const threadId = ThreadId.make("thread-acp-deferred-outcome");
+        const quota = {
+          class: "usage_limit",
+          message: "Quota reached after background work.",
+          code: "QUOTA_EXHAUSTED",
+          retryable: true,
+          resetAt: "2030-01-01T00:00:00.000Z",
+        } as const;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        type PromptOutcome = {
+          readonly failure: typeof quota;
+          readonly threadDisposition: "reusable" | "broken";
+        };
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let acknowledgeResponse: AcpAdapterV2RuntimeInput["onOutgoingResponse"];
+        const subagentStatuses = new Map<string, "running" | "completed">([
+          ["tool-call-generic-1", "running"],
+        ]);
+        const promptRuntimes: Array<number> = [];
+        const checkStopReasons: Array<string> = [];
+        let nextOutcome: () => Effect.Effect<PromptOutcome | undefined> = () => Effect.undefined;
+        const promptSettled = yield* Queue.unbounded<void>();
+        const deferredScheduled = yield* Queue.unbounded<void>();
+        let beforeDeferredFailureFinalize: () => Effect.Effect<void> = () => Effect.void;
+        let nextDeferredFinalized: Deferred.Deferred<void> | undefined;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              Queue.offer(promptSettled, undefined).pipe(Effect.asVoid),
+            onDeferredFinalizeScheduled: () =>
+              Queue.offer(deferredScheduled, undefined).pipe(Effect.asVoid),
+            beforeDeferredFailureFinalize: () => beforeDeferredFailureFinalize(),
+            afterDeferredFinalize: () => {
+              const milestone = nextDeferredFinalized;
+              nextDeferredFinalized = undefined;
+              return milestone === undefined
+                ? Effect.void
+                : Deferred.succeed(milestone, undefined).pipe(Effect.asVoid);
+            },
+          },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            deferFinalizeForBackgroundWork: true,
+            preserveRuntimeOnSettledInterrupt: true,
+            extractSubagentUpdate: (toolCall) => {
+              const status = subagentStatuses.get(toolCall.toolCallId);
+              if (status === undefined) return undefined;
+              return {
+                nativeTaskId: `task-${toolCall.toolCallId}`,
+                prompt: toolCall.toolCallId,
+                title: toolCall.toolCallId,
+                model: null,
+                status,
+                childSessionId: null,
+                result: status === "completed" ? "DONE" : null,
+              };
+            },
+            watchPromptOutcome: () =>
+              Effect.succeed((result: EffectAcpSchema.PromptResponse) =>
+                Effect.sync(() => {
+                  checkStopReasons.push(result.stopReason);
+                }).pipe(Effect.andThen(Effect.suspend(() => nextOutcome()))),
+              ),
+            permissionDisposition: () => "ask",
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS: "1" },
+              wrapOutgoingResponse: (acknowledge) => {
+                acknowledgeResponse = acknowledge;
+                return acknowledge;
+              },
+              wrapRuntime: (runtime, runtimeOrdinal) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    requestPermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: (payload, promptOptions) =>
+                  Effect.sync(() => {
+                    promptRuntimes.push(runtimeOrdinal);
+                  }).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-deferred-outcome"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn.terminal" ||
+              (event.type === "subagent.updated" &&
+                event.subagent.nativeTaskRef?.nativeId === "task-tool-call-generic-2" &&
+                event.subagent.status === "completed") ||
+              (event.type === "turn_item.updated" &&
+                event.turnItem.nativeItemRef?.nativeId === "foreground-tool" &&
+                event.turnItem.status === "failed") ||
+              (event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending"),
+          ),
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const takeTerminal = Effect.gen(function* () {
+          const event = yield* Queue.take(events);
+          if (event.type !== "turn.terminal") return assert.fail("Expected a turn terminal");
+          return event;
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const startTurn = Effect.fnUntraced(function* (ordinal: number) {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+        });
+        const emitSubagent = (
+          toolCallId: string,
+          status: "running" | "completed",
+          sessionUpdate: "tool_call" | "tool_call_update" = "tool_call_update",
+        ) => {
+          subagentStatuses.set(toolCallId, status);
+          return sessionUpdateHandler!({
+            sessionId: "mock-session-1",
+            update: {
+              sessionUpdate,
+              toolCallId,
+              title: toolCallId,
+              kind: "other",
+              status: status === "running" ? "in_progress" : "completed",
+              ...(status === "completed" ? { rawOutput: { content: "DONE" } } : {}),
+            },
+          });
+        };
+
+        yield* startTurn(1);
+        yield* Queue.take(promptSettled);
+        assert.deepEqual(checkStopReasons, ["end_turn"]);
+        assert.isDefined(sessionUpdateHandler);
+
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "foreground-tool",
+            title: "Read file",
+            kind: "read",
+            status: "in_progress",
+          },
+        });
+        nextOutcome = () => Effect.succeed({ failure: quota, threadDisposition: "broken" });
+        yield* emitSubagent("tool-call-generic-1", "completed");
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+
+        assert.equal((yield* Queue.take(events)).type, "turn_item.updated");
+        const firstTerminal = yield* takeTerminal;
+        assert.equal(firstTerminal.status, "failed");
+        assert.deepEqual(firstTerminal.failure, quota);
+        assert.equal(firstTerminal.threadDisposition, "broken");
+        assert.deepEqual(checkStopReasons, ["end_turn", "end_turn"]);
+
+        nextOutcome = () => Effect.undefined;
+        subagentStatuses.set("tool-call-generic-1", "running");
+        yield* startTurn(2);
+        yield* Queue.take(promptSettled);
+        assert.deepEqual(promptRuntimes, [1, 2], "hidden deferred failure must restart runtime");
+
+        const workRaceStarted = yield* Deferred.make<void>();
+        nextOutcome = () =>
+          Deferred.succeed(workRaceStarted, undefined).pipe(Effect.andThen(Effect.never));
+        yield* emitSubagent("tool-call-generic-1", "completed");
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+        yield* Deferred.await(workRaceStarted);
+
+        yield* emitSubagent("tool-call-generic-2", "running", "tool_call");
+        const workRaceSettled = yield* Deferred.make<void>();
+        nextDeferredFinalized = workRaceSettled;
+        nextOutcome = () => Effect.undefined;
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(workRaceSettled);
+        yield* emitSubagent("tool-call-generic-2", "completed");
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+        assert.equal((yield* Queue.take(events)).type, "subagent.updated");
+        const secondTerminal = yield* takeTerminal;
+        assert.equal(secondTerminal.status, "completed");
+
+        subagentStatuses.set("tool-call-generic-1", "running");
+        yield* startTurn(3);
+        yield* Queue.take(promptSettled);
+        assert.deepEqual(promptRuntimes, [1, 2, 2], "stale timeout must not restart runtime");
+
+        const interruptRaceStarted = yield* Deferred.make<void>();
+        const releaseInterruptRace = yield* Deferred.make<void>();
+        nextOutcome = () => Effect.succeed({ failure: quota, threadDisposition: "broken" });
+        beforeDeferredFailureFinalize = () =>
+          Deferred.succeed(interruptRaceStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseInterruptRace)),
+          );
+        yield* emitSubagent("tool-call-generic-1", "completed");
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+        yield* Deferred.await(interruptRaceStarted);
+
+        const stop = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ACP_TEST_DRIVER,
+              nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:3"),
+            }),
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const interruptRaceSettled = yield* Deferred.make<void>();
+        nextDeferredFinalized = interruptRaceSettled;
+        nextOutcome = () => Effect.undefined;
+        yield* Deferred.succeed(releaseInterruptRace, undefined);
+        yield* Fiber.join(stop);
+        const thirdTerminal = yield* takeTerminal;
+        assert.equal(thirdTerminal.status, "interrupted");
+        assert.equal(thirdTerminal.threadDisposition, "reusable");
+        yield* Deferred.await(interruptRaceSettled);
+        assert.deepEqual(yield* Queue.clear(events), []);
+
+        subagentStatuses.set("tool-call-generic-1", "running");
+        yield* startTurn(4);
+        yield* Queue.take(promptSettled);
+        const approvalCheckStarted = yield* Deferred.make<void>();
+        const releaseApprovalCheck = yield* Deferred.make<undefined>();
+        nextOutcome = () =>
+          Deferred.succeed(approvalCheckStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseApprovalCheck)),
+          );
+        yield* emitSubagent("tool-call-generic-1", "completed");
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+        yield* Deferred.await(approvalCheckStarted);
+        const permission = yield* requestPermission!(
+          {
+            sessionId: "mock-session-1",
+            toolCall: { toolCallId: "deferred-approval", title: "Edit file", kind: "edit" },
+            options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          },
+          { requestId: "deferred-approval-request", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped);
+        const pending = yield* Queue.take(events);
+        if (pending.type !== "runtime_request.updated") return assert.fail("Expected an approval");
+
+        const approvalRaceSettled = yield* Deferred.make<void>();
+        nextDeferredFinalized = approvalRaceSettled;
+        yield* Deferred.succeed(releaseApprovalCheck, undefined);
+        yield* Deferred.await(approvalRaceSettled);
+        yield* TestClock.adjust("1 millis");
+        assert.deepEqual(yield* Queue.clear(events), []);
+
+        nextOutcome = () => Effect.undefined;
+        const response = yield* runtime
+          .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "accept" })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual((yield* Fiber.join(permission)).outcome, {
+          outcome: "selected",
+          optionId: "allow-once",
+        });
+        yield* acknowledgeResponse!("deferred-approval-request");
+        yield* Fiber.join(response);
+        yield* Queue.take(deferredScheduled);
+        yield* TestClock.adjust("3000 millis");
+
+        const fourthTerminal = yield* takeTerminal;
+        assert.equal(fourthTerminal.status, "completed");
+        nextOutcome = () => Effect.undefined;
+        yield* startTurn(5);
+        const fifthTerminal = yield* takeTerminal;
+        assert.equal(fifthTerminal.status, "completed");
+        assert.deepEqual(promptRuntimes, [1, 2, 2, 2, 2]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("retains returned usage when Stop finalizes before the prompt callback", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-usage-stop");
