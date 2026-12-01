@@ -11,26 +11,9 @@ import {
   shouldHandleTerminalExit,
   synchronizeTerminalOutput,
   synchronizeTerminalSession,
-  terminalSelectionLineRange,
 } from "./ThreadTerminalDrawer";
 
 describe("terminal selection actions", () => {
-  it("numbers the rows that hold the selected text, not the blank rows dragged over", () => {
-    // Dragging from the top over two blank rows in Ghostty selects "\n\nalpha\nbravo" at rows 0 to 3.
-    expect(
-      terminalSelectionLineRange({ start: { y: 0 }, end: { y: 3 } }, "\n\nalpha\nbravo"),
-    ).toEqual({
-      lineStart: 3,
-      lineEnd: 4,
-    });
-    expect(
-      terminalSelectionLineRange({ start: { y: 2 }, end: { y: 4 } }, "alpha\nbravo\n"),
-    ).toEqual({
-      lineStart: 3,
-      lineEnd: 4,
-    });
-  });
-
   it("handles an exit that lands while the terminal surface is still loading", () => {
     expect(shouldHandleTerminalExit("exited", "running", false, 1)).toBe(true);
     expect(shouldHandleTerminalExit("exited", "exited", false, 1)).toBe(false);

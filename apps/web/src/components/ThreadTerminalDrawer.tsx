@@ -406,20 +406,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-/** Rows of a selection that hold text: a drag over blank rows selects them but adds only newlines. */
+/** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
 export function terminalSelectionLineRange(
-  position: { start: { y: number }; end: { y: number } },
-  selectionText: string,
+  startRow: number,
+  rowsText: string,
 ): {
   lineStart: number;
   lineEnd: number;
 } {
-  const text = selectionText.replace(/\r\n/g, "\n");
-  const lineStart = position.start.y + 1 + (/^\n*/.exec(text)?.[0].length ?? 0);
-  const trailing = /\n*$/.exec(text)?.[0].length ?? 0;
+  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((line) => line.length > 0);
+  const last = lines.findLastIndex((line) => line.length > 0);
   return {
-    lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1 - trailing),
+    lineStart: startRow + 1 + Math.max(0, first),
+    lineEnd: startRow + 1 + Math.max(0, last),
   };
 }
 
@@ -865,7 +865,10 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition, selectionText);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(
+          selectionPosition.start.y,
+          activeTerminal.getSelectionRows(),
+        );
         return {
           clipboardText: selectionText,
           selection: {
