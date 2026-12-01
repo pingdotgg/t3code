@@ -418,6 +418,17 @@ describe("serializeRenderedMarkdownFragment", () => {
     ]);
   });
 
+  it("copies a bare web address as shown when its destination is the normalized spelling", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
+        new FakeText("https://de.wikipedia.org/wiki/Straße"),
+      ),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "https://de.wikipedia.org/wiki/Straße",
+    );
+  });
+
   it.each([
     ["array[index]", "https://example.com"] as const,
     ["C:\\repo\\file[1].ts", "https://example.com"] as const,
