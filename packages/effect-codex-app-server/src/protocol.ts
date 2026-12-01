@@ -301,7 +301,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       }).pipe(Effect.flatten);
 
     const respond = (requestId: string | number, result: unknown) =>
-      offerOutgoing(toProtocolMessage(requestId, { result }));
+      offerOutgoing(toProtocolMessage(requestId, { result: result === undefined ? null : result }));
 
     const respondError = (
       requestId: string | number,

@@ -15,7 +15,11 @@ export const JsonRpcResponseEnvelope = Schema.Struct({
   id: JsonRpcId,
   result: Schema.optional(Schema.Unknown),
   error: Schema.optional(JsonRpcError),
-});
+}).check(
+  Schema.makeFilter((response) =>
+    "result" in response || "error" in response ? undefined : "Expected a result or error",
+  ),
+);
 
 export const decodeOptionalPayload = <A, I>(
   method: string,
