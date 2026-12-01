@@ -1,6 +1,4 @@
-//! Thread links in tool results. Conn renders `conn://thread/<environmentId>/<threadId>` links as
-//! thread chips (it still reads the older `t3-thread://v2/…` form); outside callers get the
-//! hosted link, except another environment's peer link, which renders as a chip.
+//! Native thread links in MCP results. Conn threads and linked peers render Markdown chips.
 
 use crate::{Caller, McpConfig};
 
@@ -15,19 +13,18 @@ pub(crate) fn thread_link(
         Caller::Thread(_) | Caller::Client(crate::ClientCaller { linked: true, .. }) => {
             chip(&config.environment_id, thread_id, title)
         }
-        Caller::Client(_) => format!(
-            "{}/threads/{}/{}",
-            config.hosted_app_url.trim_end_matches('/'),
-            segment(&config.environment_id),
-            segment(thread_id)
-        ),
+        Caller::Client(_) => href(&config.environment_id, thread_id),
     }
+}
+
+fn href(environment_id: &str, thread_id: &str) -> String {
+    format!("conn://thread/{environment_id}/{thread_id}")
 }
 
 /// A `conn://thread/<environmentId>/<threadId>` chip for a thread in `environment_id`: a Markdown
 /// link labelled with the title, or an autolink when the title is blank.
 pub(crate) fn chip(environment_id: &str, thread_id: &str, title: &str) -> String {
-    let href = format!("conn://thread/{environment_id}/{thread_id}");
+    let href = href(environment_id, thread_id);
     let destination = if href.contains(['(', ')']) {
         format!("<{href}>")
     } else {
@@ -45,22 +42,9 @@ pub(crate) fn chip(environment_id: &str, thread_id: &str, title: &str) -> String
     }
 }
 
-/// `encodeURIComponent`, then `.!~*'()` too: a sentence's closing period never joins an id.
-fn segment(id: &str) -> String {
-    let mut out = String::with_capacity(id.len());
-    for byte in id.bytes() {
-        if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{chip, segment};
+    use super::{chip, href};
 
     #[test]
     fn chip_is_a_conn_thread_link_labelled_with_the_title() {
@@ -101,8 +85,10 @@ mod tests {
     }
 
     #[test]
-    fn hosted_segments_escape_punctuation() {
-        assert_eq!(segment("thread:a.b"), "thread%3Aa%2Eb");
-        assert_eq!(segment("é"), "%C3%A9");
+    fn native_links_preserve_the_ids_as_the_client_reads_them() {
+        assert_eq!(
+            href("env:one", "thread%2F:a.b"),
+            "conn://thread/env:one/thread%2F:a.b"
+        );
     }
 }

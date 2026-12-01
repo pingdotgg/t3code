@@ -1,18 +1,15 @@
 {
-  "$schema": "https://t3.codes/schema/t3.json",
-  "iconPath": "assets/conn/dev/conn-dev-web-apple-touch-180.png",
+  "iconPath": "apps/conn-gpui/crates/conn-app/assets/icons/brand/conn-mark.svg",
   "scripts": [
     {
-      "name": "Dev",
-      "command": "vp run dev",
-      "icon": "play",
-      "stopOnSettle": true
+      "name": "Test shared core",
+      "command": "cargo test --locked --workspace",
+      "icon": "test"
     },
     {
-      "name": "Setup Worktree",
-      "command": "node scripts/setup-worktree.ts",
-      "icon": "configure",
-      "runOnWorktreeCreate": true
+      "name": "Check Conn Server",
+      "command": "apps/conn-server/tools/check.sh",
+      "icon": "build"
     }
   ]
 }

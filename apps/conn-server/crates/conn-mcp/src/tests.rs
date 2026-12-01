@@ -161,7 +161,6 @@ fn build_fixture(
         server_version: "0.0.0".into(),
         platform: json!({"os": "linux", "arch": "x64"}),
         providers: listed,
-        hosted_app_url: crate::DEFAULT_HOSTED_APP_URL.into(),
     });
     Fixture {
         service,
@@ -552,12 +551,7 @@ async fn swamp_drives_a_thread_from_outside() {
     });
     let launched = c.ok("conn_thread_launch", launch.clone()).await;
     let thread = launched["threadId"].as_str().unwrap().to_owned();
-    assert!(
-        launched["link"]
-            .as_str()
-            .unwrap()
-            .starts_with("https://app.t3.codes/threads/env-test/")
-    );
+    assert_eq!(launched["link"], format!("conn://thread/env-test/{thread}"));
     let run = launched["runId"].as_str().unwrap().to_owned();
     // A retry with the same id returns the same run and starts no second turn.
     let again = c.ok("conn_thread_launch", launch).await;
@@ -2044,7 +2038,6 @@ async fn fixture_with_tasks(name: &str) -> Fixture {
         server_version: config.server_version.clone(),
         platform: config.platform.clone(),
         providers: config.providers.clone(),
-        hosted_app_url: config.hosted_app_url.clone(),
         files: config.files.clone(),
         features: crate::Features {
             scheduled_tasks: Some(tasks),
@@ -6902,7 +6895,6 @@ async fn thread_send_refuses_an_archive_between_its_read_and_dispatch() {
         server_version: config.server_version.clone(),
         platform: config.platform.clone(),
         providers: config.providers.clone(),
-        hosted_app_url: config.hosted_app_url.clone(),
     });
     let before = projection_of(&f, &thread).await;
     let started = sessions.load(std::sync::atomic::Ordering::SeqCst);

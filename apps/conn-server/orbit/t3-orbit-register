@@ -12,7 +12,7 @@
 # Never point a scheduled job at a versioned runtime path (…/runtime/versions/<version>/t3): runtimes
 # are pruned after every update and the job then fails with "No such file or directory". Instead name
 # the server's launchd job and this script reads the binary the server runs right now from that job's
-# first argument (t3-orbit-relink uses the same lookup through --print-cli):
+# first argument. Use --print-cli to print that command:
 #   --service-label LABEL  the loaded job `launchctl print gui/<uid>/LABEL`, else
 #                          ~/Library/LaunchAgents/LABEL.plist, e.g. com.t3tools.t3code.service (mini)
 #                          or com.nckrtl.conn-server (nick, nick-vm).

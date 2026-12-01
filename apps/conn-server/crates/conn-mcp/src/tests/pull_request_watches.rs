@@ -62,7 +62,6 @@ fn with_host(base: Fixture, state: &'static str) -> Fixture {
         server_version: config.server_version.clone(),
         platform: config.platform.clone(),
         providers: config.providers.clone(),
-        hosted_app_url: config.hosted_app_url.clone(),
         files: None,
         features: crate::Features::default(),
     });

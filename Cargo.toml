@@ -5,8 +5,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# `apps/*` and `native/*` keep their own workspaces.
-exclude = ["apps", "native", "node_modules"]
+# Desktop and server own their workspaces and dependency patches.
+exclude = ["apps"]
 
 [workspace.package]
 version = "0.1.0"

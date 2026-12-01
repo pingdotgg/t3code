@@ -89,8 +89,6 @@ pub struct McpConfig {
     pub providers: Arc<dyn Fn() -> Vec<Value> + Send + Sync>,
     /// Recheck an instance when its model or availability snapshot refuses a batch target.
     pub refresh_provider: Option<ProviderRefresh>,
-    /// Outside callers get thread links through this app, as Copy thread's do.
-    pub hosted_app_url: String,
     /// Linked environments; without it every tool stays in this environment.
     pub peers: Option<Arc<dyn Peers>>,
     /// The server settings, for the environment preference tools.
@@ -176,12 +174,9 @@ impl std::fmt::Debug for McpConfig {
             .field("label", &self.label)
             .field("server_version", &self.server_version)
             .field("platform", &self.platform)
-            .field("hosted_app_url", &self.hosted_app_url)
             .finish_non_exhaustive()
     }
 }
-
-pub const DEFAULT_HOSTED_APP_URL: &str = "https://app.t3.codes";
 
 /// `/mcp` at the listen address. An unspecified address (`0.0.0.0`) becomes loopback: agents
 /// run on this machine.

@@ -16,9 +16,6 @@ name: Conn Server Release
 # - workflow_dispatch on a branch: builds and keeps both files as workflow artifacts only.
 #   On a tag it makes the Release, as a push does.
 #
-# Conn's release.yml takes tags `v*.*.*`; this one only `conn-server-v*`. Neither matches the
-# other's tags, and neither workflow starts the other.
-#
 # Action pins follow conn-server-ci.yml.
 
 on:
@@ -52,8 +49,6 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
     steps:
-      # With persist-credentials: false, checkout removes the token at once through
-      # `git submodule foreach`, which fails on .repos/' gitlinks that .gitmodules does not list.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -71,7 +66,6 @@ jobs:
       - name: Install musl tools
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
 
-      # The tarball script and the SDK host install; Node as the T3 server pins it.
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -130,8 +124,6 @@ jobs:
             /apps/conn-gpui/icons/Conn.icns
           sparse-checkout-cone-mode: false
 
-      # rustup on the runner installs the toolchain that rust-toolchain.toml pins; Node 24 from
-      # vite-plus runs the script and the SDK host smoke test.
       - name: Tools
         run: |
           rustc --version

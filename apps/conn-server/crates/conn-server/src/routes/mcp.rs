@@ -79,7 +79,6 @@ pub fn service(deps: &Deps, listen_address: SocketAddr) -> Option<Arc<McpService
                 &conn_support::time::iso_from_ms(conn_support::time::now_ms()),
             )
         }),
-        hosted_app_url: conn_mcp::DEFAULT_HOSTED_APP_URL.to_owned(),
         peers: deps
             .peers
             .clone()
