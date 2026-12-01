@@ -75,37 +75,51 @@ it.prop(
   },
 );
 
+function* authorityTurns(seeds: ReadonlyArray<number>) {
+  let d = Turns.opened({ openedBy: "social", decider: "finance", chair: "chief" });
+  for (const seed of seeds) {
+    if (d.final) break;
+    const holder = d.turn!;
+    const said: Turns.Said = {
+      agentId: holder.agentId,
+      intent: pick(INTENTS, seed),
+      to: [],
+      widen: seed % 2 === 0,
+      end: pick(ENDS, seed >> 2),
+      stakes: [],
+    };
+    const refusal = Turns.sayRefusal(d, said);
+    yield { d, holder, said, refusal };
+    d = refusal === null ? Turns.afterSay(d, said) : Turns.afterPass(d, holder.agentId);
+  }
+}
+
 it.prop(
   "only the decider or the Chief of staff decides or brings it to the owner, and the question widens once",
   [moves],
   ([seeds]) => {
-    let d = Turns.opened({ openedBy: "social", decider: "finance", chair: "chief" });
-    for (const seed of seeds) {
-      if (d.final) break;
-      const holder = d.turn!;
-      const said: Turns.Said = {
-        agentId: holder.agentId,
-        intent: pick(INTENTS, seed),
-        to: [],
-        widen: seed % 2 === 0,
-        end: pick(ENDS, seed >> 2),
-        stakes: [],
-      };
-      const refusal = Turns.sayRefusal(d, said);
-      const deciderOrChair = ["finance", "chief"].includes(holder.agentId);
-      if (said.end === "decide" && !deciderOrChair && refusal === null) return false;
-      if (
-        said.end === "bring" &&
-        holder.kind !== "closing" &&
-        deciderOrChair !== (refusal === null)
-      )
+    for (const { d, holder, said, refusal } of authorityTurns(seeds)) {
+      const deciderOrChair = [d.decider, d.chair].includes(holder.agentId);
+      const wideningAllowed = !said.widen || (deciderOrChair && !d.widened);
+      const mayEnd = deciderOrChair && holder.kind !== "object" && wideningAllowed;
+      if ((said.end === "decide" || said.end === "bring") && (refusal === null) !== mayEnd)
         return false;
-      if (said.widen && d.widened && refusal === null) return false;
-      d = refusal === null ? Turns.afterSay(d, said) : Turns.afterPass(d, holder.agentId);
+      if (!wideningAllowed && refusal === null) return false;
     }
     return true;
   },
 );
+
+it("refuses a second widening on the decider's bring, but allows the bring alone", () => {
+  const attempt = [...authorityTurns([402601, 0, 9, 537262, 17, 975014, 945723])][3]!;
+  assert.isTrue(attempt.d.widened);
+  assert.strictEqual(attempt.said.agentId, attempt.d.decider);
+  assert.deepInclude(attempt.said, { end: "bring", widen: true });
+  assert.isNotNull(attempt.refusal);
+  const bring = { ...attempt.said, widen: false };
+  assert.isNull(Turns.sayRefusal(attempt.d, bring));
+  assert.strictEqual(Turns.afterSay(attempt.d, bring).state, "escalated");
+});
 
 it.prop(
   "agents start two at once and six a day at most; the owner's own ask always opens",

@@ -403,8 +403,14 @@ const tlcJar = async () => {
   const bytes = Buffer.from(await response.arrayBuffer());
   const sha = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
   if (sha !== TLC_SHA256) throw new Error(`${TLC_URL} has sha256 ${sha}, expected ${TLC_SHA256}.`);
-  NodeFS.writeFileSync(`${jar}.part`, bytes);
-  NodeFS.renameSync(`${jar}.part`, jar);
+  const download = NodeFS.mkdtempSync(NodePath.join(cacheDir(), "download-"));
+  try {
+    const part = NodePath.join(download, "tla2tools.jar");
+    NodeFS.writeFileSync(part, bytes);
+    NodeFS.renameSync(part, jar);
+  } finally {
+    NodeFS.rmSync(download, { recursive: true, force: true });
+  }
   return jar;
 };
 
