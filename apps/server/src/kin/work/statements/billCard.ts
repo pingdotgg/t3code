@@ -57,10 +57,10 @@ export const recordBillLabel = "Record this bill";
 export const recordBillLine = (plan: BillPlan) =>
   `${lineVendor(plan.vendor)}, ${amount(plan)}, due ${dueText(plan.dueDay)}`;
 
-export const recordBill = Effect.fn("KinBillCard.record")(function* (
+/** Why a bill card's tap records nothing now, as its card says it; undefined while it can. */
+export const billNotRecorded = Effect.fn("KinBillCard.notRecorded")(function* (
   orgId: KinOrgId,
   plan: BillPlan,
-  writer: Writer,
   records: KinRecords["Service"],
 ) {
   const row = yield* records.get(orgId, plan.key);
@@ -84,6 +84,17 @@ export const recordBill = Effect.fn("KinBillCard.record")(function* (
               : changed;
     return { title: "Not recorded", text } satisfies KinChoiceOutcome;
   }
+  return undefined;
+});
+
+export const recordBill = Effect.fn("KinBillCard.record")(function* (
+  orgId: KinOrgId,
+  plan: BillPlan,
+  writer: Writer,
+  records: KinRecords["Service"],
+) {
+  const notRecorded = yield* billNotRecorded(orgId, plan, records);
+  if (notRecorded !== undefined) return notRecorded;
   yield* records.update(orgId, writer, plan.key, { confirmed: true }, plan.rev);
   return {
     title: "Recorded",

@@ -1,28 +1,22 @@
-import * as KinShell from "../shell/KinShell.ts";
-import { listSectionRefused, sectionOfList } from "../shell/sections.ts";
 import {
-  KIN_CHOICE_UNDO_ACTION,
   KinAgentId,
   KinChatError,
   KinChatId,
   KinChoiceCardState,
   KinDeferralCard,
   KinEventId,
-  type KinMemberId,
   KinMemoryItemId,
   type KinOrgId,
   KinPersonId,
-  type KinWidget,
   KinWidgetId,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { KinChatService } from "../chat/KinChatService.ts";
-import { SHARED_REFUSAL, aborted, peopleBehind } from "../lead/Audience.ts";
+import { SHARED_REFUSAL } from "../lead/Audience.ts";
 import { routeShown, runRoute } from "../lead/routeCard.ts";
 import { recommendShown, runRecommend } from "../recommend/card.ts";
 import { quietShown, runQuiet } from "../lead/quietRunCard.ts";
@@ -50,45 +44,27 @@ import * as BillSenders from "../work/billMail/billSenders.ts";
 import { isHelperRefusal, KinRecords } from "../work/KinRecords.ts";
 import { viewOf } from "../work/leadWork.ts";
 import { repeatOf } from "../work/recordRows.ts";
-import {
-  defineProposed,
-  listDef,
-  listPlace,
-  proposalToCreate,
-  proposedList,
-} from "../work/registers.ts";
-import { teamGuard, viewVisible } from "../work/teamView.ts";
 import { teammatesIn } from "../chat/memberAccess.ts";
+import { repaidLabel, repaidLine } from "../work/statements/repaidCard.ts";
 import {
-  applyCredit,
-  applyLabel,
-  applyLine,
-  drawApply,
-  drawPayment,
-  PAYMENT_TAP_REFUSAL,
-  paymentChanged,
-  paymentLabel,
-  paymentLine,
-  recordPayment,
-} from "../work/statements/creditPayment.ts";
+  type ActionTap as CatalogueTap,
+  NOTHING_DONE,
+  drawHolds,
+  drawsHold,
+  drawOf,
+  entryFor,
+  notAllowed,
+  nothingDone,
+  prepare,
+  quoted,
+  recordRow,
+  refuse,
+  runTap,
+  teamMay,
+} from "./actionCatalogue.ts";
 import {
-  billPaidLabel,
-  billPaidLine,
-  drawBill,
-  drawBillPaid,
-  markBillPaid,
-  recordBill,
-  recordBillLabel,
-  recordBillLine,
-} from "../work/statements/billCard.ts";
-import {
-  drawRepaid,
-  markRepaid,
-  repaidLabel,
-  repaidLine,
-  undoRepaid,
-} from "../work/statements/repaidCard.ts";
-import {
+  ASK_ACTIONS,
+  type ActionName,
   type CardActionInput,
   type CardDraw,
   type CardPlan,
@@ -97,24 +73,20 @@ import {
   isQuiet,
   isFactCard,
   isTaken,
-  markStalePlan,
   plansOf,
-  sealPlans,
   takesAsDefault,
 } from "./cardPlans.ts";
 
 /*
  * The fixed actions a `kin_ask` option may carry (`CARD_ACTIONS`): each is drawn (`draw`) in the
- * agent's turn and run (`run`) by a person's tap, through Kin's own writers. Add an action as one
- * case of each, its plan in `cardPlans.ts` and its line in `lineOf`.
+ * agent's turn and run (`run`) by a person's tap. Every action but `start` and `take_default` is
+ * an entry of the action catalogue (`actionCatalogue.ts`), reached by its name; add one there.
  */
 
 type DrawTurn = Parameters<typeof viewOf>[0];
 type DrawLead = Pick<DrawTurn, "orgId" | "agentId" | "wakeupId">;
-const refuse = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const notFound = (what: string) =>
   new KinChatError({ reason: "not_found", message: `No ${what}. Name one from this turn.` });
-const notAllowed = (message: string) => new KinChatError({ reason: "not_allowed", message });
 const PENDING_RUNS = ["heads_up", "asked", "grace"];
 const decodeDeferralCard = Schema.decodeOption(Schema.fromJsonString(KinDeferralCard));
 const decodeChoice = Schema.decodeUnknownOption(Schema.fromJsonString(KinChoiceCardState));
@@ -122,9 +94,15 @@ const decodeChoiceState = Schema.decodeUnknownOption(KinChoiceCardState);
 const decodeAwaiting = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
-const quoted = (text: string, max = 80) => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return `“${flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`}”`;
+/** The catalogue's name for a plan kind it runs. */
+const NAME_OF = new Map(
+  Object.entries(ASK_ACTIONS).map(([name, kind]) => [kind, name as ActionName] as const),
+);
+/** A sealed plan of the catalogue's: its own button and line. */
+const catalogueShown = (plan: CardPlan) => {
+  const entry = entryFor(plan);
+  if (entry === undefined) throw new Error(`${plan.kind} is not in the action catalogue.`);
+  return entry.shown(plan);
 };
 
 const LABEL_MAX = 80;
@@ -133,19 +111,17 @@ type PresentedPlan = Exclude<CardPlan, { kind: "undo_repaid" } | { readonly kind
 const labelOf = (plan: PresentedPlan): string => {
   switch (plan.kind) {
     case "done":
-      return plan.heldMeeting === true ? "Nothing to follow up" : `Mark ${plan.key} done`;
     case "drop":
-      return plan.heldMeeting === true ? "It didn't happen" : `Drop ${plan.key}`;
+    case "create_list":
+    case "record_payment":
+    case "apply_credit":
+    case "mark_repaid":
+    case "record_bill":
+    case "mark_bill_paid":
+    case "correct_payment":
+      return catalogueShown(plan).button;
     case "start":
       return "Start it now";
-    case "create_list":
-      return "Create the list";
-    case "record_payment":
-      return paymentLabel(plan);
-    case "apply_credit":
-      return applyLabel(plan);
-    case "mark_repaid":
-      return repaidLabel(plan);
     case "take_default": {
       const label = `Take the default: ${plan.label}`;
       return label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1)}…`;
@@ -175,10 +151,6 @@ const labelOf = (plan: PresentedPlan): string => {
       return "Keep it";
     case "undo_answer":
       return "Undo";
-    case "record_bill":
-      return recordBillLabel;
-    case "mark_bill_paid":
-      return billPaidLabel(plan);
   }
 };
 
@@ -186,19 +158,17 @@ const labelOf = (plan: PresentedPlan): string => {
 const lineOf = (plan: PresentedPlan): string => {
   switch (plan.kind) {
     case "done":
-      return `Mark ${plan.key} ${quoted(plan.title)} done`;
     case "drop":
-      return `Drop ${plan.key} ${quoted(plan.title)}`;
+    case "create_list":
+    case "record_payment":
+    case "apply_credit":
+    case "mark_repaid":
+    case "record_bill":
+    case "mark_bill_paid":
+    case "correct_payment":
+      return catalogueShown(plan).line;
     case "start":
       return `Start ${quoted(plan.title)} now`;
-    case "create_list":
-      return `Create the list ${quoted(plan.name, 60)}`;
-    case "record_payment":
-      return paymentLine(plan);
-    case "apply_credit":
-      return applyLine(plan);
-    case "mark_repaid":
-      return repaidLine(plan);
     case "take_default": {
       const went = `Go with ${quoted(plan.label, 40)} on ${quoted(plan.question, 60)}`;
       return plan.final === null ? went : `${went}: ${lineOf(plan.final)}`;
@@ -229,76 +199,8 @@ const lineOf = (plan: PresentedPlan): string => {
       return UNDO_ANSWER_LINE;
     case "keep_answer":
       return plan.answer === null ? "Keep it" : `Keep ${quoted(plan.answer, 40)}`;
-    case "record_bill":
-      return recordBillLine(plan);
-    case "mark_bill_paid":
-      return billPaidLine(plan);
   }
 };
-
-/** The people the turn acts for now, and its ceiling: owner-level, or those teammates'. */
-const drawOf = Effect.fn("KinCardActions.drawOf")(function* (lead: DrawTurn) {
-  if (yield* aborted(lead)) return yield* notAllowed(SHARED_REFUSAL);
-  const team = yield* viewOf(lead);
-  if (team !== undefined)
-    return {
-      agentId: lead.agentId,
-      wakeupId: lead.wakeupId,
-      ceiling: "team",
-      people: [...team.people],
-      askers: [...team.askers],
-    } satisfies CardDraw;
-  const behind = yield* peopleBehind(lead);
-  return {
-    agentId: lead.agentId,
-    wakeupId: lead.wakeupId,
-    ceiling: "owner",
-    people: [...new Set([...(behind?.readers ?? []), ...(behind?.askers ?? [])])].toSorted(),
-    askers: [...(behind?.askers ?? [])].toSorted(),
-  } satisfies CardDraw;
-});
-
-const recordRow = Effect.fn("KinCardActions.recordRow")(function* (
-  orgId: KinOrgId,
-  where: { readonly key: string } | { readonly recordId: string },
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{
-    recordId: string;
-    registerId: string;
-    key: string;
-    title: string;
-    state: string;
-    rev: number;
-    category: string | null;
-    dateAt: number | null;
-  }>`SELECT record_id AS "recordId", register_id AS "registerId", key, title, state, rev,
-      category, date_at AS "dateAt"
-    FROM kin_records WHERE org_id = ${orgId} AND ${
-      "key" in where ? sql`key = ${where.key.toUpperCase()}` : sql`record_id = ${where.recordId}`
-    }`;
-  return row;
-});
-
-/** Whether the turn's own people could make this change themselves, as their screens would. */
-const teamMay = Effect.fn("KinCardActions.teamMay")(function* (
-  orgId: KinOrgId,
-  draw: CardDraw,
-  row: { readonly recordId: string; readonly key: string },
-  state: "done" | "dropped",
-) {
-  if (draw.ceiling === "owner") return true;
-  if (draw.people.length === 0) return false;
-  for (const person of draw.people) {
-    const refused = yield* teamGuard(orgId, KinPersonId.make(person), {
-      row,
-      changes: draw.askers.includes(person),
-      input: { state },
-    }).pipe(Effect.as(false), Effect.catchTags({ KinChatError: () => Effect.succeed(true) }));
-    if (refused) return false;
-  }
-  return true;
-});
 
 type DrawnTurn = {
   readonly drawn: CardDraw;
@@ -323,49 +225,6 @@ const drawRun = Effect.fn("KinCardActions.drawRun")(function* (
   });
   const plan: RunPlan = yield* Effect.gen(function* () {
     switch (input.kind) {
-      case "done":
-      case "drop": {
-        if (!(yield* toolAdmitted(lead, "record_update", input)))
-          return yield* notAllowed(SHARED_REFUSAL);
-        const row = yield* recordRow(orgId, { key: input.target });
-        if (
-          row === undefined ||
-          (teammates.length > 0 && !(yield* viewVisible(orgId, teammates, row.recordId)))
-        )
-          return yield* notFound(`entry ${input.target.slice(0, 40)}`);
-        const state = input.kind === "done" ? "done" : "dropped";
-        // A task, or an entry of one of the company's own lists, as record_update closes it.
-        if (row.registerId !== "work") {
-          const def = yield* listDef(orgId, row.registerId);
-          if (
-            def === undefined ||
-            def.builtIn !== null ||
-            listSectionRefused({ ...def, payments: def.payments === true ? 1 : null })
-          )
-            return yield* refuse(
-              `${row.key} is not a task or an entry of the company's own lists.`,
-            );
-          if (!def.states.includes(state))
-            return yield* refuse(`${def.name} has no ${state} state for ${row.key}.`);
-        }
-        if (row.state === "done" || row.state === "dropped")
-          return yield* refuse(`${row.key} is ${row.state} already.`);
-        if (!(yield* teamMay(orgId, drawn, row, state)))
-          return yield* notAllowed(`The people you are acting for can't change ${row.key}.`);
-        return {
-          kind: input.kind,
-          recordId: row.recordId,
-          key: row.key,
-          title: row.title,
-          rev: row.rev,
-          ...(row.category === "meeting" &&
-          row.dateAt !== null &&
-          row.dateAt <= (yield* Clock.currentTimeMillis)
-            ? { heldMeeting: true as const }
-            : {}),
-          draw: drawn,
-        } as const;
-      }
       case "start": {
         yield* ownerTier("kin_defer");
         // The tap checks this again; a card never offers a start Kin can't make now.
@@ -396,45 +255,15 @@ const drawRun = Effect.fn("KinCardActions.drawRun")(function* (
           draw: drawn,
         } as const;
       }
-      case "create_list": {
-        yield* ownerTier("list_define");
-        const sql = yield* SqlClient.SqlClient;
-        const [row] = yield* sql<{ json: string; definedAt: number | null }>`SELECT
-            definition_json AS json, defined_at AS "definedAt" FROM kin_list_proposals
-          WHERE org_id = ${orgId} AND proposal_id = ${input.target}
-            AND agent_id = ${lead.agentId}`;
-        if (row === undefined) return yield* notFound(`proposal ${input.target.slice(0, 40)}`);
-        if (row.definedAt !== null) return yield* refuse("That list was made already.");
-        const proposal = yield* proposalToCreate(orgId, row.json);
-        if (typeof proposal === "string")
-          return yield* refuse(`Not offered: ${proposal}. A card only creates a new list.`);
-        return {
-          kind: "create_list",
-          proposalId: input.target,
-          definition: row.json,
-          name: proposal.name,
-          draw: drawn,
-        } as const;
-      }
-      case "record_payment": {
-        yield* ownerTier("payment_record");
-        return yield* drawPayment(orgId, input.target, drawn);
-      }
-      case "apply_credit": {
-        yield* ownerTier("payment_record");
-        return yield* drawApply(orgId, input.target, drawn);
-      }
-      case "mark_repaid": {
-        yield* ownerTier("record_update");
-        return yield* drawRepaid(orgId, input.target, drawn);
-      }
-      case "record_bill": {
-        yield* ownerTier("record_update");
-        return yield* drawBill(orgId, input.target, drawn);
-      }
-      case "mark_bill_paid": {
-        yield* ownerTier("record_update");
-        return yield* drawBillPaid(orgId, input.target, drawn);
+      default: {
+        const name = NAME_OF.get(input.kind);
+        if (name === undefined) return yield* refuse("That action can't be offered here.");
+        const prepared = yield* prepare(
+          name,
+          { target: input.target },
+          { by: "agent", lead, turn: { drawn, teammates } },
+        );
+        return prepared.plan as RunPlan;
       }
     }
   });
@@ -467,6 +296,7 @@ const drawDefault = Effect.fn("KinCardActions.drawDefault")(function* (
     sealed?.kind === "bill_sender" ||
     sealed?.kind === "leaver" ||
     sealed?.kind === "undo_repaid" ||
+    sealed?.kind === "correct_payment" ||
     (sealed !== undefined && (isFactCard(sealed) || isQuiet(sealed)))
   )
     return yield* refuse("That question has no default to take.");
@@ -604,6 +434,7 @@ export const redraw = Effect.fn("KinCardActions.redraw")(function* (
     sealed.kind === "bill_sender" ||
     sealed.kind === "leaver" ||
     sealed.kind === "undo_repaid" ||
+    sealed.kind === "correct_payment" ||
     isFactCard(sealed) ||
     isTaken(sealed) ||
     isAnswered(sealed) ||
@@ -652,46 +483,13 @@ const deferralCard = Effect.fn("KinCardActions.deferralCard")(function* (
   return row === undefined ? undefined : Option.getOrUndefined(decodeDeferralCard(row.state));
 });
 
-const NOTHING_DONE = "Nothing was done";
-/** What a tap left undone, and why: the card closes with it. */
-const nothingDone = (why: string) =>
-  markStalePlan({
-    title: NOTHING_DONE,
-    text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
-  });
-
-/** Whether whoever drew the plan could still do it: the lead is live, its people still may. */
-const drawHolds = Effect.fn("KinCardActions.drawHolds")(function* (orgId: KinOrgId, d: CardDraw) {
-  const sql = yield* SqlClient.SqlClient;
-  const [lead] = yield* sql<{ name: string }>`SELECT COALESCE(l.name, a.display_name) AS name
-    FROM kin_agents a JOIN kin_leads l ON l.org_id = a.org_id AND l.agent_id = a.agent_id
-    WHERE a.org_id = ${orgId} AND a.agent_id = ${d.agentId} AND a.retired_at IS NULL`;
-  if (lead === undefined) return "the agent that offered it is retired";
-  if (d.ceiling === "owner")
-    for (const person of d.people)
-      if (!(yield* ownerLevel(orgId, KinPersonId.make(person))))
-        return "someone it was offered for is no longer an owner";
-  return undefined;
-});
-
-/** The first of these draws that no longer holds, and why. */
-const drawsHold = Effect.fn("KinCardActions.drawsHold")(function* (
-  orgId: KinOrgId,
-  draws: ReadonlyArray<CardDraw>,
-) {
-  for (const one of draws) {
-    const why = yield* drawHolds(orgId, one);
-    if (why !== undefined) return why;
-  }
-  return undefined;
-});
-
-export type ActionTap = {
-  readonly orgId: KinOrgId;
-  readonly widget: KinWidget;
-  readonly personId: KinPersonId;
-  readonly memberId: KinMemberId | undefined;
-  readonly now: number;
+export type ActionTap = CatalogueTap;
+type RunDeps = {
+  readonly records: KinRecords["Service"];
+  readonly chat: Pick<
+    KinChatService["Service"],
+    "closeReplaced" | "reopenClosed" | "notice" | "setDocCardChangesFirst" | "setDocCardChanged"
+  >;
 };
 
 /**
@@ -703,13 +501,7 @@ export type ActionTap = {
 export const run = Effect.fn("KinCardActions.run")(function* (
   tap: ActionTap,
   plan: CardPlan,
-  deps: {
-    readonly records: KinRecords["Service"];
-    readonly chat: Pick<
-      KinChatService["Service"],
-      "closeReplaced" | "reopenClosed" | "notice" | "setDocCardChangesFirst" | "setDocCardChanged"
-    >;
-  },
+  deps: RunDeps,
 ) {
   if (plan.kind === "let_talk") return yield* runRoute(tap, plan);
   if (plan.kind === "recommend") return yield* runRecommend(tap, plan);
@@ -725,24 +517,7 @@ export const run = Effect.fn("KinCardActions.run")(function* (
     return BillSenders.decisionOutcome(plan.state, plan.address);
   }
   if (plan.kind === "leaver") return yield* runLeaver(tap, plan, deps.chat);
-  if (plan.kind === "undo_repaid") {
-    const { orgId, personId, widget } = tap;
-    // The tapper's live access, as for the repayment itself: whoever marked it may since be demoted.
-    if (!(yield* ownerLevel(orgId, personId)))
-      return yield* notAllowed("Only the owner or a co-owner can undo a repayment.");
-    yield* refuseOff(orgId, "expenses");
-    yield* refuseOff(orgId, "bank_transactions");
-    return yield* undoRepaid(
-      orgId,
-      plan,
-      {
-        actor: { _tag: "person", personId },
-        via: "owner",
-        chatId: widget.chatId,
-      },
-      deps.records,
-    );
-  }
+  if (plan.kind === "undo_repaid") return yield* runOne(tap, plan, deps, []);
   if (isFactCard(plan)) return yield* runFactCard(tap, plan, deps.records);
   if (isQuiet(plan)) return yield* runQuiet(tap, plan);
   if (isAnswered(plan)) return yield* runAnswered(tap, plan, deps.chat);
@@ -757,7 +532,7 @@ export const run = Effect.fn("KinCardActions.run")(function* (
       plan,
       deps.records,
     );
-  if (plan.kind !== "take_default") return yield* runOne(tap, plan, deps.records, []);
+  if (plan.kind !== "take_default") return yield* runOne(tap, plan, deps, []);
   const row = yield* readQuestion(tap.orgId, plan.questionId);
   if (row !== undefined && row.personId !== tap.personId)
     return yield* notAllowed("Only the person it was asked of can answer this question.");
@@ -776,7 +551,7 @@ export const run = Effect.fn("KinCardActions.run")(function* (
   const done =
     plan.final === null
       ? undefined
-      : yield* runOne(tap, plan.final, deps.records, [plan.draw], [plan.widgetId]);
+      : yield* runOne(tap, plan.final, deps, [plan.draw], [plan.widgetId]);
   if (done?.title === NOTHING_DONE) return done;
   yield* answerCard(
     {
@@ -901,20 +676,14 @@ const notStarted = (title: string) =>
     message: `${quoted(title)} couldn't start just now, so nothing changed. Try again.`,
   });
 
-const refuseOff = Effect.fnUntraced(function* (orgId: KinOrgId, list: string) {
-  const section = sectionOfList(list);
-  if (section === null) return;
-  const shell = yield* KinShell.get(orgId);
-  if (!KinShell.sectionOn(shell, section))
-    return yield* refuse(
-      `${KinShell.sectionName(shell, section)} is turned off for this company, so nothing changed. Turn it on in Settings › Sections and confirm again.`,
-    );
-});
-
+/**
+ * One sealed action, as this tap: a catalogue entry's check and run, or a deferral's start. The
+ * draws it stands on are its own and those of any card it answers for.
+ */
 const runOne = Effect.fn("KinCardActions.runOne")(function* (
   tap: ActionTap,
-  plan: RunPlan,
-  records: KinRecords["Service"],
+  plan: Exclude<CardPlan, { readonly kind: "take_default" }>,
+  deps: RunDeps,
   also: ReadonlyArray<CardDraw>,
   alsoAnswering: ReadonlyArray<string> = [],
 ) {
@@ -923,40 +692,21 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
     decodeChoiceState(tap.widget.state),
     (card) => card.askId !== undefined && card.addressedTo?.kind === "owner_level",
   );
-  const draws = [ownerLevelAsk ? { ...plan.draw, people: [personId] } : plan.draw, ...also];
+  const own =
+    "draw" in plan ? [ownerLevelAsk ? { ...plan.draw, people: [personId] } : plan.draw] : [];
+  const draws = [...own, ...also];
   const owner = yield* ownerLevel(orgId, personId);
+  const entry = entryFor(plan);
+  if (entry !== undefined)
+    return yield* runTap(entry, plan, {
+      tap,
+      records: deps.records,
+      chat: deps.chat,
+      owner,
+      draws,
+      answering: [tap.widget.widgetId, ...alsoAnswering],
+    });
   switch (plan.kind) {
-    case "done":
-    case "drop": {
-      const state = plan.kind === "done" ? "done" : "dropped";
-      const row = yield* recordRow(orgId, { recordId: plan.recordId });
-      if (row === undefined) return nothingDone(`${plan.key} is gone`);
-      if (!owner) yield* teamGuard(orgId, personId, { row, changes: true, input: { state } });
-      yield* refuseOff(orgId, row.registerId);
-      if (row.rev !== plan.rev) return nothingDone(`${plan.key} changed since this was offered`);
-      const why = yield* drawsHold(orgId, draws);
-      if (why !== undefined) return nothingDone(why);
-      for (const one of draws)
-        if (!(yield* teamMay(orgId, one, row, state)))
-          return nothingDone(`whoever it was offered for can no longer change ${plan.key}`);
-      yield* records.update(
-        orgId,
-        {
-          actor: { _tag: "person", personId },
-          via: "owner",
-          askedBy: personId,
-          chatId: tap.widget.chatId,
-          answering: [tap.widget.widgetId, ...alsoAnswering],
-          ...(owner ? {} : { teammate: true }),
-        },
-        row.key,
-        { state },
-        plan.rev,
-      );
-      return plan.kind === "done"
-        ? { title: "Done", text: `Marked ${row.key} ${quoted(row.title)} done.` }
-        : { title: "Dropped", text: `Dropped ${row.key} ${quoted(row.title)}.` };
-    }
     case "start": {
       if (!owner || tap.memberId === undefined)
         return yield* notAllowed("Only an owner can start this.");
@@ -1005,115 +755,7 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
       if (!started) return nothingDone(`${quoted(plan.title)} couldn't start`);
       return { title: "Started", text: `Started ${quoted(plan.title)}.` };
     }
-    case "create_list": {
-      if (!owner) return yield* notAllowed("Only an owner can create a list.");
-      const made = proposedList(plan.definition);
-      if (made !== undefined) yield* refuseOff(orgId, made);
-      const why =
-        (yield* drawsHold(orgId, draws)) ??
-        (yield* defineProposed({
-          orgId,
-          agentId: plan.draw.agentId,
-          proposalId: plan.proposalId,
-          definition: plan.definition,
-          now: tap.now,
-          by: personId,
-        }));
-      if (why !== undefined) return nothingDone(why);
-      if (made === undefined) return { title: "List created", text: "Created." };
-      const { words, ...open } = yield* listPlace(orgId, made);
-      return { title: "List created", text: `Created. It's in ${words}.`, open };
-    }
-    case "record_payment": {
-      if (!owner) return yield* notAllowed(PAYMENT_TAP_REFUSAL);
-      yield* refuseOff(orgId, "invoices");
-      yield* refuseOff(orgId, "bank_transactions");
-      const why = yield* drawsHold(orgId, draws);
-      if (why !== undefined) return nothingDone(why);
-      const done = yield* recordPayment(
-        orgId,
-        plan,
-        {
-          actor: { _tag: "person", personId },
-          via: "owner",
-          askedBy: personId,
-          chatId: tap.widget.chatId,
-          answering: [tap.widget.widgetId, ...alsoAnswering],
-        },
-        tap.widget.widgetId,
-        records,
-      ).pipe(Effect.provideService(KinRecords, records));
-      return done ?? markStalePlan(paymentChanged(plan.bankKey, plan.key));
-    }
-    case "apply_credit": {
-      if (!owner)
-        return yield* notAllowed("Only the owner or a co-owner can apply a client's credit.");
-      yield* refuseOff(orgId, "invoices");
-      const why = yield* drawsHold(orgId, draws);
-      if (why !== undefined) return nothingDone(why);
-      const done = yield* applyCredit(orgId, plan, {
-        actor: { _tag: "person", personId },
-        via: "owner",
-        askedBy: personId,
-        chatId: tap.widget.chatId,
-        answering: [tap.widget.widgetId, ...alsoAnswering],
-      }).pipe(Effect.provideService(KinRecords, records));
-      return done ?? nothingDone(`${plan.receipt} or ${plan.key} changed since this was offered`);
-    }
-    case "mark_repaid": {
-      if (!owner)
-        return yield* notAllowed(
-          "Only the owner or a co-owner marks what a partner is owed as repaid.",
-        );
-      yield* refuseOff(orgId, "expenses");
-      yield* refuseOff(orgId, "bank_transactions");
-      const why = yield* drawsHold(orgId, draws);
-      if (why !== undefined) return nothingDone(why);
-      const done = yield* markRepaid(
-        orgId,
-        plan,
-        {
-          actor: { _tag: "person", personId },
-          via: "owner",
-          askedBy: personId,
-          chatId: tap.widget.chatId,
-          answering: [tap.widget.widgetId, ...alsoAnswering],
-        },
-        records,
-      );
-      if (done === undefined) {
-        const expenses =
-          plan.expense === undefined ? "an expense it repays" : "an expense on this card";
-        return nothingDone(`${plan.key} or ${expenses} changed since this was offered`);
-      }
-      if (done.undo !== undefined)
-        yield* sealPlans({
-          orgId,
-          widgetId: tap.widget.widgetId,
-          chatId: tap.widget.chatId,
-          plans: [{ optionId: KIN_CHOICE_UNDO_ACTION, plan: done.undo }],
-          now: tap.now,
-        });
-      return done.outcome;
-    }
-    case "record_bill":
-    case "mark_bill_paid": {
-      if (!owner)
-        return yield* notAllowed("Only the owner or a co-owner can record a bill or mark it paid.");
-      yield* refuseOff(orgId, "expenses");
-      if (plan.kind === "mark_bill_paid") yield* refuseOff(orgId, "bank_transactions");
-      const why = yield* drawsHold(orgId, draws);
-      if (why !== undefined) return nothingDone(why);
-      const writer = {
-        actor: { _tag: "person" as const, personId },
-        via: "owner" as const,
-        askedBy: personId,
-        chatId: tap.widget.chatId,
-        answering: [tap.widget.widgetId, ...alsoAnswering],
-      };
-      if (plan.kind === "record_bill") return yield* recordBill(orgId, plan, writer, records);
-      const done = yield* markBillPaid(orgId, plan, writer, records);
-      return done ?? nothingDone(`${plan.key} or ${plan.bill.key} changed since this was offered`);
-    }
+    default:
+      return yield* notAllowed("That action can't run from a card.");
   }
 });
