@@ -161,6 +161,7 @@ describe("kinMoneyListRow", () => {
       party: { recordId: KinRecordId.make("c1"), key: "C-1", title: "Kestrel Labs" as never },
     });
     expect(kinMoneyListRow(late, invoices, context)).toMatchObject({
+      title: "Brand refresh",
       line: "Kestrel Labs · INV-3",
       late: "18 days late",
       amount: "₹60,000",
@@ -182,6 +183,10 @@ describe("kinMoneyListRow", () => {
     );
     expect(kinMoneyListRow(waiting("2026-11-12T18:29:59.999Z"), quotes, context).line).toBe(
       "Last day today · QT-1",
+    );
+    // Sent with no day it is valid until: it says only that it was sent.
+    expect(kinMoneyListRow(record({ key: "QT-1", state: "waiting" }), quotes, context).line).toBe(
+      "Sent · QT-1",
     );
     expect(kinMoneyListRow(waiting("2026-11-10T18:29:59.999Z"), quotes, context)).toMatchObject({
       line: "QT-1",
@@ -210,6 +215,14 @@ describe("kinMoneyListRow", () => {
       line: "Meals · EXP-2",
       look: false,
     });
+    // A foreign amount keeps its own figure, with the owner's estimate beside it.
+    const usd = record({ key: "EXP-4", state: "done", amount: { minor: 9_800, currency: "USD" } });
+    const rates = { home: "INR", rates: [{ currency: "USD", rate: "84.25", asOf: "2026-11-10" }] };
+    expect(kinMoneyListRow(usd, expenses, context, { rates })).toMatchObject({
+      amount: "$98",
+      about: "about ₹8,257",
+    });
+    expect(kinMoneyListRow(usd, expenses, context).about).toBeNull();
     const toPay = record({ key: "EXP-3", dueAt: "2026-11-10T18:29:59.999Z" });
     expect(kinMoneyListRow(toPay, expenses, context)).toMatchObject({
       line: "To pay · EXP-3",
@@ -299,18 +312,18 @@ describe("kinMoneyListItems", () => {
 
   it("opens invoices on their clients, and on the rows once one is picked or words are typed", () => {
     const parties = [
+      { party: null, count: 5, owed: [], overdue: [] },
       {
         party: { key: "C-1", title: "Kestrel Labs" as never },
         count: 5,
         owed: [inr(10_720_000)],
         overdue: [inr(6_000_000)],
       },
-      { party: null, count: 1, owed: [], overdue: [] },
     ];
     const records = [record({ key: "INV-1", state: "waiting" })];
     expect(items({ def: invoices, parties, records, total: 6 })).toEqual([
       "owing: Kestrel Labs 5 invoices ₹60,000 overdue",
-      "owing: No client 1 invoice null",
+      "owing: No client 5 invoices null",
       "every: Every invoice · 6",
     ]);
     expect(items({ def: invoices, parties, records, flat: true })).toEqual(["row: INV-1"]);

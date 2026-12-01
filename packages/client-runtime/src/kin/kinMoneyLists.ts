@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 
 import { kinCount } from "./kinCount.ts";
+import { kinEstimate, type KinRates } from "./kinCurrency.ts";
 import {
   kinCategoryLabel,
   kinListChips,
@@ -52,6 +53,7 @@ const KIN_MONEY_LISTS = {
   dueIn: (days: number) => `Due in ${days} days`,
   daysLeft: (days: number) => (days === 1 ? "1 day left" : `${days} days left`),
   lastDay: "Last day today",
+  sent: "Sent",
   expired: "Expired",
   toRepay: (name: string) => `${name} to be repaid`,
   noClient: "No client",
@@ -109,6 +111,13 @@ const dayAt = (at: string, zone: string | null) => dayOf(Date.parse(at), zone);
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
+/** "3 days left" or "Last day today" on a waiting quote valid until `dueAt`; null once it has expired. */
+export function kinQuoteLeft(dueAt: string, now: Date, zone: string | null): string | null {
+  const left = daysBetween(dayOf(now.getTime(), zone), dayAt(dueAt, zone));
+  if (left < 0) return null;
+  return left === 0 ? KIN_MONEY_LISTS.lastDay : KIN_MONEY_LISTS.daysLeft(left);
+}
+
 /** The day a row belongs to: when it happened, else when it was added. */
 const rowDay = (record: Pick<KinRecord, "dateAt" | "createdAt">, zone: string | null) =>
   dayAt(record.dateAt ?? record.createdAt, zone);
@@ -126,6 +135,8 @@ export interface KinMoneyListRowView {
   readonly amount: string | null;
   /** "₹60,000 still owed" on a part-paid invoice. */
   readonly owed: string | null;
+  /** "about ₹8,200" beside a foreign amount, at the owner's rates; never added into anything. */
+  readonly about: string | null;
   readonly state: KinRecordState;
   readonly closed: boolean;
   readonly accessibilityLabel: string;
@@ -208,10 +219,9 @@ function standing(
       if (record.state === "done") return { ...plain, status: words.accepted };
       if (record.state === "dropped")
         return { ...plain, status: def.stateLabels?.dropped ?? words.void };
-      if (record.dueAt === null) return plain;
-      const left = daysBetween(today, dayAt(record.dueAt, zone));
-      if (left < 0) return { ...plain, late: words.expired };
-      return { ...plain, status: left === 0 ? words.lastDay : words.daysLeft(left) };
+      const left = record.dueAt === null ? null : kinQuoteLeft(record.dueAt, context.now, zone);
+      if (record.dueAt !== null && left === null) return { ...plain, late: words.expired };
+      return { ...plain, status: left ?? def.stateLabels?.waiting ?? words.sent };
     }
     case "expenses": {
       const funded = record.fields?.fundedBy;
@@ -260,6 +270,7 @@ export function kinMoneyListRow(
     readonly match?: KinBankRowMatch | undefined;
     /** The client the list is narrowed to, which its rows needn't say again. */
     readonly party?: KinRecordKey | null;
+    readonly rates?: KinRates | null;
   } = {},
 ): KinMoneyListRowView {
   const bank = def.list === BANK_LIST;
@@ -279,6 +290,10 @@ export function kinMoneyListRow(
       ? null
       : kinMoneyText(record.amount);
   const owed = partPaid ? `${kinMoneyText(record.balance!)} still owed` : null;
+  const about =
+    bank || record.amount === undefined
+      ? null
+      : (kinEstimate(record.amount, options.rates ?? null)?.text ?? null);
   const line = joined([
     status,
     party,
@@ -288,21 +303,31 @@ export function kinMoneyListRow(
   return {
     key: record.key,
     opens: bank && record.state === "done" && matchedTo !== undefined ? matchedTo.key : record.key,
-    title: record.title,
+    title: forWhat(record),
     line,
     look,
     late,
     amount,
     owed,
+    about,
     state: record.state,
     // An explained bank line or a paid expense is the usual state, not a finished one: only void dims.
     closed:
       record.state === "dropped" || (record.state === "done" && !bank && def.list !== "expenses"),
-    accessibilityLabel: [record.title, amount, owed, line, late]
+    accessibilityLabel: [forWhat(record), amount, about, owed, late, line]
       .filter((one) => one !== null && one !== "")
       .join(". "),
   };
 }
+
+/** "Saffron Lane Hotels: brand film" is "Brand film" beside the client the line already names. */
+const forWhat = (record: KinRecord) => {
+  const lead = record.party === undefined ? null : `${record.party.title}: `;
+  if (lead === null || !record.title.startsWith(lead) || record.title.length === lead.length)
+    return record.title;
+  const rest = record.title.slice(lead.length);
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+};
 
 export interface KinInvoiceClientView {
   readonly id: string;
@@ -318,7 +343,12 @@ export interface KinInvoiceClientView {
 function kinInvoiceClients(
   parties: ReadonlyArray<KinListPartyTotals>,
 ): ReadonlyArray<KinInvoiceClientView> {
-  return parties.map((one, index) => ({
+  // The host's order (most invoices first), with the invoices no client holds last.
+  const named = [
+    ...parties.filter((one) => one.party !== null),
+    ...parties.filter((one) => one.party === null),
+  ];
+  return named.map((one, index) => ({
     id: one.party?.key ?? `none:${index}`,
     party: one.party,
     title: one.party?.title ?? KIN_MONEY_LISTS.noClient,
@@ -362,6 +392,7 @@ export function kinMoneyListItems(input: {
   readonly total: number | null;
   /** The host pages newest first by day; an older one doesn't, so its rows aren't put under days. */
   readonly dayOrdered: boolean;
+  readonly rates?: KinRates | null;
 }): ReadonlyArray<KinMoneyListItem> {
   const { def, context, filter } = input;
   const zone = context.names.zone ?? null;
@@ -404,6 +435,7 @@ export function kinMoneyListItems(input: {
     const row = kinMoneyListRow(record, def, context, {
       match: input.matched.get(record.key),
       party,
+      rates: input.rates ?? null,
     });
     items.push({ kind: "row", id: row.key, row });
   }

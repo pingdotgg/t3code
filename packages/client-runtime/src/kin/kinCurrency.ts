@@ -68,11 +68,17 @@ export interface KinRates {
   readonly rates: ReadonlyArray<KinCurrencyRate>;
 }
 
+/** A rate a person set wins; any other currency takes the host's newest reference rate, as the host does. */
 export const kinRatesOf = (
-  profile: Pick<KinCompanyProfile, "homeCurrency" | "rates">,
+  profile: Pick<KinCompanyProfile, "homeCurrency" | "rates" | "referenceRates">,
 ): KinRates => ({
   home: profile.homeCurrency,
-  rates: profile.rates,
+  rates: [
+    ...profile.rates,
+    ...(profile.referenceRates ?? [])
+      .filter((one) => !profile.rates.some((own) => own.currency === one.currency))
+      .map((one) => ({ currency: one.currency, rate: one.rate, asOf: one.day })),
+  ],
 });
 
 const RATE = /^(\d{1,7})(?:\.(\d{1,6}))?$/;

@@ -8,6 +8,7 @@ import {
   kinMissingRates,
   kinRateInput,
   kinRateMicros,
+  kinRatesOf,
   kinSettled,
   kinSettledPayment,
   kinOwedAbout,
@@ -47,6 +48,17 @@ describe("kinCurrency", () => {
     expect(kinEstimate(inr(100), rates)).toBeNull();
     expect(kinEstimate({ minor: 100, currency: "EUR" }, rates)).toBeNull();
     expect(kinEstimate(usd(100), null)).toBeNull();
+    // As the host does: a rate a person set wins, and the reference rate covers the rest.
+    const both = kinRatesOf({
+      homeCurrency: "INR",
+      rates: rates.rates,
+      referenceRates: [
+        { currency: "USD", rate: "83", day: "2026-11-30", source: "ECB" },
+        { currency: "EUR", rate: "90", day: "2026-11-30", source: "ECB" },
+      ],
+    });
+    expect(kinEstimate(usd(100), both)?.text).toBe("about ₹8,425");
+    expect(kinEstimate({ minor: 10_000, currency: "EUR" }, both)?.text).toBe("about ₹9,000");
   });
 
   it("adds currencies only into an estimate, and only when every one has a rate", () => {

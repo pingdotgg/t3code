@@ -64,6 +64,23 @@ describe("kinQuoteState", () => {
       "Suggested · Draft",
       "Sent",
     ]);
+    // A sent quote counts its days left; a draft still names the day it would be valid until.
+    const when = (state: "open" | "waiting") =>
+      kinQuoteRow(
+        {
+          key: "QT-2",
+          title: "Invented",
+          state,
+          confirmed: true,
+          dueAt: "2026-11-30T18:29:59.999Z",
+        } as unknown as KinRecord,
+        null,
+        now,
+      ).when;
+    expect([when("waiting"), when("open")]).toEqual([
+      "15 days left",
+      expect.stringMatching(/^Valid until /),
+    ]);
   });
 
   it("offers each way in with its way back", () => {

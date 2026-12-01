@@ -11,7 +11,7 @@ import {
   kinCalendarSwitchShown,
   type KinCalendarRowView,
 } from "@t3tools/client-runtime/kin/kinCalendar";
-import { LegendList } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { kinBillsEntry } from "@t3tools/client-runtime/kin/kinBills";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -128,6 +128,7 @@ import {
   useKinListContext,
   useKinListEntries,
   useKinLists,
+  useKinRates,
 } from "./state/useKinMoney";
 import {
   refreshKinWorkLive,
@@ -490,7 +491,9 @@ function KinListEntries(
         }
       : {},
   );
+  const rates = useKinRates(props, worded);
   const [flat, setFlat] = useState(false);
+  const listRef = useRef<LegendListRef>(null);
   const { filter } = state;
   const { refresh } = entries;
   const rev = useRef(def.rev);
@@ -518,6 +521,7 @@ function KinListEntries(
         total: state.total,
         // Counts come from the same hosts that page newest first.
         dayOrdered: beside.counts !== null,
+        rates,
       })
     : rows.map((row) => ({ kind: "plain", id: row.key, row }));
   const narrowed = kinListFilterLabel(def, filter);
@@ -605,6 +609,7 @@ function KinListEntries(
       />
       <ScreenContent surface="screen">
         <LegendList<KinListItem>
+          ref={listRef}
           renderScrollComponent={NativeScrollView}
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
@@ -869,7 +874,10 @@ function KinListEntries(
                 return (
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => setFlat(true)}
+                    onPress={() => {
+                      setFlat(true);
+                      void listRef.current?.scrollToOffset({ offset: 0, animated: false });
+                    }}
                     className="min-h-12 flex-row items-center px-5 active:opacity-60"
                   >
                     <Text textRole="body" className="flex-1 font-t3-medium text-accent-foreground">
@@ -951,12 +959,12 @@ function KinMoneyListLine(props: {
                 row.look ? "font-t3-medium text-warning-foreground" : "text-foreground-muted"
               }
             >
-              {row.line}
               {row.late === null ? null : (
                 <Text textRole="footnote" className="font-t3-medium text-danger-foreground">
-                  {`${row.line === "" ? "" : " · "}${keepWhole(row.late)}`}
+                  {keepWhole(row.late)}
                 </Text>
               )}
+              {row.late === null || row.line === "" ? row.line : ` · ${row.line}`}
             </Text>
           )}
         </View>
@@ -964,6 +972,11 @@ function KinMoneyListLine(props: {
           {row.amount === null ? null : (
             <Text textRole="body" className="tabular-nums text-foreground">
               {row.amount}
+            </Text>
+          )}
+          {row.about === null ? null : (
+            <Text textRole="footnote" className="tabular-nums text-foreground-muted">
+              {row.about}
             </Text>
           )}
           {row.owed === null ? null : (
