@@ -161,6 +161,12 @@ describe("HTML in native Markdown", () => {
       ["[a][b`c] <b> ` x\n\n[b`c]: /u", "[a][b`c]  ` x\n\n[b`c]: /u"],
       ["[^a`b] <b> ` x\n\n[^a`b]: note", "[^a`b]  ` x\n\n[^a`b]: note"],
       ["x ` y\na ` <b> `", "x ` y\na `  `"],
+      // "](" with no "[" before it is text, and the bare URL after "(" runs on past the ")".
+      ["foo](https://a.b/c)`<br>`", "foo](https://a.b/c)`  \n`"],
+      ["\\[a](https://a.b/c)`<b>hi</b>`", "\\[a](https://a.b/c)`hi`"],
+      ["foo](www.a.b/c)x`<br>`", "foo](www.a.b/c)x`  \n`"],
+      ["foo](https://a.b/c),x`<br>`", "foo](https://a.b/c),x`  \n`"],
+      ["| [a | b](https://a.b/c)`<b>x</b>` |\n|-|-|", "| [a | b](https://a.b/c)`x` |\n|-|-|"],
       ["www.a.b/x` <b> ` y", "www.a.b/x`  ` y"],
       ["<1`@b.co> <b> ` x", "<1`@b.co>  ` x"],
       ["- a\n  ```\n  code\n<div>x</div>", "- a\n  ```\n  code\n\n\nx\n\n"],

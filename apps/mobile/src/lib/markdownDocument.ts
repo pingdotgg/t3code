@@ -298,6 +298,9 @@ function mayHaveHtmlNode(source: string): boolean {
       if (POSSIBLE_HTML.test(line)) return true;
       continue;
     }
+    // Whether a "[" that the next "](" can close is in sight. Any "]" may end a link, which
+    // closes the brackets before it, and a "|" may put them in another table cell.
+    let labelOpen = false;
     for (let index = 0; index < line.length; index += 1) {
       const char = line[index];
       let skipTo: number | undefined;
@@ -325,14 +328,20 @@ function mayHaveHtmlNode(source: string): boolean {
         if (close !== -1 && !line.slice(end, close).includes("|")) skipTo = close + run.length - 1;
       } else if (char === "]" && line[index + 1] === "(") {
         const close = line.indexOf(")", index + 2);
-        if (close !== -1 && PLAIN_DESTINATION.test(line.slice(index + 2, close))) skipTo = close;
+        // Without its "[" this is text, and a bare URL after the "(" runs on past the ")".
+        if (labelOpen && close !== -1 && PLAIN_DESTINATION.test(line.slice(index + 2, close)))
+          skipTo = close;
+        labelOpen = false;
       } else if (
         (char === "]" && line[index + 1] === "[") ||
         (char === "[" && line[index + 1] === "^")
       ) {
         const close = line.indexOf("]", index + 2);
         if (close !== -1 && PLAIN_LABEL.test(line.slice(index + 2, close))) skipTo = close;
+        labelOpen = false;
       } else {
+        if (char === "[") labelOpen = true;
+        else if (char === "]" || char === "|") labelOpen = false;
         continue;
       }
       if (skipTo === undefined) {
