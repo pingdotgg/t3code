@@ -18,15 +18,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SessionDefinitions } from "../sessionDefinitions.ts";
 import { SavedRoster } from "../../host/sessionRoster.ts";
 
-export type ForkBriefing = {
-  readonly carriedText: string;
-  readonly fullText: string;
-  readonly onFresh: Effect.Effect<void>;
-};
-
 type DisposableLaunch = {
+  /** The clean session to copy, until the first open takes it. */
   source: string | undefined;
-  readonly briefing: ForkBriefing | undefined;
+  /** Whether this wake runs on a copy, which an open for the same turn resumes. */
+  readonly forked: boolean;
 };
 
 type PreparedContext = {
@@ -144,12 +140,8 @@ const make = Effect.gen(function* () {
   return {
     withMaintenance,
     forThread: (thread: ThreadId) => contexts.get(thread),
-    registerDisposable: (thread: ThreadId, fork?: ForkBriefing & { readonly source: string }) => {
-      if (fork === undefined) disposables.set(thread, { source: undefined, briefing: undefined });
-      else {
-        const { source, ...briefing } = fork;
-        disposables.set(thread, { source, briefing });
-      }
+    registerDisposable: (thread: ThreadId, source?: string) => {
+      disposables.set(thread, { source, forked: source !== undefined });
     },
     disposable: (thread: ThreadId): Readonly<DisposableLaunch> | undefined =>
       disposables.get(thread),

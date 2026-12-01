@@ -2692,7 +2692,7 @@ const make = Effect.gen(function* () {
               built !== undefined;
             const confinedStanding = confinedClaude ? (built?.confinedStandingKey ?? null) : null;
             let capturedAudience: string | null = null;
-            const stampDisposableFresh = (reason: "fork_prepare" | "fork_reopened") =>
+            const stampDisposableFresh = (reason: "fork_prepare") =>
               sql`UPDATE kin_wakeups SET carry_json = json_set(COALESCE(carry_json, '{}'),
                 '$.sent', 'fresh', '$.carry', json('false'), '$.reason', ${reason},
                 '$.throwaway', json('true'), '$.outsideAtBuild', json('true'),
@@ -3119,18 +3119,7 @@ const make = Effect.gen(function* () {
                 send.beside === undefined ? undefined : { delta: send.beside },
               );
             if (parentThread !== undefined)
-              sessionContext?.registerDisposable(
-                threadId,
-                send.forkSource === undefined
-                  ? undefined
-                  : {
-                      source: send.forkSource,
-                      carriedText: text,
-                      fullText:
-                        full + (text.startsWith(send.text) ? text.slice(send.text.length) : ""),
-                      onFresh: stampDisposableFresh("fork_reopened"),
-                    },
-              );
+              sessionContext?.registerDisposable(threadId, send.forkSource);
             const sent =
               taken !== undefined
                 ? undefined

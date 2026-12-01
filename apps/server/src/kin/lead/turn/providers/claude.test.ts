@@ -333,20 +333,14 @@ it.effect("every seat's options match Kin byte for byte", () =>
 );
 
 it.effect(
-  "a registered fork opens with resume of the clean session and forkSession, without the leading block",
+  "a registered fork opens as a copy of the clean session once, then resumes its own session",
   () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const context = yield* KinSessionContext;
       const thread = "kin:owner-fork:tech";
       const id = ThreadId.make(thread);
-      const briefing = "Full Tidewater briefing";
-      context.registerDisposable(id, {
-        source: "clean",
-        carriedText: "Only the turn",
-        fullText: briefing,
-        onFresh: Effect.void,
-      });
+      context.registerDisposable(id, "clean");
       const input = {
         thread,
         cwd: `${stateDir}/kin/memory-read`,
@@ -372,31 +366,28 @@ it.effect(
           content: [appNote, image, { type: "text" as const, text: "Only the turn" }],
         },
       };
+      // Opened again for the same turn, it resumes the copy it made: the turn goes as sent, as
+      // it would to the owner chat's own warm session, never as a fresh full briefing.
       const again = yield* captureClaudeOptions(input, true, { message });
-      assert.isUndefined(again.options.resume);
-      assert.isDefined(again.leadingCacheBlock);
-      assert.deepStrictEqual(again.offered[0]?.message.content, [
-        appNote,
-        image,
-        { type: "text", text: briefing },
-      ]);
+      assert.include(again.options, { resume: "native" });
+      assert.isUndefined(again.options.sessionId);
+      assert.isUndefined(again.options.forkSession);
+      assert.isUndefined(again.leadingCacheBlock);
+      assert.deepStrictEqual(again.offered[0]?.message.content, message.message.content);
     }).pipe(Effect.provide(claudeForkFixture)),
 );
 
 it.effect(
-  "an occupied fork id retries fresh with the full briefing and never opens the parent for writes",
+  "an occupied fork id resumes that copy with the turn as sent and never opens the parent for writes",
   () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const context = yield* KinSessionContext;
       const thread = "kin:owner-fork:occupied";
-      context.registerDisposable(ThreadId.make(thread), {
-        source: "clean",
-        carriedText: "Only the turn",
-        fullText: "Full Tidewater briefing",
-        onFresh: Effect.void,
-      });
-      const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: "Only the turn" });
+      context.registerDisposable(ThreadId.make(thread), "clean");
+      // A compacted session's refill: the briefing with its validated work updates.
+      const turn = "Wake up\n\nHarborview Cold Storage: payment terms changed to Net 15.";
+      const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: turn });
       const result = yield* captureClaudeOptions(
         {
           thread,
@@ -415,10 +406,10 @@ it.effect(
         ]),
         [
           ["native", "clean", true],
-          ["session", undefined, undefined],
+          [undefined, "native", undefined],
         ],
       );
-      assert.deepStrictEqual(result.offered[0]?.message.content, "Full Tidewater briefing");
+      assert.deepStrictEqual(result.offered[0]?.message.content, turn);
     }).pipe(Effect.provide(claudeForkFixture)),
 );
 

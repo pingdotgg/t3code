@@ -1,8 +1,4 @@
-import type {
-  HookCallback,
-  HookCallbackMatcher,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,37 +22,6 @@ import { OWNER_FORK_THREAD_PREFIX } from "../../sessionAudience.ts";
 import type { KinProvider } from "./provider.ts";
 
 const DRIVER = "claudeAgent";
-
-const fullForkOffer = (message: SDKUserMessage, briefing: SessionContext.ForkBriefing) => {
-  const { content } = message.message;
-  const replace = (text: string) =>
-    briefing.carriedText.length > 0 && text.endsWith(briefing.carriedText)
-      ? text.slice(0, text.length - briefing.carriedText.length) + briefing.fullText
-      : undefined;
-  if (typeof content === "string")
-    return {
-      ...message,
-      message: {
-        ...message.message,
-        content: replace(content) ?? `${briefing.fullText}\n\n${content}`,
-      },
-    };
-  let replaced = false;
-  const blocks = content.map((block) => {
-    if (replaced || block.type !== "text") return block;
-    const text = replace(block.text);
-    if (text === undefined) return block;
-    replaced = true;
-    return { ...block, text };
-  });
-  return {
-    ...message,
-    message: {
-      ...message.message,
-      content: replaced ? blocks : [{ type: "text" as const, text: briefing.fullText }, ...blocks],
-    },
-  };
-};
 
 /** Claude Code's built-ins by what they do (`claude-agent-sdk`). */
 const capabilities = {
@@ -505,40 +470,17 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                   : { leadingCacheBlock: block }),
               })
               .pipe(Effect.map((query) => ({ query, options })));
-          const briefing = disposable?.briefing;
-          const reopenFresh = Effect.fn("KinClaude.reopenDisposable")(function* (
-            briefing: SessionContext.ForkBriefing,
-          ) {
-            const { resume: _resume, forkSession: _forkSession, ...fresh } = options;
-            const sessionId = yield* runner.allocateSessionId;
-            yield* briefing.onFresh;
-            context?.take(input.threadId);
-            const opened = yield* open({ ...fresh, sessionId });
-            let first = true;
-            const query: ClaudeAdapterV2.ClaudeAgentSdkQuerySession = {
-              ...opened.query,
-              offer: (message, onQueued) =>
-                Effect.suspend(() => {
-                  const offered = first ? fullForkOffer(message, briefing) : message;
-                  return opened.query
-                    .offer(offered, () => {
-                      first = false;
-                      onQueued?.();
-                    })
-                    .pipe(
-                      Effect.tap(() =>
-                        Effect.sync(() => {
-                          first = false;
-                        }),
-                      ),
-                    );
-                }),
-            };
-            return { ...opened, query };
-          });
-          const opened = yield* !input.refresh && chosenId !== undefined && briefing !== undefined
+          // Opened again for the same turn, a copy resumes the session it made, so the turn goes as
+          // it would to the owner chat's warm session; it is never re-sent as a fresh briefing.
+          const resumeCopy = (copy: string) => {
+            const { sessionId: _sessionId, forkSession: _forkSession, ...rest } = options;
+            return open({ ...rest, resume: copy });
+          };
+          const opened = yield* !input.refresh &&
+          chosenId !== undefined &&
+          disposable?.forked === true
             ? forkSource === undefined || forkSource === chosenId
-              ? reopenFresh(briefing)
+              ? resumeCopy(chosenId)
               : open({
                   ...options,
                   sessionId: chosenId,
@@ -547,7 +489,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                 }).pipe(
                   Effect.catchIf(
                     (error) => Predicate.isTagged(error.cause, "ClaudeQueryStartupExitError"),
-                    () => reopenFresh(briefing),
+                    () => resumeCopy(chosenId),
                   ),
                 )
             : open(options);

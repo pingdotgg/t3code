@@ -43,7 +43,11 @@ export const captureClaudeOptions = (
         open: Effect.fn("test.claudeOpen")(function* (input) {
           opened.push(input);
           if (request === undefined) return yield* Effect.die("no Claude process in the fake");
-          if (input.options.sessionId === request.occupiedId && input.options.resume !== undefined)
+          if (
+            request.occupiedId !== undefined &&
+            input.options.sessionId === request.occupiedId &&
+            input.options.resume !== undefined
+          )
             return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
               method: "initialize",
               cause: { _tag: "ClaudeQueryStartupExitError", cause: "Session ID already in use" },
