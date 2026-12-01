@@ -340,7 +340,8 @@ export function RequirementTasks({
               task.addedByAgent && task.column === "todo" && task.threadIds.length === 0;
             const steps = stepProgress(task.steps);
             const run = runOf(task);
-            const thread = task.threadIds.at(-1);
+            // A requirement's thread moves on to its next task; the done one keeps a note of it.
+            const thread = task.threadIds.at(-1) ?? task.pastThreadIds.at(-1);
             const canSendBack =
               (task.column === "review" || task.column === "done") && thread !== undefined;
             return (
@@ -755,7 +756,7 @@ export function TaskInPlace({
   readonly className?: string;
 }) {
   const gt = useGT();
-  const thread = task.threadIds.at(-1);
+  const thread = task.threadIds.at(-1) ?? task.pastThreadIds.at(-1);
   const [editing, setEditing] = useState(false);
   const [fullCriteria, setFullCriteria] = useState(false);
   // Steps are the user's to change until a thread takes the task.

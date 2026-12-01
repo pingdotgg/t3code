@@ -45,6 +45,15 @@ export const ensureBoardSchema = Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS idx_board_card_threads_card
     ON board_card_threads (card_id)
   `;
+  // Where a card's work was done before its thread moved on to another card.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS board_card_past_threads (
+      card_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      left_at TEXT NOT NULL,
+      PRIMARY KEY (card_id, thread_id)
+    )
+  `;
   // Requirements and tasks. SQLite has no ADD COLUMN IF NOT EXISTS, so add what is missing.
   const columns = new Set(
     (yield* sql<{ name: string }>`PRAGMA table_info(board_cards)`).map((column) => column.name),

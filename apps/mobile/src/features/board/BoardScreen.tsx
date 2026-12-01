@@ -167,7 +167,7 @@ function CardMenu(props: { readonly card: BoardCard; readonly onAction: CardActi
     // Work an agent stopped on goes back to its thread with what is missing.
     ...(!card.draft &&
     (card.column === "review" || card.column === "done") &&
-    card.threadIds.length > 0
+    card.threadIds.length + card.pastThreadIds.length > 0
       ? [{ id: "sendBack", title: gt("Send back…") }]
       : []),
     { id: "delete", title: gt("Delete"), attributes: { destructive: true } },
@@ -550,7 +550,8 @@ function EnvironmentBoard(props: {
   const byId = new Map(list.cards.map((card) => [card.id, card]));
   const run = (input: BoardMutation) => mutate({ environmentId: props.environmentId, input });
   const openThread = (card: BoardCard) => {
-    const threadId = card.threadIds.at(-1);
+    // A requirement's thread moves on to its next task; the done one keeps a note of it.
+    const threadId = card.threadIds.at(-1) ?? card.pastThreadIds.at(-1);
     return threadId === undefined
       ? null
       : () =>

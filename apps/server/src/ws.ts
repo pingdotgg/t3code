@@ -1555,15 +1555,21 @@ export const layerWsRpc = (
           cards: ReadonlyArray<BoardCard>,
         ) {
           const note = mutation.note.trim();
-          const threadId = cards.find((card) => card.id === mutation.cardId)?.threadIds.at(-1);
-          if (note.length === 0 || threadId === undefined) return;
+          const card = cards.find((entry) => entry.id === mutation.cardId);
+          // The thread on it, or the one that worked on it before moving on to another card.
+          const current = card?.threadIds.at(-1);
+          const threadId = current ?? card?.pastThreadIds.at(-1);
+          if (note.length === 0 || card === undefined || threadId === undefined) return;
           const id = yield* random.uuidV4().pipe(Effect.orDie);
           yield* orchestrationEngine.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`server:board-send-back:${id}`),
             threadId,
             messageId: MessageId.make(`message:board-send-back:${id}`),
-            text: note,
+            text:
+              current === undefined
+                ? `“${card.title}” (${card.id}) was sent back: ${note}\nStart it again with board_start_task when you get to it.`
+                : note,
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "user",

@@ -313,6 +313,7 @@ const boardCard = (id: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   steps: [],
   homeThreadId: null,
   partOfCardId: null,
+  pastThreadIds: [],
   ...fields,
 });
 
@@ -561,6 +562,7 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
         Layer.provide(
           Layer.mock(BoardServiceModule.BoardService)({
             list: listed,
+            claimHome: () => Effect.void,
             // The planning thread becomes the requirement's own thread.
             mutate: (mutation) =>
               Effect.sync(() => {
@@ -687,8 +689,8 @@ it.effect("lets an agent find, change, delete and restore board cards", () => {
     expect(gone.structuredContent).toEqual({ cardId: "card:other", deleted: 1 });
 
     expect(mutations).toEqual([
-      { type: "card.update", cardId: "card:design", title: "Design v2" },
       { type: "card.setDeps", cardId: "card:design", blockedBy: ["card:other"] },
+      { type: "card.update", cardId: "card:design", title: "Design v2" },
       { type: "card.archive", cardId: "card:req" },
       { type: "card.restore", cardId: "card:req" },
       { type: "card.archive", cardId: "card:other" },

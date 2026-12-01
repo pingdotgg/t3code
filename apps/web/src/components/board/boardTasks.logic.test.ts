@@ -65,6 +65,7 @@ const card = (name: string, fields: Partial<BoardCard> = {}): Card => ({
   steps: [],
   homeThreadId: null,
   partOfCardId: null,
+  pastThreadIds: [],
   ...fields,
 });
 

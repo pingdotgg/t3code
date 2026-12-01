@@ -851,6 +851,17 @@ it.effect("auto-files into the matching subfolder and names smart subfolders by 
         [fixes, [live]],
       ],
     );
+    // Filed into the parent, it moves down once the subfolder's rule matches it too.
+    const db = yield* SqlClient.SqlClient;
+    yield* db`UPDATE orchestration_v2_projection_threads SET title = ${"thread:live too"} WHERE thread_id = ${other}`;
+    yield* folders.autoFile(other);
+    assert.deepStrictEqual(
+      (yield* folders.list()).folders.map((folder) => [folder.id, folder.threadIds]),
+      [
+        [web, []],
+        [fixes, [live, other]],
+      ],
+    );
     yield* folders.mutate({
       type: "folder.create",
       folderId: reviews,

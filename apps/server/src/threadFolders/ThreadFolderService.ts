@@ -717,6 +717,28 @@ const make = Effect.gen(function* () {
             const ruleCovers = (folder: ThreadFolder) =>
               folder.ruleSetAt !== null && createdAt > Date.parse(folder.ruleSetAt);
             const current = folders.find((folder) => folder.threadIds.includes(threadId));
+            // Filed into a parent, it moves down once one of the parent's subfolders matches too.
+            const deeper =
+              current !== undefined &&
+              current.parentFolderId === null &&
+              current.autoFile &&
+              current.rule?.smart !== true
+                ? pickThreadFolderForRule(
+                    folders.filter(
+                      (folder) => folder.parentFolderId === current.id && ruleCovers(folder),
+                    ),
+                    subject,
+                  )
+                : null;
+            if (deeper !== null) {
+              yield* placeThreads(
+                [threadId],
+                deeper.id,
+                DateTime.formatIso(yield* DateTime.now),
+                false,
+              );
+              return true;
+            }
             // An auto-filed thread moves only when the rule that filed it stops matching.
             if (
               current !== undefined &&

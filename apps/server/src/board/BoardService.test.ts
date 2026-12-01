@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type BoardCard,
   BoardCardId,
   type BoardTaskStep,
   type OrchestrationV2ThreadShell,
@@ -22,7 +23,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as BoardAutoAdvanceReactor from "./BoardAutoAdvanceReactor.ts";
-import { autoAdvanceReady, taskWorkspacePlan } from "./BoardAutoAdvanceReactor.ts";
+import { autoAdvanceReady, stalledTasks, taskWorkspacePlan } from "./BoardAutoAdvanceReactor.ts";
 import { ensureBoardSchema } from "./boardSchema.ts";
 import * as BoardService from "./BoardService.ts";
 
@@ -679,6 +680,8 @@ it.layer(layer)("BoardService for agents", (it) => {
               ),
             ),
           );
+          // The thread here is the previous test's requirement's own; that one is put away.
+          yield* board.mutate({ type: "card.archive", cardId: cardId("api") });
           yield* board.mutate({ type: "card.create", cardId: cardId("ship"), title: "Ship v2" });
           const [first, next, check] = (yield* board.addTasks({
             requirementId: cardId("ship"),
@@ -745,6 +748,129 @@ it.layer(layer)("BoardService for agents", (it) => {
         }),
       ),
   );
+});
+
+it.layer(layer)("BoardService requirement threads", (it) => {
+  it.effect("keeps a moved-on thread on the done task, and sends a task back to wait", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      const card = (id: BoardCardId) =>
+        board.list().pipe(Effect.map((r) => r.cards.find((entry) => entry.id === id)));
+      yield* board.mutate({ type: "card.create", cardId: cardId("home"), title: "Home" });
+      const [first, second] = (yield* board.addTasks({
+        requirementId: cardId("home"),
+        tasks: [
+          { ref: "a", title: "First" },
+          { ref: "b", title: "Second" },
+        ],
+      })) as [BoardCardId, BoardCardId];
+      yield* board.startTask({ cardId: first, threadId: agent });
+      yield* board.complete({
+        cardId: first,
+        author: "agent",
+        threadId: agent,
+        summary: undefined,
+      });
+      yield* board.startTask({ cardId: second, threadId: agent });
+      // The thread is on the second task now; the first keeps a note of where it was done.
+      assert.deepStrictEqual(
+        [(yield* card(first))?.threadIds, (yield* card(first))?.pastThreadIds],
+        [[], [agent]],
+      );
+      assert.deepStrictEqual((yield* card(second))?.threadIds, [agent]);
+      // Sent back with no thread on it, it waits to be started again instead of sitting in doing.
+      yield* board.mutate({ type: "card.sendBack", cardId: first, note: "Redo" });
+      assert.strictEqual((yield* card(first))?.column, "todo");
+
+      // A thread that is one live requirement's own is not made another's.
+      yield* board.mutate({ type: "card.create", cardId: cardId("other"), title: "Other" });
+      yield* board.claimHome(cardId("other"), agent);
+      assert.strictEqual((yield* card(cardId("other")))?.homeThreadId, null);
+      yield* board.claimHome(cardId("other"), helper);
+      assert.strictEqual((yield* card(cardId("other")))?.homeThreadId, helper);
+    }),
+  );
+
+  it.effect(
+    "keeps a planned sub-requirement's later tasks in the plan, and takes them away with it",
+    () =>
+      Effect.gen(function* () {
+        const board = yield* BoardService.BoardService;
+        yield* board.mutate({ type: "card.create", cardId: cardId("whole"), title: "Whole" });
+        const [, part] = (yield* board.addTasks({
+          requirementId: cardId("whole"),
+          draft: true,
+          replaceDrafts: true,
+          tasks: [
+            { ref: "t", title: "Whole task" },
+            { ref: "p", title: "Part", subRequirement: true },
+            { ref: "p1", title: "Part one", partOf: "p" },
+            { ref: "p2", title: "Part two", partOf: "p" },
+          ],
+        })) as [BoardCardId, BoardCardId];
+        // A task added to the planned sub-requirement joins the plan.
+        const [late] = (yield* board.addTasks({
+          requirementId: part,
+          tasks: [{ title: "Part three" }],
+        })) as [BoardCardId];
+        const cards = (yield* board.list()).cards;
+        assert.strictEqual(cards.find((entry) => entry.id === late)?.draft, true);
+        yield* board.mutate({ type: "plan.reject", cardId: cardId("whole") });
+        const after = (yield* board.list()).cards;
+        assert.deepStrictEqual(
+          [part, late].map((id) => after.find((entry) => entry.id === id)),
+          [undefined, undefined],
+        );
+      }),
+  );
+});
+
+it("lets a task whose thread was deleted mid-way start again", () => {
+  const base = {
+    title: "t",
+    details: "",
+    projectId: null,
+    dueDate: null,
+    pinned: false,
+    sortOrder: null,
+    sideTaskId: null,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
+    completedAt: null,
+    archivedAt: null,
+    acceptance: "",
+    summaryHeadline: null,
+    executor: "agent" as const,
+    threadIds: [] as Array<ThreadId>,
+    blockedBy: [] as Array<BoardCardId>,
+    parentCardId: cardId("req") as BoardCardId | null,
+    column: "doing" as BoardCard["column"],
+    autoAdvance: false,
+    taskWorkspace: "worktree" as const,
+    docPath: null,
+    startDate: null,
+    startedAt: null,
+    draft: false,
+    moduleId: null,
+    originCardId: null,
+    addedByAgent: false,
+    steps: [] as Array<BoardTaskStep>,
+    homeThreadId: null as ThreadId | null,
+    partOfCardId: null as BoardCardId | null,
+    pastThreadIds: [] as Array<ThreadId>,
+  };
+  const cards = [
+    { ...base, id: cardId("req"), parentCardId: null, autoAdvance: true },
+    { ...base, id: cardId("orphan") },
+    { ...base, id: cardId("working"), threadIds: [agent] },
+    { ...base, id: cardId("mine"), executor: "human" as const },
+  ];
+  assert.deepStrictEqual(
+    stalledTasks(cards).map((card) => card.id),
+    [cardId("orphan")],
+  );
+  assert.deepStrictEqual(stalledTasks(cards.map((card) => ({ ...card, autoAdvance: false }))), []);
 });
 
 it.layer(layer)("BoardService archive", (it) => {
@@ -1056,6 +1182,7 @@ it("picks the agent tasks an auto-advancing requirement starts", () => {
     steps: [] as Array<BoardTaskStep>,
     homeThreadId: null as ThreadId | null,
     partOfCardId: null as BoardCardId | null,
+    pastThreadIds: [] as Array<ThreadId>,
   };
   const cards = [
     { ...base, id: cardId("req"), parentCardId: null, column: "doing" as const, autoAdvance: true },

@@ -75,8 +75,10 @@ export function useStartCardThread(onOpenThread: (ref: ScopedThreadRef) => void)
           message: {
             messageId: newMessageId(),
             role: "user",
+            // The thread takes the task when it gets to it, not now: it may be in the middle of
+            // another one, whose card must stay its own until that one is finished.
             // oxlint-disable-next-line t3code/no-untranslated-copy -- agent-facing, like the brief; the board's own sends use these words
-            text: `The board's next task for this thread:\n\n${promptForCard(card, cards)}`,
+            text: `The board's next task for this thread. Take it with board_start_task (cardId: ${card.id}) when you get to it, then:\n\n${promptForCard(card, cards)}`,
             attachments: [],
           },
           runtimeMode: home.runtimeMode,
@@ -98,13 +100,8 @@ export function useStartCardThread(onOpenThread: (ref: ScopedThreadRef) => void)
         }
         return false;
       }
-      const attached = await mutateBoard(
-        card.environmentId,
-        { type: "card.attachThread", cardId: card.id, threadId: home.id },
-        failure,
-      );
       onOpenThread(scopeThreadRef(card.environmentId, home.id));
-      return attached;
+      return true;
     }
     if (card.projectId !== projectId) {
       await mutateBoard(

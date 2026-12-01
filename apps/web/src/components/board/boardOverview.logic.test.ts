@@ -50,6 +50,7 @@ const card = (name: string, fields: Partial<Card> = {}): Card => ({
   steps: [],
   homeThreadId: null,
   partOfCardId: null,
+  pastThreadIds: [],
   ...fields,
 });
 

@@ -16,6 +16,7 @@ import {
   type BoardSummaryInput,
   BoardSummaryFacts,
   BoardSummaryOutput,
+  blockersOf,
   boardTaskPrompt,
   BoardTaskStep,
   MAX_TASK_STEPS,
@@ -128,6 +129,14 @@ export class BoardService extends Context.Service<
     readonly claimTask: (cardId: BoardCardId) => Effect.Effect<boolean, BoardError>;
     /** Gives back a claimed task whose launch did not happen, if no thread got on it since. */
     readonly releaseTask: (cardId: BoardCardId) => Effect.Effect<void, BoardError>;
+    /**
+     * Makes a thread a requirement's own thread, unless the requirement has a live one or the
+     * thread already is another live requirement's own.
+     */
+    readonly claimHome: (
+      requirementId: BoardCardId,
+      threadId: ThreadId,
+    ) => Effect.Effect<void, BoardError>;
     /**
      * Replaces a card's steps with the agent's latest list. Steps already done stay even when
      * the new list leaves them out, so finished work never drops off the board.
@@ -393,6 +402,7 @@ const toCard = (
   row: CardRow,
   threadIds: ReadonlyArray<ThreadId>,
   blockedBy: ReadonlyArray<string>,
+  pastThreadIds: ReadonlyArray<ThreadId> = [],
 ): BoardCard => ({
   id: BoardCardId.make(row.card_id),
   title: row.title,
@@ -425,6 +435,7 @@ const toCard = (
   steps: decodeSteps(row.steps),
   homeThreadId: row.home_thread_id as ThreadId | null,
   partOfCardId: row.part_of_card_id === null ? null : BoardCardId.make(row.part_of_card_id),
+  pastThreadIds: [...pastThreadIds],
 });
 
 const boardError = (message: string, options?: { cardId?: string; cause?: unknown }) =>
@@ -517,8 +528,26 @@ const make = Effect.gen(function* () {
       list.push(dep.blocked_by_card_id);
       blockersByCard.set(dep.card_id, list);
     }
+    const past = yield* sql<ThreadRow>`
+      SELECT past.thread_id, past.card_id
+      FROM board_card_past_threads AS past
+      JOIN orchestration_v2_projection_threads AS threads
+        ON threads.thread_id = past.thread_id AND threads.deleted_at IS NULL
+      ORDER BY past.left_at, past.rowid
+    `;
+    const pastByCard = new Map<string, Array<ThreadId>>();
+    for (const link of past) {
+      const list = pastByCard.get(link.card_id) ?? [];
+      list.push(link.thread_id as ThreadId);
+      pastByCard.set(link.card_id, list);
+    }
     const cards = rows.map((row) =>
-      toCard(row, byCard.get(row.card_id) ?? [], blockersByCard.get(row.card_id) ?? []),
+      toCard(
+        row,
+        byCard.get(row.card_id) ?? [],
+        blockersByCard.get(row.card_id) ?? [],
+        pastByCard.get(row.card_id) ?? [],
+      ),
     );
     const brief = yield* sql<{ value: string }>`
       SELECT value FROM board_prefs WHERE pref_key = ${BRIEF_PREF}
@@ -593,12 +622,26 @@ const make = Effect.gen(function* () {
       WHERE card_id = ${cardId}
     `;
 
-  const attach = (cardId: string, threadId: string, now: string) =>
-    sql`
-      INSERT INTO board_card_threads (thread_id, card_id, attached_at)
-      VALUES (${threadId}, ${cardId}, ${now})
-      ON CONFLICT (thread_id) DO UPDATE SET card_id = excluded.card_id, attached_at = excluded.attached_at
-    `;
+  const attach = Effect.fn("BoardService.attach")(function* (
+    cardId: string,
+    threadId: string,
+    now: string,
+  ) {
+    // The card it leaves keeps a note of it, so its work can still be found and sent back.
+    yield* sql`
+        INSERT OR IGNORE INTO board_card_past_threads (card_id, thread_id, left_at)
+        SELECT card_id, thread_id, ${now} FROM board_card_threads
+        WHERE thread_id = ${threadId} AND card_id <> ${cardId}
+      `;
+    yield* sql`
+        DELETE FROM board_card_past_threads WHERE card_id = ${cardId} AND thread_id = ${threadId}
+      `;
+    yield* sql`
+        INSERT INTO board_card_threads (thread_id, card_id, attached_at)
+        VALUES (${threadId}, ${cardId}, ${now})
+        ON CONFLICT (thread_id) DO UPDATE SET card_id = excluded.card_id, attached_at = excluded.attached_at
+      `;
+  });
 
   const liveTaskColumns = (parentId: string) =>
     sql<{ column_key: string }>`
@@ -651,6 +694,11 @@ const make = Effect.gen(function* () {
         AND (home_thread_id IS NULL OR home_thread_id NOT IN (
           SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
         ))
+        AND NOT EXISTS (
+          SELECT 1 FROM board_cards AS other
+          WHERE other.home_thread_id = ${threadId} AND other.card_id <> ${requirementId}
+            AND other.archived_at IS NULL AND other.column_key <> 'done'
+        )
     `;
 
   /** Replaces a card's dependencies after checking they stay on one level and form no cycle. */
@@ -1044,6 +1092,8 @@ const make = Effect.gen(function* () {
       yield* write(
         Effect.gen(function* () {
           const requirement = yield* requireCard(input.requirementId);
+          // A requirement still waiting for the user takes new tasks into its plan.
+          const draft = input.draft === true || requirement.draft !== 0;
           if (requirement.parent_card_id !== null) {
             return yield* boardError(
               "That card is a task; add the new task to its requirement instead.",
@@ -1053,7 +1103,7 @@ const make = Effect.gen(function* () {
           // One plan waits per requirement: a new one takes the place of the last, never of tasks
           // the user already confirmed.
           if (input.replaceDrafts !== undefined && input.replaceDrafts !== false) {
-            const drafts = yield* planCards(input.requirementId);
+            const drafts = yield* planCardsToDelete(input.requirementId);
             if (drafts.length === 0 && input.replaceDrafts === "required") {
               return yield* boardError(
                 "That plan no longer waits for the user: they confirmed or turned it down. Tell the user before changing tasks already on the board.",
@@ -1083,7 +1133,7 @@ const make = Effect.gen(function* () {
                 },
                 now,
                 {
-                  draft: input.draft === true,
+                  draft,
                   ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
                 },
               );
@@ -1112,7 +1162,7 @@ const make = Effect.gen(function* () {
               },
               now,
               {
-                draft: input.draft === true,
+                draft,
                 ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
                 originCardId: input.originCardId ?? null,
                 steps: (task.steps ?? []).map((step) => ({
@@ -1177,6 +1227,20 @@ const make = Effect.gen(function* () {
     return [...tasks, ...parts, ...partTasks.flat()];
   });
 
+  /** A plan's cards with everything under its sub-requirements, for taking the plan away. */
+  const planCardsToDelete = Effect.fn("BoardService.planCardsToDelete")(function* (
+    requirementId: string,
+  ) {
+    const planned = yield* planCards(requirementId);
+    const parts = yield* draftParts(requirementId);
+    const under = yield* Effect.forEach(parts, (part) =>
+      sql<{ card_id: string }>`SELECT card_id FROM board_cards WHERE parent_card_id = ${part}`.pipe(
+        Effect.map((rows) => rows.map((row) => row.card_id)),
+      ),
+    );
+    return [...new Set([...planned, ...under.flat()])];
+  });
+
   /**
    * Refuses when the planned tasks are not the ones the user saw: an agent revised the plan
    * between the user reading it and deciding.
@@ -1201,6 +1265,7 @@ const make = Effect.gen(function* () {
       (id) =>
         Effect.gen(function* () {
           yield* sql`DELETE FROM board_card_threads WHERE card_id = ${id}`;
+          yield* sql`DELETE FROM board_card_past_threads WHERE card_id = ${id}`;
           yield* sql`
             DELETE FROM board_card_deps WHERE card_id = ${id} OR blocked_by_card_id = ${id}
           `;
@@ -1471,8 +1536,10 @@ const make = Effect.gen(function* () {
       const task = cards.find((card) => card.id === cardId);
       if (task === undefined) return yield* boardError("The card was not found.", { cardId });
       const requirement = cards.find((card) => card.id === task.parentCardId) ?? null;
+      const byId = new Map(cards.map((card) => [card.id, card]));
+      const waitedOn = new Set(blockersOf(task, byId));
       const upstream = yield* Effect.forEach(
-        cards.filter((card) => task.blockedBy.includes(card.id)),
+        cards.filter((card) => waitedOn.has(card.id)),
         (card) =>
           Effect.gen(function* () {
             const summary = yield* newestSummary(card.id);
@@ -1737,7 +1804,11 @@ const make = Effect.gen(function* () {
                   cardId: mutation.cardId,
                 });
               }
-              if (row.column_key !== "doing") yield* setColumn(mutation.cardId, "doing", now);
+              // With no thread on it any more, nothing would pick it up in doing: it waits to be
+              // started again, by the requirement's thread or the user.
+              const working = (yield* otherLiveThreads(mutation.cardId, null)).length > 0;
+              const column = working || row.parent_card_id === null ? "doing" : "todo";
+              if (row.column_key !== column) yield* setColumn(mutation.cardId, column, now);
               yield* rollup(row.parent_card_id, now);
             }),
           );
@@ -1803,10 +1874,10 @@ const make = Effect.gen(function* () {
                 yield* deleteCards([
                   mutation.cardId,
                   ...tasks,
-                  ...(yield* planCards(mutation.cardId)),
+                  ...(yield* planCardsToDelete(mutation.cardId)),
                 ]);
               } else {
-                yield* deleteCards(yield* planCards(mutation.cardId));
+                yield* deleteCards(yield* planCardsToDelete(mutation.cardId));
                 yield* rollup(mutation.cardId, now);
               }
             }),
@@ -1924,6 +1995,9 @@ const make = Effect.gen(function* () {
     addTasks,
     startTask,
     claimTask,
+    claimHome: Effect.fn("BoardService.claimHome")(function* (requirementId, threadId) {
+      yield* write(claimHome(requirementId, threadId));
+    }),
     releaseTask,
     setSteps,
     taskPrompt,

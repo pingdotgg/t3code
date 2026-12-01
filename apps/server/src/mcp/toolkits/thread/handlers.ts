@@ -1,6 +1,5 @@
 import {
   type CommandId,
-  MessageId,
   type ProjectIconOverride,
   type RuntimeRequestId,
   type ThreadFolderError,
@@ -940,14 +939,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           })
           .pipe(Effect.mapError(boardFailure));
         // The thread that plans a requirement is its own thread, where its tasks are done.
-        const planned = (yield* board.list().pipe(Effect.mapError(boardFailure))).cards.find(
-          (card) => card.id === requirementId,
-        );
-        if (planned !== undefined && planned.homeThreadId === null) {
-          yield* board
-            .mutate({ type: "card.update", cardId: requirementId, homeThreadId: threadId })
-            .pipe(Effect.mapError(boardFailure));
-        }
+        yield* board.claimHome(requirementId, threadId).pipe(Effect.mapError(boardFailure));
         return {
           requirementId,
           draft,
@@ -1142,177 +1134,148 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  board_update_card: McpToolAccess.writesThreads(
-    () => [undefined],
-    (input) =>
-      Effect.gen(function* () {
-        const { threadId, board } = yield* boardThread("board_update_card");
-        const card = yield* targetCard(threadId, input.cardId);
-        const fields = {
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.details === undefined ? {} : { details: input.details }),
-          ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
-          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
-          ...(input.startDate === undefined ? {} : { startDate: input.startDate }),
-          ...(input.executor === undefined ? {} : { executor: input.executor }),
-        };
-        if (Object.keys(fields).length > 0) {
-          yield* board
-            .mutate({ type: "card.update", cardId: card.id, ...fields })
-            .pipe(Effect.mapError(boardFailure));
-        }
-        const removed = new Set<string>(input.removeWaitsOn ?? []);
-        const waitsOn = [
-          ...new Set([
-            ...card.blockedBy.filter((id) => !removed.has(id)),
-            ...(input.addWaitsOn ?? []),
-          ]),
-        ];
-        if (
-          waitsOn.length !== card.blockedBy.length ||
-          waitsOn.some((id) => !card.blockedBy.includes(id))
-        ) {
-          yield* board
-            .mutate({ type: "card.setDeps", cardId: card.id, blockedBy: waitsOn })
-            .pipe(Effect.mapError(boardFailure));
-        }
-        return { cardId: card.id, title: input.title ?? card.title, waitsOn };
-      }),
-  ),
-  board_card_action: McpToolAccess.writesThreads(
-    () => [undefined],
-    (input) =>
-      Effect.gen(function* () {
-        const { threadId, board } = yield* boardThread("board_card_action");
-        const card = yield* targetCard(threadId, input.cardId);
-        const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
-        const liveTasks = cards.filter(
-          (task) => task.parentCardId === card.id && task.archivedAt === null,
-        ).length;
-        const after = (result: { readonly cards: ReadonlyArray<BoardCard> }) =>
-          result.cards.find((entry) => entry.id === card.id);
-        switch (input.action) {
-          case "move": {
-            if (input.column === undefined) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: "`move` needs `column`: todo, doing or review.",
-              });
-            }
-            const result = yield* board
-              .mutate({ type: "card.move", cardId: card.id, column: input.column })
-              .pipe(Effect.mapError(boardFailure));
-            return {
-              cardId: card.id,
-              column: after(result)?.column ?? input.column,
-              archived: false,
-              removed: false,
-              alongWith: 0,
-            };
-          }
-          case "send_back": {
-            const note = input.note?.trim() ?? "";
-            const result = yield* board
-              .mutate({ type: "card.sendBack", cardId: card.id, note })
-              .pipe(Effect.mapError(boardFailure));
-            const target = after(result)?.threadIds.at(-1);
-            let noteSent = false;
-            if (note.length > 0 && target !== undefined) {
-              const { threads } = yield* readCaller();
-              const shell = yield* threads
-                .getThreadShell(target)
-                .pipe(Effect.orElseSucceed(() => null));
-              if (shell !== null) {
-                const commandId = yield* newCommandId();
-                noteSent = yield* threads
-                  .sendToThread({
-                    projectId: shell.projectId,
-                    commandId,
-                    threadId: target,
-                    messageId: MessageId.make(`message:board-send-back:${commandId}`),
-                    text: note,
-                    attachments: [],
-                    mode: "queue",
-                    createdBy: "agent",
-                    creationSource: "mcp",
-                  })
-                  .pipe(
-                    Effect.as(true),
-                    Effect.orElseSucceed(() => false),
-                  );
-              }
-            }
-            return {
-              cardId: card.id,
-              column: after(result)?.column ?? null,
-              archived: false,
-              removed: false,
-              alongWith: 0,
-              noteSent,
-            };
-          }
-          case "delete": {
-            // A planned task never confirmed holds no work: it goes outright.
-            if (card.draft && card.parentCardId !== null) {
-              yield* board
-                .mutate({ type: "card.delete", cardId: card.id })
-                .pipe(Effect.mapError(boardFailure));
-              return {
-                cardId: card.id,
-                column: null,
-                archived: false,
-                removed: true,
-                alongWith: 0,
-              };
-            }
-            yield* board
-              .mutate({ type: "card.archive", cardId: card.id })
-              .pipe(Effect.mapError(boardFailure));
-            return {
-              cardId: card.id,
-              column: card.column,
-              archived: true,
-              removed: false,
-              alongWith: card.archivedAt === null ? liveTasks : 0,
-            };
-          }
-          case "restore": {
-            const result = yield* board
-              .mutate({ type: "card.restore", cardId: card.id })
-              .pipe(Effect.mapError(boardFailure));
-            const back = result.cards.filter(
-              (task) => task.parentCardId === card.id && task.archivedAt === null,
-            ).length;
-            return {
-              cardId: card.id,
-              column: after(result)?.column ?? card.column,
-              archived: false,
-              removed: false,
-              alongWith: Math.max(0, back - liveTasks),
-            };
-          }
-        }
-      }),
-  ),
-  board_delete_permanently: McpToolAccess.writesThreads(
-    () => [undefined],
-    (input) =>
-      Effect.gen(function* () {
-        const { threadId, board } = yield* boardThread("board_delete_permanently");
-        const card = yield* targetCard(threadId, input.cardId);
-        if (card.archivedAt === null && !card.draft) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `“${card.title}” is not archived. Delete it with board_card_action first; it can then be deleted for good from the archive.`,
-          });
-        }
-        const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
-        const tasks = cards.filter((task) => task.parentCardId === card.id).length;
+  // Board cards belong to the environment, not to a thread: linked callers are refused.
+  board_update_card: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_update_card");
+      const card = yield* targetCard(threadId, input.cardId);
+      const fields = {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.details === undefined ? {} : { details: input.details }),
+        ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
+        ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
+        ...(input.startDate === undefined ? {} : { startDate: input.startDate }),
+        ...(input.executor === undefined ? {} : { executor: input.executor }),
+      };
+      const removed = new Set<string>(input.removeWaitsOn ?? []);
+      const waitsOn = [
+        ...new Set([
+          ...card.blockedBy.filter((id) => !removed.has(id)),
+          ...(input.addWaitsOn ?? []),
+        ]),
+      ];
+      if (
+        waitsOn.length !== card.blockedBy.length ||
+        waitsOn.some((id) => !card.blockedBy.includes(id))
+      ) {
         yield* board
-          .mutate({ type: "card.delete", cardId: card.id })
+          .mutate({ type: "card.setDeps", cardId: card.id, blockedBy: waitsOn })
           .pipe(Effect.mapError(boardFailure));
-        return { cardId: card.id, deleted: 1 + tasks };
-      }),
+      }
+      // After the waits, which are the part that can be refused, so a refusal changes nothing.
+      if (Object.keys(fields).length > 0) {
+        yield* board
+          .mutate({ type: "card.update", cardId: card.id, ...fields })
+          .pipe(Effect.mapError(boardFailure));
+      }
+      return { cardId: card.id, title: input.title ?? card.title, waitsOn };
+    }),
+  ),
+  board_card_action: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_card_action");
+      const card = yield* targetCard(threadId, input.cardId);
+      const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+      const liveTasks = cards.filter(
+        (task) => task.parentCardId === card.id && task.archivedAt === null,
+      ).length;
+      const after = (result: { readonly cards: ReadonlyArray<BoardCard> }) =>
+        result.cards.find((entry) => entry.id === card.id);
+      switch (input.action) {
+        case "move": {
+          if (input.column === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "`move` needs `column`: todo, doing or review.",
+            });
+          }
+          const result = yield* board
+            .mutate({ type: "card.move", cardId: card.id, column: input.column })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? input.column,
+            archived: false,
+            removed: false,
+            alongWith: 0,
+          };
+        }
+        case "send_back": {
+          // The thread on it, or the one that worked on it before moving on. The agent tells it
+          // with t3_thread_send, which checks it may write to that thread.
+          const target = card.threadIds.at(-1) ?? card.pastThreadIds.at(-1);
+          const result = yield* board
+            .mutate({ type: "card.sendBack", cardId: card.id, note: "" })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? null,
+            archived: false,
+            removed: false,
+            alongWith: 0,
+            ...(target === undefined ? {} : { threadId: target }),
+          };
+        }
+        case "delete": {
+          // A planned task never confirmed holds no work: it goes outright.
+          if (card.draft && card.parentCardId !== null) {
+            yield* board
+              .mutate({ type: "card.delete", cardId: card.id })
+              .pipe(Effect.mapError(boardFailure));
+            return {
+              cardId: card.id,
+              column: null,
+              archived: false,
+              removed: true,
+              alongWith: 0,
+            };
+          }
+          yield* board
+            .mutate({ type: "card.archive", cardId: card.id })
+            .pipe(Effect.mapError(boardFailure));
+          return {
+            cardId: card.id,
+            column: card.column,
+            archived: true,
+            removed: false,
+            alongWith: card.archivedAt === null ? liveTasks : 0,
+          };
+        }
+        case "restore": {
+          const result = yield* board
+            .mutate({ type: "card.restore", cardId: card.id })
+            .pipe(Effect.mapError(boardFailure));
+          const back = result.cards.filter(
+            (task) => task.parentCardId === card.id && task.archivedAt === null,
+          ).length;
+          return {
+            cardId: card.id,
+            column: after(result)?.column ?? card.column,
+            archived: false,
+            removed: false,
+            alongWith: Math.max(0, back - liveTasks),
+          };
+        }
+      }
+    }),
+  ),
+  board_delete_permanently: McpToolAccess.writesWithCapability((input) =>
+    Effect.gen(function* () {
+      const { threadId, board } = yield* boardThread("board_delete_permanently");
+      const card = yield* targetCard(threadId, input.cardId);
+      if (card.archivedAt === null && !card.draft) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `“${card.title}” is not archived. Delete it with board_card_action first; it can then be deleted for good from the archive.`,
+        });
+      }
+      const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+      const tasks = cards.filter((task) => task.parentCardId === card.id).length;
+      yield* board
+        .mutate({ type: "card.delete", cardId: card.id })
+        .pipe(Effect.mapError(boardFailure));
+      return { cardId: card.id, deleted: 1 + tasks };
+    }),
   ),
   board_complete_task: McpToolAccess.writesThreads(
     () => [undefined],
@@ -1357,7 +1320,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               entry.column !== "done" &&
               entry.blockedBy.includes(cardId),
           );
-        if (feedsWorktrees && input.leaveUncommitted !== true) {
+        // A sub-requirement's work goes back as its branch, and work another requirement waits on
+        // is read from what is committed.
+        const handsBack =
+          requirementOfTask !== undefined &&
+          (requirementOfTask.partOfCardId !== null ||
+            before.cards.some(
+              (entry) =>
+                entry.archivedAt === null &&
+                entry.column !== "done" &&
+                entry.blockedBy.includes(requirementOfTask.id),
+            ));
+        if ((feedsWorktrees || handsBack) && input.leaveUncommitted !== true) {
           const dirty = yield* uncommittedFiles(cwd);
           if (dirty.length > 0) {
             return yield* new OrchestratorMcpFailure({

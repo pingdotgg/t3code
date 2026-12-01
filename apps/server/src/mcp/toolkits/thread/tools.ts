@@ -578,12 +578,11 @@ const BoardUpdateCardTool = Tool.make("board_update_card", {
 
 const BoardCardActionTool = Tool.make("board_card_action", {
   description:
-    "Move, send back, delete or restore a card when the user asks. `move` puts it in `column` (todo, doing or review); finishing a task goes through board_complete_task or the user. `send_back` returns it to doing and sends `note` to its newest thread. `delete` archives it: a requirement takes its tasks along, its threads keep running, and the user can restore it from the board's archive, so it needs no confirmation; a task in a plan still waiting for the user is removed outright. `restore` brings back an archived card and what was archived with it. Without `cardId`, this thread's card. Only act on the card the user meant: with several of the same name, ask which.",
+    "Move, send back, delete or restore a card when the user asks. `move` puts it in `column` (todo, doing or review); finishing a task goes through board_complete_task or the user. `send_back` returns it to doing, or to waiting when no thread is on it any more, and gives the `threadId` that worked on it: tell that thread what is missing with t3_thread_send. `delete` archives it: a requirement takes its tasks along, its threads keep running, and the user can restore it from the board's archive, so it needs no confirmation; a task in a plan still waiting for the user is removed outright. `restore` brings back an archived card and what was archived with it. Without `cardId`, this thread's card. Only act on the card the user meant: with several of the same name, ask which.",
   parameters: Schema.Struct({
     cardId: Schema.optional(BoardCardId),
     action: Schema.Literals(["move", "send_back", "delete", "restore"]),
     column: Schema.optional(Schema.Literals(["todo", "doing", "review"])),
-    note: Schema.optional(Schema.String.check(Schema.isMaxLength(10_000))),
   }),
   success: Schema.Struct({
     cardId: BoardCardId,
@@ -593,8 +592,8 @@ const BoardCardActionTool = Tool.make("board_card_action", {
     removed: Schema.Boolean,
     /** Its tasks that were archived or restored with it. */
     alongWith: Schema.Number,
-    /** Whether the note reached the card's thread. */
-    noteSent: Schema.optional(Schema.Boolean),
+    /** For `send_back`: the thread that worked on it, to tell what is missing. */
+    threadId: Schema.optional(ThreadId),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,

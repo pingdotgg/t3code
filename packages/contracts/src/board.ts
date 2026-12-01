@@ -164,6 +164,11 @@ export const BoardCard = Schema.Struct({
   partOfCardId: Schema.NullOr(BoardCardId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /**
+   * Threads that worked on it and moved on to another card, such as a requirement's thread on
+   * its next task. Oldest first.
+   */
+  pastThreadIds: Schema.Array(ThreadId).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export type BoardCard = typeof BoardCard.Type;
 

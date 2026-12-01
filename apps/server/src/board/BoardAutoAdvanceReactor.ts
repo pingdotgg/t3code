@@ -76,6 +76,23 @@ export function autoAdvanceReady(cards: ReadonlyArray<BoardCard>): Array<BoardCa
   });
 }
 
+/** Agent tasks of auto-advancing requirements in doing with no live thread on them. */
+export function stalledTasks(cards: ReadonlyArray<BoardCard>): Array<BoardCard> {
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  return cards.filter((card) => {
+    const requirement = card.parentCardId === null ? undefined : byId.get(card.parentCardId);
+    return (
+      requirement !== undefined &&
+      settingsOf(requirement, byId).autoAdvance &&
+      card.archivedAt === null &&
+      !card.draft &&
+      card.executor === "agent" &&
+      card.column === "doing" &&
+      card.threadIds.length === 0
+    );
+  });
+}
+
 function readyTasks(
   cards: ReadonlyArray<BoardCard>,
   byId: ReadonlyMap<string, BoardCard>,
@@ -181,8 +198,15 @@ export const layer = Layer.effectDiscard(
     const inFlight = new Set<string>();
     // A task that could not start waits for the user, until its requirement's threads change.
     const leftToUser = new Map<string, string>();
-    const threadsKey = (task: BoardCard, cards: ReadonlyArray<BoardCard>) =>
-      sourceThreadIds(task, cards).requirement.toSorted().join("|");
+    // A set-aside task tries again once a thread it could copy turns up, its sub-requirement's
+    // requirement's own included.
+    const threadsKey = (task: BoardCard, cards: ReadonlyArray<BoardCard>) => {
+      const requirement = cards.find((card) => card.id === task.parentCardId);
+      const whole = cards.find((card) => card.id === requirement?.partOfCardId);
+      return [...sourceThreadIds(task, cards).requirement, whole?.homeThreadId ?? ""]
+        .toSorted()
+        .join("|");
+    };
 
     const shellOf = (threadId: string) =>
       threads
@@ -300,26 +324,37 @@ export const layer = Layer.effectDiscard(
     yield* forkParked(
       Stream.runForEach(board.subscribeList(), (result) =>
         Effect.forEach(
-          autoAdvanceReady(result.cards).filter(
-            (task) =>
-              !inFlight.has(task.id) && leftToUser.get(task.id) !== threadsKey(task, result.cards),
-          ),
-          (task) =>
-            Effect.sync(() => inFlight.add(task.id)).pipe(
-              Effect.andThen(launchTask(task, result.cards)),
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                (cause) => {
-                  leftToUser.set(task.id, threadsKey(task, result.cards));
-                  return Effect.logWarning("board auto advance could not start a task", {
-                    cardId: task.id,
-                    cause,
-                  });
-                },
-              ),
-              Effect.ensuring(Effect.sync(() => inFlight.delete(task.id))),
-            ),
+          // A task whose thread was deleted mid-way holds its requirement's turn with nothing
+          // working on it: it goes back to waiting, to start again in a live thread.
+          stalledTasks(result.cards).filter((task) => !inFlight.has(task.id)),
+          (task) => board.releaseTask(task.id).pipe(Effect.ignore),
           { discard: true },
+        ).pipe(
+          Effect.andThen(() =>
+            Effect.forEach(
+              autoAdvanceReady(result.cards).filter(
+                (task) =>
+                  !inFlight.has(task.id) &&
+                  leftToUser.get(task.id) !== threadsKey(task, result.cards),
+              ),
+              (task) =>
+                Effect.sync(() => inFlight.add(task.id)).pipe(
+                  Effect.andThen(launchTask(task, result.cards)),
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    (cause) => {
+                      leftToUser.set(task.id, threadsKey(task, result.cards));
+                      return Effect.logWarning("board auto advance could not start a task", {
+                        cardId: task.id,
+                        cause,
+                      });
+                    },
+                  ),
+                  Effect.ensuring(Effect.sync(() => inFlight.delete(task.id))),
+                ),
+              { discard: true },
+            ),
+          ),
         ),
       ).pipe(
         Effect.catchCauseIf(
