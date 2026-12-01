@@ -2629,6 +2629,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return true;
     });
 
+    // No run is left to carry a detached request, so the session persists its item.
+    const sessionScopedOf = (request: OrchestrationV2RuntimeRequest) =>
+      request.providerTurnId === null ? { sessionScoped: true } : {};
+
     // The orchestrator already recorded T3-owned answers; only forget them here.
     const settleRequest = Effect.fnUntraced(function* (
       entry: PendingRequest,
@@ -2652,6 +2656,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         type: "turn_item.updated",
         driver,
         turnItem: { ...entry.item, status: itemStatus, completedAt: now, updatedAt: now },
+        ...sessionScopedOf(entry.request),
       });
     });
 
@@ -2727,6 +2732,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if ([...pending.values()].some((entry) => entry.native.id === native.id)) return;
       const providerTurnId = target.detached ? null : turn.providerTurn.id;
       const runId = target.detached ? null : turn.input.runId;
+      // A runless item sorts before every run, so a detached one joins the thread's latest run.
+      const lastRun = state.providerThread.lastRunOrdinal;
+      const itemRunId =
+        !target.detached || lastRun === null
+          ? runId
+          : idAllocator.derive.run({ threadId: turn.input.threadId, ordinal: lastRun });
       const now = yield* DateTime.now;
       const requestId = yield* idAllocator.allocate.runtimeRequest({
         driver,
@@ -2765,7 +2776,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const base = {
         id: idAllocator.derive.approvalTurnItem({ requestId }),
         threadId: turn.input.threadId,
-        runId,
+        runId: itemRunId,
         nodeId,
         providerThreadId: state.providerThread.id,
         providerTurnId,
@@ -2806,7 +2817,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         native,
       });
       yield* emit({ type: "node.updated", driver, node });
-      yield* emit({ type: "turn_item.updated", driver, turnItem: item });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem: item,
+        ...sessionScopedOf(request),
+      });
       // A response can commit as soon as the actionable request is published.
       yield* emit({
         type: "runtime_request.updated",

@@ -4586,14 +4586,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           event("session.execution.started", { sessionID: CHILD }),
           kind === "form" ? event("form.created", { form }) : event("permission.asked", permission),
         ]);
-        const requested = yield* runtime.events.pipe(
-          Stream.filter((event) => event.type === "runtime_request.updated"),
-          Stream.runHead,
-          Effect.map(Option.getOrUndefined),
+        const shown = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "runtime_request.updated" ||
+              (event.type === "turn_item.updated" &&
+                (event.turnItem.type === "user_input_request" ||
+                  event.turnItem.type === "approval_request")),
+          ),
+          Stream.take(2),
+          Stream.runCollect,
           Effect.forkScoped,
         );
         yield* runtime.startTurn(withLineage(thread));
-        const requestEvent = yield* Fiber.join(requested);
+        const [itemEvent, requestEvent] = yield* Fiber.join(shown);
         assert(requestEvent?.type === "runtime_request.updated");
         assert.equal(
           requestEvent.runtimeRequest.nativeRequestRef?.nativeId,
@@ -4602,6 +4608,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         // The subagent's own pane is read-only, and no run is left to carry the request.
         assert.equal(requestEvent.threadId, threadId);
         assert.equal(requestEvent.runtimeRequest.providerTurnId, null);
+        // A runless item would sort before every run, so it joins the thread's latest run.
+        assert(itemEvent?.type === "turn_item.updated");
+        assert.isTrue(itemEvent.sessionScoped);
+        assert.isNotNull(itemEvent.turnItem.runId);
       }),
   );
 
