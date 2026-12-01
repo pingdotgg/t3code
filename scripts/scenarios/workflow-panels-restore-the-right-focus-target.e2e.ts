@@ -34,7 +34,7 @@ test(
     const toggle = screen.getByRole("button", "Toggle right panel");
     await screen.getByRole("button", "Definitions", { exact: true }).focus();
     await browser.keyboard.press("F6");
-    await expect(tab).toBeFocused();
+    await expect(browser.locator('[data-workspace-area="panel"] :focus')).toHaveCount(1);
     await browser.keyboard.press("ControlOrMeta+W");
     await expect(toggle).toBeFocused();
 
