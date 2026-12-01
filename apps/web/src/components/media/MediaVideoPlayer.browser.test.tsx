@@ -3,6 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
 
+const download = vi.hoisted(() => vi.fn(async (_src: string, _name: string) => {}));
+vi.mock("./mediaContent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./mediaContent")>()),
+  downloadMedia: download,
+}));
+
 // The observer never reports the video as visible, so it keeps preload="none" and never
 // requests these fake URLs; the test fires the media events itself.
 class HiddenIntersectionObserver {
@@ -89,5 +95,14 @@ describe("MediaVideoPlayer", () => {
     await screen.rerender(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-48" />);
 
     expect(pause).not.toHaveBeenCalled();
+  });
+
+  it("downloads the video from a visible button", async () => {
+    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+    await using screen = await render(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" />);
+
+    await screen.getByRole("button", { name: "Download video" }).click();
+
+    await vi.waitFor(() => expect(download).toHaveBeenCalledWith("/asset/clip.mp4", "clip"));
   });
 });
