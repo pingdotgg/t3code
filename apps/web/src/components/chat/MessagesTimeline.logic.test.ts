@@ -4245,8 +4245,9 @@ describe("v2 run and attempt history", () => {
       expect(foldedRunIds).toContain("turn-2");
       expect(foldedRunIds).toContain("turn-1");
       expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
+      // The redesign's turn time runs to the stop marker.
       expect(rows.find((row) => row.id === "turn-fold:turn-1")).toMatchObject({
-        label: "Stopped at 5s",
+        label: "You stopped after 5s",
       });
     },
   );

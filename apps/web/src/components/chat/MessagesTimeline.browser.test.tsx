@@ -506,7 +506,8 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it.each([13, 20])("only scrolls groups well above the height cap (%i tools)", async (count) => {
+  // Layer 6's expanded rows are 28 px: eleven sit just past the 18rem cap, as main's thirteen at 24 px.
+  it.each([11, 20])("only scrolls groups well above the height cap (%i tools)", async (count) => {
     await using screen = await renderTimeline(
       Array.from({ length: count }, (_, index) =>
         work(`tool-${index}`, {
