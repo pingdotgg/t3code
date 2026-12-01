@@ -1007,7 +1007,11 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
-const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer) {
+const harness = Effect.fnUntraced(function* (
+  store?: typeof WorkflowStore.layer,
+  agentService: (agents: ReturnType<typeof fakeAgents>) => WorkflowAgents["Service"] = (agents) =>
+    agents.service,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
@@ -1047,7 +1051,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+      Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
@@ -2061,8 +2065,8 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
       Effect.map(WorkflowStore.make, (real) =>
         WorkflowStore.WorkflowStore.of({
           ...real,
-          stepsCancelled: (runId, except) => {
-            if (!first) return real.stepsCancelled(runId, except);
+          stepsCancelled: (...args) => {
+            if (!first) return real.stepsCancelled(...args);
             first = false;
             return Effect.andThen(Deferred.succeed(reached, undefined), Effect.never);
           },
@@ -2184,6 +2188,55 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
         assert.deepStrictEqual(agents.interrupted, [
           { threadId: "thread-1", environment: "env-b", turnId: `${run.runId}/land/0` },
         ]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("stops a cancelled workflow's agent when its linked environment returns", () =>
+  Effect.gen(function* () {
+    let online = true;
+    let workerStatus = "idle";
+    let deliveredStops = 0;
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      start: (input) =>
+        Effect.tap(service.start(input), () => Effect.sync(() => (workerStatus = "working"))),
+      interrupt: (turn) =>
+        Effect.suspend(() => {
+          if (!online) return Effect.fail(new WorkflowAgentError({ reason: "the link is down" }));
+          if (turn.environment !== "env-b" || !turn.turnId?.endsWith("/write/0")) {
+            return Effect.succeed("ended" as const);
+          }
+          workerStatus = "stopped";
+          deliveredStops++;
+          return Effect.succeed("stopped" as const);
+        }),
+    }));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "offline-cancel" },
+        );
+        yield* agents.started(runId, "write/0");
+        yield* workflows.waitFor(runId, (run) => run.detail === "agent write");
+        online = false;
+        yield* workflows.cancel(runId);
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* workflows.sweep;
+        yield* TestClock.adjust("20 minutes");
+        online = true;
+        yield* workflows.sweep;
+        assert.equal(workerStatus, "stopped");
+        yield* workflows.sweep;
+        assert.equal(deliveredStops, 1);
+        assert.equal(
+          (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
+          "failed",
+        );
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
