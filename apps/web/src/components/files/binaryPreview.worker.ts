@@ -45,14 +45,16 @@ async function gunzip(bytes: ArrayBuffer) {
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
+  // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = (offset: number, length: number) =>
-    new TextDecoder().decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+    utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
     return Number.parseInt(value || "0", 8);
   };
-  const timestamp = (offset: number, length: number) => {
+  const gnuNumber = (offset: number, length: number) => {
     const first = bytes[offset]!;
     if ((first & 0x80) === 0) return number(offset, length);
     let value = BigInt(first & 0x40 ? first - 0x100 : first & 0x7f);
@@ -77,7 +79,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
     const attributes: Record<string, string> = metadata ? {} : { ...globalPax, ...localPax };
-    const size = attributes.size ? Number(attributes.size) : number(offset + 124, 12);
+    const size = attributes.size ? Number(attributes.size) : gnuNumber(offset + 124, 12);
     if (attributes.size && !/^\d+$/.test(attributes.size))
       throw new PreviewError({ code: "archive-entry-damaged" });
     const prefix =
@@ -101,8 +103,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = new TextDecoder().decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = new TextDecoder().decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
+    else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
@@ -142,7 +144,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       if (attributes.mtime && !/^[+-]?\d+(?:\.\d+)?$/.test(attributes.mtime))
         throw new PreviewError({ code: "tar-metadata-damaged" });
       const modified =
-        (attributes.mtime ? Number(attributes.mtime) : timestamp(offset + 136, 12)) * 1000;
+        (attributes.mtime ? Number(attributes.mtime) : gnuNumber(offset + 136, 12)) * 1000;
       const date = new Date(modified);
       const linked = type === "1" ? files.get(linkpath) : undefined;
       entries.push({
@@ -160,7 +162,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  const listed = entries.filter((entry) => entry.directory || files.has(entry.path));
+  // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
+  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
+  const listed = entries.filter(
+    (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+  );
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
 }
@@ -252,7 +258,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
         };
       });
-    } else if (/\.(gz|tgz)$/i.test(input.name) || new Uint8Array(input.bytes)[0] === 0x1f) {
+    } else if (
+      /\.(gz|tgz)$/i.test(input.name) ||
+      (input.bytes.byteLength >= 2 && new DataView(input.bytes).getUint16(0) === 0x1f8b)
+    ) {
       const bytes = await gunzip(input.bytes);
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
