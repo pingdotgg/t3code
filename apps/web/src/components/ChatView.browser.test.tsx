@@ -1258,7 +1258,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
-it("opening Settings without a page event closes the composer model picker and permissions menu", async () => {
+it("opening Settings without a page event closes the composer model picker, permissions menu, and slash menu", async () => {
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -1297,27 +1297,8 @@ it("opening Settings without a page event closes the composer model picker and p
   await act(() => router.navigate({ to: "/settings" }));
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
-});
 
-it("opening Settings with the slash menu open closes the menu and its tooltip", async () => {
-  using _environment = installFakeEnvironment([]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const draftId = DraftId.make("draft-46584");
-  useComposerDraftStore
-    .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-      threadId: ThreadId.make("thread-46584"),
-    });
-
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   // The shell snapshot has arrived once the sidebar lists the project, so the provider context is up.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
@@ -1325,12 +1306,14 @@ it("opening Settings with the slash menu open closes the menu and its tooltip", 
   await userEvent.click(editor);
   await insertText("/");
   await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
+  expect(document.querySelector("[data-composer-command-drawer]")).not.toBeNull();
 
   // The menu's tooltip portal is a sibling of the composer, so hiding the composer alone
-  // leaves the tooltip painted over Settings.
+  // leaves the tooltip painted over Settings. The modal dialog aria-hides the menu, so
+  // assert the drawer is gone from the DOM rather than querying it by role.
   await act(() => router.navigate({ to: "/settings" }));
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: /^\/model/ })).not.toBeInTheDocument();
+  expect(document.querySelector("[data-composer-command-drawer]")).toBeNull();
   expect(document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')).toBeNull();
 
   await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
