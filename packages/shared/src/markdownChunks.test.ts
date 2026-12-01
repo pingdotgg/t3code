@@ -1035,6 +1035,8 @@ describe("chunked Markdown footnotes", () => {
     ["a list item", "- Item[^a]`"],
     ["a quote", "> Quote[^a]`"],
     ["a thematic break", "***\nText[^a]`"],
+    ["an equals Setext underline", "===\nText[^a]`"],
+    ["a dash Setext underline", "---\nText[^a]`"],
   ])(
     "scans %s that interrupts a paragraph apart from the surrounding code spans",
     (_name, block) => {
