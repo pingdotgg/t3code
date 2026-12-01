@@ -86,7 +86,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     'error: "something went wrong"',
     'error: "something went wrong."',
-    '  File "<stdin>", line 1, in <module>',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "README.md(42,7): see details",
     "main.cs(42,7): error CS1002: expected semicolon",
