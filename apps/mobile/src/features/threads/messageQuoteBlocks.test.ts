@@ -37,9 +37,18 @@ describe("splitMessageQuoteBlocks", () => {
 
     expect(splitMessageQuoteBlocks(text, [reply])).toEqual([
       { kind: "reply", record: reply },
-      { kind: "text", text: "check this" },
+      { kind: "text", text: " check this" },
       { kind: "quote", citation },
-      { kind: "text", text: "and that" },
+      { kind: "text", text: " and that" },
+    ]);
+  });
+
+  it("keeps the indentation of a code block after a quote", () => {
+    const text = `${serializeAssistantCitation(citation)}\n\n    const x = 1;\n`;
+
+    expect(splitMessageQuoteBlocks(text, [reply])).toEqual([
+      { kind: "quote", citation },
+      { kind: "text", text: "    const x = 1;" },
     ]);
   });
 
