@@ -85,7 +85,7 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("127.0.0.1:44605/my file?probe=1")).toBe(
       "http://127.0.0.1:44605/my%20file?probe=1",
     );
-    expect(resolveAddressBarInput("example.com/a b")).toBe("https://example.com/a%20b");
+    expect(resolveAddressBarInput("localhost:3000/a b")).toBe("http://localhost:3000/a%20b");
   });
 
   it("searches for text that is not an address", () => {
@@ -110,6 +110,13 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("node.js? how do I install it")).toBe(
       "https://duckduckgo.com/?q=node.js%3F%20how%20do%20I%20install%20it",
+    );
+    expect(resolveAddressBarInput("node.js/react tutorial")).toBe(
+      "https://duckduckgo.com/?q=node.js%2Freact%20tutorial",
+    );
+    expect(resolveAddressBarInput("1.5/2 cups")).toBe("https://duckduckgo.com/?q=1.5%2F2%20cups");
+    expect(resolveAddressBarInput("user@host.com/a b")).toBe(
+      "https://duckduckgo.com/?q=user%40host.com%2Fa%20b",
     );
     expect(resolveAddressBarInput("C:/Program Files")).toBe(
       "https://duckduckgo.com/?q=C%3A%2FProgram%20Files",

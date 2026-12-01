@@ -174,7 +174,9 @@ export function resolveAddressBarInput(
     }
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
+    // A dotted name alone is too weak a signal to navigate a path with spaces: "node.js/react tutorial" is a search.
+    const isDottedName = !/\s/.test(trimmed) && /^[^.]+(?:\.[^.]+)+\.?$/.test(host);
+    if (hasPort || ADDRESS_HOST_PATTERN.test(host) || isDottedName) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}
