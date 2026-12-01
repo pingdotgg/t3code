@@ -33,12 +33,17 @@ import {
   registerConnectionInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setLastConnectedRouteInCatalog,
 } from "./storageDocument.ts";
 
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocument);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const decodeCatalogDocument = Schema.decodeUnknownSync(ConnectionCatalogDocument);
+const encodeCatalogDocument = Schema.encodeSync(ConnectionCatalogDocument);
+const { lastConnectedRouteIds: _added, ...olderCatalogFields } = ConnectionCatalogDocument.fields;
+// The catalog as a client from before `lastConnectedRouteIds` reads it.
+const decodeOlderCatalogDocument = Schema.decodeSync(Schema.Struct(olderCatalogFields));
 
 const RELAY_TARGET = new RelayConnectionTarget({
   environmentId: ENVIRONMENT_ID,
@@ -285,6 +290,40 @@ describe("ConnectionCatalogDocument", () => {
 
     expect(putRemoteDpopTokenInCatalog(bearer, REMOTE_TOKEN)).toBe(bearer);
     expect(putRemoteDpopTokenInCatalog(otherRelay, REMOTE_TOKEN)).toBe(otherRelay);
+  });
+
+  it("remembers the last connected route only for a registered environment", () => {
+    const registered = registerConnectionInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      new RelayConnectionRegistration({ target: RELAY_TARGET }),
+    );
+    const remembered = setLastConnectedRouteInCatalog(registered, ENVIRONMENT_ID, "relay");
+    expect(remembered.lastConnectedRouteIds).toEqual({ [ENVIRONMENT_ID]: "relay" });
+    // An unchanged route returns the same document, so the caller can skip the write.
+    expect(setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, "relay")).toBe(remembered);
+    expect(
+      setLastConnectedRouteInCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT, ENVIRONMENT_ID, "relay"),
+    ).toBe(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+    expect(removeConnectionFromCatalog(remembered, ENVIRONMENT_ID).lastConnectedRouteIds).toEqual(
+      {},
+    );
+  });
+
+  it("reads a remembered route with an older schema and drops nothing else", () => {
+    const remembered = setLastConnectedRouteInCatalog(
+      registerConnectionInCatalog(
+        EMPTY_CONNECTION_CATALOG_DOCUMENT,
+        new RelayConnectionRegistration({ target: RELAY_TARGET }),
+      ),
+      ENVIRONMENT_ID,
+      "relay",
+    );
+    const encoded = encodeCatalogDocument(remembered);
+    const olderDocument = decodeOlderCatalogDocument(encoded);
+    expect(olderDocument.targets).toEqual(remembered.targets);
+    expect(decodeCatalogDocument(encoded).lastConnectedRouteIds).toEqual({
+      [ENVIRONMENT_ID]: "relay",
+    });
   });
 
   it("decodes a document written before the disabled list existed", () => {
