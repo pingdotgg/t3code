@@ -186,7 +186,10 @@ function backOffSilentRoute(previous: SilentRoute | undefined, now: bigint): Sil
     SILENT_ROUTE_BACKOFF_MAX_MS,
     BETTER_ROUTE_CHECK_INTERVAL_MS * 2 ** (failures - 1),
   );
-  return { failures, until: now + BigInt(delayMs) * 1_000_000n };
+  // A check runs a little after its tick, so a deadline half an interval early
+  // still lets the tick it was meant for check the route.
+  const waitMs = delayMs - BETTER_ROUTE_CHECK_INTERVAL_MS / 2;
+  return { failures, until: now + BigInt(waitMs) * 1_000_000n };
 }
 
 function annotateTarget(target: ConnectionTarget) {
