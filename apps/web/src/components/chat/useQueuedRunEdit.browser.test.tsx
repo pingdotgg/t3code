@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
@@ -25,6 +26,8 @@ import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
   environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
   terminalContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
@@ -511,6 +514,35 @@ describe("useQueuedRunEdit", () => {
         }),
       }),
     );
+  });
+
+  it("does not save an edit left with only its reply", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: ENV,
+        threadId: THREAD_A.threadId,
+        messageId: MessageId.make("message:answer"),
+        text: "Done.",
+        start: 0,
+        end: 5,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item:answer"),
+      subagents: [],
+    });
+    // The composer puts the reply reference in front of the (now empty) text before saving.
+    const prompt = `${formatInlineContextReference(responseContextReference(reply))} `;
+    await act(() =>
+      requireHook(hook).saveEdit({ ...savedContent(prompt), replyTo: reply }, () => {}),
+    );
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    expect(requireHook(hook).isEditing).toBe(true);
   });
 
   it("opens an edit with only the thread and machine records its text still mentions", async () => {
