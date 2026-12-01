@@ -13,9 +13,11 @@ import { SettingsScopeProvider } from "./SettingsScopeContext";
 vi.mock(import("../../state/session"), { spy: true });
 const persistedSettings: unknown[] = [];
 let configuredEndpoint = "";
+let configuredCustomKey: unknown = undefined;
 function setup() {
   persistedSettings.length = 0;
   configuredEndpoint = "";
+  configuredCustomKey = undefined;
 }
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original<typeof import("../../state/use-atom-command")>()),
@@ -53,6 +55,7 @@ vi.mock("../../state/environments", async (importOriginal) => ({
               work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
             },
             cloudSpeechCustomBaseUrl: configuredEndpoint,
+            cloudSpeechCredentials: { custom: configuredCustomKey },
           },
           environment: {
             platform: { os: "linux", arch: "x64" },
@@ -518,6 +521,75 @@ it("changing a saved endpoint asks for the key again", async () => {
           ]);
         },
       );
+    },
+  );
+});
+
+it("a trailing slash alone keeps the saved endpoint in the grant", async () => {
+  setup();
+  configuredEndpoint = "https://stt.example.com/v1";
+  chooseAudioDestination(null);
+  await withVoicePanel(
+    (url) =>
+      url.pathname === "/api/voice/cloud/keys"
+        ? Promise.resolve(Response.json({ openai: true, xai: true, custom: true }))
+        : null,
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "Custom endpoint via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabelText("Endpoint URL").fill("https://stt.example.com/v1/");
+      await dialog.getByLabelText("Model").fill("whisper-1");
+      await dialog.getByRole("button", { name: "Save and enable" }).click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(persistedSettings).toEqual([]);
+      const raw = window.localStorage.getItem(grantKey);
+      const grant = raw ? (JSON.parse(raw) as { destination?: { endpoint?: string } }) : null;
+      expect(grant?.destination?.endpoint).toBe("https://stt.example.com/v1");
+      await expect.element(destination).toHaveTextContent("Custom endpoint via Laptop");
+    },
+  );
+});
+
+it("a new endpoint does not accept the saved key reference unchanged", async () => {
+  setup();
+  configuredEndpoint = "https://stt.example.com/v1";
+  configuredCustomKey = { provider: "work", reference: "op://Work/Voice/key" };
+  chooseAudioDestination(null);
+  await withVoicePanel(
+    (url) =>
+      url.pathname === "/api/voice/cloud/keys"
+        ? Promise.resolve(Response.json({ openai: true, xai: true, custom: true }))
+        : null,
+    async (screen) => {
+      await screen.getByRole("combobox", { name: "Transcribe with" }).click();
+      await page.getByRole("option", { name: "Custom endpoint via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+      const reference = dialog.getByLabelText("Custom endpoint API key reference");
+      await expect.element(reference).toHaveValue("op://Work/Voice/key");
+      await dialog.getByLabelText("Model").fill("whisper-1");
+      await dialog.getByLabelText("Endpoint URL").fill("https://other.example.com/v1");
+      const save = dialog.getByRole("button", { name: "Save and enable" });
+      // The server drops a kept reference when the URL changes, so it is not a replacement.
+      await expect.element(dialog.getByText("Enter the key again for the new URL.")).toBeVisible();
+      await expect.element(save).toBeDisabled();
+      await reference.fill("op://Work/Other/key");
+      await save.click();
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(persistedSettings).toEqual([
+        {
+          environmentId: id,
+          input: {
+            patch: {
+              cloudSpeechCustomBaseUrl: "https://other.example.com/v1",
+              cloudSpeechCredentials: {
+                custom: { provider: "work", reference: "op://Work/Other/key" },
+              },
+            },
+          },
+        },
+      ]);
     },
   );
 });
