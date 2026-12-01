@@ -4318,8 +4318,12 @@ it.effect("shows the agent as done while its branch name is still being generate
       const snapshot = yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
           (current) =>
-            current?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
-            true,
+            current?.stages.some(
+              (stage) =>
+                (stage.id === "setup-script" &&
+                  (stage.status === "done" || stage.status === "failed")) ||
+                (stage.id === "agent" && stage.status === "done"),
+            ) === true,
         ),
         Stream.runHead,
       );
