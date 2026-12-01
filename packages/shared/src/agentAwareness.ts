@@ -88,9 +88,11 @@ export interface ProjectThreadAwarenessV2Input {
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
     | "delegatedFrom"
+    | "botConfig"
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunCompletedAt"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -102,6 +104,21 @@ export interface ProjectThreadAwarenessV2Input {
   >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
+}
+
+/**
+ * A Bot works between messages; a card or alert for each turn would be noise. It surfaces when it
+ * waits on the user, fails, or told them something (`messagedAt` at or after the turn ended).
+ */
+function botTurnIsPrivate(
+  thread: Pick<OrchestrationV2ThreadShell, "botConfig" | "latestRunCompletedAt">,
+  phase: AgentAwarenessPhase,
+): boolean {
+  if (phase === "starting" || phase === "running") return true;
+  if (phase !== "completed") return false;
+  const messagedAt = thread.botConfig?.messagedAt;
+  if (messagedAt === undefined || thread.latestRunCompletedAt == null) return true;
+  return Date.parse(messagedAt) < DateTime.toEpochMillis(thread.latestRunCompletedAt);
 }
 
 export function projectThreadAwarenessV2(
@@ -119,6 +136,7 @@ export function projectThreadAwarenessV2(
   if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
     return null;
   }
+  if (thread.botConfig != null && botTurnIsPrivate(thread, phase)) return null;
   // Resolve the phase first so live or waiting work stays visible after settlement.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (

@@ -80,6 +80,7 @@ catalog:
   jsonc-parser: 3.3.1
   lightningcss: 1.33.0
   objc-js: 1.5.0
+  open-bot-avatar: 0.3.0
   pele: ^1.8.0
   plist: 3.1.1
   react: 19.3.0
