@@ -1,3 +1,4 @@
+import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "./lib/utils";
 
@@ -56,6 +57,8 @@ const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // number is read from the text after it.
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
+// The `, line 12` that a Python traceback puts after the quoted file name.
+const LINE_AFTER_QUOTE_PATTERN = /^", line (\d+)\b/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -72,7 +75,10 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind): string {
+  // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
+  const stop = scriptPunctuationAfterAscii(rawValue);
+  const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const trailingPunctuation =
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
   const output = value.replace(trailingPunctuation, "");
@@ -152,9 +158,13 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
+    const lineAfterQuote =
+      quotedPath !== undefined && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? LINE_AFTER_QUOTE_PATTERN.exec(line.slice(start + trimmed.length))?.[1]
+        : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text,
+      text: lineAfterQuote === undefined ? text : `${text}:${lineAfterQuote}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),

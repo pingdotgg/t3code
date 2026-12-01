@@ -232,9 +232,25 @@ describe("commandProgramName", () => {
     ['cd . <<""\npretend\n\nprintf ok', "printf"],
     [": <<< hi\nprintf '%s' visible", "printf"],
     [": <<<-hi && printf '%s' visible", "printf"],
+    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
+    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
+
+  it.each([
+    [": <<EOF\nbody\\\nEOF\necho wrong\nEOF\nprintf ok\n", "printf"],
+    [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
+    [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nEO\\\nF\nprintf ok\n", null],
+    ["dash -c ': <<EOF\nEO\\\nF\nprintf ok\n'", null],
+  ])(
+    "joins continued lines before matching an unquoted heredoc delimiter: %s",
+    (command, program) => {
+      expect(commandProgramName(command)).toBe(program);
+    },
+  );
 
   it("bounds nested shell unwrapping", () => {
     let command = "git status";

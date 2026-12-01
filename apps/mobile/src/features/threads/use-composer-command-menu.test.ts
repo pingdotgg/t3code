@@ -24,9 +24,22 @@ import type { ModelOption } from "../../lib/modelOptions";
 import {
   buildComposerModelItems,
   buildComposerSlashCommandItems,
+  detectComposerMenuTrigger,
   resolveComposerCommandSelection,
   resolveComposerMenuSelection,
 } from "./use-composer-command-menu";
+
+describe("detectComposerMenuTrigger", () => {
+  it.each([
+    { text: "`see #4 more`", cursor: 7, suppressed: true },
+    { text: "see #4 more", cursor: 6, suppressed: false },
+    { text: "`see` #4 more", cursor: 8, suppressed: false },
+  ])("suppresses triggers inside inline code in $text", ({ text, cursor, suppressed }) => {
+    const trigger = detectComposerMenuTrigger(text, cursor);
+    expect(trigger === null).toBe(suppressed);
+    if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
+  });
+});
 
 describe("resolveComposerMenuSelection", () => {
   it("prefers the caret an insertion placed in the current draft text", () => {
