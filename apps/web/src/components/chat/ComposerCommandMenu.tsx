@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { cn } from "~/lib/utils";
@@ -138,6 +138,21 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal opened over the menu hides it from the DOM (aria-hidden/inert), which must close the portaled tooltip too
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const observer = new MutationObserver(() => {
+      if (list.closest('[aria-hidden="true"], [inert]')) setDescriptionDismissed(true);
+    });
+    observer.observe(list.ownerDocument.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-hidden", "inert"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <Command

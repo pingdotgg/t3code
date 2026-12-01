@@ -92,6 +92,30 @@ function odfStyleHidden(
   }
   return undefined;
 }
+// Writer saves bold, italic, underline and strikethrough as character style properties, like RTF's \b, \i, \ul and \strike.
+function odfStyleMarks(styles: Map<string, XmlNode>, name = ""): string[] {
+  const found: Partial<Record<string, string>> = {};
+  let style = styles.get(`auto\ntext\n${name}`) ?? styles.get(`common\ntext\n${name}`);
+  for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
+    seen.add(style);
+    const properties = find(style, "style:text-properties")[0]?.attrs ?? {};
+    for (const key of [
+      "fo:font-weight",
+      "fo:font-style",
+      "style:text-underline-style",
+      "style:text-line-through-style",
+    ])
+      found[key] ??= properties[key]?.trim();
+    style = styles.get(`common\ntext\n${style.attrs["style:parent-style-name"] ?? ""}`);
+  }
+  const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
+  return [
+    ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
+    ...(on("fo:font-style") ? ["em"] : []),
+    ...(on("style:text-underline-style") ? ["u"] : []),
+    ...(on("style:text-line-through-style") ? ["s"] : []),
+  ];
+}
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
 // the saved text:is-hidden, so only a literal condition can be decided here; others stay undecided.
 function odfFieldHidden(field: XmlNode): boolean | undefined {
@@ -258,6 +282,9 @@ async function odfHtml(
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
+  const content = (
+    node.name === "text:span" ? odfStyleMarks(listStyles, node.attrs["text:style-name"]) : []
+  ).reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -294,7 +321,7 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${children}</${tag}>`;
+  const markup = `<${tag}${attributes}>${content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
