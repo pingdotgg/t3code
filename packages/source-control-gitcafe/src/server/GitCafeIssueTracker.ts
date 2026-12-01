@@ -92,30 +92,45 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
   function* () {
     const api = yield* GitCafeApi.GitCafeApi;
 
-    const failure = (operation: string, reason: IssueTrackerError["reason"], detail: string) =>
-      new IssueTrackerError({ tracker: KIND, operation, reason, detail });
+    const failure = (
+      operation: string,
+      reason: IssueTrackerError["reason"],
+      detail: string,
+      cause?: unknown,
+    ) =>
+      new IssueTrackerError({
+        tracker: KIND,
+        operation,
+        reason,
+        detail,
+        ...(cause === undefined ? {} : { cause }),
+      });
 
-    const read = <S extends Schema.Codec<unknown, unknown, never, never>>(
+    const read = Effect.fn("GitCafeIssueTracker.read")(function* <
+      S extends Schema.Codec<unknown, unknown, never, never>,
+    >(
       operation: string,
       target: { readonly host: string; readonly scope?: string },
       path: string,
       schema: S,
-    ): Effect.Effect<S["Type"], IssueTrackerError> =>
+    ): Effect.fn.Return<S["Type"], IssueTrackerError> {
       // The token goes to this host, so only GitCafe's own hosts and repository paths are read.
-      GitCafeHosts.isGitCafeHost(target.host) &&
-      (target.scope === undefined ||
-        GitCafeHosts.gitCafeRepositoryPath(target.scope) === target.scope)
-        ? api.request({ host: target.host, operation, path }).pipe(
-            Effect.mapError((error) => failure(operation, error.reason, error.detail)),
-            Effect.flatMap((raw) =>
-              Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
-                Effect.mapError(() =>
-                  failure(operation, "failed", "GitCafe returned an unreadable response."),
-                ),
-              ),
-            ),
-          )
-        : Effect.fail(failure(operation, "failed", "This is not a GitCafe repository."));
+      if (
+        !GitCafeHosts.isGitCafeHost(target.host) ||
+        (target.scope !== undefined &&
+          GitCafeHosts.gitCafeRepositoryPath(target.scope) !== target.scope)
+      ) {
+        return yield* failure(operation, "failed", "This is not a GitCafe repository.");
+      }
+      const raw = yield* api
+        .request({ host: target.host, operation, path })
+        .pipe(Effect.mapError((error) => failure(operation, error.reason, error.detail, error)));
+      return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
+        Effect.mapError((cause) =>
+          failure(operation, "failed", "GitCafe returned an unreadable response.", cause),
+        ),
+      );
+    });
 
     const issuePath = (target: IssueScopeTarget & { readonly key: string }) =>
       `/repos/${target.scope}/issues/${target.key}`;
