@@ -37,9 +37,13 @@ export const attr = (node: AdfNode, key: string): string | null => {
   return typeof value === "string" && value.length > 0 ? value : null;
 };
 
-/** Jira's literal characters that markdown would read as syntax; `_` inside a word is inert. */
+/** Bracket entities keep Jira prose out of TeX math; `_` inside a word is inert. */
 const escape = (text: string) =>
-  text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
+  text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (character) => {
+    if (character === "[") return "&lbrack;";
+    if (character === "]") return "&rbrack;";
+    return `\\${character}`;
+  });
 
 /** Line openers that would make a paragraph a heading, quote, list or setext underline. */
 const escapeLineStarts = (text: string) =>
