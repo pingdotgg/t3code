@@ -13,6 +13,7 @@ import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
   combineTerminalSessionState,
+  createPromptRedrawFilter,
   EMPTY_TERMINAL_BUFFER_STATE,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   nextTerminalAttachSeedState,
@@ -208,8 +209,68 @@ describe("terminal session reducers", () => {
     );
 
     expect(attached.grid).toEqual({ cols: 130, rows: 15 });
-    expect(narrowed).toEqual({ ...attached, grid: { cols: 54, rows: 15 } });
+    expect(narrowed.grid).toEqual({ cols: 54, rows: 15 });
+    expect(narrowed.version).toBe(attached.version);
+    const cursor = readTerminalOutputUpdate(attached.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+    expect(readTerminalOutputUpdate(narrowed.output, cursor).type).toBe("none");
     expect(unchanged).toBe(narrowed);
+  });
+
+  it("places each PTY resize where it fell in the output a renderer reads", () => {
+    const resized = (state: typeof EMPTY_TERMINAL_BUFFER_STATE, cols: number) =>
+      applyTerminalAttachStreamEvent(state, {
+        type: "activity",
+        threadId: TARGET.threadId,
+        terminalId: TARGET.terminalId,
+        hasRunningSubprocess: false,
+        label: "Terminal 1",
+        cols,
+        rows: 6,
+      });
+    const output = (state: typeof EMPTY_TERMINAL_BUFFER_STATE, data: string) =>
+      applyTerminalAttachStreamEvent(
+        state,
+        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
+        8,
+      );
+    let state = applyTerminalAttachStreamEvent(
+      nextTerminalAttachSeedState(),
+      { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "old>", cols: 44, rows: 6 } },
+      8,
+    );
+    const attached = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
+    // Only the last of two resizes with nothing written between them shaped the redraw.
+    state = output(resized(resized(state, 30), 23), "new>");
+
+    expect(readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject({
+      type: "reset",
+      data: "old>new>",
+      resizes: [
+        { at: 0, cols: 44, rows: 6 },
+        { at: 4, cols: 23, rows: 6 },
+      ],
+    });
+    expect(readTerminalOutputUpdate(state.output, attached.cursor)).toMatchObject({
+      type: "append",
+      data: "new>",
+      resizes: [{ at: 0, cols: 23, rows: 6 }],
+    });
+
+    // Trimming the output written at the first grid leaves the grid the rest was written at.
+    state = output(state, "more");
+    expect(readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject({
+      data: "new>more",
+      resizes: [{ at: 0, cols: 23, rows: 6 }],
+    });
+  });
+
+  it("turns off prompt redraw requests, including one split across two writes", () => {
+    const filter = createPromptRedrawFilter();
+    expect(filter.filter("a\u001b]133;A;redraw=1\u0007b\u001b]133;A;red")).toBe(
+      "a\u001b]133;A;redraw=0\u0007b",
+    );
+    expect(filter.filter("raw=last\u0007c\u001b]133;A")).toBe("\u001b]133;A;redraw=0\u0007c");
+    expect(filter.reset()).toBe("\u001b]133;A");
   });
 
   it("preserves a BOM code point at a new output chunk boundary", () => {

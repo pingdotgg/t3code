@@ -47,7 +47,7 @@ it("retains visible output and selection until a replacement subscription receiv
     snapshot,
   });
   const cursor = synchronizeTerminalOutput(terminal, attached, INITIAL_TERMINAL_OUTPUT_CURSOR);
-  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output");
+  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output", expect.anything());
   terminal.resetAndWrite.mockClear();
   terminal.clearSelection.mockClear();
 
@@ -66,7 +66,10 @@ it("retains visible output and selection until a replacement subscription receiv
     snapshot: { ...snapshot, history: "host output\nobserved output" },
   });
   const observedCursor = synchronizeTerminalOutput(terminal, observed, cursor);
-  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output\nobserved output");
+  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith(
+    "host output\nobserved output",
+    expect.anything(),
+  );
 
   const cleared = applyTerminalAttachStreamEvent(observed, {
     type: "cleared",
@@ -126,6 +129,6 @@ it("reports an attach failure that leaves the output unchanged", () => {
   terminal.write.mockClear();
   const reconnected = applyTerminalAttachStreamEvent(attached, { type: "snapshot", snapshot });
   synchronizeTerminalSession(terminal, attached, reconnected, cursor);
-  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("");
+  expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("", expect.anything());
   expect(terminal.write).toHaveBeenCalledWith("\r\n[terminal] Terminal attach failed\r\n");
 });

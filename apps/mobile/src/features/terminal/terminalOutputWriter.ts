@@ -1,4 +1,5 @@
 import {
+  createPromptRedrawFilter,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalOutputState,
@@ -12,6 +13,8 @@ export function createTerminalOutputWriter(
   let pending: TerminalOutputState | null = null;
   let draining: Promise<void> | null = null;
   let disposed = false;
+  // The native view resizes apart from the PTY, so a prompt it cleared might never be redrawn.
+  const promptRedrawFilter = createPromptRedrawFilter();
 
   async function drain() {
     let recovering = false;
@@ -22,8 +25,10 @@ export function createTerminalOutputWriter(
         pending = null;
         const update = readTerminalOutputUpdate(output, cursor);
         if (update.type === "none") continue;
+        const reset = update.type === "reset";
+        if (reset) promptRedrawFilter.reset();
         try {
-          await writeOutput(update.data, update.type === "reset");
+          await writeOutput(promptRedrawFilter.filter(update.data), reset);
         } catch (error) {
           if (disposed) return;
           // A rejected command may have partially applied. Replay the latest retained history

@@ -88,6 +88,11 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
+import {
+  type ShellIntegrationPaths,
+  withShellIntegration,
+  writeShellIntegration,
+} from "./shellIntegration.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
 export {
@@ -1810,6 +1815,7 @@ interface TerminalManagerOptions {
   env?: NodeJS.ProcessEnv;
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  shellIntegrationDir?: string;
   subprocessInspector?: TerminalSubprocessInspector;
   processTable?: Effect.Effect<
     ReadonlyArray<ResourceMonitorProcessTableEntry>,
@@ -1910,6 +1916,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     ),
     managedBinaryCacheDir: providerStatusCacheDir,
     managedBinaryToolsDir: path.join(baseDir, "tools"),
+    shellIntegrationDir: path.join(baseDir, "shell-integration"),
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
@@ -2069,6 +2076,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
   yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
+  const shellIntegration: ShellIntegrationPaths | null =
+    options.shellIntegrationDir === undefined
+      ? null
+      : yield* writeShellIntegration(options.shellIntegrationDir).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("failed to write terminal shell integration", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
 
   const managerId = NodeCrypto.randomUUID();
   const managerStateRef = yield* SynchronizedRef.make<TerminalManagerState>({
@@ -2964,12 +2981,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    const shellName = basenameForPlatform(candidate.shell, platform).toLowerCase();
+    // A bash that links to Apple's /bin/bash is that bash; see withShellIntegration.
+    // The lookup gives the path the shell resolved to, so a bare "bash" is checked too.
+    // A path that can't be read in time counts as unknown and starts as before.
+    const realShell =
+      platform === "darwin" && shellName === "bash"
+        ? yield* withShellPreparationTimeout(fileSystem.realPath(lookup.success)).pipe(
+            Effect.orElseSucceed(() => shellName),
+          )
+        : candidate.shell;
+    const shell =
+      shellIntegration === null || platform === "win32"
+        ? { args: candidate.args ?? [], env: spawnEnv }
+        : withShellIntegration({
+            shell: realShell,
+            shellName,
+            platform,
+            args: candidate.args ?? [],
+            env: spawnEnv,
+            paths: shellIntegration,
+          });
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
-        args: candidate.args ?? [],
+        args: [...shell.args],
         name: "terminal",
-        env: spawnEnv,
+        env: shell.env,
         survivesRestart: true,
       })
       .pipe(withShellPreparationTimeout);
@@ -2981,7 +3019,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: session.cwd,
         cols: session.cols,
         rows: session.rows,
-        env: spawnEnv,
+        env: shell.env,
       }),
     );
 
@@ -3674,6 +3712,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    // The history was written at the PTY's current grid, so the snapshot carries that grid
+    // and the resize follows it as the next event. The viewer replays the history at the
+    // old grid and then resizes, as a live terminal would, so a prompt the shell marked is
+    // cleared before the shell redraws it at the new size.
+    const attached = snapshot(session, input.supportsSnapshotSequenceState);
     if (
       session.process &&
       session.status === "running" &&
@@ -3686,7 +3729,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return attached;
   });
 
   const listMetadata = readManagerState.pipe(

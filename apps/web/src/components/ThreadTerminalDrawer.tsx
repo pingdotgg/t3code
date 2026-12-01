@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
+  createPromptRedrawFilter,
   readTerminalOutputUpdate,
   type TerminalOutputCursor,
   type TerminalOutputUpdate,
@@ -165,15 +166,45 @@ function writeSystemMessage(
   terminal.write(`\r\n[terminal] ${message}\r\n`);
 }
 
+type PromptRedrawFilter = ReturnType<typeof createPromptRedrawFilter>;
+// A terminal without a shared grid keeps the one it was made with.
+type TerminalOutputTarget = Pick<GhosttyTerminalSurface, "resetAndWrite" | "write"> &
+  Partial<Pick<GhosttyTerminalSurface, "setSharedGrid">>;
+
+/**
+ * Writes output with its PTY resizes in the order the server sent them. A viewer that cannot
+ * resize the PTY passes a filter, so a prompt no shell will redraw for it is never cleared.
+ */
 export function writeTerminalOutputUpdate(
-  terminal: Pick<GhosttyTerminalSurface, "resetAndWrite" | "write">,
+  terminal: TerminalOutputTarget,
   update: TerminalOutputUpdate,
+  redrawFilter: PromptRedrawFilter | null = null,
 ): void {
+  if (update.type === "none") return;
+  const text = (start: number, end?: number) => {
+    const data = update.data.slice(start, end);
+    return redrawFilter === null ? data : redrawFilter.filter(data);
+  };
+  let start = 0;
   if (update.type === "reset") {
-    terminal.resetAndWrite(update.data);
-  } else if (update.type === "append") {
-    terminal.write(update.data);
+    redrawFilter?.reset();
+    let data = "";
+    const resizes = update.resizes.map((resize) => {
+      data += text(start, resize.at);
+      start = resize.at;
+      return { ...resize, at: data.length };
+    });
+    terminal.resetAndWrite(data + text(start), resizes);
+    return;
   }
+  for (const resize of update.resizes) {
+    const data = text(start, resize.at);
+    start = resize.at;
+    if (data.length > 0) terminal.write(data);
+    terminal.setSharedGrid?.(resize);
+  }
+  const data = text(start);
+  if (data.length > 0) terminal.write(data);
 }
 
 // Full-screen apps such as vim read their own modified arrows; shell motions would break them.
@@ -189,12 +220,11 @@ export function terminalPromptNavigationData(
 const MAX_COMPARED_SELECTION_CELLS = 3_000;
 
 export function synchronizeTerminalOutput(
-  terminal: Pick<
-    GhosttyTerminalSurface,
-    "resetAndWrite" | "write" | "getSelection" | "getSelectionCellCount" | "clearSelection"
-  >,
+  terminal: TerminalOutputTarget &
+    Pick<GhosttyTerminalSurface, "getSelection" | "getSelectionCellCount" | "clearSelection">,
   session: Pick<TerminalSessionState, "output" | "version">,
   cursor: TerminalOutputCursor,
+  redrawFilter: PromptRedrawFilter | null = null,
 ): TerminalOutputCursor {
   if (session.version === 0) return cursor;
   const update = readTerminalOutputUpdate(session.output, cursor);
@@ -202,7 +232,7 @@ export function synchronizeTerminalOutput(
   const cells = terminal.getSelectionCellCount();
   const compared = cells <= MAX_COMPARED_SELECTION_CELLS;
   const selection = cells > 0 && compared ? terminal.getSelection() : "";
-  writeTerminalOutputUpdate(terminal, update);
+  writeTerminalOutputUpdate(terminal, update, redrawFilter);
   if (!compared || (cells > 0 && terminal.getSelection() !== selection)) {
     terminal.clearSelection({ source: "output" });
   }
@@ -215,11 +245,12 @@ export function synchronizeTerminalSession(
   previous: Pick<TerminalSessionState, "output" | "version" | "error">,
   session: Pick<TerminalSessionState, "output" | "version" | "error">,
   cursor: TerminalOutputCursor,
+  redrawFilter: PromptRedrawFilter | null = null,
 ): TerminalOutputCursor {
   const nextCursor =
     session.version === previous.version && session.output === previous.output
       ? cursor
-      : synchronizeTerminalOutput(terminal, session, cursor);
+      : synchronizeTerminalOutput(terminal, session, cursor, redrawFilter);
   // An attach failure can change only the error, keeping the last buffer.
   if (
     session.error !== null &&
@@ -801,15 +832,23 @@ function TerminalSessionViewport({
       if (currentFont.family !== setupFont.family || currentFont.size !== setupFont.size) {
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
+      const promptRedrawFilter = createPromptRedrawFilter();
+      const redrawFilter = () => {
+        if (!hasTerminalWriteAccess()) return promptRedrawFilter;
+        const held = promptRedrawFilter.reset();
+        if (held.length > 0) terminal.write(held);
+        return null;
+      };
       const latestSession = readTerminalSession();
-      terminal.setSharedGrid(latestSession.grid);
       const initialOutput = readTerminalOutputUpdate(
         latestSession.output,
         INITIAL_TERMINAL_OUTPUT_CURSOR,
       );
       if (initialOutput.type === "reset" && initialOutput.data.length > 0) {
-        writeTerminalOutputUpdate(terminal, initialOutput);
+        writeTerminalOutputUpdate(terminal, initialOutput, redrawFilter());
       }
+      // The output carries its own resizes in order; this is the grid once all of it is drawn.
+      terminal.setSharedGrid(latestSession.grid);
       outputCursorRef.current = initialOutput.cursor;
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
       synchronizedStatusRef.current = "closed";
@@ -828,14 +867,15 @@ function TerminalSessionViewport({
           }
           const previous = previousSession;
           previousSession = session;
-          terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(terminal, session.status, session.version);
           outputCursorRef.current = synchronizeTerminalSession(
             terminal,
             previous,
             session,
             outputCursorRef.current,
+            redrawFilter(),
           );
+          terminal.setSharedGrid(session.grid);
         }),
       );
       if (

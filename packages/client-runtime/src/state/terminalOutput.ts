@@ -13,9 +13,20 @@ export interface TerminalOutputChunk {
   readonly byteLength: number;
 }
 
+/** The PTY took this grid before the output at `offset` was written. */
+export interface TerminalOutputResize {
+  readonly offset: number;
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export interface TerminalOutputState {
   readonly generation: number;
   readonly chunks: ReadonlyArray<TerminalOutputChunk>;
+  // Output is only right at the grid it was written for: a shell redraws its prompt after a
+  // resize with moves counted on the new grid. The first entry is the grid of the oldest
+  // retained output.
+  readonly resizes: ReadonlyArray<TerminalOutputResize>;
   readonly retainedBytes: number;
   readonly resetVersion: number;
   readonly nextOffset: number;
@@ -51,16 +62,26 @@ export type TerminalOutputUpdate =
   | {
       readonly type: "reset";
       readonly data: string;
+      readonly resizes: ReadonlyArray<TerminalOutputUpdateResize>;
       readonly cursor: TerminalOutputCursor;
     }
   | {
       readonly type: "append";
       readonly cursor: TerminalOutputCursor;
       readonly data: string;
+      readonly resizes: ReadonlyArray<TerminalOutputUpdateResize>;
     };
+
+/** A resize to apply before writing `data` from index `at`. */
+export interface TerminalOutputUpdateResize {
+  readonly at: number;
+  readonly cols: number;
+  readonly rows: number;
+}
 
 const DEFAULT_TERMINAL_CHUNK_BYTES = 16 * 1024;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1_024;
+const MAX_TERMINAL_OUTPUT_RESIZES = 256;
 const textEncoder = new TextEncoder();
 // A BOM at a retained chunk boundary is terminal data, not an encoding marker.
 const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -68,6 +89,7 @@ const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 export const EMPTY_TERMINAL_OUTPUT_STATE = Object.freeze<TerminalOutputState>({
   generation: 0,
   chunks: Object.freeze([]),
+  resizes: Object.freeze([]),
   retainedBytes: 0,
   resetVersion: 0,
   nextOffset: 0,
@@ -212,6 +234,7 @@ function appendRetainedOutput(
     return {
       generation: current.generation,
       chunks: [],
+      resizes: current.resizes.slice(-1),
       retainedBytes: 0,
       resetVersion: current.resetVersion + 1,
       nextOffset: current.nextOffset + data.length,
@@ -269,6 +292,7 @@ function appendRetainedOutput(
   return {
     generation: current.generation,
     chunks: retainedChunks,
+    resizes: retainedResizes(current.resizes, retainedChunks[0]?.startOffset),
     retainedBytes,
     resetVersion: current.resetVersion,
     nextOffset: appended.nextOffset,
@@ -278,9 +302,55 @@ function appendRetainedOutput(
   };
 }
 
+/** Drops the resizes that only trimmed output was written under, keeping the grid it ended at. */
+function retainedResizes(
+  resizes: ReadonlyArray<TerminalOutputResize>,
+  firstRetainedOffset: number | undefined,
+): ReadonlyArray<TerminalOutputResize> {
+  if (firstRetainedOffset === undefined) return resizes.slice(-1);
+  let first = 0;
+  while (first + 1 < resizes.length && resizes[first + 1]!.offset <= firstRetainedOffset) {
+    first += 1;
+  }
+  return first === 0 ? resizes : resizes.slice(first);
+}
+
+function resizeOutput(
+  current: TerminalOutputState,
+  grid: { readonly cols: number; readonly rows: number },
+): TerminalOutputState {
+  const last = current.resizes.at(-1);
+  if (last?.cols === grid.cols && last.rows === grid.rows) return current;
+  // Only the last of several resizes with no output between them shaped what follows.
+  const earlier =
+    last?.offset === current.nextOffset ? current.resizes.slice(0, -1) : current.resizes;
+  return {
+    ...current,
+    resizes: [...earlier, { offset: current.nextOffset, ...grid }].slice(
+      -MAX_TERMINAL_OUTPUT_RESIZES,
+    ),
+  };
+}
+
+/** The resizes at or after `start`, placed in the text that begins there. */
+function updateResizes(
+  resizes: ReadonlyArray<TerminalOutputResize>,
+  start: number,
+  includeEarlier: boolean,
+): ReadonlyArray<TerminalOutputUpdateResize> {
+  const placed: TerminalOutputUpdateResize[] = [];
+  for (const resize of resizes) {
+    if (resize.offset < start && !includeEarlier) continue;
+    const at = Math.max(0, resize.offset - start);
+    if (placed.at(-1)?.at === at) placed.pop();
+    placed.push({ at, cols: resize.cols, rows: resize.rows });
+  }
+  return placed;
+}
+
 function resetOutput(
   current: TerminalOutputState,
-  snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState">,
+  snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState" | "cols" | "rows">,
   maxBufferBytes: number,
 ): TerminalOutputState {
   const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes);
@@ -292,6 +362,10 @@ function resetOutput(
   return {
     generation: current.generation,
     chunks: reset.chunks,
+    resizes:
+      snapshot.cols === undefined || snapshot.rows === undefined
+        ? []
+        : [{ offset: 0, cols: snapshot.cols, rows: snapshot.rows }],
     retainedBytes: reset.byteLength,
     resetVersion: current.resetVersion + 1,
     nextOffset: reset.nextOffset,
@@ -359,6 +433,11 @@ export function readTerminalOutputUpdate(
     return {
       type: "reset",
       data: text.slice(start),
+      resizes: updateResizes(
+        output.resizes,
+        (firstChunk?.startOffset ?? output.nextOffset) + start,
+        true,
+      ),
       cursor: {
         ...position,
         sequenceState: terminalSequenceStateAfter(output.sequenceState, text, 0, start),
@@ -385,7 +464,46 @@ export function readTerminalOutputUpdate(
   if (start === text.length) {
     return { type: "none", cursor: nextCursor };
   }
-  return { type: "append", data: text.slice(start), cursor: nextCursor };
+  return {
+    type: "append",
+    data: text.slice(start),
+    resizes: updateResizes(output.resizes, cursor.offset + start, false),
+    cursor: nextCursor,
+  };
 }
 
-export { appendOutput, clearOutput, resetOutput };
+// OSC 133;A;redraw=1 asks a renderer to clear the prompt when it resizes, because the shell
+// redraws it; redraw=last asks that for its last line. The shell only redraws when the PTY
+// changes size, so a renderer that resizes without resizing the PTY turns the request off.
+const PROMPT_REDRAW_MARK = /\u001b\]133;A;redraw=(?:1|last)/gu;
+const PROMPT_REDRAW_MARKS = ["\u001b]133;A;redraw=1", "\u001b]133;A;redraw=last"];
+const PROMPT_KEPT_MARK = "\u001b]133;A;redraw=0";
+
+/** One per renderer: a mark can arrive split across two writes. */
+export function createPromptRedrawFilter() {
+  let held = "";
+  return {
+    filter(data: string): string {
+      const text = held + data;
+      let keep = Math.min(text.length, PROMPT_REDRAW_MARKS[1]!.length - 1);
+      while (
+        keep > 0 &&
+        !PROMPT_REDRAW_MARKS.some(
+          (mark) => mark.length > keep && mark.startsWith(text.slice(-keep)),
+        )
+      ) {
+        keep -= 1;
+      }
+      held = text.slice(text.length - keep);
+      return text.slice(0, text.length - keep).replace(PROMPT_REDRAW_MARK, PROMPT_KEPT_MARK);
+    },
+    /** Returns what was held back, for a renderer that stops filtering. */
+    reset(): string {
+      const pending = held;
+      held = "";
+      return pending;
+    },
+  };
+}
+
+export { appendOutput, clearOutput, resetOutput, resizeOutput };

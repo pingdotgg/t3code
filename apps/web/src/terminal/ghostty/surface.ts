@@ -134,16 +134,27 @@ function shouldBlinkTerminalCursor(state: {
   return state.focused && state.cursorBlinking && state.cursorVisible && !state.reducedMotion;
 }
 
+export interface GhosttyReplayResize {
+  readonly at: number;
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export function terminalContentOriginY(
   mountHeight: number,
   padding: number,
   rows: number,
   cellHeight: number,
   anchorBottom: boolean,
+  cursorY = 0,
 ): number {
-  if (!anchorBottom) return padding;
   const slack = mountHeight - padding * 2 - rows * cellHeight;
-  return padding + Math.max(0, slack);
+  if (slack < 0) {
+    // A taller grid is held until the PTY hears the new size; keep the cursor's row in view.
+    const hidden = (cursorY + 1) * cellHeight - (mountHeight - padding * 2);
+    return padding - Math.max(0, Math.min(-slack, hidden));
+  }
+  return anchorBottom ? padding + slack : padding;
 }
 
 export interface TerminalScrollbarGeometry {
@@ -646,6 +657,7 @@ export class GhosttyTerminalSurface {
   private composing = false;
   private focused = false;
   private resizeNotified = false;
+  private notifiedGrid: { readonly cols: number; readonly rows: number } | null = null;
   private canvasConfigured = false;
   private canvasDevicePixelRatio = 0;
   private pendingCanvasConfiguration: {
@@ -831,11 +843,25 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
-  resetAndWrite(data: string): void {
+  /**
+   * Replays retained output. Each resize is the PTY grid the output from `at` was written
+   * for, so a prompt the shell redrew after a resize is cleared before its redraw, as live.
+   */
+  resetAndWrite(data: string, resizes: ReadonlyArray<GhosttyReplayResize> = []): void {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
-    this.core.resetAndWrite(data);
+    this.core.replay(() => {
+      let start = 0;
+      for (const resize of resizes) {
+        if (resize.at > start) this.core.write(data.slice(start, resize.at));
+        start = resize.at;
+        this.sharedGrid = { cols: resize.cols, rows: resize.rows };
+        this.resizeCore(resize.cols, resize.rows);
+      }
+      if (start < data.length) this.core.write(data.slice(start));
+    });
+    if (this.hasSize) this.applyGrid();
     this.synchronizeMouseTrackingState();
     this.cursorOn = true;
     this.forceFullRender = true;
@@ -985,8 +1011,17 @@ export class GhosttyTerminalSurface {
   }
 
   private applyGrid(): boolean {
-    const cols = Math.min(this.sharedGrid?.cols ?? this.measuredCols, this.measuredCols);
-    const rows = Math.min(this.sharedGrid?.rows ?? this.measuredRows, this.measuredRows);
+    // A shell that marks its prompt has the terminal clear it on resize and redraws it when
+    // the PTY changes size. So the core takes a measured size only as the PTY is told of it:
+    // a drag that ends where it began would clear a prompt nothing redraws.
+    const fit = this.notifiedGrid ?? { cols: this.measuredCols, rows: this.measuredRows };
+    return this.resizeCore(
+      Math.min(this.sharedGrid?.cols ?? fit.cols, fit.cols),
+      Math.min(this.sharedGrid?.rows ?? fit.rows, fit.rows),
+    );
+  }
+
+  private resizeCore(cols: number, rows: number): boolean {
     if (cols === this.cols && rows === this.rows) return false;
     this.cols = cols;
     this.rows = rows;
@@ -997,17 +1032,23 @@ export class GhosttyTerminalSurface {
   }
 
   /**
-   * The local grid reflows immediately, but the PTY only hears about settled
-   * dimensions: notifying on every drag step makes the shell reprint its
-   * prompt mid-drag, which reads as jitter.
+   * The PTY only hears about settled dimensions: notifying on every drag step
+   * makes the shell reprint its prompt mid-drag, which reads as jitter.
    */
   private notifyResize(): void {
     this.resizeNotified = true;
     if (this.resizeNotifyTimer !== null) window.clearTimeout(this.resizeNotifyTimer);
     this.resizeNotifyTimer = window.setTimeout(() => {
-      this.resizeNotifyTimer = null;
-      if (!this.disposed) this.options.onResize(this.measuredCols, this.measuredRows);
+      if (this.disposed) return;
+      this.sendResize();
     }, 150);
+  }
+
+  private sendResize(): void {
+    this.resizeNotifyTimer = null;
+    this.notifiedGrid = { cols: this.measuredCols, rows: this.measuredRows };
+    if (this.hasSize && this.applyGrid()) this.requestRender();
+    this.options.onResize(this.measuredCols, this.measuredRows);
   }
 
   // Flush on release so immediate typing reaches a shell with the settled width.
@@ -1016,8 +1057,7 @@ export class GhosttyTerminalSurface {
     this.fit();
     if (this.resizeNotifyTimer === null) return;
     window.clearTimeout(this.resizeNotifyTimer);
-    this.resizeNotifyTimer = null;
-    this.options.onResize(this.measuredCols, this.measuredRows);
+    this.sendResize();
   };
 
   focus(): void {
@@ -2134,6 +2174,7 @@ export class GhosttyTerminalSurface {
       this.rows,
       this.metrics.height,
       anchorBottom,
+      this.snapshot.cursorY,
     );
     const geometryChanged = canvasConfiguration !== null || nextOriginY !== this.originY;
     if (nextOriginY !== this.originY) {

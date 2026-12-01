@@ -536,6 +536,93 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  // The prompt bash draws with T3 Code's shell integration, and its redraw after the PTY narrows.
+  const PROMPT = "user@workstation:~/projects/a-rather-long-folder $ ";
+  const PROMPT_LINE = `\x1b]133;P;k=i\x07${PROMPT}\x1b]133;I\x07`;
+  const MARKED_PROMPT = `\x1b]133;A;redraw=1\x07${PROMPT_LINE}`;
+  const PROMPT_REDRAW = `\r\x1b[K\r\x1b[A\x1b[K\r${PROMPT_LINE}`;
+  const shownRows = (harness: ReturnType<typeof createHarness>) => {
+    harness.flushFrame();
+    return harness.renderedSnapshot.rowData.map((row) => row.text.trimEnd()).filter(Boolean);
+  };
+
+  it("replays a PTY resize between a prompt and the shell's redraw of it", async () => {
+    const harness = createHarness();
+    harness.mount.clientWidth = 23 * 8 + 8;
+    const surface = await harness.create();
+    const target = { threadId: "thread", terminalId: "term-1" };
+    const seed = nextTerminalAttachSeedState();
+    let state = applyTerminalAttachStreamEvent(seed, {
+      type: "snapshot",
+      snapshot: {
+        ...target,
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        history: `out\r\n${MARKED_PROMPT}`,
+        cols: 44,
+        rows: 6,
+        exitCode: null,
+        exitSignal: null,
+        label: "Terminal",
+        updatedAt: "2026-10-20T00:00:00.000Z",
+      },
+    });
+    state = applyTerminalAttachStreamEvent(state, {
+      type: "activity",
+      ...target,
+      hasRunningSubprocess: false,
+      label: "Terminal",
+      cols: 23,
+      rows: 6,
+    });
+    state = applyTerminalAttachStreamEvent(state, {
+      type: "output",
+      ...target,
+      data: PROMPT_REDRAW,
+    });
+
+    // The renderer reads all three events at once, as when WASM loads after they arrive.
+    synchronizeTerminalSession(surface, seed, state, INITIAL_TERMINAL_OUTPUT_CURSOR);
+
+    expect(shownRows(harness)).toEqual([
+      "out",
+      "user@workstation:~/proj",
+      "ects/a-rather-long-fold",
+      "er $",
+    ]);
+  });
+
+  it("keeps the PTY's grid until the PTY hears the new size", async () => {
+    const harness = createHarness();
+    const onResize = vi.fn<(cols: number, rows: number) => void>();
+    harness.mount.clientWidth = 60 * 8 + 8;
+    const surface = await harness.create({ onResize });
+    vi.advanceTimersByTime(150);
+    surface.setSharedGrid({ cols: 60, rows: 6 });
+    surface.write(`hi\r\n${MARKED_PROMPT}git sta`);
+    onResize.mockClear();
+
+    // The divider goes out and back in one drag: the PTY never changes size, so the shell
+    // never redraws, and a prompt cleared for the narrower grid would stay blank.
+    harness.mount.clientWidth = 50 * 8 + 8;
+    harness.resize();
+    expect(shownRows(harness)).toEqual(["hi", `${PROMPT}git sta`]);
+    harness.mount.clientWidth = 60 * 8 + 8;
+    harness.resize();
+    vi.advanceTimersByTime(150);
+    expect(onResize).toHaveBeenLastCalledWith(60, 6);
+    expect(shownRows(harness)).toEqual(["hi", `${PROMPT}git sta`]);
+
+    // A settled narrower size reaches the core as the PTY is told, so the shell redraws it.
+    harness.mount.clientWidth = 50 * 8 + 8;
+    harness.resize();
+    vi.advanceTimersByTime(150);
+    expect(onResize).toHaveBeenLastCalledWith(50, 6);
+    expect(shownRows(harness)).toEqual(["hi"]);
+  });
+
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -1185,6 +1272,11 @@ describe("application mouse reporting", () => {
 });
 
 describe("terminalContentOriginY", () => {
+  it("keeps the cursor's row in view while a taller grid is held", () => {
+    expect(terminalContentOriginY(72, 4, 6, 16, false, 1)).toBe(4);
+    expect(terminalContentOriginY(72, 4, 6, 16, false, 5)).toBe(-28);
+  });
+
   it("keeps the prompt stationary while a drag crosses row boundaries", () => {
     for (let height = 88; height < 104; height += 1) {
       const rows = Math.max(1, Math.floor((height - 8) / 16));

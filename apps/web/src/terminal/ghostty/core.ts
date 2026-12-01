@@ -418,19 +418,25 @@ export class GhosttyTerminalCore {
   }
 
   resetAndWrite(data: string): void {
+    this.replay(() => {
+      if (data.length > 0) this.write(data);
+    });
+  }
+
+  /** Resets, then runs `write` with replies to the PTY turned off: the PTY answered them once. */
+  replay(write: () => void): void {
     this.ensureActive();
     this.runtime.call("ghostty_terminal_reset", this.terminal);
     // RIS restores the built-in steady cursor; reapply the embedder default before replay.
     this.applyDefaultCursorBlink();
     this.rows = [];
-    if (data.length === 0) return;
     const writer = this.ptyWriter;
     if (this.ptyWriterId !== 0) {
       this.runtime.detachPtyWriter(this.terminal, this.ptyWriterId);
       this.ptyWriterId = 0;
     }
     try {
-      this.write(data);
+      write();
     } finally {
       if (writer !== null && !this.disposed) {
         this.ptyWriterId = this.runtime.attachPtyWriter(this.terminal, writer);

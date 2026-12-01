@@ -12,10 +12,12 @@ import {
   clearOutput,
   EMPTY_TERMINAL_OUTPUT_STATE,
   resetOutput,
+  resizeOutput,
   type TerminalOutputState,
 } from "./terminalOutput.ts";
 
 export {
+  createPromptRedrawFilter,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   terminalOutputReplay,
@@ -23,6 +25,7 @@ export {
   type TerminalOutputCursor,
   type TerminalOutputState,
   type TerminalOutputUpdate,
+  type TerminalOutputUpdateResize,
 } from "./terminalOutput.ts";
 export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
 
@@ -234,7 +237,9 @@ export function applyTerminalAttachStreamEvent(
       };
     case "activity": {
       const grid = nextGrid(current.grid, event);
-      return grid === current.grid ? current : { ...current, grid };
+      return grid === current.grid || grid === null
+        ? current
+        : { ...current, grid, output: resizeOutput(current.output, grid) };
     }
   }
 }
