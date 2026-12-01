@@ -1,8 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds a real v7 TAR with the system tar binary.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import JSZip from "jszip";
@@ -426,18 +421,36 @@ it("bounds the decodes spent on gzip header byte runs without limiting real memb
   }
 });
 
-it("lists the folders of a v7 TAR, which marks them only by a trailing slash, as folders", async () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v7-tar-"));
+it("lists v7 TAR folders, marked only by a trailing slash, as folders", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  // bsdtar --format=v7 writes folders as plain members whose names end in a slash.
+  const entries = [
+    { path: "d/", contents: "" },
+    { path: "d/sub/", contents: "" },
+    { path: "d/sub/f.txt", contents: "hi\n" },
+  ];
+  const bytes = new Uint8Array(5 * 512 + 1024);
+  let offset = 0;
+  for (const entry of entries) {
+    const contents = encode(entry.contents);
+    bytes.set(encode(entry.path), offset);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode("0"), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(contents, offset + 512);
+    offset += 512 + Math.ceil(contents.length / 512) * 512;
+  }
+
   try {
-    NodeFS.mkdirSync(NodePath.join(root, "d/sub"), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(root, "d/sub/f.txt"), "hi\n");
-    const tar = NodeChildProcess.execFileSync("tar", ["--format=v7", "-C", root, "-cf", "-", "d"]);
     const request = await startWorker();
     const result = await request({
       type: "open",
       kind: "archive",
       name: "v7.tar",
-      bytes: Uint8Array.from(tar).buffer,
+      bytes: bytes.buffer,
     });
     if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
     expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual([
@@ -447,6 +460,5 @@ it("lists the folders of a v7 TAR, which marks them only by a trailing slash, as
     ]);
   } finally {
     vi.unstubAllGlobals();
-    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
