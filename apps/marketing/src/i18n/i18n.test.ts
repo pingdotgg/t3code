@@ -51,6 +51,6 @@ it("places the star count inside the Turkish navigation and accessibility labels
     " yıldız",
   ]);
   expect(fillTemplate(messages.layout.starsLabel, { stars: "42.567" })).toBe(
-    "T3 Code'a GitHub'da yıldız verin, 42.567 yıldız",
+    "GitHub'da T3 Code'a yıldız verin. Şu anda 42.567 yıldızı var.",
   );
 });
