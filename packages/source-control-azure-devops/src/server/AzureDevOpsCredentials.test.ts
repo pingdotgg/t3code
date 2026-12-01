@@ -79,6 +79,11 @@ describe("AzureDevOpsCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  const storedReadFailure = new ServerSettingsError({
+    settingsPath: "/s",
+    operation: "read-file",
+  });
+
   const withUnreadableSecrets = (stored = false) =>
     Effect.gen(function* () {
       const host = yield* SourceControlHost.SourceControlHost;
@@ -89,9 +94,7 @@ describe("AzureDevOpsCredentials", () => {
             ...host.settings,
             ...(stored
               ? {
-                  getStored: Effect.fail(
-                    new ServerSettingsError({ settingsPath: "/s", operation: "read-file" }),
-                  ),
+                  getStored: Effect.fail(storedReadFailure),
                 }
               : {
                   resolveSecret: () =>
@@ -111,6 +114,7 @@ describe("AzureDevOpsCredentials", () => {
         const credentials = yield* withUnreadableSecrets(stored);
         const error = yield* Effect.flip(credentials.savedToken(ACME_REMOTE));
         assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
+        assert.strictEqual(error.cause, stored ? storedReadFailure : undefined);
       }).pipe(Effect.provide(layer));
     },
   );

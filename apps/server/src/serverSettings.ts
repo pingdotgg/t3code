@@ -1662,11 +1662,11 @@ const make = Effect.gen(function* () {
       ),
     ),
     readSourceControlSecret: Effect.fn("serverSettings.readSourceControlSecret")(function* (slot) {
-      const unreadable = () => new SettingsSecretUnresolvedError({ provider: "secret store" });
+      const provider = "secret store";
       const stored = yield* secretStore
         .get(sourceControlHostSecretName(slot))
-        .pipe(Effect.mapError(unreadable));
-      if (Option.isNone(stored)) return yield* unreadable();
+        .pipe(Effect.mapError((cause) => new SettingsSecretUnresolvedError({ provider, cause })));
+      if (Option.isNone(stored)) return yield* new SettingsSecretUnresolvedError({ provider });
       return textDecoder.decode(stored.value);
     }),
     updateSettings: (patch) =>

@@ -36,12 +36,14 @@ export const make = Effect.gen(function* () {
       const organization = azureDevOpsOrganizationKey(urlOrRemote);
       if (organization === null) return Option.none();
 
-      const unreadableSettings = () => new SettingsSecretUnresolvedError({ provider: "settings" });
-      const stored = yield* host.settings.getStored.pipe(Effect.mapError(unreadableSettings));
+      const provider = "settings";
+      const stored = yield* host.settings.getStored.pipe(
+        Effect.mapError((cause) => new SettingsSecretUnresolvedError({ provider, cause })),
+      );
       const tokens = stored.sourceControlHosts[kind]?.tokens;
       if (tokens === undefined) return Option.none();
       if (tokens === null || typeof tokens !== "object" || Array.isArray(tokens)) {
-        return yield* unreadableSettings();
+        return yield* new SettingsSecretUnresolvedError({ provider });
       }
       // Decode only the matching entry, including keys written by hand before normalization.
       const entry = Object.entries(tokens).findLast(
@@ -51,7 +53,7 @@ export const make = Effect.gen(function* () {
       const token = readSourceControlHostSettings(AzureDevOpsClient.settings, {
         tokens: { [organization]: entry[1] },
       }).tokens[organization];
-      if (token === undefined) return yield* unreadableSettings();
+      if (token === undefined) return yield* new SettingsSecretUnresolvedError({ provider });
       if (token === "") return Option.none();
 
       const resolved = (yield* host.settings.resolveSecret(

@@ -2780,6 +2780,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const globex = yield* host.settings.resolveSecret(globexSlot, tokens[globexSlot.key]);
       assert.equal(globex, "globex-pat");
       assert.deepEqual(secretReads, [globexSecret]);
+      const acmeKey = "dev.azure.com/acme";
+      const unreadable = yield* Effect.flip(
+        host.settings.resolveSecret({ ...globexSlot, key: acmeKey }, tokens[acmeKey]),
+      );
+      assert.strictEqual(unreadable.cause, cause);
       const materialized = yield* Effect.flip(serverSettings.getSettings);
       assert.equal(materialized.operation, "read-secret");
     }).pipe(Effect.provide(layerHost));
@@ -4099,8 +4104,7 @@ it.effect("publishes edits made before the restored settings watch is registered
                       Stream.concat(Stream.never),
                     );
                   }
-                  if (directory !== active) return fs.watch(directory, options);
-                  if (yield* Deferred.isDone(replaced)) {
+                  if (directory === active && (yield* Deferred.isDone(replaced))) {
                     yield* Deferred.succeed(registering, undefined);
                     yield* Deferred.await(allowRegistration);
                   }
