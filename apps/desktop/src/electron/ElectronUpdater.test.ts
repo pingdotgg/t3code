@@ -6,10 +6,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { autoUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
 import type * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import { vi } from "vite-plus/test";
+
+const { electronRelaunchMock } = vi.hoisted(() => ({ electronRelaunchMock: vi.fn() }));
 
 // electron-updater requires Electron natively, outside vi.mock's reach, and builds its
 // autoUpdater singleton as soon as it is imported.
@@ -30,6 +32,7 @@ vi.hoisted(() => {
       isPackaged: true,
       quit: () => undefined,
       once: () => undefined,
+      relaunch: electronRelaunchMock,
     },
     autoUpdater: new NodeEvents.EventEmitter(),
   };
@@ -113,6 +116,64 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           `relaunched AppImage inherited the updating process's fd 7 (open fds: ${descriptors.join(" ")})`,
         );
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+  },
+);
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "ElectronUpdater package install",
+  () => {
+    it.effect("restarts after a package install without Electron's relauncher", () =>
+      Effect.gen(function* () {
+        const updater = autoUpdater as unknown as {
+          app: { relaunch: () => void };
+          quitAndInstallCalled: boolean;
+        };
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const realSpawn = childProcess.spawn;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            // The test singleton is an AppImageUpdater; give it the .deb updater's identity.
+            Object.setPrototypeOf(autoUpdater, DebUpdater.prototype);
+            Object.assign(autoUpdater, {
+              logger: null,
+              quitAndInstallCalled: false,
+              downloadedUpdateHelper: {
+                file: "/tmp/T3-Code-1.0.1-amd64.deb",
+                downloadedFileInfo: { isAdminRightsRequired: true },
+              },
+              // DebUpdater.doInstall ends this way after dpkg succeeds.
+              doInstall(options: { isForceRunAfter: boolean }) {
+                if (options.isForceRunAfter) updater.app.relaunch();
+                return true;
+              },
+            });
+            childProcess.spawn = (_command, args) => {
+              spawned.push(args.slice(4));
+              return {
+                pid: 4242,
+                unref: () => undefined,
+              } as unknown as NodeChildProcess.ChildProcess;
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              childProcess.spawn = realSpawn;
+              NodeModule.syncBuiltinESMExports();
+              Object.setPrototypeOf(autoUpdater, AppImageUpdater.prototype);
+              Reflect.deleteProperty(autoUpdater, "doInstall");
+              Reflect.deleteProperty(updater.app, "relaunch");
+              updater.quitAndInstallCalled = false;
+            }),
+        );
+
+        const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+        yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+        assert.deepStrictEqual(spawned, [[process.execPath, ...process.argv.slice(1)]]);
+        assert.strictEqual(electronRelaunchMock.mock.calls.length, 0);
+      }).pipe(Effect.provide(ElectronUpdater.layer)),
     );
   },
 );
