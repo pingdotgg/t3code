@@ -293,6 +293,13 @@ export interface AcpAdapterV2ExtensionContext {
     readonly status: "completed" | "failed" | "cancelled";
     readonly result: string | null;
   }) => Effect.Effect<void>;
+  /** For subagents reported outside tool calls. Between turns only an end applies. */
+  readonly emitSubagent: (notice: {
+    readonly sessionId: string;
+    readonly update: AcpAdapterV2SubagentUpdate;
+  }) => Effect.Effect<void>;
+  /** For agents that report a steer's delivery outside `session/update`. */
+  readonly reportSteerInjected: (steerId: string) => Effect.Effect<void>;
   readonly applyBackgroundTaskMutation: (mutation: {
     readonly sessionId: string;
     readonly taskId: string;
@@ -616,6 +623,10 @@ export interface AcpAdapterV2Flavor {
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => string | undefined;
+    /** Without it the running agent cannot steer, and a message restarts the turn instead. */
+    readonly supported?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
+    /** A `send` failure that means no turn can take the message, so it runs as the next turn. */
+    readonly declined?: (error: EffectAcpErrors.AcpError) => boolean;
   };
   /**
    * Steers with another `session/prompt` while one runs: the agent answers the running prompt
@@ -1026,6 +1037,7 @@ function negotiatedCapabilities(
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
   steersWithPrompt: boolean,
+  steeringSupported = true,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1048,7 +1060,8 @@ function negotiatedCapabilities(
     },
     turns: {
       ...base.turns,
-      supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      supportsActiveSteering:
+        (base.turns.supportsActiveSteering && steeringSupported) || steersWithPrompt,
     },
     tools: {
       ...base.tools,
@@ -7918,6 +7931,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* finishSubagentFromNotice(notice);
                   }),
                 ).pipe(Effect.asVoid),
+              emitSubagent: ({ sessionId, update }) =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(stoppedRunQuarantine)) return;
+                    if ((yield* Ref.get(activeSessionId)) !== sessionId) return;
+                    const context = yield* Ref.get(activeTurn);
+                    if (context !== null && !context.finalized) {
+                      yield* emitSubagent(context, update);
+                      yield* rearmDeferredFinalize(context);
+                      return;
+                    }
+                    if (
+                      update.status === "completed" ||
+                      update.status === "failed" ||
+                      update.status === "cancelled"
+                    ) {
+                      yield* finishSubagentFromNotice({
+                        childSessionId: update.childSessionId ?? update.nativeTaskId,
+                        status: update.status,
+                        result: update.result,
+                      });
+                    }
+                  }),
+                ).pipe(Effect.asVoid),
+              reportSteerInjected: (steerId) =>
+                Deferred.succeed(steerInjection(steerId), undefined).pipe(Effect.asVoid),
               markSessionCompacted: (sessionId) =>
                 runRuntimeCallbackAtGeneration(
                   handlerGeneration,
@@ -8308,6 +8348,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
+          flavor.steering?.supported?.(started.initializeResult) !== false,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -10653,12 +10694,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              const steerId = yield* steering
+                .send(runtime, context.nativeThreadId, steerText, images)
+                .pipe(
+                  Effect.catchIf(
+                    (error) => steering.declined?.(error) === true,
+                    () =>
+                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                        driver,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                      }),
+                  ),
+                );
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
@@ -10669,8 +10717,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Deferred.await(injected).pipe(Effect.as("injected" as const)),
                   Deferred.await(context.promptWireSettled).pipe(Effect.as("settled" as const)),
                 ).pipe(Effect.timeoutOption(STEER_DELIVERY_BOUND));
-                steerInjections.delete(steerId);
                 if (Option.contains(outcome, "settled") && !(yield* Deferred.isDone(injected))) {
+                  steerInjections.delete(steerId);
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver,
                     detail: `Provider turn ${turnInput.providerTurnId} ended before it read the steering message.`,
@@ -10678,6 +10726,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 // A steer still unread at the bound may yet be dropped, so its notes stay unsent.
                 steerConfirmed = yield* Deferred.isDone(injected);
+                if (steerConfirmed) {
+                  steerInjections.delete(steerId);
+                } else {
+                  // The agent reads it at a later safe point. Until then it shows as unread, and
+                  // one the prompt ends without stays pending for the orchestrator to send next.
+                  const steerStatus = (status: "pending" | "completed") =>
+                    emitProviderEvent({
+                      type: "steer.updated",
+                      driver,
+                      threadId: turnInput.threadId,
+                      runId: turnInput.runId,
+                      messageId: turnInput.message.messageId,
+                      status,
+                    });
+                  yield* steerStatus("pending");
+                  yield* Effect.raceFirst(
+                    Deferred.await(injected),
+                    Deferred.await(context.promptWireSettled),
+                  ).pipe(
+                    Effect.andThen(Deferred.isDone(injected)),
+                    Effect.flatMap((landed) => (landed ? steerStatus("completed") : Effect.void)),
+                    Effect.ensuring(Effect.sync(() => steerInjections.delete(steerId))),
+                    Effect.forkIn(sessionScope),
+                  );
+                }
               }
               if (
                 steerConfirmed &&
@@ -10701,7 +10774,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
