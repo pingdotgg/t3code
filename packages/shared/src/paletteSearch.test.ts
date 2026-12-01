@@ -393,6 +393,11 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
     // A pasted query with a separate accent mark matches the composed title.
     expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
+    // Letters with a stroke have no accent mark to strip, but still have a plain look-alike.
+    expect(rankTitles("lodz", [thread("Łódź trip")])).toEqual(["Łódź trip"]);
+    expect(rankTitles("kobenhavn", [thread("København plan")])).toEqual(["København plan"]);
+    expect(rankTitles("da nang", [thread("Đà Nẵng notes")])).toEqual(["Đà Nẵng notes"]);
+    expect(rankTitles("agri", [thread("Ağrı map")])).toEqual(["Ağrı map"]);
     // Three letters of the last word are enough, as it is typed.
     expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
       "Migrate to Go modules",
