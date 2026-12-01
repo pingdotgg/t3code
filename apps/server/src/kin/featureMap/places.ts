@@ -857,7 +857,8 @@ export const KIN_PLACES = [
     "id": "money-pages",
     "name": "Money's pages behind its home, the bank, this month, the outlook, set-up and a figure's entries",
     "web": [
-      "money"
+      "money",
+      "?money"
     ],
     "phone": [
       "tab:money",
@@ -869,7 +870,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "The phone opens each as its own page from Money's home; the web shows the same figures on Money itself. Who sees which figure follows Money: the entries behind the bank and partner figures reach the owner and a co-owner only.",
+    "note": "The phone and the web open each as its own page from a row on Money's home. Who sees which figure follows Money: the entries behind the bank and partner figures reach the owner and a co-owner only.",
     "form": false
   },
   {

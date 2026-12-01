@@ -648,13 +648,13 @@ features:
   - id: money-pages
     name: Money's pages behind its home, the bank, this month, the outlook, set-up and a figure's entries
     tab: money
-    web: [money]
+    web: [money, "?money"]
     phone: [tab:money, KinMoneyPage]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
-      The phone opens each as its own page from Money's home; the web shows the same figures on
-      Money itself. Who sees which figure follows Money: the entries behind the bank and partner
-      figures reach the owner and a co-owner only.
+      The phone and the web open each as its own page from a row on Money's home. Who sees which
+      figure follows Money: the entries behind the bank and partner figures reach the owner and a
+      co-owner only.
     proof:
       - packages/client-runtime/src/kin/kinMoneyHome.test.ts
       - apps/server/src/kin/work/money.test.ts
@@ -2065,7 +2065,6 @@ unlisted:
   "web:?person": Starts Tasks narrowed to what one person holds, from their page's See all in Tasks; not a screen.
   "web:?section": Scrolls the open doc to a section; not a screen.
   "web:?from": The base version of the compare view (`?changes`); not a screen.
-  "web:?money": One of Money's own pages (In the bank, the month, the next 30 days, To look at, More, a partner's entries), opened from a row on Money's home; the money-pages feature is that place, and its web path stays Money so kin_place's answer is unchanged.
   "web:?figure": Which partner figure Money's entries page (`?money=entries`) shows; not a screen.
   "web:?invalidLink": Keeps the one-line "doesn't exist or isn't shared with you" notice over the place after a link held a malformed key; not a screen.
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
