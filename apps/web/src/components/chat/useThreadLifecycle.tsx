@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -116,6 +117,8 @@ interface ThreadLifecycleInput {
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
   readonly activeProjectCwd: string | null;
   readonly serverConfig: EnvironmentServerConfig | null;
+  /** The selected provider's driver, which receives goal commands. */
+  readonly providerDriver: ProviderDriverKind | null;
   readonly runtimeMode: RuntimeMode;
   readonly isWorking: boolean;
   /** Also true while the server prepares, starts, or queues a run this client did not send. */
@@ -170,6 +173,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
     serverConfig,
+    providerDriver,
     runtimeMode,
     isWorking,
     runIsLive,
@@ -611,6 +615,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           {
             threadId: activeThread.id,
             goal: activeGoal,
+            driver: providerDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },

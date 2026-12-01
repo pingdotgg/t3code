@@ -3,6 +3,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
+  ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -97,6 +98,7 @@ export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
     readonly goal: OrchestrationV2ProviderGoal;
+    readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
@@ -124,10 +126,14 @@ export function goalNowItem(
       </Popover>
     ),
     description: presentation.objective,
-    // Clear stops goal work; Resume would stop unrelated work, so it waits.
+    // Clear stops goal work; Resume would stop unrelated work, so it waits. The server rejects
+    // Claude and Antigravity goal resume.
     actions: (
       <>
-        {presentation.canResume && !isWorking ? (
+        {presentation.canResume &&
+        !isWorking &&
+        input.driver !== "claudeAgent" &&
+        input.driver !== "antigravity" ? (
           <>
             <InlineButton
               onClick={() =>
