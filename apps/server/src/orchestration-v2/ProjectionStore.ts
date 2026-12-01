@@ -141,6 +141,7 @@ import {
   type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { RUN_POSITION_RANGE } from "./TurnItemPositionStore.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -1706,16 +1707,30 @@ function makeForkMarkerTurnItem(input: {
   };
 }
 
+export const NATIVE_HISTORY_ITEM_PREFIX = "native-history:";
+
+/** Whether a fork through `sourceRunOrdinal` inherits a source row that belongs to no run. */
+export function inheritsRunlessTurnItem(input: {
+  readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "ordinal">;
+  readonly sourceRunOrdinal: number;
+}): boolean {
+  // Mirrored native turns sit in the position range of the run they followed.
+  if (input.item.id.startsWith(NATIVE_HISTORY_ITEM_PREFIX)) {
+    return Math.floor(input.item.ordinal / RUN_POSITION_RANGE) < input.sourceRunOrdinal;
+  }
+  return input.historyOrigin === "v1_import";
+}
+
 function isTurnItemAtOrBeforeRun(input: {
   readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
-  readonly itemRunId: OrchestrationV2TurnItem["runId"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">;
   readonly runOrdinalById: ReadonlyMap<NonNullable<OrchestrationV2TurnItem["runId"]>, number>;
   readonly sourceRunOrdinal: number;
 }): boolean {
-  if (input.itemRunId === null) {
-    return input.historyOrigin === "v1_import";
-  }
-  const ordinal = input.runOrdinalById.get(input.itemRunId);
+  const { item } = input;
+  if (item.runId === null) return inheritsRunlessTurnItem({ ...input, item });
+  const ordinal = input.runOrdinalById.get(item.runId);
   return ordinal !== undefined && ordinal <= input.sourceRunOrdinal;
 }
 
@@ -1804,7 +1819,7 @@ function visibleTurnItemsThroughRun(input: {
         isVisible(item) &&
         isTurnItemAtOrBeforeRun({
           historyOrigin: input.sourceProjection.thread.historyOrigin,
-          itemRunId: item.runId,
+          item,
           runOrdinalById,
           sourceRunOrdinal: sourceRun.ordinal,
         }),
@@ -3327,7 +3342,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${event.threadId}
                   AND provider_thread_id = ${event.payload.providerThreadId}
                   AND run_id IS NULL
-                  AND turn_item_id GLOB 'native-history:*'
+                  AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_PREFIX + "*"}
                   AND type IN ('user_message', 'assistant_message')
                   AND EXISTS (
                     SELECT 1
@@ -3344,7 +3359,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   DELETE FROM orchestration_v2_projection_messages
                   WHERE thread_id = ${event.threadId}
                     AND run_id IS NULL
-                    AND message_id GLOB 'native-history:*'
+                    AND message_id GLOB ${NATIVE_HISTORY_ITEM_PREFIX + "*"}
                     AND message_id IN (SELECT value FROM json_each(${messageIds}))
                 `;
               }
@@ -3617,11 +3632,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ${window.requiredRunId ?? null} IS NULL
                       OR (
                         item.run_id IS NULL
+                        AND item.turn_item_id NOT GLOB ${NATIVE_HISTORY_ITEM_PREFIX + "*"}
                         AND EXISTS (
                           SELECT 1
                           FROM orchestration_v2_projection_threads AS source_thread
                           WHERE source_thread.thread_id = item.thread_id
                             AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                        )
+                      )
+                      OR (
+                        item.run_id IS NULL
+                        AND item.turn_item_id GLOB ${NATIVE_HISTORY_ITEM_PREFIX + "*"}
+                        AND item.ordinal < ${RUN_POSITION_RANGE} * (
+                          SELECT required_run.ordinal
+                          FROM orchestration_v2_projection_runs AS required_run
+                          WHERE required_run.thread_id = item.thread_id
+                            AND required_run.run_id = ${window.requiredRunId ?? null}
+                          LIMIT 1
                         )
                       )
                       OR (
@@ -7464,7 +7491,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 isInheritedVisible(row.item) &&
                 isTurnItemAtOrBeforeRun({
                   historyOrigin: source.records.thread.historyOrigin,
-                  itemRunId: row.item.runId,
+                  item: row.item,
                   runOrdinalById: ordinals,
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),

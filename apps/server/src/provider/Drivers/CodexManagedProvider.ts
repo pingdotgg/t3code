@@ -14,6 +14,8 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
+import { makeCodexNativeHistoryReader } from "../CodexNativeHistory.ts";
+import { makeCodexAppServerHelper } from "../CodexProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -258,6 +260,21 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+  const readNativeHistory = yield* makeCodexNativeHistoryReader({
+    driver: DRIVER,
+    enabled,
+    helper: yield* makeCodexAppServerHelper().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+    launch: resolveRuntime.pipe(
+      Effect.map((effective) => ({
+        binaryPath: effective.config.binaryPath,
+        homePath: effective.config.homePath,
+        launchArgs: effective.config.launchArgs,
+        environment: effective.environment,
+      })),
+    ),
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,
@@ -300,7 +317,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     accentColor,
     enabled,
     snapshot,
-    orchestrationAdapter,
+    orchestrationAdapter: { ...orchestrationAdapter, readNativeHistory },
     textGeneration,
     auth: runtime.auth.controller,
     snapshotForCwd: (cwd: string) =>

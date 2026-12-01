@@ -24,7 +24,6 @@ import {
   createCodexAdapterV2,
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import { ProviderAdapterReadThreadSnapshotError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -63,7 +62,7 @@ import {
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
-import { readCodexNativeHistory } from "../CodexNativeHistory.ts";
+import { makeCodexNativeHistoryReader } from "../CodexNativeHistory.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -182,7 +181,6 @@ export const CodexDriver: ProviderDriver<
         config,
       });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const digest = yield* Digest.Digest;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -435,6 +433,17 @@ export const CodexDriver: ProviderDriver<
         Effect.forkScoped,
       );
     }
+    const readNativeHistory = yield* makeCodexNativeHistoryReader({
+      driver: DRIVER_KIND,
+      enabled: effectiveConfig.enabled,
+      helper: codexHelper,
+      launch: Effect.succeed({
+        binaryPath: effectiveConfig.binaryPath || "codex",
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        environment: processEnv,
+      }),
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -445,41 +454,7 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
-      orchestrationAdapter: {
-        ...orchestrationAdapter,
-        readNativeHistory: Effect.fn("CodexDriver.readNativeHistory")(function* ({
-          providerThread,
-          previousHead,
-          previousPrefix,
-        }) {
-          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-          if (!effectiveConfig.enabled || !nativeThreadId) return null;
-          return yield* codexHelper
-            .withClient(
-              {
-                binaryPath: effectiveConfig.binaryPath || "codex",
-                homePath: effectiveConfig.homePath,
-                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-                environment: processEnv,
-                acquireTimeout: "20 seconds",
-              },
-              (client) =>
-                readCodexNativeHistory(client, nativeThreadId, previousHead, previousPrefix).pipe(
-                  Effect.provideService(Digest.Digest, digest),
-                ),
-            )
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapterReadThreadSnapshotError({
-                    driver: DRIVER_KIND,
-                    providerThreadId: providerThread.id,
-                    cause,
-                  }),
-              ),
-            );
-        }),
-      },
+      orchestrationAdapter: { ...orchestrationAdapter, readNativeHistory },
       textGeneration,
     } satisfies ProviderInstance;
   }),

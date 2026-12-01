@@ -12035,7 +12035,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("hides source turns rewound before the fork from a fork's visible items", () =>
+  it.effect("hides source turns rewound before, or mirrored after, a fork's run", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -12131,7 +12131,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             providerTurnId: null,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: ordinal * 100 + offset,
+            ordinal: ordinal * 1_000_000 + offset,
             status: "completed" as const,
             title: null,
             startedAt: now,
@@ -12181,6 +12181,36 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
       }
 
+      // Native turns mirrored after runs 1 and 3; the fork at run 3 inherits only the first.
+      for (const after of [1, 3]) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:${prefix}:native-${after}`),
+          type: "turn-item.updated",
+          threadId: sourceThreadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX}${prefix}:${after}`),
+            threadId: sourceThreadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: sourceProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, strength: "strong", nativeId: `native-${after}` },
+            parentItemId: null,
+            ordinal: after * 1_000_000 + 900_000,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            messageId: MessageId.make(`message:${prefix}:native-${after}`),
+            type: "assistant_message",
+            text: `native after ${after}`,
+            streaming: false,
+          },
+        });
+      }
+
       const forkedFrom = { type: "run" as const, threadId: sourceThreadId, runId: runIds[2]! };
       const forkEvent = {
         id: EventId.make(`event:${prefix}:target-thread`),
@@ -12201,10 +12231,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(visibleTexts(source.visibleTurnItems), [
         "prompt one",
         "reply one",
+        "native after 1",
         "prompt three",
         "reply three",
+        "native after 3",
       ]);
-      const expected = ["prompt one", "reply one", "prompt three", "reply three", "fork"];
+      const expected = [
+        "prompt one",
+        "reply one",
+        "native after 1",
+        "prompt three",
+        "reply three",
+        "fork",
+      ];
       const assertHistory = Effect.fn("test.assertForkHistory")(function* () {
         const handoff = yield* ContextHandoffService.readInheritedHandoffItems(
           projectionStore,
@@ -12222,9 +12261,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rowLimit: 10,
         });
         assert.deepEqual(visibleTexts(window.projection.visibleTurnItems), expected);
+        // Shell counts keep runless rows in one bucket, so they cannot yet place mirrors at the cutoff.
         assert.equal(
           (yield* projectionStore.getThreadShell(targetThreadId))?.visibleItemCount,
-          expected.length,
+          expected.filter((text) => !text.startsWith("native")).length,
         );
       });
       yield* assertHistory();

@@ -26,7 +26,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
-const SYNC_ITEM_PREFIX = "native-history:";
 const IMPORT_ITEM_PREFIX = "agent-session-import:v2:turn-item:";
 const ACTIVE_RUN_STATUSES = [
   "queued",
@@ -80,7 +79,9 @@ function historyRemovalEvent(input: {
 
   const nativeThreadPrefix = encodeURIComponent(nativeThread.nativeId) + ":";
   const mirrorPrefix =
-    SYNC_ITEM_PREFIX + [threadId, providerThread.id].map(encodeURIComponent).join(":") + ":";
+    ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX +
+    [threadId, providerThread.id].map(encodeURIComponent).join(":") +
+    ":";
   const nativeTurns = new Set(nativeTurnIds.map((id) => encodeURIComponent(id)));
   const items = turnItems.flatMap((item) => {
     if (
@@ -161,7 +162,9 @@ function syncEvents(input: {
   const { threadId, providerThread, turn, storedIds, fallbackTime } = input;
   const turnKey = tupleKey(providerThread.nativeThreadRef?.nativeId ?? "", turn.id);
   return turn.messages.flatMap((item) => {
-    const base = SYNC_ITEM_PREFIX + tupleKey(threadId, providerThread.id, turnKey, item.id);
+    const base =
+      ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX +
+      tupleKey(threadId, providerThread.id, turnKey, item.id);
     const turnItemId = TurnItemId.make(base);
     if (storedIds.has(turnItemId)) return [];
     const seconds = item.role === "user" ? turn.startedAt : turn.completedAt;
@@ -276,7 +279,9 @@ function planNativeHistorySync(
   const knownTurnKeys = new Set(history.turnIds.map((id) => tupleKey(nativeThreadId, id)));
   const visible = records.turnItems.filter(isVisibleMessage);
   const synced = visible.filter(
-    (item) => item.providerThreadId === providerThread.id && item.id.startsWith(SYNC_ITEM_PREFIX),
+    (item) =>
+      item.providerThreadId === providerThread.id &&
+      item.id.startsWith(ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX),
   );
   const missingMirrors = synced.filter(
     (item) => !knownTurnKeys.has(item.nativeItemRef?.fingerprint ?? ""),

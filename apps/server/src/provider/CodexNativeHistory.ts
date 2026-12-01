@@ -1,3 +1,4 @@
+import type { ProviderDriverKind } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
@@ -5,7 +6,10 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+
+import type { makeCodexAppServerHelper } from "./CodexProvider.ts";
 
 type HistoryClient = Pick<CodexClient.CodexAppServerClient["Service"], "request">;
 type NativeTurn =
@@ -277,4 +281,56 @@ export const readCodexNativeHistory = Effect.fn("readCodexNativeHistory")(functi
     completeInventory: true as const,
     ...(prefix === undefined ? {} : { prefix }),
   };
+});
+
+type ReadNativeHistory = NonNullable<
+  ProviderAdapter.ProviderAdapterV2["Service"]["readNativeHistory"]
+>;
+
+/** Managed and unmanaged Codex share this reader; only how they resolve a launch differs. */
+export const makeCodexNativeHistoryReader = Effect.fn("makeCodexNativeHistoryReader")(function* <
+  E,
+>(input: {
+  readonly driver: ProviderDriverKind;
+  readonly enabled: boolean;
+  readonly helper: Effect.Success<ReturnType<typeof makeCodexAppServerHelper>>;
+  readonly launch: Effect.Effect<
+    {
+      readonly binaryPath: string;
+      readonly homePath?: string | undefined;
+      readonly launchArgs?: string | undefined;
+      readonly environment: NodeJS.ProcessEnv;
+    },
+    E,
+    Scope.Scope
+  >;
+}) {
+  const digest = yield* Digest.Digest;
+  const read: ReadNativeHistory = Effect.fn("CodexNativeHistory.read")(function* ({
+    providerThread,
+    previousHead,
+    previousPrefix,
+  }) {
+    const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+    if (!input.enabled || !nativeThreadId) return null;
+    return yield* input.launch.pipe(
+      Effect.flatMap((launch) =>
+        input.helper.withClient({ ...launch, acquireTimeout: "20 seconds" }, (client) =>
+          readCodexNativeHistory(client, nativeThreadId, previousHead, previousPrefix).pipe(
+            Effect.provideService(Digest.Digest, digest),
+          ),
+        ),
+      ),
+      Effect.scoped,
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
+            driver: input.driver,
+            providerThreadId: providerThread.id,
+            cause,
+          }),
+      ),
+    );
+  });
+  return read;
 });

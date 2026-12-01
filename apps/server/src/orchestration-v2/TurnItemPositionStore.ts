@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-const RUN_POSITION_RANGE = 1_000_000;
+export const RUN_POSITION_RANGE = 1_000_000;
 // Leave the tail of a run's range for native history discovered after that run finished.
 const AFTER_RUN_POSITION_START = 900_000;
 
