@@ -17,6 +17,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import * as GitHubReadToken from "./GitHubReadToken.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -33,6 +34,10 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 const mockedAppToken = vi.fn<(host: string) => Effect.Effect<Option.Option<string>>>(
   () => Effect.succeedNone,
 );
+// The read App's installation token; none unless a test configures one.
+const mockedReadToken = vi.fn<
+  (host: string) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>
+>(() => Effect.succeedNone);
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -212,6 +217,13 @@ const layer = it.layer(
     Layer.provideMerge(GitHubAppAccess.layer),
     Layer.provideMerge(mockApi),
     Layer.provideMerge(GitHubRequestPolicy.layer),
+    Layer.provideMerge(
+      Layer.succeed(GitHubReadToken.GitHubReadToken, {
+        get: (host) => mockedReadToken(host),
+        invalidate: () => Effect.void,
+        spent: () => Effect.void,
+      }),
+    ),
     Layer.provideMerge(
       Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
         enabled: false,
@@ -664,6 +676,7 @@ afterEach(() => {
   mockedStanding.mockReset();
   mockedCredential.mockReset();
   mockedAppToken.mockReset();
+  mockedReadToken.mockReset();
   credentialEpoch++;
   mockedCredential.mockImplementation(defaultCredential);
 });
@@ -2778,6 +2791,65 @@ layer("GitHubPullRequestApi.layer", (it) => {
       yield* cli.getPullRequestDetail(pullRequestInput);
       expect(mockedStanding).toHaveBeenCalledTimes(2);
     }),
+  );
+
+  it.effect(
+    "sends activity and review thread pages to the read App despite a pin, and only the standing to the pinned credential",
+    () =>
+      Effect.gen(function* () {
+        mockedReadToken.mockReturnValue(Effect.succeedSome(Redacted.make("installation-token")));
+        const activityPage = (head: boolean) => ({
+          data: {
+            repository: {
+              pullRequest: {
+                ...(head ? { author: null, commits: { nodes: [] } } : {}),
+                comments: {
+                  nodes: [],
+                  pageInfo: head ? { hasNextPage: true, endCursor: "c1" } : lastPage,
+                },
+                reviews: { nodes: [], pageInfo: lastPage },
+              },
+            },
+          },
+        });
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(
+              matches(call, "PullRequestActivity")
+                ? encodeJson(
+                    activityPage(call.kind === "graphql" && call.variables?.["head"] === true),
+                  )
+                : matches(call, "ReviewThreadPages")
+                  ? reviewThreadsPage([thread("PRRT_2", "c2")], null)
+                  : reviewThreadsPage([thread("PRRT_1", "c1")], "Y3Vyc29yOjE"),
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.getPullRequestActivity(pullRequestInput);
+        const threads = yield* cli.listReviewThreadComments(pullRequestInput);
+        expect(threads.comments.map((comment) => comment.id)).toEqual(["c1", "c2"]);
+        const sent = mockedExecute.mock.calls.map(([call]) =>
+          call.kind === "graphql" ? [call.operationName, call.authorization] : [],
+        );
+        expect(sent).toEqual([
+          ["PullRequestActivity", "Bearer installation-token"],
+          ["PullRequestActivity", "Bearer installation-token"],
+          ["ReviewThreads", "Bearer installation-token"],
+          ["ReviewThreadPages", "Bearer installation-token"],
+        ]);
+        expect(
+          mockedStanding.mock.calls.map(([call]) =>
+            call.kind === "graphql" ? call.authorization : undefined,
+          ),
+        ).toEqual(["Bearer pinned"]);
+      }).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.com",
+          token: Redacted.make("pinned"),
+          credentialFingerprint: "github.com:pinned",
+        }),
+      ),
   );
 
   it.effect(
