@@ -135,6 +135,7 @@ import {
 } from "./clientTerminals.ts";
 import {
   ACP_EMPTY_OPTION_VALUE,
+  ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
@@ -2179,7 +2180,7 @@ function acpPostSettleMonitorPromptShouldSuppress(
   return mutation?.status === "running";
 }
 
-export function acpCompletedTurnShouldTerminalizeTool(
+function acpCompletedTurnShouldTerminalizeTool(
   tool: AcpToolCallState & { readonly backgroundCommandTaskId?: string },
   flavor: Pick<AcpAdapterV2Flavor, "extractBackgroundTaskId" | "extractSubagentUpdate">,
 ): boolean {
@@ -9493,7 +9494,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return [
                 selection.value === ACP_EMPTY_OPTION_VALUE
                   ? { ...selection, value: "" }
-                  : selection,
+                  : selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
+                    ? { ...selection, value: ACP_EMPTY_OPTION_VALUE }
+                    : selection,
               ];
             },
           );

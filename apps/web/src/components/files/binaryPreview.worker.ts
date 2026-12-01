@@ -12,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { PreviewError } from "./previewFailure";
+import { isPreviewError, PreviewError } from "./previewFailure";
 
 let database: Database | null = null;
 let tables: string[] = [];
@@ -21,9 +21,14 @@ let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-async function gunzip(bytes: ArrayBuffer) {
-  const reader = new Blob([bytes])
-    .stream()
+async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
+  // A stream over the view, not a Blob, so each attempt does not copy the rest of the file.
+  const reader = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  })
     .pipeThrough(new DecompressionStream("gzip"))
     .getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -33,14 +38,52 @@ async function gunzip(bytes: ArrayBuffer) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > BINARY_PREVIEW_MAX_BYTES || length > bytes.byteLength * ARCHIVE_MAX_RATIO)
-        throw new PreviewError({ code: "archive-expanded-too-large" });
+      if (length > limit) throw new PreviewError({ code: "archive-expanded-too-large" });
       chunks.push(value);
     }
   } finally {
     await reader.cancel();
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+// DecompressionStream rejects a second member (`cat a.gz b.gz`) as junk, so a rest that does not
+// decode whole is cut at each gzip header. A header-like run in the data fails as truncated and
+// costs a re-decode; a single member (a .tar.gz of .gz files stores many) is tried whole first,
+// and a crafted file gets a few false cuts before it fails.
+const GZIP_MAX_FALSE_CUTS = 16;
+
+async function gunzip(bytes: ArrayBuffer) {
+  const data = new Uint8Array(bytes);
+  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
+  const members: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  let falseCuts = 0;
+  let start = 0;
+  do {
+    const decode = (end: number) =>
+      gunzipMember(data.subarray(start, end), limit - length).then(
+        (bytes) => ({ bytes, cause: null }),
+        (cause: unknown) => ({ bytes: null, cause }),
+      );
+    const whole = await decode(data.length);
+    let member = whole;
+    let end = data.length;
+    for (let cut = start; member.bytes === null;) {
+      if (isPreviewError(member.cause)) throw member.cause;
+      if (cut > start && ++falseCuts > GZIP_MAX_FALSE_CUTS) throw whole.cause;
+      do cut++;
+      while (cut < data.length && !isHeader(cut));
+      if (cut >= data.length) throw whole.cause;
+      end = cut;
+      member = await decode(end);
+    }
+    members.push(member.bytes);
+    length += member.bytes.length;
+    start = end;
+  } while (start < data.length);
+  return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
