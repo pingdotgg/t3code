@@ -21,7 +21,8 @@ export function UsageShareBar({
   readonly aside?: ReactNode;
 }) {
   const m = useMessages();
-  if (!segments.some((segment) => segment.value > 0)) return null;
+  const visible = segments.filter((segment) => segment.value > 0);
+  if (visible.length === 0) return null;
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
@@ -31,7 +32,7 @@ export function UsageShareBar({
       </div>
       <ShareBar
         label={label}
-        segments={segments.map((segment) => ({
+        segments={visible.map((segment) => ({
           ...segment,
           key: m(segment.label),
           label: m(segment.label),

@@ -23,20 +23,23 @@ export function assertClaudeContextUsageOutput(
   assert.lengthOf(replies, 1);
   assert.include(
     replies[0],
-    "**Context** · Claude Haiku 5.5 · 32K of 200K used (16%) · auto-compacts at 167K",
+    "**Context** · Claude Sonnet 4.6 · 29.8K of 200K used (14.9%) · auto-compacts at 167K",
   );
   assert.include(
     replies[0],
     [
       "```stacked-bar",
-      "System prompt: 6000",
-      "MCP tools (+4K on demand): 2000",
-      "Messages: 24000",
-      "Free space: 135000 [empty]",
+      "System prompt: 7366",
+      "System tools (+21.6K on demand): 19055",
+      "MCP tools (+1.31K on demand): 579",
+      "MCP server instructions: 538",
+      "Skills: 2220",
+      "Messages: 8",
+      "Free space: 137234 [empty]",
       "Autocompact buffer: 33000 [reserved]",
       "```",
     ].join("\n"),
   );
-  assert.include(replies[0], "<summary>MCP tools · 2 · 6K</summary>");
+  assert.include(replies[0], "<summary>MCP tools · 8 · 1.89K</summary>");
   assert.notInclude(replies[0], "## Context Usage");
 }
