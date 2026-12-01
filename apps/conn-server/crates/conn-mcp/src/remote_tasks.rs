@@ -1203,6 +1203,181 @@ pub(crate) async fn delegate(
     Ok(task)
 }
 
+/// Register an existing thread in a linked environment as a subagent of the calling thread
+/// without starting a new turn. It records a `delegated_task.remote.request` and starts the
+/// remote follower so the thread appears in `subagents`, wakes the parent when its current
+/// run finishes, and turns later `conn_thread_send` calls into follow-up tasks.
+pub(crate) async fn attach(cx: &Cx<'_>, args: &Args) -> Result<String, ToolError> {
+    let caller = cx.require_thread("attach_subagent")?.clone();
+    cx.writing_caller().await?;
+    let environment = args
+        .get("environmentId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            fail(
+                "invalid_request",
+                "environmentId must be a non-empty string.",
+            )
+        })?;
+    if environment == cx.config().environment_id {
+        return Err(fail(
+            "invalid_request",
+            "environmentId must name a linked environment, not this environment.",
+        ));
+    }
+    let child_thread = args
+        .get("threadId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| fail("invalid_request", "threadId must be a non-empty string."))?;
+    let parent = cx.projection(&caller.thread_id).await?;
+    let Some(parent_run) = crate::view::active_run(&parent).filter(|run| {
+        run["providerInstanceId"] == caller.provider_instance_id.as_str()
+            && !run["rootNodeId"].is_null()
+    }) else {
+        return Err(fail(
+            "parent_not_active",
+            "Attaching a subagent requires an active run owned by this MCP provider session.",
+        ));
+    };
+    cx.assert_not_linked("use this environment's links").await?;
+    let open_attachment = |projection: &Value, thread_id: &str| {
+        projection["subagents"].as_array().and_then(|rows| {
+            rows.iter()
+                .find(|row| {
+                    row["remoteChild"]["environmentId"] == environment
+                        && row["remoteChild"]["threadId"] == thread_id
+                        && row["result"].is_null()
+                })
+                .and_then(|row| row["id"].as_str().map(str::to_owned))
+        })
+    };
+    if let Some(existing) = open_attachment(&parent, child_thread) {
+        cx.service.follow_remote_task(&caller.thread_id, &existing);
+        return Ok(existing);
+    }
+    let mut read_args = Map::new();
+    read_args.insert("threadId".into(), json!(child_thread));
+    read_args.insert("limit".into(), json!(1));
+    let read = cx
+        .forward("conn_thread_read", read_args, environment.to_owned())
+        .await?;
+    let thread = &read["thread"];
+    let canonical_thread = thread["threadId"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or(child_thread);
+    if canonical_thread != child_thread {
+        let parent = cx.projection(&caller.thread_id).await?;
+        if let Some(existing) = open_attachment(&parent, canonical_thread) {
+            cx.service.follow_remote_task(&caller.thread_id, &existing);
+            return Ok(existing);
+        }
+    }
+    let remote_title = thread["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let title = args
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or(remote_title)
+        .unwrap_or(canonical_thread)
+        .to_owned();
+    let task_text = args
+        .get("task")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Attached remote session: {title}"));
+    let label = match cx.config().peers.as_deref() {
+        Some(peers) => peers
+            .get(environment)
+            .await
+            .ok()
+            .flatten()
+            .map(|link| link.label),
+        None => None,
+    }
+    .unwrap_or_else(|| environment.to_owned());
+    // Idle threads must follow the latest run when the wait starts, not pin a finished run.
+    let run_id = thread["activeRunId"]
+        .as_str()
+        .filter(|value| !value.is_empty());
+    let mut remote = json!({
+        "environmentId": environment,
+        "threadId": canonical_thread,
+        "label": label,
+        "title": title,
+    });
+    if let Some(run_id) = run_id {
+        remote["runId"] = json!(run_id);
+    }
+    let model_selection = json!({
+        "instanceId": thread["providerInstanceId"].as_str()
+            .filter(|value| !value.trim().is_empty()).unwrap_or("remote"),
+        "model": thread["model"].as_str()
+            .filter(|value| !value.trim().is_empty()).unwrap_or("remote"),
+    });
+    let key = args
+        .get("clientRequestId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| match run_id {
+            Some(run_id) => format!("{environment}:{canonical_thread}:{run_id}"),
+            None => conn_support::uuid_v4(),
+        });
+    let command_id = format!(
+        "command:mcp:{}:remote-attach:{}",
+        conn_support::ids::encode_component(&caller.provider_session_id),
+        conn_support::ids::encode_component(&key)
+    );
+    let task = format!("node:delegated-task:{command_id}");
+    let command = json!({
+        "type": "delegated_task.remote.request",
+        "commandId": command_id,
+        "threadId": caller.thread_id,
+        "parentThreadId": caller.thread_id,
+        "parentRunId": parent_run["id"],
+        "parentNodeId": parent_run["rootNodeId"],
+        "task": task_text,
+        "driver": "remote",
+        "modelSelection": model_selection,
+        "remoteChild": remote,
+        "title": title,
+        "completionWake": "always",
+    });
+    let service = cx.service;
+    if let Err(error) = service.config.engine.remote_task(command).await {
+        let replayed = cx.projection(&caller.thread_id).await.ok().and_then(|p| {
+            p["subagents"].as_array().and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["id"] == task)
+                    .and_then(|row| row["id"].as_str().map(str::to_owned))
+            })
+        });
+        let Some(task) = replayed else {
+            eprintln!("conn-mcp: could not attach remote subagent: {error}");
+            return Err(fail(
+                "orchestration_error",
+                "Unable to record the attached subagent.",
+            ));
+        };
+        service.follow_remote_task(&caller.thread_id, &task);
+        return Ok(task);
+    }
+    service.follow_remote_task(&caller.thread_id, &task);
+    Ok(task)
+}
+
 /// `RemoteDelegation.followUp`: a forwarded send that started or queued a run on the thread of
 /// one of this thread's finished tasks there is a new task. Any other send returns as it came.
 pub(crate) async fn follow_up(

@@ -42,6 +42,7 @@ pub(crate) fn lines() -> impl Iterator<Item = &'static str> {
         .chain(include_str!("source-tools.jsonl").lines())
         .chain(include_str!("addon-panel-tools.jsonl").lines())
         .chain(include_str!("preview-run-tools.jsonl").lines())
+        .chain(include_str!("attach-subagent-tools.jsonl").lines())
         .filter(|line| !line.is_empty())
 }
 
@@ -68,6 +69,7 @@ pub(crate) fn offered(tool: &str, outside: bool) -> bool {
                 | "panel_call_tool"
                 | "panel_set_route"
                 | "preview_run"
+                | "attach_subagent"
         ) && !OUTSIDE_HIDDEN.lines().any(|name| name == tool))
 }
 

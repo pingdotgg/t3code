@@ -12,6 +12,7 @@ use crate::{LinkAsk, LinkInfo, PeerCall, PeerFailure, PeerSender, Peers};
 struct StandIn {
     enabled: bool,
     calls: Mutex<Vec<PeerCall>>,
+    read: Mutex<Option<Value>>,
     /// Waits on run `first` end at `release`, and report run `second` as the thread's answer.
     overlap: bool,
     /// Every call answers `thread_not_found`; from the second call on, only after `release`.
@@ -100,13 +101,51 @@ impl Peers for StandIn {
                 }
             });
         }
-        crate::lock(&self.calls).push(call);
-        Box::pin(async { Ok(json!({"threads": [], "total": 0})) })
+        let read = crate::lock(&self.read).clone();
+        crate::lock(&self.calls).push(call.clone());
+        Box::pin(async move {
+            match call.tool.as_str() {
+                "conn_thread_read" => Ok(read.unwrap_or_else(|| remote_read("first"))),
+                "conn_thread_wait" if read.is_some() => {
+                    self.waiting.notify_one();
+                    self.release.notified().await;
+                    let read = read.unwrap();
+                    let run = call
+                        .arguments
+                        .get("runId")
+                        .unwrap_or(&read["thread"]["latestRunId"]);
+                    Ok(
+                        json!({"threadId": "thread-4225", "runId": run, "status": "completed",
+                        "timedOut": false, "resultRun": {"runId": run, "status": "completed"}}),
+                    )
+                }
+                "conn_thread_send" if read.is_some() => Ok(json!({
+                    "threadId": "thread-4225", "messageId": "message-second",
+                    "runId": "second", "delivery": "started", "status": "starting",
+                })),
+                _ => Ok(json!({"threads": [], "total": 0})),
+            }
+        })
     }
 
     fn request_link(&self, _ask: LinkAsk) -> BoxFuture<'_, Result<Value, PeerFailure>> {
         Box::pin(async { Ok(json!({"status": "pending", "turnItemId": "card"})) })
     }
+}
+
+fn remote_read(run: &str) -> Value {
+    json!({
+        "thread": {
+            "threadId": "thread-4225", "title": "Remote spike", "activeRunId": run,
+            "latestRunId": run, "providerInstanceId": "peer-codex", "model": "gpt-6-astra",
+        },
+        "recentRuns": [{"runId": run, "status": "running"}, {"runId": "old", "status": "completed"}],
+        "items": [
+            {"itemId": "i1", "type": "assistant_message", "runId": "first", "text": "First report"},
+            {"itemId": "i2", "type": "assistant_message", "runId": "second", "text": "Second report"},
+        ],
+        "hasMore": false,
+    })
 }
 
 fn linked(access: &'static str) -> Caller {
@@ -861,4 +900,435 @@ async fn shutdown_drains_a_completion_already_submitted() {
     let (row, results, wakes) = stored_task(&f, &parent, &task);
     assert!(!row["result"].is_null(), "{row}");
     assert_eq!((results, wakes), (1, 1));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_registers_existing_remote_thread_and_is_idempotent() {
+    let peers = Arc::new(StandIn {
+        enabled: true,
+        read: Mutex::new(Some(remote_read("first"))),
+        ..StandIn::default()
+    });
+    let f = fixture_full(
+        "peers-attach-subagent",
+        None,
+        FakeProvider::new("claudeAgent"),
+        Some(peers.clone()),
+    );
+    let mut swamp = Client::open(&f.service, client(true)).await;
+    let parent = launch_as_swamp(&mut swamp, "Parent", "hang", "auto", "default").await;
+    until_provider_turn(&f, &parent).await;
+    let caller = agent_of(&f, &parent);
+    let mut agent = Client::open(&f.service, caller.clone()).await;
+    let mut concurrent = Client::open(&f.service, caller).await;
+
+    // Rejects the local environment id.
+    let local_err = agent
+        .request(
+            "tools/call",
+            json!({
+                "name": "attach_subagent",
+                "arguments": {
+                    "environmentId": f.service.config.environment_id,
+                    "threadId": "thread-local",
+                },
+            }),
+        )
+        .await;
+    assert_eq!(local_err["result"]["isError"], true, "{local_err}");
+
+    // Attaches an existing remote thread without launching a new one.
+    let args = json!({"environmentId": "env-peer", "threadId": "thread-4225"});
+    let (first, replay) = tokio::join!(
+        agent.ok("attach_subagent", args.clone()),
+        concurrent.ok("attach_subagent", args),
+    );
+    assert_eq!(first["taskId"], replay["taskId"]);
+    let task_id = first["taskId"].as_str().expect("taskId").to_owned();
+    assert_eq!(first["remoteChild"]["threadId"], "thread-4225");
+    assert_eq!(first["remoteChild"]["environmentId"], "env-peer");
+
+    // Re-attaching the same open remote thread is idempotent.
+    let second = agent
+        .ok(
+            "attach_subagent",
+            json!({
+                "environmentId": "env-peer",
+                "threadId": "thread-4225",
+            }),
+        )
+        .await;
+    assert_eq!(second["taskId"], task_id);
+
+    {
+        let calls = crate::lock(&peers.calls);
+        assert!(
+            calls.iter().any(|call| call.tool == "conn_thread_read"),
+            "verifies the remote thread via conn_thread_read"
+        );
+        assert!(
+            !calls.iter().any(|call| call.tool == "conn_thread_launch"),
+            "never launches a new thread"
+        );
+    }
+
+    let all_rows = f
+        .service
+        .config
+        .engine
+        .subagent_rows(&parent)
+        .await
+        .unwrap();
+    let rows: Vec<&Value> = all_rows
+        .iter()
+        .filter(|row| row["remoteChild"]["threadId"] == "thread-4225")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["title"], "Remote spike");
+    assert_eq!(rows[0]["remoteChild"]["runId"], "first");
+    assert_eq!(rows[0]["providerInstanceId"], "peer-codex");
+    assert_eq!(rows[0]["model"], "gpt-6-astra");
+    let normalized = agent
+        .ok(
+            "attach_subagent",
+            json!({
+                "environmentId": "env-peer", "threadId": "short-id", "clientRequestId": "different",
+            }),
+        )
+        .await;
+    assert_eq!(normalized["taskId"], task_id);
+    assert_eq!(
+        f.service
+            .config
+            .engine
+            .subagent_rows(&parent)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    peers.release.notify_waiters();
+    f.service.stop_remote_tasks().await;
+}
+
+async fn attachment_fixture(name: &str, read: Value) -> (Fixture, Arc<StandIn>, String) {
+    let peers = Arc::new(StandIn {
+        enabled: true,
+        read: Mutex::new(Some(read)),
+        ..StandIn::default()
+    });
+    let f = fixture_full(
+        name,
+        None,
+        FakeProvider::new("claudeAgent"),
+        Some(peers.clone()),
+    );
+    let mut swamp = Client::open(&f.service, client(true)).await;
+    let parent = launch_as_swamp(&mut swamp, "Parent", "hang", "auto", "default").await;
+    until_provider_turn(&f, &parent).await;
+    (f, peers, parent)
+}
+
+async fn finish_attachment(f: &Fixture, peers: &StandIn, parent: &str, task: &str) {
+    tokio::time::timeout(Duration::from_secs(5), peers.waiting.notified())
+        .await
+        .unwrap();
+    let caller = agent_of(f, parent);
+    let cx = tools::Cx {
+        service: &f.service,
+        caller: &caller,
+        origin: None,
+    };
+    peers.release.notify_one();
+    assert!(
+        !crate::remote_tasks::wait_for_result(&cx, parent, task, Duration::from_secs(5))
+            .await
+            .unwrap(),
+        "the follower must finish"
+    );
+    let (row, results, wakes) = stored_task(f, parent, task);
+    assert_eq!(row["status"], "completed", "{row}");
+    assert_eq!(
+        (results, wakes),
+        (1, 1),
+        "one completion and one parent wake"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_records_a_new_task_for_a_later_run() {
+    let (f, peers, parent) = attachment_fixture("attach-later-run", remote_read("first")).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let args = json!({"environmentId": "env-peer", "threadId": "thread-4225"});
+    let first = agent.ok("attach_subagent", args.clone()).await;
+    finish_attachment(&f, &peers, &parent, first["taskId"].as_str().unwrap()).await;
+    *crate::lock(&peers.read) = Some(remote_read("second"));
+    let second = agent.ok("attach_subagent", args.clone()).await;
+    assert_ne!(first["taskId"], second["taskId"]);
+    assert_eq!(
+        stored_task(&f, &parent, second["taskId"].as_str().unwrap()).0["remoteChild"]["runId"],
+        "second"
+    );
+    let replay = agent.ok("attach_subagent", args).await;
+    assert_eq!(replay["taskId"], second["taskId"]);
+    finish_attachment(&f, &peers, &parent, second["taskId"].as_str().unwrap()).await;
+    assert_eq!(
+        f.service
+            .config
+            .engine
+            .subagent_rows(&parent)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    f.service.stop_remote_tasks().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_completion_wakes_parent_and_send_records_a_follow_up() {
+    for idle in [false, true] {
+        let mut read = remote_read("first");
+        if idle {
+            read["thread"]["activeRunId"] = Value::Null;
+            read["recentRuns"][0]["status"] = json!("completed");
+        }
+        let (f, peers, parent) =
+            attachment_fixture(&format!("attach-follow-up-{idle}"), read).await;
+        let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+        let first = agent
+            .ok(
+                "attach_subagent",
+                json!({
+                    "environmentId": "env-peer", "threadId": "thread-4225",
+                }),
+            )
+            .await;
+        assert_eq!(
+            stored_task(&f, &parent, first["taskId"].as_str().unwrap()).0["remoteChild"]["runId"]
+                .is_null(),
+            idle
+        );
+        finish_attachment(&f, &peers, &parent, first["taskId"].as_str().unwrap()).await;
+        assert_eq!(
+            stored_task(&f, &parent, first["taskId"].as_str().unwrap()).0["result"],
+            "First report"
+        );
+        {
+            let calls = crate::lock(&peers.calls);
+            let wait = calls
+                .iter()
+                .find(|call| call.tool == "conn_thread_wait")
+                .unwrap();
+            assert_eq!(wait.arguments.contains_key("runId"), !idle);
+        }
+        *crate::lock(&peers.read) = Some(remote_read("second"));
+        let sent = agent
+            .ok(
+                "conn_thread_send",
+                json!({
+                    "environmentId": "env-peer", "threadId": "thread-4225", "message": "Continue",
+                }),
+            )
+            .await;
+        let task = sent["taskId"]
+            .as_str()
+            .expect("send records a follow-up task");
+        assert_ne!(sent["taskId"], first["taskId"]);
+        finish_attachment(&f, &peers, &parent, task).await;
+        let row = stored_task(&f, &parent, task).0;
+        assert_eq!(row["remoteChild"]["runId"], "second");
+        assert_eq!(row["providerInstanceId"], "peer-codex");
+        assert_eq!(row["model"], "gpt-6-astra");
+        assert_eq!(row["result"], "Second report");
+        assert_eq!(
+            f.service
+                .config
+                .engine
+                .subagent_rows(&parent)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+        f.service.stop_remote_tasks().await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_idle_reattachment_has_a_fresh_key_and_metadata_fallbacks() {
+    let mut read = remote_read("first");
+    read["thread"]["activeRunId"] = Value::Null;
+    read["thread"]["threadId"] = Value::Null;
+    read["thread"]["title"] = json!(" ");
+    read["thread"]["providerInstanceId"] = json!("");
+    read["thread"]["model"] = Value::Null;
+    let (f, peers, parent) = attachment_fixture("attach-idle-key", read).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let args = json!({"environmentId": "env-peer", "threadId": "thread-4225"});
+    let first = agent.ok("attach_subagent", args.clone()).await;
+    finish_attachment(&f, &peers, &parent, first["taskId"].as_str().unwrap()).await;
+    let row = stored_task(&f, &parent, first["taskId"].as_str().unwrap()).0;
+    assert_eq!(row["title"], "thread-4225");
+    assert_eq!(row["providerInstanceId"], "remote");
+    assert_eq!(row["model"], "remote");
+    let second = agent.ok("attach_subagent", args).await;
+    assert_ne!(second["taskId"], first["taskId"]);
+    f.service.stop_remote_tasks().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_does_not_hide_write_failure_behind_a_finished_task() {
+    let (f, peers, parent) = attachment_fixture("attach-write-failure", remote_read("first")).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let args = json!({"environmentId": "env-peer", "threadId": "thread-4225"});
+    let first = agent.ok("attach_subagent", args.clone()).await;
+    finish_attachment(&f, &peers, &parent, first["taskId"].as_str().unwrap()).await;
+    *crate::lock(&peers.read) = Some(remote_read("second"));
+    let db = rusqlite::Connection::open(f.dir.join("engine.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_attachment BEFORE INSERT ON events
+        WHEN NEW.type = 'subagent.updated'
+        BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;",
+    )
+    .unwrap();
+    let (code, _) = agent.failure("attach_subagent", args).await;
+    assert_eq!(code, "orchestration_error");
+    assert_eq!(
+        f.service
+            .config
+            .engine
+            .subagent_rows(&parent)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    db.execute_batch("DROP TRIGGER refuse_attachment").unwrap();
+    f.service.stop_remote_tasks().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_is_hidden_from_outside_clients_and_when_links_are_off() {
+    for enabled in [false, true] {
+        let f = fixture_full(
+            &format!("attach-visible-{enabled}"),
+            None,
+            FakeProvider::new("claudeAgent"),
+            Some(Arc::new(StandIn {
+                enabled,
+                ..StandIn::default()
+            })),
+        );
+        let args = json!({"environmentId": "env-peer", "threadId": "thread-4225"});
+        let mut outside = Client::open(&f.service, client(true)).await;
+        let list = outside.request("tools/list", json!({})).await;
+        assert!(
+            !list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "attach_subagent")
+        );
+        not_offered(&mut outside, "attach_subagent", args.clone()).await;
+        let parent = launch_as_swamp(&mut outside, "Parent", "hang", "auto", "default").await;
+        until_provider_turn(&f, &parent).await;
+        let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+        let list = agent.request("tools/list", json!({})).await;
+        assert_eq!(
+            list["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "attach_subagent"),
+            enabled
+        );
+        if !enabled {
+            not_offered(&mut agent, "attach_subagent", args).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_refuses_fenced_callers_even_with_an_open_attachment() {
+    for existing in [false, true] {
+        let peers = Arc::new(StandIn {
+            enabled: true,
+            ..StandIn::default()
+        });
+        let f = fixture_full(
+            &format!("attach-fenced-{existing}"),
+            None,
+            FakeProvider::new("claudeAgent"),
+            Some(peers.clone()),
+        );
+        let mut link = Client::open(&f.service, linked("auto")).await;
+        let started = link
+            .ok(
+                "conn_thread_launch",
+                json!({
+                    "projectId": project_id(), "title": "Linked", "message": "hang",
+                    "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
+                }),
+            )
+            .await;
+        let parent = started["threadId"].as_str().unwrap();
+        until_provider_turn(&f, parent).await;
+        if existing {
+            remote_task(&f, parent, "first").await;
+        }
+        let mut agent = Client::open(&f.service, agent_of(&f, parent)).await;
+        let (code, message) = agent
+            .failure(
+                "attach_subagent",
+                json!({
+                    "environmentId": "env-peer", "threadId": "shared",
+                }),
+            )
+            .await;
+        assert_eq!(code, "capability_denied");
+        assert!(
+            message.contains("use this environment's links"),
+            "{message}"
+        );
+        assert!(crate::lock(&peers.calls).is_empty());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_subagent_propagates_a_missing_remote_thread() {
+    let peers = Arc::new(StandIn {
+        enabled: true,
+        gone: true,
+        ..StandIn::default()
+    });
+    let f = fixture_full(
+        "attach-missing",
+        None,
+        FakeProvider::new("claudeAgent"),
+        Some(peers),
+    );
+    let mut swamp = Client::open(&f.service, client(true)).await;
+    let parent = launch_as_swamp(&mut swamp, "Parent", "hang", "auto", "default").await;
+    until_provider_turn(&f, &parent).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let (code, message) = agent
+        .failure(
+            "attach_subagent",
+            json!({
+                "environmentId": "env-peer", "threadId": "missing",
+            }),
+        )
+        .await;
+    assert_eq!(code, "thread_not_found");
+    assert!(message.starts_with("Thread gone"), "{message}");
+    assert!(
+        f.service
+            .config
+            .engine
+            .subagent_rows(&parent)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

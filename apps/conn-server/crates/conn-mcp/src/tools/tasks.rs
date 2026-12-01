@@ -144,6 +144,19 @@ impl Drop for WakeUpgrade {
     }
 }
 
+pub(super) async fn attach(cx: &Cx<'_>, args: &Args) -> ToolResult {
+    let caller = cx.require_thread("attach_subagent")?.clone();
+    let task_id = crate::remote_tasks::attach(cx, args).await?;
+    read_task(
+        cx,
+        &caller.thread_id,
+        &task_id,
+        false,
+        Acknowledge::Terminal,
+    )
+    .await
+}
+
 pub(super) async fn delegate(cx: &Cx<'_>, args: &Args) -> ToolResult {
     let caller = cx.require_thread("delegate_task")?;
     let target = args.get("target").cloned().unwrap_or(Value::Null);
