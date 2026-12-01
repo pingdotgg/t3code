@@ -40,6 +40,23 @@ public final class T3WebSocketModule: Module {
       self.startTask(url: url, protocols: protocols, headers: headers)
     }
 
+    // The socket iOS opened at process start, when JS would open the same one.
+    Function("claimEarlyConnection") { (url: String, protocols: [String], headers: [String: String]) -> Int? in
+      self.claimEarly(url: url, protocols: protocols, headers: headers)
+    }
+
+    Function("earlyConnectionStatus") { () -> [String: Any] in
+      T3EarlySocket.shared.status()
+    }
+
+    Function("setLaunchHint") { (hint: String) in
+      T3EarlySocket.saveHint(hint)
+    }
+
+    Function("forgetLaunchHint") { (environmentId: String) in
+      T3EarlySocket.forgetHint(environmentId: environmentId)
+    }
+
     Function("sendText") { (id: Int, text: String) in
       guard let connection = self.connection(id), let task = connection.task else { return }
       task.send(.string(text)) { [weak self] error in
@@ -67,6 +84,10 @@ public final class T3WebSocketModule: Module {
     }
 
     OnDestroy {
+      // A claimed early socket belongs to another session, which this does not cancel.
+      let tasks = self.withLock { self.connections.values.compactMap { $0.task } }
+      tasks.forEach { $0.cancel() }
+      T3EarlySocket.shared.giveUp("closed")
       self.session?.invalidateAndCancel()
     }
   }
@@ -102,6 +123,41 @@ public final class T3WebSocketModule: Module {
     withLock { connection.task = task }
     task.resume()
     receive(on: connection, task: task)
+    return connection.id
+  }
+
+  private func claimEarly(url: String, protocols: [String], headers: [String: String]) -> Int? {
+    // A DPoP proof differs on each mint, so the credential is the access token in this header.
+    let authorization = headers.first { $0.key.lowercased() == "authorization" }?.value
+    guard let task = T3EarlySocket.shared.claim(url: url, protocols: protocols, authorization: authorization) else {
+      return nil
+    }
+    let connection = withLock { () -> Connection in
+      let connection = Connection(id: nextId)
+      nextId += 1
+      connection.task = task
+      connections[connection.id] = connection
+      return connection
+    }
+    T3EarlySocket.shared.attach { [weak self] event in
+      guard let self else { return }
+      switch event {
+      case .open:
+        self.didOpen(task: task)
+      case .message(.string(let text)):
+        self.sendEvent("message", ["id": connection.id, "text": text])
+      case .message(.data(let data)):
+        self.sendEvent("message", ["id": connection.id, "data": data])
+      case .message:
+        break
+      case .receiveFailed(let error):
+        self.fail(connection, task: task, error: error)
+      case .closed(let code, let reason):
+        self.didClose(task: task, code: code, reason: reason)
+      case .completed(let error):
+        self.didComplete(task: task, error: error)
+      }
+    }
     return connection.id
   }
 

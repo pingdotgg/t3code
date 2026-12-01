@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { WebSocketUpgradeHeaders } from "@t3tools/client-runtime/rpc";
+import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
+import { HeaderSocketValidated, WebSocketUpgradeHeaders } from "@t3tools/client-runtime/rpc";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 import { vi } from "vite-plus/test";
@@ -105,6 +107,87 @@ describe("NativeWebSocket", () => {
       expect(native.connectWithHeaders).toHaveBeenCalledWith("wss://host/ws", [], {
         authorization: "Bearer token",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it("claims the early socket until it is claimed, then routes its events to the claimer", () => {
+    const { native, emit, sockets } = setup();
+    let outcome = "pending";
+    const claimEarlyConnection = vi.fn((url: string) => {
+      if (url !== "wss://early/ws") return null;
+      outcome = "claimed";
+      return 3;
+    });
+    Object.assign(native, {
+      claimEarlyConnection,
+      earlyConnectionStatus: () => ({ outcome }),
+    });
+    const headers = { authorization: "Bearer token" };
+
+    const open = (url: string) => new NativeWebSocket.Connection(sockets, url, [], headers);
+    open("wss://other/ws");
+    expect(native.connectWithHeaders).toHaveBeenCalledTimes(1);
+
+    const claimed = open("wss://early/ws");
+    const events: Array<unknown> = [];
+    claimed.addEventListener("message", (event) => events.push(event));
+    expect(claimEarlyConnection).toHaveBeenLastCalledWith("wss://early/ws", [], headers);
+    expect(native.connectWithHeaders).toHaveBeenCalledTimes(1);
+    emit("open", { id: 3 });
+    emit("message", { id: 3, text: "buffered" });
+    expect(events).toEqual([{ type: "message", data: "buffered" }]);
+
+    open("wss://early/ws");
+    expect(claimEarlyConnection).toHaveBeenCalledTimes(2);
+    expect(native.connectWithHeaders).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops claiming once the early socket closed unclaimed", () => {
+    const { native, sockets } = setup();
+    const claimEarlyConnection = vi.fn(() => null);
+    Object.assign(native, {
+      claimEarlyConnection,
+      earlyConnectionStatus: () => ({ outcome: "refused" }),
+    });
+    const headers = { authorization: "Bearer token" };
+    const open = () => new NativeWebSocket.Connection(sockets, "wss://host/ws", [], headers);
+    expect(open().url).toBe(open().url);
+    expect(claimEarlyConnection).toHaveBeenCalledTimes(1);
+    expect(native.connectWithHeaders).toHaveBeenCalledTimes(2);
+  });
+
+  it.effect("saves a launch hint for a validated socket that may open early, else forgets it", () =>
+    Effect.gen(function* () {
+      const { native } = setup();
+      const setLaunchHint = vi.fn();
+      const forgetLaunchHint = vi.fn();
+      Object.assign(native, { setLaunchHint, forgetLaunchHint });
+      const validated = yield* HeaderSocketValidated.pipe(
+        Effect.provide(NativeWebSocket.layerFromModule(native)),
+      );
+      const environmentId = EnvironmentId.make("environment-1");
+      const target = new RelayConnectionTarget({ environmentId, label: "Host" });
+      const prepared = {
+        environmentId,
+        label: "Host",
+        httpBaseUrl: "https://relay.example.test",
+        socketUrl: "wss://relay.example.test/ws",
+        socketHeaders: { authorization: "DPoP access", dpop: "proof" },
+        httpAuthorization: { _tag: "Dpop" as const, accessToken: "access", expiresAtEpochMs: 1 },
+        target,
+      };
+
+      yield* validated({ prepared, socketUrl: "wss://relay.example.test/ws?frameParts=1" });
+      expect(JSON.parse(setLaunchHint.mock.calls[0]![0])).toMatchObject({
+        url: "wss://relay.example.test/ws?frameParts=1",
+        credential: { store: "remoteDpopTokens", key: environmentId },
+      });
+
+      yield* validated({
+        prepared: { ...prepared, httpBaseUrl: "http://192.168.1.4:3773" },
+        socketUrl: "ws://192.168.1.4:3773/ws",
+      });
+      expect(forgetLaunchHint).toHaveBeenCalledWith(environmentId);
     }).pipe(Effect.scoped),
   );
 

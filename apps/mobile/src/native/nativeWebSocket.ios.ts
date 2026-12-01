@@ -1,4 +1,5 @@
 import {
+  HeaderSocketValidated,
   WebSocketUpgradeHeaders,
   type WebSocketWithUpgradeStatus,
 } from "@t3tools/client-runtime/rpc";
@@ -6,6 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
+
+import { perfProbe } from "../features/development/perf-probe-hooks";
+import { launchHintJson } from "./nativeWebSocketLaunchHint";
 
 type EventType = "open" | "message" | "error" | "close";
 
@@ -22,6 +26,13 @@ interface NativeEvents {
   };
 }
 
+/** How the socket opened at process start fared. Times are milliseconds before the call. */
+interface EarlyConnectionStatus {
+  readonly outcome: "none" | "pending" | "claimed" | "mismatch" | "refused" | "closed" | "timeout";
+  readonly startedMsAgo?: number;
+  readonly openedMsAgo?: number;
+}
+
 export interface NativeModule {
   connect(url: string, protocols: ReadonlyArray<string>): number;
   /** Missing from dev clients built before upgrade headers. */
@@ -30,6 +41,20 @@ export interface NativeModule {
     protocols: ReadonlyArray<string>,
     headers: Readonly<Record<string, string>>,
   ): number;
+  /**
+   * The id of the socket iOS opened at process start, when its URL, protocols and credential
+   * match. Its buffered events then arrive through the normal events. Missing from older builds.
+   */
+  claimEarlyConnection?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number | null;
+  earlyConnectionStatus?(): EarlyConnectionStatus;
+  /** Saves what the next launch needs to open this socket early. */
+  setLaunchHint?(hint: string): void;
+  /** Drops the saved hint when it names this environment. */
+  forgetLaunchHint?(environmentId: string): void;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -73,7 +98,9 @@ export class Connection implements WebSocketWithUpgradeStatus {
     if (headers === undefined) {
       this.#id = native.connect(url, protocolList);
     } else if (native.connectWithHeaders !== undefined) {
-      this.#id = native.connectWithHeaders(url, protocolList, headers);
+      this.#id =
+        sockets.claimEarly(url, protocolList, headers) ??
+        native.connectWithHeaders(url, protocolList, headers);
     } else {
       throw new TypeError("This build's native WebSocket cannot send upgrade headers");
     }
@@ -164,6 +191,7 @@ export class Sockets {
   readonly native: NativeModule;
   readonly #open = new Map<number, Connection>();
   readonly #subscriptions: ReadonlyArray<{ remove(): void }>;
+  #earlySettled = false;
 
   constructor(native: NativeModule) {
     this.native = native;
@@ -173,6 +201,22 @@ export class Sockets {
       native.addListener("error", (event) => this.#open.get(event.id)?.handleError(event)),
       native.addListener("close", (event) => this.#open.get(event.id)?.handleClose(event)),
     ];
+  }
+
+  /** Header sockets try to claim the early socket until it is claimed or closed. */
+  claimEarly(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number | null {
+    if (this.#earlySettled || this.native.claimEarlyConnection === undefined) return null;
+    const id = this.native.claimEarlyConnection(url, protocols, headers);
+    const status = this.native.earlyConnectionStatus?.();
+    if (status?.outcome !== "pending") {
+      this.#earlySettled = true;
+      if (perfProbe !== null) markEarlyConnection(perfProbe.mark, status);
+    }
+    return id;
   }
 
   register(id: number, socket: Connection): void {
@@ -192,6 +236,26 @@ export class Sockets {
   }
 }
 
+/** Marks carry their time on the probe timeline's clock, since Swift saw them before JS ran. */
+function markEarlyConnection(
+  mark: (name: string) => void,
+  status: EarlyConnectionStatus | undefined,
+) {
+  if (status === undefined || status.outcome === "none") return;
+  const now = performance.now();
+  if (status.startedMsAgo !== undefined) {
+    mark(`native-socket-start:${Math.round(now - status.startedMsAgo)}`);
+  }
+  if (status.openedMsAgo !== undefined) {
+    mark(`native-socket-open:${Math.round(now - status.openedMsAgo)}`);
+  }
+  mark(
+    status.outcome === "claimed"
+      ? "native-socket-claimed"
+      : `native-socket-unused:${status.outcome}`,
+  );
+}
+
 export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
   return Layer.effect(
     Socket.WebSocketConstructor,
@@ -207,6 +271,15 @@ export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSoc
     ),
   ).pipe(
     Layer.merge(Layer.succeed(WebSocketUpgradeHeaders, native.connectWithHeaders !== undefined)),
+    Layer.merge(
+      Layer.succeed(HeaderSocketValidated, ({ prepared, socketUrl }) =>
+        Effect.sync(() => {
+          const hint = launchHintJson(prepared, socketUrl);
+          if (hint === null) native.forgetLaunchHint?.(prepared.environmentId);
+          else native.setLaunchHint?.(hint);
+        }),
+      ),
+    ),
   );
 }
 
