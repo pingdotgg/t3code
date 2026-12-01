@@ -93,6 +93,26 @@ export type VoiceJob = {
 
 export type VoiceOutboxPhase = "recording" | "uploading" | "processing" | "no-speech" | "failed";
 
+/** How a recording ended, for problem analytics; never its words. */
+export type VoiceOutcome =
+  | {
+      readonly kind: "done";
+      readonly ms: number;
+      readonly audioMs: number;
+      readonly slow: boolean;
+      readonly handedOver: boolean;
+    }
+  | { readonly kind: "no-speech"; readonly audioMs: number }
+  | {
+      readonly kind: "failed";
+      readonly stage: "upload" | "processing" | "send";
+      readonly reason: "stalled" | "unreachable" | "rejected" | "access_denied" | "error";
+      readonly audioMs: number;
+    };
+
+/** Words later than this past the end of the recording, plus its own length, count as slow. */
+const SLOW_BASE_MS = 20_000;
+
 /** A message waiting in the thread outbox for this transcript. */
 export type VoiceHeldMessage = {
   readonly environmentId: string;
@@ -152,6 +172,8 @@ export type VoiceOutboxItem = {
   /** The words of a recording the service could not deliver, kept for the draft. */
   readonly transcript?: string;
   readonly createdAt: number;
+  /** How long the recording ran, set once it stopped; missing in items of older apps. */
+  readonly recordedMs?: number;
   /** When the current upload attempt began; items of older apps fall back to createdAt. */
   readonly uploadingSince?: number;
   /**
@@ -235,6 +257,7 @@ export type VoiceOutboxDependencies = {
   readonly language: () => string;
   readonly speaker: () => string | undefined;
   readonly now: () => number;
+  readonly reportOutcome?: (outcome: VoiceOutcome) => void;
 };
 
 export type VoiceHandoffTarget = {
@@ -685,6 +708,7 @@ export class VoiceOutbox {
     this.accessRenewals.set(key, state);
     if (state.running || now < state.nextAt) return;
     if (state.attempts >= ACCESS_RENEW_ATTEMPTS) {
+      this.reportFailed(item, "access_denied");
       await this.persist({
         ...item,
         phase: "failed",
@@ -821,7 +845,11 @@ export class VoiceOutbox {
       };
       // Words the service could not deliver are not lost to it: this phone sends them itself.
       if (this.canSendFromPhone(failed)) await this.sendFromPhone(failed);
-      else await this.persist(failed);
+      else {
+        // The service has the job, so whatever this phone last saw, it failed in processing.
+        this.reportFailed({ ...item, phase: "processing" }, "error");
+        await this.persist(failed);
+      }
       return;
     }
     if (job.status !== "done") {
@@ -873,6 +901,7 @@ export class VoiceOutbox {
       if (item.prefixText && !held) {
         await this.dependencies.appendDraft(item.ownerKey, item.prefixText);
       }
+      this.report({ kind: "no-speech", audioMs: item.recordedMs ?? 0 });
       await this.persist({ ...item, prefixText: "", phase: "no-speech", remoteStatus: job.status });
       return;
     }
@@ -895,6 +924,7 @@ export class VoiceOutbox {
       });
     }
     await client.acknowledge(item.id);
+    this.reportDone(item);
     await this.forget(item.id);
     if (item.submitDraft) this.dependencies.submitDraft(item.ownerKey);
   }
@@ -941,9 +971,11 @@ export class VoiceOutbox {
       await this.releaseHeldMessage(held, item, item.prefixText);
     } else {
       const { transcript: _, ...rest } = item;
+      this.report({ kind: "no-speech", audioMs: item.recordedMs ?? 0 });
       await this.persist({ ...rest, prefixText: "", phase: "no-speech" });
       return;
     }
+    this.reportDone(item);
     await this.forget(item.id);
   }
 
@@ -983,6 +1015,12 @@ export class VoiceOutbox {
         steers: item.steers === true,
       });
     } catch (error) {
+      this.report({
+        kind: "failed",
+        stage: "send",
+        reason: "error",
+        audioMs: item.recordedMs ?? 0,
+      });
       await this.persist({
         ...item,
         phase: "failed",
@@ -995,6 +1033,7 @@ export class VoiceOutbox {
       .getClient(item.environmentId)
       ?.acknowledge(item.id)
       .catch(() => {});
+    this.reportDone(item);
     await this.forget(item.id);
   }
 
@@ -1019,6 +1058,7 @@ export class VoiceOutbox {
 
   private async deliver(item: VoiceOutboxItem): Promise<void> {
     if (!(await this.dependencies.store.adoptAudio(item))) {
+      this.reportFailed(item, "error");
       await this.persist({
         ...item,
         phase: "failed",
@@ -1125,6 +1165,7 @@ export class VoiceOutbox {
     if (this.dependencies.now() - last.at <= limit) return;
     this.lastChange.delete(item.id);
     this.setProgress(item.id, null);
+    this.reportFailed(item, "stalled");
     await this.persist({
       ...item,
       phase: "failed",
@@ -1160,6 +1201,7 @@ export class VoiceOutbox {
           .getClient(item.environmentId)
           ?.acknowledge(item.id)
           .catch(() => {});
+        this.reportDone(item);
         await this.forget(item.id);
         return null;
       }
@@ -1177,6 +1219,7 @@ export class VoiceOutbox {
     if (item.phase !== "uploading" || this.dependencies.now() - since < UPLOAD_STALL_MS) {
       return false;
     }
+    this.reportFailed(item, "stalled");
     await this.persist({
       ...item,
       phase: "failed",
@@ -1185,10 +1228,45 @@ export class VoiceOutbox {
     return true;
   }
 
-  private async persist(item: VoiceOutboxItem): Promise<void> {
+  private async persist(next: VoiceOutboxItem): Promise<void> {
+    const stopped =
+      next.phase !== "recording" &&
+      next.recordedMs === undefined &&
+      this.items.get(next.id)?.phase === "recording";
+    const item = stopped
+      ? { ...next, recordedMs: Math.max(0, this.dependencies.now() - next.createdAt) }
+      : next;
     await this.dependencies.store.save(item);
     this.items.set(item.id, item);
     this.publish();
+  }
+
+  private report(outcome: VoiceOutcome): void {
+    try {
+      this.dependencies.reportOutcome?.(outcome);
+    } catch {}
+  }
+
+  private reportFailed(item: VoiceOutboxItem, reason: "stalled" | "access_denied" | "error"): void {
+    const stage =
+      item.phase === "uploading" || item.phase === "recording" ? "upload" : "processing";
+    const audioMs =
+      item.recordedMs ??
+      (item.phase === "recording" ? Math.max(0, this.dependencies.now() - item.createdAt) : 0);
+    this.report({ kind: "failed", stage, reason, audioMs });
+  }
+
+  /** The words reached their place; `ms` counts from the end of the recording. */
+  private reportDone(item: VoiceOutboxItem): void {
+    const audioMs = item.recordedMs ?? 0;
+    const ms = Math.max(0, this.dependencies.now() - (item.createdAt + audioMs));
+    this.report({
+      kind: "done",
+      ms,
+      audioMs,
+      slow: ms > SLOW_BASE_MS + audioMs,
+      handedOver: isRelayed(item) || (item.triedEnvironmentIds?.length ?? 0) > 1,
+    });
   }
 
   private async forget(id: string): Promise<void> {

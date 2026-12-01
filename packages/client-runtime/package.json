@@ -674,6 +674,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./problem-analytics": {
+      "types": "./src/problemAnalytics/index.ts",
+      "default": "./src/problemAnalytics/index.ts"
     }
   },
   "scripts": {
@@ -681,6 +685,7 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@gils/analytics": "file:deps/gils-analytics-0.5.5.tgz",
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",

@@ -1009,6 +1009,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
+    id: "problem-reports",
+    title: msg("Share usage statistics"),
+    to: "/settings/about",
+    searchTerms: [msg("telemetry analytics problem reports errors crashes rage clicks opt in")],
+  },
+  {
     id: "telemetry-export",
     title: msg("OpenTelemetry export"),
     to: "/settings/diagnostics",

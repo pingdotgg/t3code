@@ -6,6 +6,7 @@ import {
   VoiceOutbox,
   type VoiceHandoffTarget,
   type VoiceJob,
+  type VoiceOutcome,
   type VoiceOutboxDependencies,
   type VoiceOutboxItem,
   type VoiceOutboxStore,
@@ -67,6 +68,7 @@ function harness(
   const submitDraft = vi.fn<(ownerKey: string) => void>();
   const renewAccess = vi.fn<VoiceOutboxDependencies["renewAccess"]>(async () => {});
   const warmThread = vi.fn<NonNullable<VoiceOutboxDependencies["warmThread"]>>();
+  const outcomes: VoiceOutcome[] = [];
   const outbox = new VoiceOutbox({
     store,
     getClient: (environmentId) => host(environmentId ?? "env").client,
@@ -83,6 +85,7 @@ function harness(
     language: () => "de",
     speaker: () => options.speaker,
     now: () => options.now?.() ?? sequence,
+    reportOutcome: (outcome) => void outcomes.push(outcome),
   });
   let draftText = "typed";
   const handoff = outbox.createHandoff({
@@ -137,6 +140,7 @@ function harness(
     readDraftText: () => draftText,
     host,
     sendToThread,
+    outcomes,
   };
 }
 
@@ -1089,6 +1093,59 @@ describe("VoiceOutbox", () => {
     handoff.recordingFinished("file:///cache/a.aac", "send");
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.mode).toBe("draft");
+  });
+});
+
+describe("VoiceOutbox outcomes for problem analytics", () => {
+  const record = async (h: ReturnType<typeof harness>, setClock: (at: number) => void) => {
+    setClock(1_000);
+    h.handoff.recordingStarted("file:///cache/a.aac");
+    // Runs the queued start before the clock moves on.
+    await h.outbox.poll();
+    setClock(5_000);
+    h.handoff.recordingFinished("file:///cache/a.aac", "send");
+    await h.outbox.poll();
+  };
+
+  it("reports how long the words took after a 4 s recording, and whether that was slow", async () => {
+    let clock = 0;
+    const h = harness({ now: () => clock });
+    await record(h, (at) => (clock = at));
+    h.jobs.set("voice-1", h.done("hallo"));
+    clock = 35_000;
+    await h.outbox.poll();
+    expect(h.outcomes).toEqual([
+      { kind: "done", ms: 30_000, audioMs: 4_000, slow: true, handedOver: false },
+    ]);
+  });
+
+  it("reports a recording without speech and a failed transcription, never their words", async () => {
+    let clock = 0;
+    const quiet = harness({ now: () => clock });
+    await record(quiet, (at) => (clock = at));
+    quiet.jobs.set("voice-1", quiet.done(" "));
+    await quiet.outbox.poll();
+    expect(quiet.outcomes).toEqual([{ kind: "no-speech", audioMs: 4_000 }]);
+
+    const failing = harness({ now: () => clock });
+    await record(failing, (at) => (clock = at));
+    failing.jobs.set("voice-1", { ...failing.done(""), status: "failed", lastError: "gpu" });
+    clock = 9_000;
+    await failing.outbox.poll();
+    expect(failing.outcomes).toEqual([
+      { kind: "failed", stage: "processing", reason: "error", audioMs: 4_000 },
+    ]);
+  });
+
+  it("reports an upload the service never takes as stalled", async () => {
+    let clock = 0;
+    const h = harness({ now: () => clock });
+    await record(h, (at) => (clock = at));
+    clock = 6 * 60_000 + 5_000;
+    await h.outbox.poll();
+    expect(h.outcomes).toEqual([
+      { kind: "failed", stage: "upload", reason: "stalled", audioMs: 4_000 },
+    ]);
   });
 });
 

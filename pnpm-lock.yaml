@@ -1500,6 +1500,9 @@ importers:
 
   packages/client-runtime:
     dependencies:
+      '@gils/analytics':
+        specifier: file:deps/gils-analytics-0.5.5.tgz
+        version: file:packages/client-runtime/deps/gils-analytics-0.5.5.tgz
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd)(@shikijs/themes@4.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -4669,6 +4672,11 @@ packages:
 
   '@generaltranslation/vue-extractor@0.1.23':
     resolution: {integrity: sha512-eGWcDLoFdJCcfNlwc16fBoTcjqfhS9e4UQo68wvceeK/2sMxYm+klGyEbOxC+pIXh5rhG9mK7l8sMzp4p1zVlA==}
+
+  '@gils/analytics@file:packages/client-runtime/deps/gils-analytics-0.5.5.tgz':
+    resolution: {integrity: sha512-otw1k52B8v3s4nR5UH9zlxpovNtuEwZPVza1wz+tTXauz9TjoMUQiEMEJjCHsPl16gCmVKe2zLOiSJ+LhicaCA==, tarball: file:packages/client-runtime/deps/gils-analytics-0.5.5.tgz}
+    version: 0.5.5
+    hasBin: true
 
   '@handy-computer/models@0.2.3':
     resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
@@ -13034,6 +13042,9 @@ packages:
   web-tree-sitter@0.26.13:
     resolution: {integrity: sha512-5bUZ7vbQ1kcondet96wzP974+JfCZDeQ7bTpacICm2nnvHpa5cO0ByRsoMcAhUP+743vpkb4m0BFlVSm+Ye9VA==}
 
+  web-vitals@6.2.3:
+    resolution: {integrity: sha512-Dmy+vdO1UPMqXiAtZSNayhl4f794Bxfd94W4HIj2HlYtczEQfEOon969memlcpcHrTuOKLa5baFjX7WbgmOq+A==}
+
   webcrypto-core@1.9.2:
     resolution: {integrity: sha512-gsXecm82UQNlTBURJGuqOWy1Ww08S3kZUcr3aOJS02Pk0xLtkfeUAVC0u0xhgdonFme80edSJUIJyuvL/7250Q==}
 
@@ -15494,6 +15505,10 @@ snapshots:
       yaml: 2.9.0
     transitivePeerDependencies:
       - supports-color
+
+  '@gils/analytics@file:packages/client-runtime/deps/gils-analytics-0.5.5.tgz':
+    dependencies:
+      web-vitals: 6.2.3
 
   '@handy-computer/models@0.2.3': {}
 
@@ -24168,6 +24183,8 @@ snapshots:
   web-namespaces@2.0.1: {}
 
   web-tree-sitter@0.26.13: {}
+
+  web-vitals@6.2.3: {}
 
   webcrypto-core@1.9.2:
     dependencies:

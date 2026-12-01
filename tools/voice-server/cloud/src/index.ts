@@ -29,6 +29,8 @@ import {
   type Refusal,
 } from "./domain/jobs.ts";
 import { finishTranscript } from "./domain/transcript.ts";
+import type { AnalyticsBinding } from "@gils/analytics/worker";
+import { ANALYTICS_BASE, forwardAnalytics } from "./analytics.ts";
 
 interface Env {
   AI?: Ai;
@@ -36,6 +38,8 @@ interface Env {
   HOST_TOKEN_HASHES?: string;
   LEDGER: DurableObjectNamespace<Ledger>;
   DAILY_CAP_SECONDS?: string;
+  /** Gils Analytics' `AnalyticsIngest` (production). */
+  ANALYTICS?: AnalyticsBinding;
 }
 
 const MODEL = "@cf/openai/whisper-large-v3-turbo";
@@ -636,6 +640,8 @@ async function route(request: Request, env: Env, host: HostToken, path: string):
       : bad("not-found", 404);
   }
   if (method === "POST" && path === "/v1/transcribe") return transcribe(request, env, ledger);
+  if (path.startsWith(`${ANALYTICS_BASE}/`))
+    return (await forwardAnalytics(request, env.ANALYTICS)) ?? bad("not-found", 404);
   if (method === "GET" && path === "/v1/budget") {
     const day = utcDay(Date.now());
     // `days` came later (claude-watchdog#75, the Zentrale charts them); older readers ignore it.

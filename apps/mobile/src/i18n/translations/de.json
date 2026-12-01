@@ -2207,6 +2207,7 @@
       "t": "p"
     }
   },
+  "8a2e30f51e9a1b1b": "Problemberichte",
   "9ecbf9cadd5bbf7f": "Abstürze beim Start",
   "0bab38399ee6746c": "Absturzprotokoll nicht verfügbar",
   "be735b872d5ac200": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",

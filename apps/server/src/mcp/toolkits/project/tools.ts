@@ -5,6 +5,7 @@ import {
   ModelSelection,
   TrimmedNonEmptyString,
   ThreadId,
+  ThreadTag,
   RunId,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
@@ -162,6 +163,11 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     outputSchema: Schema.optional(
       Schema.Record(Schema.String, Schema.Json).annotate({
         description: "As in `t3_thread_send`. Needs `message`.",
+      }),
+    ),
+    tags: Schema.optional(
+      Schema.Array(ThreadTag).check(Schema.isMaxLength(32)).annotate({
+        description: "Tags it starts with, e.g. one the tag filter hides.",
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
