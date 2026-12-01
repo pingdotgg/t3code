@@ -4231,8 +4231,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const unfolded =
       Object.values(expandedWorkRows).some(Boolean) ||
       Object.values(expandedWorkGroups).some(Boolean);
-    // A row that shows a "Load skipped activity" control is taller only until that load.
-    if (!unfolded && !gapSeamsByRow.has(info.itemData.id)) {
+    if (!unfolded) {
       rememberThreadFeedRowHeight(
         feedThreadKey,
         rowLayout,
