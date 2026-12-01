@@ -66,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
