@@ -190,12 +190,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     const active = document.activeElement;
     if (!drawer || !active || active === document.body || drawer.contains(active)) return;
+    if (active instanceof HTMLElement) focusBeforeOpenRef.current = active;
     if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
       return;
     }
     const textbox = composerFormRef.current?.querySelector<HTMLElement>(COMPOSER_TEXTBOX_SELECTOR);
     if (textbox?.contains(active)) return;
-    if (active instanceof HTMLElement) focusBeforeOpenRef.current = active;
     const disabledSelector =
       ':disabled, [aria-disabled="true"], [aria-readonly="true"], [contenteditable="false"]';
     if (textbox && !textbox.matches(disabledSelector)) textbox.focus({ preventScroll: true });
