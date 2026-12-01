@@ -11,6 +11,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { app, shell } from "electron";
 import * as Cause from "effect/Cause";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -232,10 +234,21 @@ const layerFileSystem = FileSystem.layerNoop({
     Effect.sync(() => {
       writeFile(path, data);
     }),
+  open: (path) =>
+    Effect.succeed({
+      writeAll: (data: Uint8Array) =>
+        Effect.sync(() => {
+          writeFile(path, data);
+        }),
+      stat: Effect.succeed({ type: "File", dev: 1n, ino: Option.some(1n) }),
+    } as unknown as FileSystem.File),
 });
 
-// A real artifact directory, when given, swaps the stubbed file system for the real one.
-const managerLayer = (platform: NodeJS.Platform = "darwin", artifactDirectory?: string) =>
+// A real artifact directory, when given, swaps the stubbed file system for a real one.
+const managerLayer = (
+  platform: NodeJS.Platform = "darwin",
+  artifacts?: { readonly directory: string; readonly fileSystem: FileSystem.FileSystem },
+) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -254,9 +267,13 @@ const managerLayer = (platform: NodeJS.Platform = "darwin", artifactDirectory?: 
       }),
     ),
     Layer.provideMerge(
-      artifactDirectory === undefined ? layerEnvironment : environmentLayer(artifactDirectory),
+      artifacts === undefined ? layerEnvironment : environmentLayer(artifacts.directory),
     ),
-    Layer.provideMerge(artifactDirectory === undefined ? layerFileSystem : NodeServices.layer),
+    Layer.provideMerge(
+      artifacts === undefined
+        ? layerFileSystem
+        : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
+    ),
     Layer.provideMerge(Path.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
@@ -3829,7 +3846,8 @@ describe("PreviewManager", () => {
         manager: PreviewManager.PreviewManager["Service"],
         dir: string,
         fs: FileSystem.FileSystem,
-      ) => Effect.Effect<A, E, Scope.Scope>,
+      ) => Effect.Effect<A, E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>,
+      wrapFileSystem: (fs: FileSystem.FileSystem) => FileSystem.FileSystem = (fs) => fs,
     ) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -3837,7 +3855,14 @@ describe("PreviewManager", () => {
         return yield* Effect.gen(function* () {
           const manager = yield* PreviewManager.PreviewManager;
           return yield* use(manager, dir, fs);
-        }).pipe(Effect.provide(managerLayer("darwin", `${dir}/artifacts`)));
+        }).pipe(
+          Effect.provide(
+            managerLayer("darwin", {
+              directory: `${dir}/artifacts`,
+              fileSystem: wrapFileSystem(fs),
+            }),
+          ),
+        );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
 
     const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -3898,6 +3923,61 @@ describe("PreviewManager", () => {
           });
         }),
       ),
+    );
+
+    effectIt.effect("registers the file it wrote, not one put at its path afterwards", () =>
+      withArtifactManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        // Swaps the path for another file after the bytes are written, before registration.
+        (fs) => ({
+          ...fs,
+          open: (path, options) =>
+            fs.open(path, options).pipe(
+              Effect.map((file) => ({
+                ...file,
+                stat: file.stat,
+                writeAll: (data: Uint8Array) =>
+                  file
+                    .writeAll(data)
+                    .pipe(
+                      Effect.andThen(fs.rename(path, `${path}.written`)),
+                      Effect.andThen(fs.writeFileString(path, "swapped")),
+                    ),
+              })),
+            ),
+        }),
+      ),
+    );
+
+    effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses a FIFO put in place of a saved capture without blocking",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            yield* fs.remove(recording.path);
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const mkfifo = yield* spawner.spawn(ChildProcess.make("mkfifo", [recording.path]));
+            expect(yield* mkfifo.exitCode).toBe(0);
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
     );
 
     effectIt.effect(

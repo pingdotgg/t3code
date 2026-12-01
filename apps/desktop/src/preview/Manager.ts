@@ -581,17 +581,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   // readArtifact will open.
   const savedArtifacts = new Map<
     string,
-    { readonly path: string; readonly dev: number; readonly ino: number }
+    { readonly path: string; readonly dev: bigint; readonly ino: bigint }
   >();
-  const rememberSavedArtifact = (id: string, artifactPath: string) =>
-    Effect.promise(() =>
-      NodeFSP.lstat(artifactPath).then(
-        (stat) => {
-          if (stat.isFile())
-            savedArtifacts.set(id, { path: artifactPath, dev: stat.dev, ino: stat.ino });
-        },
-        () => undefined,
-      ),
+  // Creates the capture exclusively and records the identity of that open handle, so a file
+  // swapped in after the write is never registered.
+  const writeSavedArtifact = (id: string, artifactPath: string, data: Uint8Array) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(artifactPath, { flag: "wx" });
+        yield* file.writeAll(data);
+        const info = yield* file.stat;
+        if (info.type === "File" && Option.isSome(info.ino)) {
+          savedArtifacts.set(id, { path: artifactPath, dev: info.dev, ino: info.ino.value });
+        }
+      }),
     );
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
@@ -2759,7 +2762,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data).pipe(
+    yield* writeSavedArtifact(id, artifactPath, data).pipe(
       Effect.mapError(
         (cause) =>
           new PreviewOperationError({
@@ -2771,7 +2774,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* rememberSavedArtifact(id, artifactPath);
     return {
       id,
       tabId,
@@ -3576,7 +3578,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data, { flag: "wx" }).pipe(
+    yield* writeSavedArtifact(id, artifactPath, data).pipe(
       Effect.mapError(
         (cause) =>
           new PreviewOperationError({
@@ -3587,7 +3589,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* rememberSavedArtifact(id, artifactPath);
     return {
       id,
       tabId,
@@ -3639,23 +3640,34 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const errorContext = { operation: "readArtifact", artifactPath: saved.path };
     return yield* Effect.acquireUseRelease(
       attemptPromise(errorContext, () =>
-        NodeFSP.open(saved.path, NodeFSP.constants.O_RDONLY | (NodeFSP.constants.O_NOFOLLOW ?? 0)),
+        NodeFSP.open(
+          saved.path,
+          // Non-blocking so a FIFO swapped in for the capture opens at once and fails the check below.
+          NodeFSP.constants.O_RDONLY |
+            (NodeFSP.constants.O_NOFOLLOW ?? 0) |
+            (NodeFSP.constants.O_NONBLOCK ?? 0),
+        ),
       ),
       (handle) =>
         Effect.gen(function* () {
-          const stat = yield* attemptPromise(errorContext, () => handle.stat());
+          const stat = yield* attemptPromise(errorContext, () => handle.stat({ bigint: true }));
           // A file swapped in since the save, directly or through a symlinked directory, is another inode.
-          if (!stat.isFile() || stat.dev !== saved.dev || stat.ino !== saved.ino) {
+          // Normalized like Effect's FileSystem info, which registered the saved file.
+          const sameFile =
+            BigInt.asUintN(64, stat.dev) === saved.dev &&
+            BigInt.asUintN(64, stat.ino) === saved.ino;
+          if (!stat.isFile() || !sameFile) {
             return yield* new PreviewArtifactUnavailableError({ artifactId });
           }
-          if (stat.size > maxReadBytes) {
+          const size = Number(stat.size);
+          if (size > maxReadBytes) {
             return yield* new PreviewArtifactTooLargeError({
               artifactId,
-              sizeBytes: stat.size,
+              sizeBytes: size,
               maxBytes: maxReadBytes,
             });
           }
-          const bytes = new Uint8Array(stat.size);
+          const bytes = new Uint8Array(size);
           let offset = 0;
           while (offset < bytes.length) {
             const { bytesRead } = yield* attemptPromise(errorContext, () =>
