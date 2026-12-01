@@ -2,6 +2,8 @@ import type { Job, JobStore } from "./jobStore.ts";
 
 export interface Transcriber {
   transcribe(job: Job): Promise<string>;
+  /** How long a transcription may take at most before it counts as hung. */
+  deadlineMillis?(job: Job): Promise<number>;
 }
 
 export interface ThreadSender {
@@ -151,7 +153,7 @@ export class Worker {
     const started = await store.update(job.id, { status: "transcribing" }, this.now());
     let transcript: string;
     try {
-      transcript = withoutNoiseMarkers(await this.options.transcriber.transcribe(started));
+      transcript = withoutNoiseMarkers(await this.transcribeInTime(started));
     } catch (error) {
       const attempts = started.attempts + 1;
       const final =
@@ -182,6 +184,29 @@ export class Worker {
       this.now(),
     );
     if (transcribed.status === "sending") await this.send(transcribed);
+  }
+
+  /**
+   * Every engine call has its own timeout, but a step that never settles (a child that ignores its
+   * kill, say) would hold up every recording queued behind it. Past the deadline the attempt fails
+   * and is retried like any other; whatever still runs of it is left behind.
+   */
+  private async transcribeInTime(job: Job): Promise<string> {
+    const { transcriber } = this.options;
+    const deadline = await transcriber.deadlineMillis?.(job);
+    if (deadline === undefined) return transcriber.transcribe(job);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hung = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`transcription hung for over ${Math.round(deadline / 1_000)} s`)),
+        deadline,
+      );
+    });
+    try {
+      return await Promise.race([transcriber.transcribe(job), hung]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** The T3 server may be down or restarting, so sending retries for a while before it gives up. */

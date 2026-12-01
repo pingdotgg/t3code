@@ -8,7 +8,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import type { VoiceOutboxItem } from "./voiceOutbox";
+import { canDismissVoiceItem, type VoiceOutboxItem } from "./voiceOutbox";
 import {
   setVoiceSteering,
   useVoiceOutboxItems,
@@ -57,31 +57,48 @@ export function VoiceItemStatus(props: {
   const progress = voiceProgressDisplay(item, rawProgress, messages);
   // The chat would not take it yet; waiting for the next try is no one's only option.
   const canTryNow = rawProgress?.stage === "delivery-retry" && item.phase === "processing";
-  // An undelivered transcript goes to the draft instead of away.
-  // Out of reach, the service can neither finish nor be stopped: the phone's words are the way out.
-  const keepsWords =
-    (item.phase === "failed" && Boolean(item.transcript)) ||
-    (item.phase === "processing" && rawProgress?.stage === "unreachable");
   const settled = item.phase === "no-speech" || item.phase === "failed";
+  const words = voiceItemWords(item);
+  // Every state but sending has a way out; words heard so far go to the draft instead of away.
+  const dismissable = canDismissVoiceItem(item, rawProgress);
+  // Where nothing more will come by itself, the words are the way out, so it says where they go.
+  const keepsWords =
+    words.length > 0 &&
+    (item.phase === "failed" ||
+      (item.phase === "processing" && rawProgress?.stage === "unreachable"));
   const label = voiceItemLabel(item, messages);
   const spoken = [label, progress.percent, progress.remaining, progress.notice]
     .filter(Boolean)
     .join(", ");
   const dismiss = () => {
-    if (item.phase !== "uploading") {
-      void voiceOutbox.dismiss(item.id);
+    const confirmed = () => void voiceOutbox.dismiss(item.id);
+    if (item.phase === "uploading") {
+      Dialog.confirm({
+        title: gt("Discard this recording?"),
+        message: gt("It has not reached the voice service yet. The audio is deleted."),
+        cancelText: gt("Keep"),
+        confirmText: gt("Discard"),
+        destructive: true,
+        onConfirm: confirmed,
+      });
       return;
     }
-    Dialog.confirm({
-      title: gt("Discard this recording?"),
-      message: gt("It has not reached the voice service yet. The audio is deleted."),
-      cancelText: gt("Keep"),
-      confirmText: gt("Discard"),
-      destructive: true,
-      onConfirm: () => void voiceOutbox.dismiss(item.id),
-    });
+    // Still on its way: stopping it costs the full transcript, so it is asked once.
+    if (item.phase === "processing" && rawProgress?.stage !== "unreachable") {
+      Dialog.confirm({
+        title: gt("Stop waiting for the transcript?"),
+        message: words
+          ? gt("The words heard so far go into the message field. The recording is deleted.")
+          : gt("The recording is deleted."),
+        cancelText: gt("Keep waiting"),
+        confirmText: words ? gt("To draft") : gt("Discard"),
+        destructive: !words,
+        onConfirm: confirmed,
+      });
+      return;
+    }
+    confirmed();
   };
-  const words = voiceItemWords(item);
   const [copied, setCopied] = useState(false);
   // What happened in full, and the words or the audio to take elsewhere, whatever the phase.
   const openDetails = () => {
@@ -207,7 +224,7 @@ export function VoiceItemStatus(props: {
             <T>To draft</T>
           </Text>
         </Pressable>
-      ) : settled || item.phase === "uploading" ? (
+      ) : dismissable ? (
         <Pressable
           accessibilityLabel={gt("Dismiss recording")}
           accessibilityRole="button"

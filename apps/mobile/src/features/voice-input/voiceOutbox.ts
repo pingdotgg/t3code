@@ -22,6 +22,14 @@ const ACCESS_RENEW_ATTEMPTS = 5;
 const HOST_SILENT_MS = 45_000;
 /** Cloud tries twice with 15 s plus a quarter of the audio each, then local; past that it hangs. */
 const TRANSCRIBE_STUCK_BASE_MS = 90_000;
+/**
+ * With no other host to move to, a recording without a sign of life fails instead, so the user gets
+ * Retry and To draft rather than a bar that never ends. Retry only looks again, so failing early
+ * loses nothing: a slow transcription that finishes later is picked up then.
+ */
+const TRANSCRIBE_GIVE_UP_BASE_MS = 3 * 60_000;
+const TRANSCRIBE_GIVE_UP_PER_AUDIO_SECOND_MS = 3_000;
+const PROCESSING_GIVE_UP_MS = 10 * 60_000;
 const ABANDONED_CLAIM_INTERVAL_MS = 10_000;
 
 /** Starts the error of a recording whose words this phone could not queue for its chat. */
@@ -265,6 +273,18 @@ export const isPendingDraftItem = (item: VoiceOutboxItem, ownerKey: string) =>
 
 export const isInFlight = (item: VoiceOutboxItem) =>
   item.phase === "uploading" || item.phase === "processing";
+
+/**
+ * Anything but a recording still running, or words a reachable service is already sending: their
+ * message is on the way, and its own retries end in a failure the phone handles.
+ */
+export const canDismissVoiceItem = (item: VoiceOutboxItem, progress: VoiceItemProgress | null) =>
+  item.phase !== "recording" &&
+  !(
+    item.phase === "processing" &&
+    item.remoteStatus === "sending" &&
+    progress?.stage !== "unreachable"
+  );
 
 /** Sent, and nothing else can finish it: the audio is not on the server or the phone holds the message. */
 export const needsPhone = (item: VoiceOutboxItem) =>
@@ -549,30 +569,45 @@ export class VoiceOutbox {
         await this.upload(item);
         return;
       }
-      await this.dependencies.getClient(item.environmentId)?.retry(id);
+      // A job given up as hung is not failed on the service, which refuses the retry: looking again is the retry.
+      await this.dependencies
+        .getClient(item.environmentId)
+        ?.retry(id)
+        .catch(() => {});
+      this.lastChange.delete(id);
       await this.persist({ ...item, phase: "processing", error: null });
       this.schedulePoll();
     });
   }
 
   /**
-   * An upload can be given up too: the service may never take it, see failStalledUpload. So can a
-   * recording whose service is out of reach: its live words go to the draft, to send from there.
+   * Every recording can be given up, whatever the service does with it (see canDismissVoiceItem):
+   * the words heard so far go to the draft, the audio goes away. A discarded upload keeps only the
+   * typed text, as its dialog says.
    */
   dismiss(id: string): Promise<void> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
-      if (!item || item.phase === "recording") return;
-      if (item.phase === "processing" && this.progress.get(id)?.stage !== "unreachable") return;
+      if (!item || !canDismissVoiceItem(item, this.progress.get(id) ?? null)) return;
+      const client = this.dependencies.getClient(item.environmentId);
+      // A service that would send the words itself must not send them after they went to the draft.
+      if (item.phase === "processing" && item.mode === "send" && !isRelayed(item) && client) {
+        if ((await client.claim(id).catch(() => null)) === "too-late") return;
+      }
       const heard =
-        item.transcript ?? (item.phase === "processing" ? item.previewText?.trim() : "");
+        item.transcript?.trim() ||
+        (item.phase === "uploading" ? "" : item.previewText?.trim()) ||
+        "";
       const words = heard ? withTranscript(item.prefixText, heard) : item.prefixText;
       const carrier = this.carrierOf(item);
+      const held = item.heldMessage;
       if (carrier) {
-        await this.joinCarrier(carrier, item, heard ?? "");
-      } else if (item.heldMessage) {
-        await this.settleHeldMessage(item, item.heldMessage);
+        await this.joinCarrier(carrier, item, heard);
+      } else if (held) {
+        await this.settleHeldMessage(item, held);
         await this.releaseEarlier(item);
+        const left = held.sendsAlone ? heard : words;
+        if (left) await this.dependencies.appendDraft(held.draftKey, left);
       } else if (words) await this.dependencies.appendDraft(item.ownerKey, words);
       await this.dependencies
         .getClient(item.environmentId)
@@ -1002,7 +1037,10 @@ export class VoiceOutbox {
     if (from === undefined || !this.isStuck(item)) return;
     const tried = new Set([...(item.triedEnvironmentIds ?? []), from]);
     const next = this.dependencies.availableEnvironments().find((id) => !tried.has(id));
-    if (next === undefined) return;
+    if (next === undefined) {
+      await this.failIfHung(item);
+      return;
+    }
     // A host that answers is told first; one already sending keeps the recording.
     if (client && item.phase === "processing") {
       if ((await client.claim(item.id).catch(() => null)) === "too-late") return;
@@ -1052,6 +1090,26 @@ export class VoiceOutbox {
       return quiet > TRANSCRIBE_STUCK_BASE_MS;
     }
     return quiet > HOST_SILENT_MS;
+  }
+
+  private async failIfHung(item: VoiceOutboxItem): Promise<void> {
+    const last = this.lastChange.get(item.id);
+    const progress = this.progress.get(item.id) ?? null;
+    if (!last || item.phase !== "processing" || progress?.stage === "unreachable") return;
+    const limit =
+      progress?.stage === "transcribing"
+        ? TRANSCRIBE_GIVE_UP_BASE_MS +
+          progress.audioSeconds * TRANSCRIBE_GIVE_UP_PER_AUDIO_SECOND_MS
+        : PROCESSING_GIVE_UP_MS;
+    if (this.dependencies.now() - last.at <= limit) return;
+    this.lastChange.delete(item.id);
+    this.setProgress(item.id, null);
+    await this.persist({
+      ...item,
+      phase: "failed",
+      error: m(msg("Your computer did not finish the transcription. Retry to check again.")),
+      errorFromService: false,
+    });
   }
 
   /**

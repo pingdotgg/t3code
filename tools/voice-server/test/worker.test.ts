@@ -145,6 +145,25 @@ NodeTest.test("transcription that keeps failing ends as failed with the audio ke
   await NodeFSP.access(store.audioPath("job-00004"));
 });
 
+/** A step that never settles must not hold up the recordings queued behind it. */
+NodeTest.test("a hung transcription fails at its deadline and the queue moves on", async () => {
+  const { store, worker, add } = await harness(
+    {
+      transcribe: (job) =>
+        job.id === "job-hung" ? new Promise<string>(() => {}) : Promise.resolve("text"),
+      deadlineMillis: async () => 20,
+    },
+    sender(),
+  );
+  await add("job-hung");
+  await add("job-behind", meta({ mode: "draft" }));
+  await worker.runNext();
+  NodeAssert.equal(store.get("job-hung")?.status, "queued");
+  NodeAssert.match(store.get("job-hung")?.lastError ?? "", /hung/);
+  await worker.runNext();
+  NodeAssert.equal(store.get("job-behind")?.status, "done");
+});
+
 NodeTest.test("an unclear recording fails at once instead of sending guessed words", async () => {
   const sent: string[] = [];
   const { store, worker, add } = await harness(
