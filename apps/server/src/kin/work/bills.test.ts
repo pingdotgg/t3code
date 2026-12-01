@@ -3748,6 +3748,40 @@ describe("bills in bulk", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("puts the batches with a bill waiting on a person first, when asked", () =>
+    Effect.gen(function* () {
+      const { batchId: waiting } = yield* billPair();
+      yield* TestClock.adjust("1 minute");
+      const { batchId: reading } = yield* Bills.add(
+        as(rhea),
+        { orgId, attachments: [yield* upload("later.png", "later")], clientRequestId: "later" },
+        TEST_UPLOAD_OWNER,
+      );
+      const order = (needsFirst?: true) =>
+        Bills.list(as(rhea), { orgId, ...(needsFirst ? { needsFirst } : {}) }).pipe(
+          Effect.map(({ batches }) => batches.map((one) => one.batchId)),
+        );
+      assert.deepStrictEqual(yield* order(), [reading, waiting]);
+      assert.deepStrictEqual(yield* order(true), [waiting, reading]);
+      // Kept and dropped, the first batch waits on nobody: newest first again.
+      const { first, second } = yield* Bills.list(as(rhea), { orgId, batchId: waiting }).pipe(
+        Effect.map(({ bills }) => ({ first: bills[0]!, second: bills[1]! })),
+      );
+      yield* keepEntered(first.sha256);
+      yield* Bills.keepEntered(as(meera), {
+        orgId,
+        sha256: second.sha256,
+        clientRequestId: "fix-second",
+        // Other figures: the same ones again would make it a duplicate, which waits on a person.
+        entered: { ...enteredBill, amount: "18.40", number: "HC-13" },
+      });
+      assert.deepStrictEqual(yield* order(true), [reading, waiting]);
+      // Still the owner's read: a teammate is refused, asked this way too.
+      const refused = yield* Bills.list(as(zoya), { orgId, needsFirst: true }).pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "KinChatError");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a reader that reaches settlement after the turn ends writes nothing", () =>
     Effect.gen(function* () {
       yield* seed;
