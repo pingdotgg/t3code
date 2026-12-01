@@ -22,6 +22,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render, stubGlobal } from "../../../test/render";
+import { renderInSplitPane } from "../../../test/splitPane";
 import { showLayoutTabMenu } from "../../layout/PaneTabs";
 import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 import { findLayoutTab } from "../../layout/layoutModel";
@@ -131,4 +132,21 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await expect.element(input).not.toBeInTheDocument();
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
+});
+
+it.each([
+  { case: "a lone narrow pane", paneWidths: [420] },
+  { case: "two split panes", paneWidths: [420, 420] },
+])("keeps a long thread title inside $case", async ({ paneWidths }) => {
+  const title = "Investigate why the workspace pane header clips its trailing actions";
+  await using screen = await renderInSplitPane(
+    paneWidths.map(() => header(title)),
+    { paneWidths },
+  );
+  for (const [index] of paneWidths.entries()) {
+    await expect
+      .element(screen.pane(index).getByRole("button", { name: `Thread actions for ${title}` }))
+      .toBeVisible();
+    expect(screen.overflowingElements(index)).toEqual([]);
+  }
 });

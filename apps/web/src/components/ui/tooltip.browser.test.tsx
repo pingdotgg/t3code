@@ -388,3 +388,26 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
+
+it("mounts no portal host for a closed tooltip, and removes the one it opened", async () => {
+  const bodyChildren = document.body.childElementCount;
+  await using screen = await render(
+    <TooltipProvider delay={0} closeDelay={0}>
+      {Array.from({ length: 50 }, (_, index) => (
+        <Tooltip key={index}>
+          <TooltipTrigger>{`Row ${index}`}</TooltipTrigger>
+          <TooltipPopup>{`Row ${index} details`}</TooltipPopup>
+        </Tooltip>
+      ))}
+    </TooltipProvider>,
+  );
+  expect(document.body.childElementCount).toBe(bodyChildren + 1);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Row 7", exact: true }));
+  await expect.element(page.getByText("Row 7 details")).toBeVisible();
+  expect(document.body.childElementCount).toBe(bodyChildren + 2);
+
+  await userEvent.unhover(screen.getByRole("button", { name: "Row 7", exact: true }));
+  await expect.element(page.getByText("Row 7 details")).not.toBeInTheDocument();
+  expect(document.body.childElementCount).toBe(bodyChildren + 1);
+});

@@ -128,6 +128,11 @@ import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
+import {
+  contextUsageUnsupported,
+  stubClaudeQueryRunner,
+  stubClaudeQuerySession,
+} from "./ClaudeQueryRunnerStub.testkit.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
@@ -139,13 +144,6 @@ import {
   materializeFixtureInput,
   projectionFor,
 } from "../testkit/fixtures/shared.ts";
-
-const contextUsageUnsupported = Effect.fail(
-  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-    method: "getContextUsage",
-    cause: new Error("Unsupported control request subtype"),
-  }),
-);
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeSdk>()),
@@ -1320,37 +1318,14 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed("native-thread-claude-accept-edits"),
           open: (input) =>
             Effect.sync(() => {
               openedOptions = input.options;
-              return {
-                messages: Stream.never,
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
-                close: Effect.void,
-              };
+              return stubClaudeQuerySession();
             }),
-          forkSession: () => Effect.die("unused"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "auto-accept-edits",
@@ -1450,37 +1425,14 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed("native-thread-claude-approval-unicode"),
           open: (input) =>
             Effect.sync(() => {
               openedOptions = input.options;
-              return {
-                messages: Stream.never,
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
-                close: Effect.void,
-              };
+              return stubClaudeQuerySession();
             }),
-          forkSession: () => Effect.die("unused"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "auto-accept-edits",
@@ -1585,37 +1537,14 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
-      queryRunner: {
+      queryRunner: stubClaudeQueryRunner({
         allocateSessionId: Effect.succeed("native-thread-claude-append-file"),
         open: (input) =>
           Effect.sync(() => {
             opened.push(input.options);
-            return {
-              messages: Stream.never,
-              offer: () => Effect.void,
-              setModel: () => Effect.void,
-              applyFlagSettings: () => Effect.void,
-              setPermissionMode: () => Effect.void,
-              renameSession: () => Effect.void,
-              backgroundTasks: () => Effect.succeed(false),
-              mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
-              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
-              getContextUsage: contextUsageUnsupported,
-              stopTask: () => Effect.void,
-              interrupt: Effect.void,
-              close: Effect.void,
-            };
+            return stubClaudeQuerySession();
           }),
-        forkSession: () => Effect.die("unused"),
-        subagentLaunchToolUseId: () => Effect.succeed(null),
-        subagentModel: () => Effect.succeed(null),
-        assertComplete: Effect.void,
-      },
+      }),
     });
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "full-access",
@@ -1891,43 +1820,15 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
             ),
           update: () => Effect.die("unused"),
         }),
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed("native-thread-claude-gate"),
           open: (input) =>
             Effect.gen(function* () {
               log.push("open query");
               if (input.onStartupPhase !== undefined) yield* input.onStartupPhase("mcp");
-              return {
-                messages: Stream.never,
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: Effect.fail(
-                  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                    method: "getContextUsage",
-                    cause: new Error("Unsupported control request subtype"),
-                  }),
-                ),
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
-                close: Effect.void,
-              } satisfies ClaudeAdapterV2.ClaudeAgentSdkQuerySession;
+              return stubClaudeQuerySession() satisfies ClaudeAdapterV2.ClaudeAgentSdkQuerySession;
             }),
-          forkSession: () => Effect.die("unused"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -2015,37 +1916,14 @@ describe("ClaudeAdapterV2 user tools", () => {
           path: yield* Path.Path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator,
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed("native-thread-claude-user-tools"),
             open: (input) =>
               Effect.sync(() => {
                 openedOptions = input.options;
-                return {
-                  messages: Stream.never,
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
-                  close: Effect.void,
-                };
+                return stubClaudeQuerySession();
               }),
-            forkSession: () => Effect.die("unused"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-user-tools-turn");
         yield* mcpSessions.set({
@@ -2225,38 +2103,18 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
         prefix: "t3-claude-binary-path-",
       }),
     ),
-    Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
-      allocateSessionId: Effect.succeed("native-thread-claude-binary-path"),
-      open: (input) =>
-        Effect.sync(() => {
-          executablePaths.push(input.options.pathToClaudeCodeExecutable);
-          taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
-          return {
-            messages: Stream.never,
-            offer: () => Effect.void,
-            setModel: () => Effect.void,
-            applyFlagSettings: () => Effect.void,
-            setPermissionMode: () => Effect.void,
-            renameSession: () => Effect.void,
-            backgroundTasks: () => Effect.succeed(false),
-            mcpServerStatus: Effect.succeed([]),
-            readMcpResource: () => Effect.die("unexpected MCP resource read"),
-            callMcpTool: () => Effect.die("unexpected MCP tool call"),
-            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-            listPermissionRules: Effect.die("unexpected permission rules read"),
-            getContextUsage: contextUsageUnsupported,
-            stopTask: () => Effect.void,
-            interrupt: Effect.void,
-            close: Effect.void,
-          };
-        }),
-      forkSession: () => Effect.die("unused"),
-      subagentLaunchToolUseId: () => Effect.succeed(null),
-      subagentModel: () => Effect.succeed(null),
-      assertComplete: Effect.void,
-    }),
+    Effect.provideService(
+      ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
+      stubClaudeQueryRunner({
+        allocateSessionId: Effect.succeed("native-thread-claude-binary-path"),
+        open: (input) =>
+          Effect.sync(() => {
+            executablePaths.push(input.options.pathToClaudeCodeExecutable);
+            taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
+            return stubClaudeQuerySession();
+          }),
+      }),
+    ),
   );
   const threadId = ThreadId.make("thread-claude-binary-path");
   const runtime = yield* adapter.openSession({
@@ -2344,14 +2202,10 @@ describe("ClaudeAdapterV2 resumeThread", () => {
           path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed("native-thread-empty"),
             open: () => Effect.die("unused"),
-            forkSession: () => Effect.die("unused"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-empty-session");
         const runtime = yield* adapter.openSession({
@@ -2433,37 +2287,14 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed("native-thread-claude-resume"),
           open: (input) =>
             Effect.sync(() => {
               openedOptions = input.options;
-              return {
-                messages: Stream.never,
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
-                close: Effect.void,
-              };
+              return stubClaudeQuerySession();
             }),
-          forkSession: () => Effect.die("unused"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-resume");
       const runtime = yield* adapter.openSession({
@@ -2799,7 +2630,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           path: yield* Path.Path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator,
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed("native-thread-claude-attachments"),
             open: () =>
               Effect.gen(function* () {
@@ -2811,7 +2642,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   });
                 }
                 const messages = yield* Queue.unbounded<SDKMessage>();
-                return {
+                return stubClaudeQuerySession({
                   messages: Stream.fromQueue(messages),
                   offer: (message, onQueued) =>
                     Effect.suspend(() => {
@@ -2835,29 +2666,11 @@ describe("ClaudeAdapterV2 attachments", () => {
                         ),
                       );
                     }),
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
                   close: Queue.shutdown(messages),
-                };
+                });
               }),
             forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-attachments");
         const providerSessionId = ProviderSessionId.make("provider-session-claude-attachments");
@@ -3373,41 +3186,19 @@ describe("ClaudeAdapterV2 native fork", () => {
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(sourceSessionId),
           open: (input) =>
             Effect.sync(() => {
               openedQueries.push(input);
-              return {
-                messages: Stream.never,
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
-                close: Effect.void,
-              };
+              return stubClaudeQuerySession();
             }),
           forkSession: (input) =>
             Effect.gen(function* () {
               forkCalls.push(input);
               return yield* realRunner.forkSession(input);
             }),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const providerSessionId = ProviderSessionId.make("provider-session-claude-fork");
       const sourceThreadId = ThreadId.make("thread-claude-fork-source");
@@ -3726,37 +3517,15 @@ describe("ClaudeAdapterV2 native session identity", () => {
           path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator,
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed("native-session-identity"),
             open: (input) =>
               Effect.sync(() => {
                 openedQueries.push(input);
-                return {
-                  messages: Stream.never,
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
-                  close: Effect.void,
-                };
+                return stubClaudeQuerySession();
               }),
             forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-session-identity");
         const providerSessionId = ProviderSessionId.make("provider-session-claude-identity");
@@ -4180,7 +3949,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               Effect.andThen(changes.notify),
             ),
         },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId:
             options?.allocateSessionId ??
             Effect.succeed(options?.nativeSessionId ?? WAKE_NATIVE_SESSION),
@@ -4209,14 +3978,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               );
               if (options?.freshQueueOnReopen === true && processQueues.length > 0) {
                 processQueues.push(processMessages);
-                return {
+                return stubClaudeQuerySession({
                   messages,
                   offer: (message: SDKUserMessage) =>
                     Effect.sync(() => {
                       offeredMessages.push(message);
                     }).pipe(Effect.andThen(changes.notify)),
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
                   setPermissionMode: (mode) =>
                     Effect.sync(() => {
                       permissionModeChanges.push(mode);
@@ -4229,20 +3996,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
                   backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
                   mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
                   stopTask: options?.stopTask ?? (() => Effect.void),
-                  interrupt: Effect.void,
                   close: Queue.shutdown(processMessages),
-                };
+                });
               }
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages,
                 offer: (message) =>
                   Effect.sync(() => {
@@ -4278,21 +4037,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   (() => Effect.die("unexpected MCP resource read")),
                 callMcpTool:
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
                 getContextUsage: options?.getContextUsage ?? contextUsageUnsupported,
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
-              };
+              });
             }),
           forkSession: options?.forkSession ?? (() => Effect.die("unused forkSession")),
           subagentLaunchToolUseId: () => Effect.succeed(options?.subagentLaunchToolUseId ?? null),
           subagentModel: () => Effect.succeed(options?.subagentModel ?? null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-wake");
       const runtime = yield* adapter.openSession({
@@ -16921,41 +16676,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               continuationRequests.push(request);
             }).pipe(Effect.andThen(changes.notify)),
         },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
             Effect.gen(function* () {
               const sdkMessages = yield* Queue.unbounded<SDKMessage>();
               const isFirstProcess = processQueues.length === 0;
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages: Stream.fromQueue(sdkMessages),
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
                 close: isFirstProcess
                   ? Deferred.succeed(firstCloseRequested, undefined).pipe(Effect.asVoid)
                   : Queue.shutdown(sdkMessages),
-              };
+              });
             }),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-settled-stop-replaced");
       const runtime = yield* adapter.openSession({
@@ -17122,44 +16858,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       random: yield* SecureRandom.SecureRandom,
       idAllocator,
       continuationRequests: { offer: () => Effect.void },
-      queryRunner: {
+      queryRunner: stubClaudeQueryRunner({
         allocateSessionId: Effect.succeed(`native-${name}`),
         open: () =>
           Effect.gen(function* () {
             opened += 1;
             const sdkMessages = yield* Queue.unbounded<SDKMessage>();
-            return {
-              // The first CLI exits without writing a frame.
+            return stubClaudeQuerySession({
               messages:
                 opened === 1
                   ? firstQueryExit.pipe(
                       Stream.ensuring(Deferred.succeed(deadStreamEnded, undefined)),
                     )
                   : Stream.fromQueue(sdkMessages),
-              offer: () => Effect.void,
-              setModel: () => Effect.void,
-              applyFlagSettings: () => Effect.void,
-              setPermissionMode: () => Effect.void,
-              renameSession: () => Effect.void,
-              backgroundTasks: () => Effect.succeed(false),
-              mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
-              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
-              getContextUsage: contextUsageUnsupported,
-              stopTask: () => Effect.void,
-              interrupt: Effect.void,
               close: Queue.shutdown(sdkMessages),
-            };
+            });
           }),
         forkSession: () => Effect.die("unused forkSession"),
-        subagentLaunchToolUseId: () => Effect.succeed(null),
-        subagentModel: () => Effect.succeed(null),
-        assertComplete: Effect.void,
-      },
+      }),
     });
     const threadId = ThreadId.make(`thread-${name}`);
     const runtime = yield* adapter.openSession({
@@ -17335,7 +17051,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           continuationRequests: {
             offer: () => Effect.void,
           },
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.sync(() => {
               const next =
                 nativeIds[allocateIndex] ?? `native-thread-roster-extra-${allocateIndex}`;
@@ -17350,32 +17066,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 }
                 const queue = yield* Queue.unbounded<SDKMessage>();
                 processQueues.push({ nativeThreadId, queue });
-                return {
+                return stubClaudeQuerySession({
                   messages: Stream.fromQueue(queue),
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
                   close: Queue.shutdown(queue),
-                };
+                });
               }),
             forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const appThreadA = ThreadId.make("thread-claude-roster-a");
         const appThreadB = ThreadId.make("thread-claude-roster-b");
@@ -20815,42 +20512,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         random: yield* SecureRandom.SecureRandom,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
         continuationRequests: { offer: () => Effect.void },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
             Effect.gen(function* () {
               const sdkMessages = yield* Queue.unbounded<SDKMessage>();
               const closeSignal = closeRequested[processQueues.length];
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages: Stream.fromQueue(sdkMessages),
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                stopTask: () => Effect.void,
                 mcpServerStatus: Effect.die("unexpected MCP server status"),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                interrupt: Effect.void,
                 close:
                   closeSignal === undefined
                     ? Queue.shutdown(sdkMessages)
                     : Deferred.succeed(closeSignal, undefined).pipe(Effect.asVoid),
-              };
+              });
             }),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make(`thread-claude-${label}`);
       const runtime = yield* adapter.openSession({
@@ -24656,38 +24335,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               continuationRequests.push(request);
             }).pipe(Effect.andThen(changes.notify)),
         },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
             Effect.gen(function* () {
               const sdkMessages = yield* Queue.unbounded<SDKMessage>();
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages: Stream.fromQueue(sdkMessages),
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
                 close: Queue.shutdown(sdkMessages),
-              };
+              });
             }),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-process-reset");
       const runtime = yield* adapter.openSession({
@@ -24838,38 +24498,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 continuationRequests.push(request);
               }).pipe(Effect.andThen(changes.notify)),
           },
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
             open: () =>
               Effect.gen(function* () {
                 const sdkMessages = yield* Queue.unbounded<SDKMessage>();
                 processQueues.push(sdkMessages);
-                return {
+                return stubClaudeQuerySession({
                   messages: Stream.fromQueue(sdkMessages),
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
                   close: Queue.shutdown(sdkMessages),
-                };
+                });
               }),
             forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-buffer-replace");
         const runtime = yield* adapter.openSession({
@@ -25020,38 +24661,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
         continuationRequests: { offer: () => Effect.void },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
             Effect.gen(function* () {
               const sdkMessages = yield* Queue.unbounded<SDKMessage>();
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages: Stream.fromQueue(sdkMessages),
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
                 close: Queue.shutdown(sdkMessages),
-              };
+              });
             }),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-model-change-running-subagent");
       const runtime = yield* adapter.openSession({
@@ -25223,40 +24845,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         random: yield* SecureRandom.SecureRandom,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
         continuationRequests: { offer: () => Effect.void },
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
             Effect.gen(function* () {
               const sdkMessages = yield* Queue.unbounded<SDKMessage>();
               processQueues.push(sdkMessages);
-              return {
+              return stubClaudeQuerySession({
                 messages: Stream.fromQueue(sdkMessages),
-                offer: () => Effect.void,
-                setModel: () => Effect.void,
-                applyFlagSettings: () => Effect.void,
-                setPermissionMode: () => Effect.void,
-                renameSession: () => Effect.void,
-                backgroundTasks: () => Effect.succeed(false),
-                mcpServerStatus: Effect.succeed([]),
-                readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                listPermissionRules: Effect.die("unexpected permission rules read"),
-                getContextUsage: contextUsageUnsupported,
-                stopTask: () => Effect.void,
-                interrupt: Effect.void,
                 close: Effect.sync(() => {
                   closes += 1;
                 }).pipe(Effect.andThen(Queue.shutdown(sdkMessages))),
-              };
+              });
             }),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -25365,7 +24968,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           continuationRequests: {
             offer: () => Effect.void,
           },
-          queryRunner: {
+          queryRunner: stubClaudeQueryRunner({
             allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
             open: () => {
               openCount += 1;
@@ -25380,33 +24983,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               return Effect.gen(function* () {
                 const sdkMessages = yield* Queue.unbounded<SDKMessage>();
                 processQueues.push(sdkMessages);
-                return {
+                return stubClaudeQuerySession({
                   messages: Stream.fromQueue(sdkMessages),
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  getContextUsage: contextUsageUnsupported,
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
                   close: Queue.shutdown(sdkMessages),
-                };
+                });
               });
             },
             forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
+          }),
         });
         const threadId = ThreadId.make("thread-claude-replace-open-fail");
         const runtime = yield* adapter.openSession({
@@ -25503,34 +25087,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         path: yield* Path.Path,
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
-        queryRunner: {
+        queryRunner: stubClaudeQueryRunner({
           allocateSessionId: Effect.succeed(WAKE_NATIVE_SESSION),
           open: () =>
-            Effect.succeed({
-              messages: Stream.fromQueue(sdkMessages),
-              offer: () => Effect.void,
-              setModel: () => Effect.void,
-              applyFlagSettings: () => Effect.void,
-              setPermissionMode: () => Effect.void,
-              renameSession: () => Effect.void,
-              backgroundTasks: () => Effect.succeed(false),
-              mcpServerStatus: Effect.succeed([]),
-              readMcpResource: () => Effect.die("unexpected MCP resource read"),
-              callMcpTool: () => Effect.die("unexpected MCP tool call"),
-              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
-              getContextUsage: contextUsageUnsupported,
-              stopTask: () => Effect.void,
-              interrupt: Effect.void,
-              close: Queue.shutdown(sdkMessages),
-            }),
+            Effect.succeed(
+              stubClaudeQuerySession({
+                messages: Stream.fromQueue(sdkMessages),
+                close: Queue.shutdown(sdkMessages),
+              }),
+            ),
           forkSession: () => Effect.die("unused forkSession"),
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        }),
       });
       const threadId = ThreadId.make("thread-claude-process-signal");
       const runtime = yield* adapter.openSession({
