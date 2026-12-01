@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Cerrar la vista previa flotante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} pestaña del navegador} other {Ver {count} pestañas del navegador}}",
   "50abaf3c0482c1fb": "Mira y controla las pestañas del navegador abiertas en este hilo",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nueva pestaña",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando con el dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Mira y controla los dispositivos abiertos en este hilo",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Fallos al iniciar",
@@ -2524,6 +2524,7 @@
   "0cfebee8b40cdf6e": "Hilo archivado",
   "ab8222ce9132da09": "Descripción",
   "051acc34eaf9d1df": "Actividad",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "6a717189b43e9f0e": "Abierta",
   "f8700aef3eb2cf71": "Cerrada",
@@ -4827,7 +4828,17 @@
   "62180f6d3648fd2f": "No hay mensajes esperando en esta cola.",
   "d506b798402041ab": "Enviar ahora",
   "9a62f694ba5c35c5": "Abriendo hilo…",
-  "bb24a2960c689a20": "Este hilo no está disponible en la instantánea móvil actual.",
+  "8b07116d3502d01d": "Entorno no añadido",
+  "01b15b01b63e66c4": "Añádelo para abrir este hilo.",
+  "8a9fd44539c96376": "{environment} está desactivado",
+  "cc4f72bc59354e2e": "Hilo no encontrado",
+  "ef9ea9003dc0a8db": "Actívalo para abrir este hilo.",
+  "7016fc23e61e3575": "Puede estar eliminado o no estar en {environment}.",
+  "1acc1aa4f6d58bd2": "Activar",
+  "64f95b70a04aef95": "Conectando con {environment}",
+  "d1c609a7014144ce": "No se puede acceder a {environment}",
+  "e23ad820b25becae": "El hilo se abre cuando se conecte.",
+  "c8d660336f72b272": "Reintentando…",
   "41ca8f475c481866": "Subagente de {title}",
   "f3e00e6c416eab38": "De {origin}",
   "bdfb9e7660ab25d3": "No se pudo reanudar el hilo",
@@ -5262,7 +5273,7 @@
   "ea4beda46b22b8b0": "Tokens procesados",
   "212d974007cacf3f": "* si se facturara a la tarifa completa de la API",
   "45340a7dc1f89d51": "{count, plural, one {En {sessions} sesión} other {En {sessions} sesiones}}",
-  "2a57181a9d128463": "{share} del coste · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} del coste · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} de los tokens · {cost}",
   "19a3f4f2ba09e787": "Totales",
   "fcc03ac164ca00af": "{tokens} por hora activa",
@@ -5291,7 +5302,7 @@
   "acdde9c11660b3e7": "{cost} de recargo",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} de los tokens · sin tarifas conocidas",
-  "fa8c94215417c702": "sin tarifas conocidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sin tarifas conocidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sin precio",
   "ab4208cfa3aa2c7c": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones:",

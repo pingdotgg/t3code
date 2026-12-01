@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type AssetResource,
   type ClientSettings,
   type OrchestrationGetTurnDiffResult,
   type ReviewBranchCommitsResult,
@@ -106,16 +107,35 @@ vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
-  useAssetUrlState: () => ({
-    _tag: "Success",
-    url: "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==",
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  }),
+  useAssetUrlState: (
+    environmentId: EnvironmentId | null,
+    resource: AssetResource | null,
+    revision?: string | null,
+  ) => {
+    const valid =
+      environmentId === EnvironmentId.make("environment") &&
+      resource !== null &&
+      (resource._tag === "draft-workspace-file"
+        ? resource.cwd === cwd && resource.path.startsWith(`${cwd}/`)
+        : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
+          state.thread !== null &&
+          resource.threadId === state.thread.id &&
+          resource.path.startsWith(`${cwd}/`));
+    if (!valid) {
+      return { _tag: "Failure" as const };
+    }
+    return {
+      _tag: "Success" as const,
+      url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+  },
 }));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
@@ -151,6 +171,11 @@ function setup(failedBaseRef: string | null) {
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+    useComposerDraftStore.setState({
+      draftsByThreadKey: {},
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    });
   };
   reset();
   state.diffFilesCollapsed = false;
@@ -360,20 +385,39 @@ it.each([false, true])(
   },
 );
 
-it("previews a changed image when its file row is expanded", async () => {
+it.each([
+  { label: "an existing thread", draft: false, path: "changed.png" },
+  { label: "a new thread", draft: true, path: "draft-changed.png" },
+])("previews a changed image on $label when its file row is expanded", async ({ draft, path }) => {
   using context = setup("origin/orphan");
-  const path = "changed.png";
+  let composerDraftTarget: ScopedThreadRef | DraftId = context.threadRef;
+  if (draft) {
+    state.threadRef = null;
+    state.thread = null;
+    const draftId = DraftId.make("draft-image-preview");
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(
+        scopeProjectRef(context.threadRef.environmentId, ProjectId.make("project")),
+        draftId,
+        { threadId: context.threadRef.threadId, worktreePath: cwd },
+      );
+    composerDraftTarget = draftId;
+  }
   const metadata = preview();
   const source = {
     ...metadata.sources[0]!,
     files: [{ path, previousPath: null, additions: 0, deletions: 0 }],
   };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const previewAtom = Atom.make(
+    AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 1 }),
+  );
+  state.previews.set("main", previewAtom);
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        <DiffPanel composerDraftTarget={composerDraftTarget} workspaceMutationId={null} visible />
       </div>
     </RegistryContext.Provider>,
   );
@@ -390,7 +434,18 @@ it("previews a changed image when its file row is expanded", async () => {
   await expect
     .element(screen.getByRole("button", { name: `Collapse ${path}`, exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  await expect.element(screen.getByRole("img", { name: path })).toBeVisible();
+  const image = screen.getByRole("img", { name: path });
+  await expect.element(image).toBeVisible();
+  const firstSrc = image.element().getAttribute("src") ?? "";
+
+  // Replacing a binary file keeps the diff metadata identical; a refetch must still re-read it.
+  await act(() =>
+    context.registry.set(
+      previewAtom,
+      AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 2 }),
+    ),
+  );
+  await expect.element(image).not.toHaveAttribute("src", firstSrc);
 });
 
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
@@ -606,4 +661,28 @@ it("filters base-ref dropdown rows against the search query", async () => {
   await expect.element(automaticOption).toBeVisible();
   await expect.element(mainOption).toBeVisible();
   await expect.element(remoteOption).toBeVisible();
+});
+
+it("selects the first matching base ref on Enter after searching", async () => {
+  using context = setup("origin/orphan");
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  const searchInput = page.getByPlaceholder("Search refs...");
+  await userEvent.type(searchInput, "orphan");
+  await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(searchInput).not.toBeInTheDocument();
+  const key = scopedThreadKey(context.threadRef);
+  await vi.waitFor(() => {
+    expect(useDiffPanelStore.getState().byThreadKey[key]).toEqual({
+      kind: "branch",
+      baseRef: "origin/orphan",
+    });
+    expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
+  });
 });

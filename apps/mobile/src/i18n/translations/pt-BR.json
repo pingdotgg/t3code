@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Fechar a pré-visualização flutuante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} aba do navegador} other {Ver {count} abas do navegador}}",
   "50abaf3c0482c1fb": "Acompanhe e controle as abas do navegador abertas nesta thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nova aba",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando ao dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Acompanhe e controle os dispositivos abertos nesta thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
@@ -2524,6 +2524,7 @@
   "0cfebee8b40cdf6e": "Thread arquivada",
   "ab8222ce9132da09": "Descrição",
   "051acc34eaf9d1df": "Atividade",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "6a717189b43e9f0e": "Aberta",
   "f8700aef3eb2cf71": "Fechada",
@@ -4828,7 +4829,17 @@
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
   "d506b798402041ab": "Enviar agora",
   "9a62f694ba5c35c5": "Abrindo thread…",
-  "bb24a2960c689a20": "Esta thread não está disponível no snapshot móvel atual.",
+  "8b07116d3502d01d": "Ambiente não adicionado",
+  "01b15b01b63e66c4": "Adicione-o para abrir esta thread.",
+  "8a9fd44539c96376": "{environment} está desativado",
+  "cc4f72bc59354e2e": "Thread não encontrada",
+  "ef9ea9003dc0a8db": "Ative-o para abrir esta thread.",
+  "7016fc23e61e3575": "Ela pode ter sido excluída ou não estar em {environment}.",
+  "1acc1aa4f6d58bd2": "Ativar",
+  "64f95b70a04aef95": "Conectando a {environment}",
+  "d1c609a7014144ce": "Não foi possível alcançar {environment}",
+  "e23ad820b25becae": "A thread abre quando a conexão for feita.",
+  "c8d660336f72b272": "Tentando novamente…",
   "41ca8f475c481866": "Subagente de {title}",
   "f3e00e6c416eab38": "De {origin}",
   "bdfb9e7660ab25d3": "Não foi possível retomar a thread",
@@ -5262,7 +5273,7 @@
   "ea4beda46b22b8b0": "Tokens processados",
   "212d974007cacf3f": "* se cobrado pela taxa cheia da API",
   "45340a7dc1f89d51": "{count, plural, one {Em {sessions} sessão} other {Em {sessions} sessões}}",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} do custo · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} dos tokens · {cost}",
   "19a3f4f2ba09e787": "Totais",
   "fcc03ac164ca00af": "{tokens} por hora ativa",
@@ -5291,7 +5302,7 @@
   "acdde9c11660b3e7": "{cost} de adicional",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} dos tokens · sem taxas conhecidas",
-  "fa8c94215417c702": "sem taxas conhecidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sem taxas conhecidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sem preço",
   "ab4208cfa3aa2c7c": [
     "Contado uma vez entre ambientes que compartilham um diretório de transcrições:",

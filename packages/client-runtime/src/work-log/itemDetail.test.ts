@@ -221,6 +221,16 @@ describe("tool image output parsing", () => {
 });
 
 describe("tool text output formatting", () => {
+  it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
+    const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
+    const output = {
+      content: JSON.stringify(payload),
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      structuredContent: payload,
+    };
+    expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+  });
+
   it.each([
     '{"id":1234567890123456789,"name":"x"}',
     '{"id":1}\n{"id":-9007199254740993}',
