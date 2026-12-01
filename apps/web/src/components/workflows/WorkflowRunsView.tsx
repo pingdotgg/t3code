@@ -54,7 +54,8 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
 
-const isWorkflowRunRow = (origin: HTMLElement) => origin.hasAttribute("data-workflow-run-row");
+const runRowFocusOrigin = (origin: HTMLElement | null) =>
+  origin?.hasAttribute("data-workflow-run-row") ? origin : null;
 
 export function getWorkflowsShortcutContext() {
   return {
@@ -128,7 +129,11 @@ export function WorkflowRunsView({
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
-  readonly onOpenReference: (runId: string, reference: WorkflowRunSubject) => void;
+  readonly onOpenReference: (
+    runId: string,
+    reference: WorkflowRunSubject,
+    opener: HTMLButtonElement,
+  ) => void;
   readonly onOpenDefinitions: () => void;
 }) {
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
@@ -455,7 +460,9 @@ export function WorkflowRunsView({
                         node.run.runId === selectedRunId && subjectShows(node.run.subject, shownTab)
                       }
                       onSelect={openListed}
-                      onOpenSubject={(subject) => onOpenReference(node.run.runId, subject)}
+                      onOpenSubject={(subject, opener) =>
+                        onOpenReference(node.run.runId, subject, opener)
+                      }
                     />
                   ))}
                 </ul>
@@ -493,7 +500,9 @@ export function WorkflowRunsView({
                   shownTab={shownTab}
                   onSelect={onSelect}
                   onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
-                  onOpenReference={(reference) => onOpenReference(shown.run.runId, reference)}
+                  onOpenReference={(reference, opener) =>
+                    onOpenReference(shown.run.runId, reference, opener)
+                  }
                 />
               )}
             </ScrollArea>
@@ -545,7 +554,7 @@ function WorkflowRunPanel({
   return (
     <RightPanelTabs
       mode={mode}
-      restoreFocusOnUnmount={isWorkflowRunRow}
+      restoreFocusOnUnmount={runRowFocusOrigin}
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
       widthStorageKey="t3code:workflow-run-panel-width"
@@ -606,7 +615,7 @@ function WorkflowRunListItem({
   /** The run's subject shows beside it now. */
   readonly subjectOpen: boolean;
   readonly onSelect: (runId: string | null) => void;
-  readonly onOpenSubject: (subject: WorkflowRunSubject) => void;
+  readonly onOpenSubject: (subject: WorkflowRunSubject, opener: HTMLButtonElement) => void;
 }) {
   const { run } = node;
   const about = run.subject;
@@ -642,7 +651,7 @@ function WorkflowRunListItem({
             reference={about}
             small
             open={subjectOpen}
-            onOpen={() => onOpenSubject(about)}
+            onOpen={(opener) => onOpenSubject(about, opener)}
           />
         </div>
       )}

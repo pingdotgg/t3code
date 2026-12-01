@@ -37,6 +37,7 @@ test(
     await expect(browser.locator('[data-workspace-area="panel"] :focus')).toHaveCount(1);
     await browser.keyboard.press("ControlOrMeta+W");
     await expect(toggle).toBeFocused();
+    await app.screenshot("wide-toggle-focused");
 
     const runs = screen.getByRole("navigation", "Workflow runs");
     const row = runs.getByRole("button", /Nightly report/);
@@ -46,29 +47,37 @@ test(
     await tab.focus();
     await browser.keyboard.press("ControlOrMeta+W");
     await expect(row).toBeFocused();
+    await app.screenshot("run-row-focused");
 
     await row.tap();
     await tab.waitFor();
     const subject = runs.getByRole("button", "example.com", { exact: true });
     const closePane = screen.getByRole("button", "Close the pane");
-    for (const [shortcut, target] of [
-      ["Enter", subject],
-      ["ControlOrMeta+W", toggle],
-    ] as const) {
-      await subject.tap();
+    for (const width of [1280, 1024]) {
+      await browser.setViewport({ width, height: 800 });
+      await subject.focus();
+      await browser.keyboard.press("Enter");
+      if (width === 1024) await subject.waitFor({ state: "hidden" });
       await closePane.focus();
-      await browser.keyboard.press(shortcut);
+      await browser.keyboard.press("Enter");
       await closePane.waitFor({ state: "hidden" });
-      await expect(target).toBeFocused();
+      await expect(subject).toBeFocused();
+      await app.screenshot(`subject-focused-${width}`);
     }
+
+    await subject.tap();
+    await closePane.focus();
+    await browser.keyboard.press("ControlOrMeta+W");
+    await closePane.waitFor({ state: "hidden" });
+    await expect(toggle).toBeFocused();
 
     await browser.setViewport({ width: 650, height: 800 });
     await toggle.tap();
     await tab.focus();
     await browser.keyboard.press("ControlOrMeta+W");
     await tab.waitFor({ state: "hidden" });
-    await app.screenshot("after-closing-in-narrow-layout");
     await expect(toggle).toBeFocused();
+    await app.screenshot("after-closing-in-narrow-layout");
     await browser.keyboard.press("Tab");
   },
 );

@@ -28,8 +28,8 @@ interface PreviewPanelShellProps {
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
-  /** A predicate can restrict which origins take precedence over the panel toggle. */
-  restoreFocusOnUnmount?: true | ((origin: HTMLElement) => boolean);
+  /** Resolve the return target after unmount, when controls hidden by the panel are visible again. */
+  restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
   defaultWidth?: number;
@@ -146,10 +146,10 @@ function PreviewPanelShellFrame(
       queueMicrotask(() => {
         const active = host.ownerDocument.activeElement;
         if (active === host.ownerDocument.body || (toggle !== null && active === toggle)) {
-          const canRestoreOrigin =
-            origin !== null &&
-            (typeof restoreFocusOnUnmount !== "function" || restoreFocusOnUnmount(origin));
-          returnFocus(host, canRestoreOrigin ? origin : null);
+          returnFocus(
+            host,
+            typeof restoreFocusOnUnmount === "function" ? restoreFocusOnUnmount(origin) : origin,
+          );
         }
       });
     };
