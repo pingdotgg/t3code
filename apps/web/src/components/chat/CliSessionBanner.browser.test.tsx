@@ -35,7 +35,7 @@ const shellAtom = Atom.make<{ readonly projectId: ProjectId } | null>(null);
 vi.mock(import("~/rpc/pluginCards"), { spy: true });
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
-  useThreadShell: (() => useAtomValue(shellAtom)) as never,
+  useQuietThreadShell: (() => useAtomValue(shellAtom)) as never,
   useProject: (() => useAtomValue(projectAtom)) as never,
   useServerConfigs: (() =>
     new Map([
@@ -271,7 +271,7 @@ it("shows no notice while the thread is still loading, then shows it once the pr
   await expect.element(screen.getByText(NOTICE)).toBeVisible();
 });
 
-it("archives the project through project.update and keeps the notice busy until the project reads archived", async () => {
+it("archives the project through project.update and removes the notice once the project reads archived", async () => {
   using env = setup();
   state.update.mockResolvedValue(AsyncResult.success(undefined));
   await using screen = await renderComposer(env);
@@ -285,11 +285,29 @@ it("archives the project through project.update and keeps the notice busy until 
     environmentId: env.threadRef.environmentId,
     input: { projectId: syncProjectId, archived: true },
   });
-  await expect.element(screen.getByRole("button", { name: "Archiving…" })).toBeDisabled();
   await expect.element(screen.getByText(NOTICE)).toBeVisible();
 
   await openThreadIn(env, syncProject(env, { archivedAt: "2026-11-30T09:00:00Z" }));
   await vi.waitFor(() => expect(screen.container.textContent).not.toContain(NOTICE));
+});
+
+it("offers a fresh Archive when the project is unarchived after a successful archive", async () => {
+  using env = setup();
+  state.update.mockResolvedValue(AsyncResult.success(undefined));
+  await using screen = await renderComposer(env);
+  await env.publish([]);
+  await openThreadIn(env, syncProject(env));
+
+  await archiveButton(screen).click();
+  await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+  await openThreadIn(env, syncProject(env, { archivedAt: "2026-11-30T09:00:00Z" }));
+  await vi.waitFor(() => expect(screen.container.textContent).not.toContain(NOTICE));
+
+  await openThreadIn(env, syncProject(env));
+
+  await expect.element(screen.getByText(NOTICE)).toBeVisible();
+  await expect.element(archiveButton(screen)).toBeEnabled();
+  expect(screen.container.textContent).not.toContain("Archiving…");
 });
 
 it("shows the failure text and re-enables Archive when archiving fails", async () => {
