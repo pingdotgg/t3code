@@ -41,11 +41,27 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
+// An older native build has only the async functions.
+const nativeBuild = vi.hoisted(() => ({ sync: true }));
 vi.mock("expo", async () => {
   const { createNodeDpopKeysModule } = await import("./dpop.testing");
-  const dpopKeys = createNodeDpopKeysModule();
+  const { dpopKeyMatchesSync, signDpopSync, ...asyncKeys } = createNodeDpopKeysModule();
+  const dpopKeys = {
+    ...asyncKeys,
+    get dpopKeyMatchesSync() {
+      return nativeBuild.sync ? dpopKeyMatchesSync : undefined;
+    },
+    get signDpopSync() {
+      return nativeBuild.sync ? signDpopSync : undefined;
+    },
+  };
   return { requireNativeModule: () => dpopKeys };
 });
+
+const nativeBuilds = [
+  { build: "sync", sync: true },
+  { build: "async-only", sync: false },
+];
 
 describe("mobile DPoP", () => {
   it.effect("passes typed-array digest input through the Expo Crypto adapter", () =>
@@ -94,22 +110,25 @@ describe("mobile DPoP", () => {
     }),
   );
 
-  it.effect("fails the first signature, not the load, when a persisted key does not match", () =>
-    Effect.gen(function* () {
-      secureStore.clear();
-      const { privateJwk } = yield* loadOrCreateDpopProofKeyPair();
-      secureStore.clear();
-      const other = yield* loadOrCreateDpopProofKeyPair();
-      secureStore.set(
-        "t3code.cloud.dpop-proof-key",
-        JSON.stringify({ ...privateJwk, x: other.publicJwk.x, y: other.publicJwk.y }),
-      );
+  it.effect.each(nativeBuilds)(
+    "fails the first signature, not the load, when a persisted key does not match ($build)",
+    ({ sync }) =>
+      Effect.gen(function* () {
+        nativeBuild.sync = sync;
+        secureStore.clear();
+        const { privateJwk } = yield* loadOrCreateDpopProofKeyPair();
+        secureStore.clear();
+        const other = yield* loadOrCreateDpopProofKeyPair();
+        secureStore.set(
+          "t3code.cloud.dpop-proof-key",
+          JSON.stringify({ ...privateJwk, x: other.publicJwk.x, y: other.publicJwk.y }),
+        );
 
-      const key = yield* loadOrCreateProofKey();
-      const error = yield* key.sign(new Uint8Array([1])).pipe(Effect.flip);
+        const key = yield* loadOrCreateProofKey();
+        const error = yield* key.sign(new Uint8Array([1])).pipe(Effect.flip);
 
-      expect(error.message).toBe("Stored DPoP proof key is invalid.");
-    }),
+        expect(error.message).toBe("Stored DPoP proof key is invalid.");
+      }),
   );
 
   // X ends in 0x00, so a zero-filled 31-byte X, or a 33-byte X whose extra byte Y overwrites,
@@ -138,28 +157,31 @@ describe("mobile DPoP", () => {
     }),
   );
 
-  it.effect("signs proofs that the relay's verifier accepts", () =>
-    Effect.gen(function* () {
-      secureStore.clear();
-      const key = yield* loadOrCreateProofKey();
-      const url = "https://relay.t3.codes/v1/environments";
-      const proof = yield* DpopProof.createProof({
-        method: "GET",
-        url,
-        accessToken: "access-token",
-        key,
-      });
-
-      // The proof's `iat` comes from the TestClock, which starts at 0.
-      expect(
-        verifyDpopProof({
-          proof,
+  it.effect.each(nativeBuilds)(
+    "signs proofs that the relay's verifier accepts ($build)",
+    ({ sync }) =>
+      Effect.gen(function* () {
+        nativeBuild.sync = sync;
+        secureStore.clear();
+        const key = yield* loadOrCreateProofKey();
+        const url = "https://relay.t3.codes/v1/environments";
+        const proof = yield* DpopProof.createProof({
           method: "GET",
           url,
-          nowEpochSeconds: 0,
-          expectedAccessToken: "access-token",
-        }),
-      ).toMatchObject({ ok: true });
-    }).pipe(Effect.provide(Dpop.layer)),
+          accessToken: "access-token",
+          key,
+        });
+
+        // The proof's `iat` comes from the TestClock, which starts at 0.
+        expect(
+          verifyDpopProof({
+            proof,
+            method: "GET",
+            url,
+            nowEpochSeconds: 0,
+            expectedAccessToken: "access-token",
+          }),
+        ).toMatchObject({ ok: true });
+      }).pipe(Effect.provide(Dpop.layer)),
   );
 });

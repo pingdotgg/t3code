@@ -5,10 +5,12 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { requireNativeModule } from "expo";
 import * as ExpoCrypto from "expo-crypto";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { perfProbe } from "../development/perf-probe-hooks";
 import * as SecureStore from "expo-secure-store";
 import { DpopProof } from "@t3tools/client-runtime/relay";
 import { DpopPublicJwk } from "@t3tools/shared/dpopCommon";
@@ -47,7 +49,8 @@ function toExpoDigestAlgorithm(algorithm: Digest.Algorithm): ExpoCrypto.CryptoDi
   }
 }
 
-// Hermes has no SubtleCrypto, so Effect's WebCrypto layers cannot back these services.
+// Hermes has no SubtleCrypto, so Effect's WebCrypto layers cannot back these services. Native
+// expo-crypto hashes synchronously in the promise executor, so this costs a microtask, not a task.
 const digest = (algorithm: Digest.Algorithm, data: Uint8Array) =>
   Effect.promise(async () => {
     const input = new Uint8Array(data.length);
@@ -83,12 +86,17 @@ interface NativeDpopKeys {
   dpopKeyMatches(privateKey: Uint8Array, publicKey: Uint8Array): Promise<boolean>;
   /** ES256 over the signing input, as the raw 64-byte `r‖s` pair. */
   signDpop(privateKey: Uint8Array, signingInput: Uint8Array): Promise<Uint8Array>;
+  /**
+   * Synchronous forms, so a launch connect signs in the task that starts it. A native build
+   * older than this bundle lacks them.
+   */
+  dpopKeyMatchesSync?: (privateKey: Uint8Array, publicKey: Uint8Array) => boolean;
+  signDpopSync?: (privateKey: Uint8Array, signingInput: Uint8Array) => Uint8Array;
 }
 
 // Platform crypto: in Hermes, @noble/curves blocks JS for about a second on its first P-256 key.
-// Imported lazily: loading `expo` at module scope breaks Node tests that import this file.
-const nativeDpopKeys = async () =>
-  (await import("expo")).requireNativeModule<NativeDpopKeys>("T3NativeControls");
+let dpopKeys: NativeDpopKeys | undefined;
+const nativeDpopKeys = () => (dpopKeys ??= requireNativeModule<NativeDpopKeys>("T3NativeControls"));
 
 function base64UrlToBytes(value: string): Uint8Array {
   return Result.getOrThrow(Base64Url.decode(value));
@@ -132,7 +140,7 @@ function privateJwkFromPrivateKey(
 export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
     const key = yield* Effect.tryPromise({
-      try: async () => (await nativeDpopKeys()).generateDpopKey(),
+      try: () => nativeDpopKeys().generateDpopKey(),
       catch: cloudDpopError(m(msg("Could not generate the DPoP key pair."))),
     });
     const publicJwk = yield* Effect.try({
@@ -146,21 +154,26 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
 const invalidStoredKey = () =>
   new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
 
-const storedKeyMatches = (privateJwk: DpopPrivateJwk) => {
+const requireMatch = (ok: boolean) => (ok ? Effect.void : Effect.fail(invalidStoredKey()));
+
+/** Throws when the stored key cannot be decoded; the returned check fails when it does not match. */
+const checkStoredKey = (privateJwk: DpopPrivateJwk): Effect.Effect<void, CloudDpopError> => {
   const { d, ...publicJwk } = privateJwk;
-  return nativeDpopKeys().then((keys) =>
-    keys.dpopKeyMatches(base64UrlToBytes(d), uncompressedPublicKeyFromJwk(publicJwk)),
+  const privateKey = base64UrlToBytes(d);
+  const publicKey = uncompressedPublicKeyFromJwk(publicJwk);
+  const keys = nativeDpopKeys();
+  if (keys.dpopKeyMatchesSync) return requireMatch(keys.dpopKeyMatchesSync(privateKey, publicKey));
+  const matches = keys.dpopKeyMatches(privateKey, publicKey);
+  // Observed here so a key that is never verified does not report an unhandled rejection.
+  matches.catch(() => undefined);
+  return Effect.tryPromise({ try: () => matches, catch: () => invalidStoredKey() }).pipe(
+    Effect.flatMap(requireMatch),
   );
 };
 
-const requireMatch = (matches: Promise<boolean>) =>
-  Effect.tryPromise({ try: () => matches, catch: () => invalidStoredKey() }).pipe(
-    Effect.flatMap((ok) => (ok ? Effect.void : Effect.fail(invalidStoredKey()))),
-  );
-
 /**
- * The saved key pair, or a new one. A saved key's native match check starts now, and `verified`
- * waits for it, so the check can overlap the caller's next step.
+ * The saved key pair, or a new one. A saved key's native match check runs now; on a native build
+ * without the synchronous check, `verified` waits for it so it can overlap the caller's next step.
  */
 const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyPair")(
   function* (): Effect.fn.Return<
@@ -178,12 +191,7 @@ const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyP
       );
       const { d: _d, ...publicJwk } = storedPrivateJwk;
       const verified = yield* Effect.try({
-        try: () => {
-          const matches = storedKeyMatches(storedPrivateJwk);
-          // Observed here so a key that is never verified does not report an unhandled rejection.
-          matches.catch(() => undefined);
-          return requireMatch(matches);
-        },
+        try: () => checkStoredKey(storedPrivateJwk),
         catch: () => invalidStoredKey(),
       });
       return { keyPair: { privateJwk: storedPrivateJwk, publicJwk }, verified };
@@ -208,9 +216,29 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
   },
 );
 
+let firstProofMarked = false;
+const markFirstProof = Effect.sync(() => {
+  if (firstProofMarked || !perfProbe) return;
+  firstProofMarked = true;
+  perfProbe.mark("dpop-proof-ready");
+});
+
+const signError = (cause: unknown) =>
+  new DpopProof.DpopProofError({ message: m(msg("Could not sign DPoP proof.")), cause });
+
+const signWithNativeKey = (privateKey: Uint8Array, signingInput: Uint8Array) =>
+  Effect.try({ try: nativeDpopKeys, catch: signError }).pipe(
+    Effect.flatMap(({ signDpopSync, signDpop }) =>
+      signDpopSync
+        ? Effect.try({ try: () => signDpopSync(privateKey, signingInput), catch: signError })
+        : Effect.tryPromise({ try: () => signDpop(privateKey, signingInput), catch: signError }),
+    ),
+    Effect.tap(markFirstProof),
+  );
+
 /**
- * The installation's DPoP key, signing with the platform's P-256. A saved key's native match
- * check runs while the caller hashes its thumbprint, and the first signature waits for it.
+ * The installation's DPoP key, signing with the platform's P-256. The first signature waits for
+ * the saved key's match check.
  */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const { keyPair, verified } = yield* loadOrCreateUnverifiedKeyPair();
@@ -223,16 +251,7 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
     sign: (signingInput) =>
       verified.pipe(
         Effect.mapError((cause) => new DpopProof.DpopProofError({ message: cause.message, cause })),
-        Effect.andThen(
-          Effect.tryPromise({
-            try: async () => (await nativeDpopKeys()).signDpop(privateKey, signingInput),
-            catch: (cause) =>
-              new DpopProof.DpopProofError({
-                message: m(msg("Could not sign DPoP proof.")),
-                cause,
-              }),
-          }),
-        ),
+        Effect.andThen(signWithNativeKey(privateKey, signingInput)),
       ),
   } satisfies DpopProof.DpopProofKey;
 });
