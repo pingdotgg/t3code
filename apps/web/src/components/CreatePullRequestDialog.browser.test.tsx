@@ -39,7 +39,6 @@ vi.mock("~/state/query", () => ({
         versionControlSystems: [],
         sourceControlProviders: [],
         labels: state.labels,
-        repositoryScoped: true,
         authors: [],
         references: [],
         truncated: false,
@@ -104,10 +103,8 @@ function setup(overrides: Partial<VcsStatusResult> = {}) {
   );
 }
 
-it("lets the user search, preview inline chips, remove, and submit labels when creating a PR", async () => {
-  await page.viewport(1024, 768);
-  setup();
-  await using _screen = await render(
+function renderControl() {
+  return render(
     <GitActionsControl
       threadRef={{
         environmentId: EnvironmentId.make("env-1"),
@@ -121,70 +118,44 @@ it("lets the user search, preview inline chips, remove, and submit labels when c
       showChanges={false}
     />,
   );
+}
+
+it("creates the PR with the labels picked in its dialog", async () => {
+  await page.viewport(1024, 768);
+  setup();
+  await using _screen = await renderControl();
 
   await page.getByRole("button", { name: "Push & create PR" }).click();
-  await expect.element(page.getByRole("dialog")).toBeVisible();
-
-  const search = page.getByRole("textbox", { name: "Search labels" });
-  const firstLabel = page.getByRole("option", { name: "no-greptile" });
-  const secondLabel = page.getByRole("option", { name: "enhancement" });
-  await search.click();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(firstLabel).toHaveFocus();
-  await userEvent.keyboard(" {ArrowDown} ");
-  await expect.element(secondLabel).toHaveFocus();
-  await expect.element(secondLabel).toHaveAttribute("aria-selected", "true");
-  await expect
-    .element(page.getByRole("listbox", { name: "Repository labels" }))
-    .toHaveAttribute("aria-multiselectable", "true");
-  await userEvent.keyboard("{Tab}");
-  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
-
-  await search.fill("enh");
-  await expect.element(page.getByRole("option", { name: "enhancement" })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: "bug" })).not.toBeInTheDocument();
-
-  await expect.element(page.getByRole("list", { name: "Selected labels" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Remove no-greptile" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Remove enhancement" })).toBeVisible();
-
-  await page.getByRole("button", { name: "Remove enhancement" }).click();
-  await expect
-    .element(page.getByRole("button", { name: "Remove enhancement" }))
-    .not.toBeInTheDocument();
-
-  await page.getByRole("dialog").getByRole("button", { name: "Push & create PR" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create pull request" });
+  await dialog.getByRole("combobox", { name: "Change labels" }).click();
+  await page.getByRole("option", { name: "no-greptile" }).click();
+  await page.getByRole("option", { name: "bug" }).click();
+  await page.getByRole("option", { name: "bug Applied" }).click();
+  await page.getByRole("combobox", { name: "Search labels" }).fill("enh");
+  await expect.element(page.getByRole("option", { name: "no-greptile" })).not.toBeInTheDocument();
+  await page.getByRole("option", { name: "enhancement" }).click();
+  await userEvent.keyboard("{Escape}");
+  await dialog.getByRole("button", { name: "Push & create PR" }).click();
 
   expect(state.run).toHaveBeenCalledWith(
-    expect.objectContaining({
-      action: "create_pr",
-      labels: ["no-greptile"],
-    }),
+    expect.objectContaining({ action: "create_pr", labels: ["no-greptile", "enhancement"] }),
   );
 });
 
 it("preserves selected labels across the default-branch confirmation dialog", async () => {
   await page.viewport(1024, 768);
   setup({ isDefaultRef: true, refName: "main" });
-  await using _screen = await render(
-    <GitActionsControl
-      threadRef={{
-        environmentId: EnvironmentId.make("env-1"),
-        threadId: ThreadId.make("thread-1"),
-      }}
-      owner={{
-        threadId: ThreadId.make("thread-1"),
-        projectId: ProjectId.make("project-1"),
-      }}
-      target={{ key: "/repo", cwd: "/repo", name: "t3code" }}
-      showChanges={false}
-    />,
-  );
+  await using _screen = await renderControl();
 
   await page.getByRole("button", { name: "Git action options" }).click();
   await page.getByRole("menuitem", { name: "Create PR", exact: true }).click();
+  await page.getByRole("combobox", { name: "Change labels" }).click();
   await page.getByRole("option", { name: "no-greptile" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Push & create PR" }).click();
+  await userEvent.keyboard("{Escape}");
+  await page
+    .getByRole("dialog", { name: "Create pull request" })
+    .getByRole("button", { name: "Create PR" })
+    .click();
 
   const confirmDialog = page.getByRole("dialog", { name: "Push & create PR from default ref?" });
   await expect.element(confirmDialog).toBeVisible();

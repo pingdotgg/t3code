@@ -18,7 +18,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
-  pullRequestLabelKey,
   resolvePullRequestAuthorFilter,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -711,15 +710,13 @@ function rankFilterOptions<A>(
     readonly textsOf: (item: A) => ReadonlyArray<string | null>;
     /** Ties keep the hosts' order instead of sorting by key. */
     readonly hostOrder?: boolean;
-    readonly exactKeys?: boolean;
   },
 ): { readonly items: ReadonlyArray<A>; readonly truncated: boolean } {
   const query = foldPullRequestCompletionSearch(input.query?.trim() ?? "");
   const unique = new Map<string, A>();
   for (const page of pages) {
     for (const item of page.items) {
-      const name = input.keyOf(item);
-      const key = input.exactKeys ? name : name.toLowerCase();
+      const key = input.keyOf(item).toLowerCase();
       if (!unique.has(key)) unique.set(key, item);
     }
   }
@@ -2901,11 +2898,10 @@ export const make = Effect.gen(function* () {
         );
         const { items, truncated } = rankFilterOptions([page], {
           query: input.query,
-          keyOf: (label) => pullRequestLabelKey(label.name, target.kind),
+          keyOf: (label) => label.name,
           textsOf: (label) => [label.name, label.description ?? null],
-          exactKeys: true,
         });
-        return { labels: items, authors: [], references: [], truncated, repositoryScoped: true };
+        return { labels: items, authors: [], references: [], truncated };
       }
       const pages = yield* gather<PullRequestLabel>((project) =>
         project.api.listRepositoryLabels?.(refOf(project)),

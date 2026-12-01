@@ -5883,17 +5883,5 @@
   "f8cfb0a4af931a49": "Favoriter",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
-  "1267cbcd8181240a": "Checka in, pusha och skapa {term, select, mr {en MR} cr {en ändringsbegäran} other {en PR}}",
-  "c85db9ac99efa605": "Pusha och skapa {term, select, mr {en MR} cr {en ändringsbegäran} other {en PR}}",
-  "a5c3147accb79692": "Skapa {term, select, mr {en MR} cr {en ändringsbegäran} other {en PR}}",
-  "995403364b571270": "Skapa {term, select, mr {en sammanslagningsbegäran} cr {en ändringsbegäran} other {en pull request}}",
-  "d5b59a6f58344df9": "Rensa",
-  "6f46c4abfd8723dc": "Det gick inte att läsa in etiketterna.",
-  "fe2ad968aa10be38": "Ingen etikett matchar sökningen.",
-  "36b7fbe31bde05f3": "Det här repot har inga etiketter.",
-  "45875444dc076992": "Du kan lägga till upp till {limit} etiketter när du skapar begäran.",
-  "57cf9916f5ec222f": "Etiketter (valfritt)",
-  "2764eab1d2853980": "Det här repot har fler etiketter än som listas här. Lägg till resten på värden.",
-  "6829b30ed8b74fa4": "Skriv för att söka efter fler etiketter på värden."
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
 }

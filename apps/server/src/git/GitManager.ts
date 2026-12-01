@@ -4610,11 +4610,12 @@ export const make = Effect.gen(function* () {
               )
           : { status: "skipped_not_requested" as const };
 
-        const labels = pr.status === "skipped_not_requested" ? undefined : input.labels;
-        const labelsProjectId = labels === undefined ? null : yield* resolveProjectId(input);
+        const skipLabels = pr.status === "skipped_not_requested" || input.labels === undefined;
+        const labelsProjectId = skipLabels ? null : yield* resolveProjectId(input);
         const labelsAdded =
-          labels === undefined ||
-          (labelsProjectId !== null && (yield* addLabels(labelsProjectId, pr, labels)));
+          pr.status === "skipped_not_requested" ||
+          input.labels === undefined ||
+          (labelsProjectId !== null && (yield* addLabels(labelsProjectId, pr, input.labels)));
 
         const completionToast = yield* buildCompletionToast(input.cwd, {
           action: input.action,

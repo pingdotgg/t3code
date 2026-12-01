@@ -1392,7 +1392,7 @@ it.effect("searches only the selected repository's labels from its worktree", ()
       repository: "acme/web",
       provider: "gitlab",
     });
-    const reads: Array<{ cwd: string; repository: string; query?: string | undefined }> = [];
+    const reads: Array<{ cwd: string; repository: string }> = [];
     const kind = SourceControlProviderKind.make("gitlab");
     let createsInSelectedRepo = true;
     const service = yield* makeService({
@@ -1426,43 +1426,23 @@ it.effect("searches only the selected repository's labels from its worktree", ()
         }),
       providers: [
         fakePullRequestProvider(kind, {
-          listRepositoryLabels: ({ cwd, repository, query }) => {
-            reads.push({ cwd, repository, query });
-            return query === "unavailable"
-              ? Effect.fail(requestFailed)
-              : Effect.succeed({
-                  items: [
-                    { name: "bug", color: null },
-                    { name: "Bug", color: null },
-                  ],
-                  truncated: false,
-                });
+          listRepositoryLabels: ({ cwd, repository }) => {
+            reads.push({ cwd, repository });
+            return Effect.succeed({ items: [{ name: "bug", color: null }], truncated: false });
           },
         }),
       ],
     });
     const input = { kind: "labels", projectId: api.id, repositoryCwd: "/worktrees/api" } as const;
     const initial = yield* service.filterOptions(input);
-    const searched = yield* service.filterOptions({ ...input, query: "bug" });
-    const failure = yield* Effect.flip(service.filterOptions({ ...input, query: "unavailable" }));
     createsInSelectedRepo = false;
     const mismatch = yield* Effect.flip(service.filterOptions(input));
-    assert.strictEqual(initial.repositoryScoped, true);
     assert.deepStrictEqual(
       initial.labels.map(({ name }) => name),
-      ["bug", "Bug"],
+      ["bug"],
     );
-    assert.deepStrictEqual(
-      searched.labels.map(({ name }) => name),
-      ["bug", "Bug"],
-    );
-    assert.strictEqual(failure._tag, "PullRequestOperationError");
     assert.include(mismatch.message, "different repository");
-    assert.deepStrictEqual(reads, [
-      { cwd: "/worktrees/api", repository: "acme/api", query: undefined },
-      { cwd: "/worktrees/api", repository: "acme/api", query: "bug" },
-      { cwd: "/worktrees/api", repository: "acme/api", query: "unavailable" },
-    ]);
+    assert.deepStrictEqual(reads, [{ cwd: "/worktrees/api", repository: "acme/api" }]);
   }),
 );
 

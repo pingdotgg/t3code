@@ -5877,17 +5877,5 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
-  "1267cbcd8181240a": "Confirmar, enviar y crear {term, select, mr {MR} cr {solicitud de cambio} other {PR}}",
-  "c85db9ac99efa605": "Enviar y crear {term, select, mr {MR} cr {solicitud de cambio} other {PR}}",
-  "a5c3147accb79692": "Crear {term, select, mr {MR} cr {solicitud de cambio} other {PR}}",
-  "995403364b571270": "Crear {term, select, mr {solicitud de fusión} cr {solicitud de cambio} other {solicitud de extracción}}",
-  "d5b59a6f58344df9": "Borrar",
-  "6f46c4abfd8723dc": "No se pudieron cargar las etiquetas.",
-  "fe2ad968aa10be38": "Ninguna etiqueta coincide con la búsqueda.",
-  "36b7fbe31bde05f3": "Este repositorio no tiene etiquetas.",
-  "45875444dc076992": "Puedes añadir hasta {limit} etiquetas al crear la solicitud.",
-  "57cf9916f5ec222f": "Etiquetas (opcional)",
-  "2764eab1d2853980": "Este repositorio tiene más etiquetas de las que aparecen aquí. Aplica el resto en el host.",
-  "6829b30ed8b74fa4": "Escribe para buscar más etiquetas en el servidor."
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }
