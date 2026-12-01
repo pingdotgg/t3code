@@ -36,6 +36,8 @@ import { ownerLevel } from "../people/KinAccess.ts";
 import { retell } from "../pulse/KinPulse.ts";
 import { billPaidFactKey } from "../work/statements/debitBill.ts";
 import * as BillSenders from "../work/billMail/billSenders.ts";
+import { leaverShown, runLeaver } from "../people/leaver.ts";
+import { LEAVER_OWNERS_ONLY } from "../work/deals.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
 import { paymentChange } from "../work/leadMoney.ts";
@@ -106,6 +108,7 @@ import {
   type CardDraw,
   CardPlan,
   type CorrectPlan,
+  type LeaverPlan,
   type InvoiceAmountPlan,
   type PaymentPlan,
   type RepaidPlan,
@@ -909,7 +912,50 @@ const billSenderEntry = define({
   }),
 });
 
-const KIN_CARD_ENTRIES = [billSenderEntry] as const;
+const leaverPlanShown = (plan: LeaverPlan) => {
+  const shown = leaverShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** When the removal the plan was drawn for still stands: a leaver back since is someone else's. */
+const stillGone = Effect.fn("KinActionCatalogue.stillGone")(function* (
+  orgId: KinOrgId,
+  plan: LeaverPlan,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ removedAt: number | null }>`SELECT removed_at AS "removedAt"
+    FROM kin_people WHERE org_id = ${orgId} AND person_id = ${plan.personId}`;
+  return row?.removedAt === plan.removedAt;
+});
+
+const leaverEntry = define({
+  name: "people.leaver",
+  kind: "leaver",
+  protected: true,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: LeaverPlan) => leaverPlanShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareLeaver")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "leaver") return yield* notTheKind();
+    if (!(yield* stillGone(ctx.orgId, plan)))
+      return yield* refuse(`${plan.personName} is back on the team.`);
+    return { plan, ...leaverPlanShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkLeaver")(function* (plan: LeaverPlan, ctx: TapCtx) {
+    if (!ctx.owner) return yield* LEAVER_OWNERS_ONLY;
+    if (!(yield* stillGone(ctx.tap.orgId, plan)))
+      return yield* stale(`${plan.personName} is back on the team`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runLeaver")(function* (plan: LeaverPlan, ctx: TapCtx) {
+    return yield* runLeaver(ctx.tap, plan, ctx.chat);
+  }),
+});
+
+const KIN_CARD_ENTRIES = [billSenderEntry, leaverEntry] as const;
 
 /** What only an agent's live call can seal: its turn's own chat and writer go into the plan. */
 const liveCall = (ctx: AgentCtx) =>

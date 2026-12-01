@@ -37,6 +37,7 @@ export const MONEY_ACTIONS = {
  */
 export const KIN_CARD_ACTIONS = {
   "bills.sender": "bill_sender",
+  "people.leaver": "leaver",
 } as const;
 
 /**

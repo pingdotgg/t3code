@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { DAY_MS } from "../durations.ts";
 import { recordReceipt } from "../gendocs/receipts.ts";
 import {
+  arjun,
   at,
   askTurn,
   layer,
@@ -210,6 +211,36 @@ const KIN_CARD_FIXTURES = {
       change: sender("declined", null),
       again: sender("candidate", "run-bills.sender").pipe(Effect.as({ input, ctx: hostCtx })),
       witness: env.sql`SELECT state FROM kin_bill_senders WHERE org_id = ${orgId}`,
+    };
+  }),
+  "people.leaver": Effect.fn("test.leaver")(function* (env: Env) {
+    const { row: client } = yield* env.records.create(orgId, writer, {
+      list: "clients",
+      title: "Bluefin Cold Stores",
+      owner: { _tag: "person", personId: arjun.personId },
+      originKey: "arjun-client",
+    });
+    yield* env.sql`UPDATE kin_records SET category = 'client', state = 'open'
+      WHERE org_id = ${orgId} AND record_id = ${client.recordId}`;
+    const removedAt = started - DAY_MS;
+    const gone = (at: number | null) =>
+      env.sql`UPDATE kin_people SET removed_at = ${at}
+        WHERE org_id = ${orgId} AND person_id = ${arjun.personId}`;
+    yield* gone(removedAt);
+    const input = {
+      plan: {
+        kind: "leaver" as const,
+        personId: arjun.personId,
+        personName: "Arjun",
+        removedAt,
+        to: { personId: meera.personId, name: "Meera" },
+      },
+    };
+    return {
+      ready: { input, ctx: hostCtx },
+      change: gone(null),
+      again: gone(removedAt).pipe(Effect.as({ input, ctx: hostCtx })),
+      witness: env.records.get(orgId, client.key).pipe(Effect.map((row) => row?.ownerId)),
     };
   }),
 };
@@ -577,6 +608,7 @@ it("who may tap each action is the owner level, but for a task's own people", ()
     ),
     {
       "bills.sender": ["owner_level", false],
+      "people.leaver": ["owner_level", true],
       "task.done": ["turn_people", false],
       "task.drop": ["turn_people", false],
       "list.create": ["owner_level", false],
