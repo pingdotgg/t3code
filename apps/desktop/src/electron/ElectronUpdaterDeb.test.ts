@@ -67,12 +67,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         yield* fileSystem.makeDirectory(bin);
         const tools = {
           pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
-          // Finishes only once the main event loop sees it start and writes the release marker.
-          dpkg: `touch '${startedPath}'\nfor _ in $(seq 100); do\n  [ -f '${releasedPath}' ] && echo "$@" > '${installedPath}' && exit 0\n  sleep 0.05\ndone\nexit 1`,
+          // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
+          // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
+          dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
           "apt-get": "exit 1",
         };
         for (const [name, script] of Object.entries(tools)) {
-          yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/sh\n${script}\n`);
+          yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
           yield* fileSystem.chmod(path.join(bin, name), 0o755);
         }
         yield* Effect.acquireRelease(
@@ -95,7 +96,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             NodeFS.watch(dir, (_event, name) => {
-              if (name === "started") NodeFS.writeFileSync(releasedPath, "");
+              if (name !== "started") return;
+              // Non-blocking: once dpkg has given up there is no reader, and the open fails instead
+              // of wedging the main thread.
+              try {
+                const fifo = NodeFS.openSync(
+                  releasedPath,
+                  NodeFS.constants.O_WRONLY | NodeFS.constants.O_NONBLOCK,
+                );
+                NodeFS.writeSync(fifo, "\n");
+                NodeFS.closeSync(fifo);
+              } catch {}
             }),
           ),
           (watcher) => Effect.sync(() => watcher.close()),
