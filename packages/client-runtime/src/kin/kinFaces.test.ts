@@ -161,7 +161,8 @@ describe("kinLastTurnFailed", () => {
     expect(kinLastTurnFailed([posted("m1"), posted("kin-failed:w1")])).toBe(true);
     expect(kinLastTurnFailed([posted("kin-no-reply:w1"), posted("m2")])).toBe(false);
     expect(kinLastTurnFailed([posted("kin-partway:w1"), posted("m2", true)])).toBe(true);
-    expect(kinLastTurnFailed([posted("kin-retrying:w1")])).toBe(false);
+    expect(kinLastTurnFailed([posted("kin-retrying:w1")])).toBe(true);
+    expect(kinLastTurnFailed([posted("kin-retrying:w1"), posted("m2")])).toBe(false);
     expect(kinLastTurnFailed([])).toBe(false);
   });
 });

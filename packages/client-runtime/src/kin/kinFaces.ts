@@ -134,7 +134,10 @@ export function kinLastTurnFailed(
   const last = messages.findLast(
     (message) => message.status === "posted" && message.progress !== true,
   );
-  return last !== undefined && kinFailedTurnNotice(last);
+  // "Couldn't start … trying again" reads as a failure too, until a retry posts something newer.
+  return (
+    last !== undefined && (kinFailedTurnNotice(last) || last.messageId.startsWith("kin-retrying:"))
+  );
 }
 
 /** The newest message a person posted in the chat: when it changes, the face notices. */

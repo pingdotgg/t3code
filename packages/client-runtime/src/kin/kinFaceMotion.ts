@@ -9,6 +9,12 @@ import type { KinFaceState } from "./kinFaces.ts";
 /** What the face shows: its state, or asleep after a long quiet. */
 export type KinFacePose = KinFaceState | "dozing";
 
+/**
+ * blobatar's pebble spans about 70% of its square at its longest, so a face on an
+ * open chat is drawn this much larger than its box: the pebble itself, not its margin, fills it.
+ */
+export const KIN_FACE_ZOOM = 1.4;
+
 /** One layer's transform. `x`/`y` are fractions of the face's size; `r` is degrees. */
 export interface KinFaceTransform {
   readonly x?: number;
@@ -50,7 +56,7 @@ export const KIN_FACE_REST: Record<
   idle: { body: {}, eyes: {} },
   dozing: { body: { y: 0.04, sx: 1.05, sy: 0.93 }, eyes: {} },
   thinking: { body: { r: -7 }, eyes: { x: 0.03, y: -0.04 } },
-  reading: { body: { r: 4, y: 0.015 }, eyes: { y: 0.06 } },
+  reading: { body: { r: 4, y: 0.015 }, eyes: { y: 0.03 } },
   writing: { body: { r: -3, sx: 1.02, sy: 0.97 }, eyes: { y: 0.04 } },
   tool: { body: { sy: 0.98, sx: 1.01 }, eyes: {} },
   waiting: { body: { y: -0.02, sx: 0.97, sy: 1.04 }, eyes: { sx: 1.08, sy: 1.08 } },
@@ -317,18 +323,18 @@ export const KIN_FACE_GESTURES = {
     { t: 0.12, body: { sx: 1.16, sy: 0.82, y: 0.04 }, ease: "in" },
     {
       t: 0.36,
-      body: { sx: 0.88, sy: 1.18, y: -0.42, r: -10 },
+      body: { sx: 0.88, sy: 1.18, y: -0.26, r: -10 },
       eyes: { sx: 1.2, sy: 1.2 },
       ease: "out",
     },
     {
       t: 0.5,
-      body: { sx: 0.97, sy: 1.05, y: -0.44, r: 10 },
+      body: { sx: 0.97, sy: 1.05, y: -0.28, r: 10 },
       eyes: { sx: 1.2, sy: 1.2 },
       ease: "inOut",
     },
     { t: 0.64, body: { sx: 1.15, sy: 0.84, y: 0 }, ease: "in" },
-    { t: 0.75, body: { sx: 0.95, sy: 1.07, y: -0.13 }, ease: "out" },
+    { t: 0.75, body: { sx: 0.95, sy: 1.07, y: -0.09 }, ease: "out" },
     { t: 0.86, body: { sx: 1.06, sy: 0.94, y: 0 }, ease: "in" },
     { t: 1, ease: "back" },
   ),

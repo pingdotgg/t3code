@@ -3,6 +3,7 @@ import { createKinFaceMotion } from "@t3tools/client-runtime/kin/kinFaceBeats";
 import {
   KIN_FACE_GESTURES,
   KIN_FACE_REST,
+  KIN_FACE_ZOOM,
   kinFaceLayers,
   kinFaceSeed,
   type KinFaceEase,
@@ -26,6 +27,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
+import { View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { useAppActive, useReduceMotionEnabled } from "../../../lib/appState";
@@ -46,7 +48,7 @@ export interface KinFace {
 
 const NO_MESSAGES: ReadonlyArray<KinMessage> = [];
 
-const lookingDown: Expression = { ...idle, p: { ...idle.p, edy: 14, esy: 0.85 } };
+const lookingDown: Expression = { ...idle, p: { ...idle.p, edy: 8, esy: 0.85 } };
 const determined: Expression = { ...idle, p: { ...idle.p, esx: 1.2, esy: 0.7, tilt: -6 } };
 
 // Reading looks down at the page, writing narrows in concentration, thinking looks up and away,
@@ -90,8 +92,16 @@ export function KinAgentFace(props: {
     canMove,
   );
   const pose: KinFacePose = resting && dozing ? "dozing" : shown;
-  if (!canMove) return <Blobatar name={props.seed} size={props.size} expression={POSE[pose]} />;
-  return <LiveFace seed={props.seed} size={props.size} pose={pose} />;
+  const drawn = Math.round(props.size * KIN_FACE_ZOOM);
+  return (
+    <View style={{ width: props.size, height: props.size }} className="items-center justify-center">
+      {canMove ? (
+        <LiveFace seed={props.seed} size={drawn} pose={pose} />
+      ) : (
+        <Blobatar name={props.seed} size={drawn} expression={POSE[pose]} />
+      )}
+    </View>
+  );
 }
 
 const EASE: Record<KinFaceEase, ReturnType<typeof Easing.bezier>> = {

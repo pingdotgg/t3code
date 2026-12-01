@@ -3,6 +3,7 @@ import { createKinFaceMotion } from "@t3tools/client-runtime/kin/kinFaceBeats";
 import {
   KIN_FACE_GESTURES,
   KIN_FACE_REST,
+  KIN_FACE_ZOOM,
   kinFaceLayers,
   kinFaceSeed,
   type KinFaceEase,
@@ -35,7 +36,7 @@ export interface KinFace {
 
 const NO_MESSAGES: ReadonlyArray<KinMessage> = [];
 
-const lookingDown: Expression = { ...idle, p: { ...idle.p, edy: 14, esy: 0.85 } };
+const lookingDown: Expression = { ...idle, p: { ...idle.p, edy: 8, esy: 0.85 } };
 const determined: Expression = { ...idle, p: { ...idle.p, esx: 1.2, esy: 0.7, tilt: -6 } };
 
 // Reading looks down at the page, writing narrows in concentration, thinking looks up and away,
@@ -68,15 +69,23 @@ export function KinAgentFace(props: {
     props.face.landing?.turn ?? null,
     props.face.landing?.messages ?? NO_MESSAGES,
   );
-  if (!props.face.live)
-    return <Blobatar name={props.seed} size={props.size} expression={POSE[shown]} alt="" />;
+  const drawn = Math.round(props.size * KIN_FACE_ZOOM);
   return (
-    <LiveFace
-      seed={props.seed}
-      size={props.size}
-      shown={shown}
-      quietSince={props.face.quietSince ?? null}
-    />
+    <span
+      className="inline-flex flex-none items-center justify-center"
+      style={{ width: props.size, height: props.size }}
+    >
+      {props.face.live ? (
+        <LiveFace
+          seed={props.seed}
+          size={drawn}
+          shown={shown}
+          quietSince={props.face.quietSince ?? null}
+        />
+      ) : (
+        <Blobatar name={props.seed} size={drawn} expression={POSE[shown]} alt="" />
+      )}
+    </span>
   );
 }
 
