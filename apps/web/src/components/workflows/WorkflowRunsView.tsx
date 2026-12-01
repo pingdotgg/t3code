@@ -455,22 +455,6 @@ export function WorkflowRunsView({
                 </SelectPopup>
               </Select>
             )}
-            {kinds.length === 0 || kind !== EVERY_KIND ? null : (
-              <ul aria-label={gt("Questions by kind")} className="text-xs text-muted-foreground">
-                {kinds.map((candidate) => (
-                  <li key={candidate.kind}>
-                    <button
-                      type="button"
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-1 py-0.5 text-start hover:bg-accent hover:text-foreground"
-                      onClick={() => pickKind(candidate.kind)}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{kindLabel(candidate)}</span>
-                      <span className="tabular-nums">{candidate.count}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
             {section === null ? null : (
               <p className="px-1 text-xs text-muted-foreground">
                 {workflowTriggerLine(section, m)}
