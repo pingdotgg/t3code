@@ -758,12 +758,14 @@ function heredocBodyEnd(
       const newlineIndex = command.indexOf("\n", cursor);
       const lineEnd = newlineIndex === -1 ? command.length : newlineIndex;
       const rawLine = command.slice(cursor, lineEnd);
-      // bash and zsh drop a backslash-newline in an unquoted body and compare the
-      // joined line with the delimiter, so a physical line alone does not end it.
+      // Shells drop a backslash-newline in an unquoted body, so a physical line alone
+      // does not end it. bash and zsh match the joined line and dash does not, so a
+      // delimiter formed across a continuation leaves the body end unknown.
       const line = continued + rawLine.replace(/\r$/u, "");
       const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
       cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
       if (comparableLine === heredoc.delimiter) {
+        if (continued !== "") return null;
         foundDelimiter = true;
         break;
       }

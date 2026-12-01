@@ -241,7 +241,8 @@ describe("commandProgramName", () => {
     [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
     [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
     [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
-    [": <<EOF\nEO\\\nF\nprintf ok\n", "printf"],
+    [": <<EOF\nEO\\\nF\nprintf ok\n", null],
+    ["dash -c ': <<EOF\nEO\\\nF\nprintf ok\n'", null],
   ])(
     "joins continued lines before matching an unquoted heredoc delimiter: %s",
     (command, program) => {
