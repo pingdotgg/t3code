@@ -67,6 +67,25 @@ function makeRow(
   };
 }
 
+it("reads before a rolled-back history anchor even after new rows occupy its old position", () => {
+  const beforeRollback = Array.from({ length: 974 }, (_, index) => makeRow(index));
+  const initial = selectRecentTimelineWindow({ items: beforeRollback, snapshotSequence: 1 });
+  expect(initial.items[0]?.item.ordinal).toBe(900);
+  const afterRollback = [
+    ...beforeRollback.slice(0, 299),
+    ...Array.from({ length: 900 }, (_, index) => makeRow(1200 + index)),
+  ].map((row, position) => ({ ...row, position }));
+
+  const older = selectHistoryPageFromCursor({
+    items: afterRollback,
+    cursor: initial.nextCursor!,
+    snapshotSequence: 2,
+  });
+  expect(older.items.map((row) => row.item.ordinal)).toEqual(
+    Array.from({ length: 75 }, (_, index) => 225 + index),
+  );
+});
+
 function makeTurnStart(
   index: number,
   createdBy: "user" | "agent",

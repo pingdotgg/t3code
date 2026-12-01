@@ -313,23 +313,27 @@ export function applyHistoryRangeMeta(
   ];
   for (const { top, cursor, seamItemId, ordinal: below, above } of stretches) {
     const landed = fresh.filter((row) => row.item.ordinal > above && row.item.ordinal < below);
+    const requested = cursor === requestCursor && page.detached !== true;
+    const coversStart = reachesStart || range.some((row) => row.item.ordinal <= above);
     if (landed.length === 0) {
-      // A page asked from this stretch that brought nothing new for it has closed it.
       if (top && reachesStart) {
         historyCursor = null;
         hasMoreHistory = false;
-      } else if (cursor !== requestCursor || page.detached === true) {
-        if (!top) gaps.push({ cursor, seamItemId, ordinal: below });
-      } else if (top) {
+      } else if (top && requested) {
         historyCursor = page.nextCursor;
         hasMoreHistory = page.hasMoreHistory;
+      } else if (!top && (!requested || !coversStart)) {
+        // A cursor issued before the server kept seam ordinals can land on newer held rows.
+        gaps.push({
+          cursor: requested ? (page.nextCursor ?? cursor) : cursor,
+          seamItemId,
+          ordinal: below,
+        });
       }
       continue;
     }
-    const openAbove = !reachesStart && !range.some((row) => row.item.ordinal <= above);
-    const openBelow =
-      (cursor !== requestCursor || page.detached === true) &&
-      !range.some((row) => row.item.ordinal >= below);
+    const openAbove = !coversStart;
+    const openBelow = !requested && !range.some((row) => row.item.ordinal >= below);
     if (top) {
       historyCursor = openAbove ? page.nextCursor : null;
       hasMoreHistory = openAbove;

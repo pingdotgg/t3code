@@ -62,6 +62,7 @@ export type ThreadHistoryCursorPayload = {
   readonly st: string;
   readonly si: string;
   readonly p: number;
+  readonly o?: number;
   readonly inclusive?: boolean;
 };
 
@@ -152,6 +153,7 @@ export function encodeThreadHistoryCursor(input: {
   readonly sourceThreadId: ThreadId | string;
   readonly sourceItemId: TurnItemId | string;
   readonly position: number;
+  readonly ordinal?: number | undefined;
   readonly inclusive?: boolean;
 }): string {
   return encodeCursorPayload({
@@ -160,6 +162,7 @@ export function encodeThreadHistoryCursor(input: {
     st: String(input.sourceThreadId),
     si: String(input.sourceItemId),
     p: input.position,
+    ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
   });
 }
@@ -194,6 +197,8 @@ export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPa
     typeof parsed.p !== "number" ||
     !Number.isInteger(parsed.p) ||
     parsed.p < 0 ||
+    ("o" in parsed &&
+      (typeof parsed.o !== "number" || !Number.isInteger(parsed.o) || parsed.o < 0)) ||
     ("inclusive" in parsed && typeof parsed.inclusive !== "boolean")
   ) {
     throw new InvalidThreadHistoryCursorError();
@@ -415,6 +420,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           sourceThreadId: oldest.sourceThreadId,
           sourceItemId: oldest.sourceItemId,
           position: oldest.position,
+          ordinal: oldest.visibility === "local" ? oldest.item.ordinal : undefined,
         })
       : null;
 
@@ -451,7 +457,20 @@ export function findCursorEndIndex(
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
   }
-  // Inclusive deferred cursors carry source ordinals; ordinary cursors carry visible positions.
+  // Rollback can hide the anchor and shift every newer row's visible position.
+  const ordinal = cursor.o;
+  if (ordinal !== undefined) {
+    const boundary = items.findIndex(
+      (row) =>
+        row.visibility === "local" &&
+        String(row.sourceThreadId) === cursor.st &&
+        row.item.ordinal !== undefined &&
+        (row.item.ordinal > ordinal ||
+          (row.item.ordinal === ordinal && String(row.sourceItemId) >= cursor.si)),
+    );
+    return boundary === -1 ? items.length : boundary;
+  }
+  // Inclusive deferred cursors carry source ordinals. Older history cursors carry positions.
   const byPosition = items.findIndex((row) =>
     cursor.inclusive
       ? String(row.sourceThreadId) === cursor.st && (row.item.ordinal ?? row.position) > cursor.p

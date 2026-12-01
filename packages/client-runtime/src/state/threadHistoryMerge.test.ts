@@ -126,6 +126,29 @@ describe("threadHistoryMerge", () => {
     ]);
   });
 
+  it("keeps a gap when its stale cursor returns only newer rows already loaded", () => {
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-10",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900 }],
+    };
+    const visible = [row(9), row(19), row(1725), row(1799)];
+    const overlap = { items: visible.slice(2), nextCursor: "before-1726", hasMoreHistory: true };
+    const next = applyHistoryRangeMeta(history, visible, overlap, "before-900");
+    expect(next.gaps).toEqual([{ cursor: "before-1726", seamItemId: "item-899", ordinal: 900 }]);
+
+    const fill = {
+      items: [row(19), row(20), row(298)],
+      nextCursor: "before-20",
+      hasMoreHistory: true,
+    };
+    expect(applyHistoryRangeMeta(next, visible, fill, "before-1726")).toMatchObject({
+      historyCursor: "before-10",
+    });
+    expect(applyHistoryRangeMeta(next, visible, fill, "before-1726").gaps).toBeUndefined();
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];
