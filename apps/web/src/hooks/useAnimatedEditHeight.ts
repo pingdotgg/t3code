@@ -56,16 +56,27 @@ export function useAnimatedEditHeight(options: {
     };
     for (const type of EDIT_EVENTS) window.addEventListener(type, markAction, true);
 
+    const announceSettled = () =>
+      container.dispatchEvent(new Event(EDIT_HEIGHT_SETTLED_EVENT, { bubbles: true }));
+
     const onContentResize = () => {
       // A running animation overrides the container's height, so it reports where the motion is.
       const shownHeight = container.getBoundingClientRect().height;
       const from = running === null ? settledHeight : shownHeight;
+      const wasAnimating = running !== null;
       running?.cancel();
       running = null;
       const naturalHeight = container.getBoundingClientRect().height;
       settledHeight = naturalHeight;
-      if (!isEnabled() || performance.now() - lastActionAt > EDIT_WINDOW_MS) return;
-      if (Math.abs(from - naturalHeight) < MIN_ANIMATED_DELTA_PX) return;
+      if (
+        !isEnabled() ||
+        performance.now() - lastActionAt > EDIT_WINDOW_MS ||
+        Math.abs(from - naturalHeight) < MIN_ANIMATED_DELTA_PX
+      ) {
+        // The cancelled easing owed observers its end size, and nothing else will report it.
+        if (wasAnimating) announceSettled();
+        return;
+      }
       const animation = container.animate(
         // `clip`, not `hidden`: a hidden box is still scrollable, and moving the caret to a line
         // below the easing edge scrolls it, so the top lines slide away under the clip.
@@ -80,7 +91,7 @@ export function useAnimatedEditHeight(options: {
         if (running !== animation) return;
         running = null;
         // The last easing frame can already report the end size, which observers skipped.
-        container.dispatchEvent(new Event(EDIT_HEIGHT_SETTLED_EVENT, { bubbles: true }));
+        announceSettled();
       };
     };
     const attach = (content: HTMLElement) => {

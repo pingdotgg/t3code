@@ -500,6 +500,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const { resizingState, growthState } = props;
   const { isResizing, growth } = compactEditor;
+  const slotHidden = props.hidden;
   useAnimatedReaction(
     () => isResizing.value,
     (resizing) => {
@@ -507,12 +508,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     [resizingState],
   );
+  // A hidden composer takes no room, so the screen must not compensate for its draft's growth.
   useAnimatedReaction(
-    () => growth.value,
+    () => (slotHidden ? 0 : growth.value),
     (current) => {
       if (growthState) growthState.set(current);
     },
-    [growthState],
+    [growthState, slotHidden],
   );
   const showsCompactDictation = isVoiceInputPresented;
   const isToolbarVisible = isVoiceInputPresented;

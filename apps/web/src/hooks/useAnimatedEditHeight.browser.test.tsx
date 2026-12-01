@@ -12,16 +12,20 @@ import {
 function Probe(props: { enabled?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(1);
+  const [off, setOff] = useState(false);
   useAnimatedEditHeight({
     containerRef,
     contentSelector: "[data-content]",
     instance: null,
-    enabled: props.enabled ?? true,
+    enabled: (props.enabled ?? true) && !off,
   });
   return (
     <div>
       <button type="button" onClick={() => setLines((current) => current + 2)}>
         grow
+      </button>
+      <button type="button" onClick={() => setOff(true)}>
+        disable
       </button>
       <input data-outside aria-label="elsewhere" />
       <form>
@@ -45,16 +49,20 @@ const typeInEditor = () =>
     .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
 // A dispatched click is not a pointer or key action, so only the explicit keydown counts as one.
-async function grow(screen: {
-  getByRole: (role: "button", options: { name: string }) => { element(): Element };
-}) {
+async function press(
+  screen: {
+    getByRole: (role: "button", options: { name: string }) => { element(): Element };
+  },
+  name: string,
+) {
   await act(() =>
     screen
-      .getByRole("button", { name: "grow" })
+      .getByRole("button", { name })
       .element()
       .dispatchEvent(new MouseEvent("click", { bubbles: true })),
   );
 }
+const grow = (screen: Parameters<typeof press>[0]) => press(screen, "grow");
 
 describe("useAnimatedEditHeight", () => {
   it("eases a size change that follows a user action", async () => {
@@ -87,6 +95,20 @@ describe("useAnimatedEditHeight", () => {
     container().getAnimations()[0]!.finish();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
     expect(isEditHeightAnimating(document.body)).toBe(false);
+    document.removeEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
+  });
+
+  it("announces the end size when a resize cancels the easing without starting another", async () => {
+    await using screen = await render(<Probe />, { router: false });
+    const settled = vi.fn();
+    document.addEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
+    typeInEditor();
+    await grow(screen);
+    await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
+    await press(screen, "disable");
+    await grow(screen);
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
+    expect(container().getAnimations()).toHaveLength(0);
     document.removeEventListener(EDIT_HEIGHT_SETTLED_EVENT, settled);
   });
 
