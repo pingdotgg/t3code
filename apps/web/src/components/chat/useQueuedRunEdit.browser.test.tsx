@@ -469,12 +469,17 @@ describe("useQueuedRunEdit", () => {
     };
     const terminal = terminalContextRecord(terminalDraft);
     const threadOnly = MessageId.make("message-thread");
+    const withReply = MessageId.make("message-reply");
+    const withStaleReply = MessageId.make("message-stale-reply");
     const withTerminal = MessageId.make("message-terminal");
     const threadText = `see ${formatInlineContextReference(threadContextReference(thread))}`;
-    // A save keeps a terminal record even after its chip left the text; the stash cannot.
+    const replyText = `${REPLY_REFERENCE} check the tests`;
+    // A save keeps a terminal or unreferenced reply record even after its chip left the text; the stash cannot.
     const terminalText = "see the output";
     const messages = [
       { id: threadOnly, text: threadText, context: { version: 1, records: [thread] } },
+      { id: withReply, text: replyText, context: { version: 1, records: [REPLY] } },
+      { id: withStaleReply, text: "check the tests", context: { version: 1, records: [REPLY] } },
       { id: withTerminal, text: terminalText, context: { version: 1, records: [terminal] } },
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));
@@ -488,6 +493,26 @@ describe("useQueuedRunEdit", () => {
       }),
     );
     expect(requireHook(hook).canMoveEditToStash).toBe(true);
+
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId: withReply,
+        text: replyText,
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId: withStaleReply,
+        text: "check the tests",
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(false);
 
     await act(() =>
       requireHook(hook).beginEdit({
