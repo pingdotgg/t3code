@@ -758,10 +758,9 @@ export const make = Effect.gen(function* () {
       }),
     listLabelCandidates: Effect.fn("ForgejoPullRequestProvider.listLabelCandidates")(
       function* (input) {
-        const [pr, labels] = yield* Effect.all(
-          [getPull(input), page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel)],
-          { concurrency: 2 },
-        );
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
+        });
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -815,7 +814,7 @@ export const make = Effect.gen(function* () {
       },
     ),
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
-      const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
+      const labels = yield* readLabels(input);
       const selected = labels.items.filter((label) => input.labels.includes(label.name));
       if (selected.length !== input.labels.length)
         return yield* failure("setLabels", "One or more requested labels could not be found.");

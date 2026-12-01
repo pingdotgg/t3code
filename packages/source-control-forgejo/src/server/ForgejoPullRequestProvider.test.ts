@@ -314,6 +314,7 @@ const labelPage = (value: unknown) =>
 
 it.effect("lists organization labels after repository labels, tolerating a personal owner", () =>
   Effect.gen(function* () {
+    const writes: Array<{ method: string | undefined; path: string; body: unknown }> = [];
     const make = (
       orgLabels: ReturnType<typeof labelPage> | Effect.Effect<never, ForgejoCli.ForgejoCliError>,
     ) =>
@@ -322,10 +323,32 @@ it.effect("lists organization labels after repository labels, tolerating a perso
           Layer.mock(ForgejoCli.ForgejoCli)({
             api: (input) => {
               const [route] = input.path.split("?");
+              if (input.method === "POST" || input.method === "DELETE") {
+                writes.push({ method: input.method, path: route ?? "", body: input.body });
+                return labelPage("");
+              }
               if (route === "repos/forgejo/acme/web/labels") {
                 return labelPage([{ id: 3, name: "bug", color: "d73a4a" }]);
               }
               if (route === "orgs/acme/labels") return orgLabels;
+              if (route === "repos/forgejo/acme/web/pulls/3") {
+                return labelPage({
+                  number: 3,
+                  title: "Tighten auth",
+                  body: "",
+                  html_url: "https://forge.example:3000/forgejo/acme/web/pulls/3",
+                  user: { login: "maria" },
+                  state: "open",
+                  merged: false,
+                  head: { ref: "feature", sha: "head-sha", repo: null },
+                  base: { ref: "main", sha: "base-sha", repo: null },
+                  created_at: "2026-10-12T00:00:00Z",
+                  updated_at: "2026-10-12T00:00:00Z",
+                  closed_at: null,
+                  merged_at: null,
+                  labels: [{ id: 101, name: "security", color: "ff0000" }],
+                });
+              }
               return Effect.die(`unexpected route ${route}`);
             },
           }),
@@ -346,6 +369,24 @@ it.effect("lists organization labels after repository labels, tolerating a perso
       ],
       truncated: false,
     });
+    const pull = { ...input, number: 3 };
+    assert.deepStrictEqual(yield* org.listLabelCandidates!(pull), {
+      candidates: [
+        { name: "bug", color: "d73a4a", description: null, isApplied: false },
+        { name: "security", color: "ff0000", description: null, isApplied: true },
+      ],
+      truncated: false,
+    });
+    yield* org.setLabels!({ ...pull, labels: ["bug", "security"], applied: true });
+    yield* org.setLabels!({ ...pull, labels: ["security"], applied: false });
+    assert.deepStrictEqual(writes, [
+      {
+        method: "POST",
+        path: "repos/forgejo/acme/web/issues/3/labels",
+        body: { labels: [3, 101] },
+      },
+      { method: "DELETE", path: "repos/forgejo/acme/web/issues/3/labels/101", body: undefined },
+    ]);
 
     const personal = yield* make(
       Effect.fail(
