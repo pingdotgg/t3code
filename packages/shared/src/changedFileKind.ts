@@ -22,18 +22,22 @@ export function summarizeChangedFiles(
 }
 
 const GENERATED_FILES = new Set([
+  ".terraform.lock.hcl",
   "bun.lock",
   "bun.lockb",
   "cargo.lock",
+  "cartfile.resolved",
   "composer.lock",
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
   "go.sum",
+  "go.work.sum",
   "gradle.lockfile",
   "mix.lock",
   "npm-shrinkwrap.json",
   "package-lock.json",
+  "package.resolved",
   "packages.lock.json",
   "pipfile.lock",
   "pnpm-lock.yaml",

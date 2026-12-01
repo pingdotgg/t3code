@@ -57,6 +57,10 @@ describe("orderDiffFilesForReview", () => {
     "poetry.lock",
     "Pipfile.lock",
     "flake.lock",
+    "Package.resolved",
+    ".terraform.lock.hcl",
+    "go.work.sum",
+    "Cartfile.resolved",
   ])("places the %s lockfile after source like other lockfiles", (lockfile) => {
     expect(order([file(lockfile), file("package.json"), file("src/index.ts")])).toEqual([
       "package.json",

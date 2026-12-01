@@ -26,6 +26,10 @@ const GENERATED_FILE_NAMES = new Set([
   "Podfile.lock",
   "pubspec.lock",
   "mix.lock",
+  "Package.resolved",
+  ".terraform.lock.hcl",
+  "go.work.sum",
+  "Cartfile.resolved",
 ]);
 const GENERATED_DIRECTORIES = new Set([
   "__snapshots__",
