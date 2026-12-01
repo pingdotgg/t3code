@@ -637,11 +637,11 @@ const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 // Cut at a grapheme boundary: never a mark off its letter, half a flag or a joined emoji.
 function cutText(value: string, end: number): string {
   let cut = 0;
-  for (const { index } of textGraphemes.segment(value)) {
-    if (index > end) break;
-    cut = index;
+  for (const { index, segment } of textGraphemes.segment(value)) {
+    if (index + segment.length > end) break;
+    cut = index + segment.length;
   }
-  return end >= value.length ? value : value.slice(0, cut);
+  return value.slice(0, cut);
 }
 
 function truncateText(
