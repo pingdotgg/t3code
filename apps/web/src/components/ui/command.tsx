@@ -85,14 +85,26 @@ function CommandDialogPopup({
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (type) => {
-    const active = finalFocus === undefined || finalFocus === true ? document.activeElement : null;
-    if (active && active !== document.body && !popupRef.current?.contains(active)) return false;
-    const next = typeof finalFocus === "function" ? finalFocus(type) : (finalFocus ?? true);
-    const el = next && typeof next === "object" ? ("current" in next ? next.current : next) : null;
-    if (next === false || next === undefined || canFocus(el)) return el ?? false;
+  // A popup open under the palette had focus, and that element is hidden once the popup closes,
+  // so fall back to the popup's trigger.
+  const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
+    const next = typeof finalFocus === "function" ? finalFocus(closeType) : (finalFocus ?? true);
+    if (next === false || next === undefined) return false;
+    // A function makes the return explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; keep that check for the default.
+    const active = document.activeElement;
+    if (
+      next === true &&
+      typeof finalFocus !== "function" &&
+      active &&
+      active !== document.body &&
+      !popupRef.current?.contains(active)
+    )
+      return false;
+    const target = next === true || next === null ? null : "current" in next ? next.current : next;
+    if (canFocus(target)) return target;
     const trigger = triggerRef.current;
-    return canFocus(trigger) && !trigger.hasAttribute("data-popup-open") ? trigger : (el ?? true);
+    return canFocus(trigger) ? trigger : (target ?? true);
   };
   return (
     <CommandDialogPortal>
