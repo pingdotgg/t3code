@@ -28,6 +28,6 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
     yield* clientSettings.set(settings);
     yield* snapShot.configure(settings);
-    yield* applyLanguage(settings.language);
+    yield* applyLanguage(settings.language, settings.customDesktopLanguage);
   }),
 });

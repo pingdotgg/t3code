@@ -13227,5 +13227,16 @@
   "5fa1bf9356566f49": "이 캡처를 만든 채팅을 열고 다시 시도하세요.",
   "fe58cbefbe807434": "이 프롬프트를 임시 저장하기 전에 실패한 파일 업로드를 다시 시도하거나 제거하세요",
   "987dc6b9898eff50": "워크플로 실행",
-  "cc33fdbe7deb587e": "먼저 실행을 선택하세요"
+  "cc33fdbe7deb587e": "먼저 실행을 선택하세요",
+  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
+  "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
+  "7a515088dd3a16ac": "The language file is not valid JSON.",
+  "cb46f86ee2725cd2": "Could not import the language file.",
+  "1e00727c73211cec": "Could not remove the language file.",
+  "2773fb04f9df182d": "Custom languages",
+  "65bcd931c33eb2b0": "Import a JSON language file for this client. Missing translations use English.",
+  "8d60e6ffea40c10b": "Import language file",
+  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated",
+  "3e80bb497e8060be": "Remove {language}",
+  "2c5674665579a329": "Remove"
 }

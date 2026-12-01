@@ -5861,5 +5861,14 @@
   "f8cfb0a4af931a49": "즐겨찾기",
   "47d674b1232b75b5": "{count, plural, =1 {풀 리퀘스트를 검색했습니다} other {풀 리퀘스트를 {count}번 검색했습니다}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {풀 리퀘스트 검색을 시도했습니다} other {풀 리퀘스트 검색을 {count}번 시도했습니다}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {풀 리퀘스트 검색 중} completed {풀 리퀘스트를 검색했습니다} failed {풀 리퀘스트를 검색하지 못했습니다} declined {풀 리퀘스트 검색이 거부되었습니다} stopped {풀 리퀘스트 검색을 중지했습니다} other {풀 리퀘스트 검색 중}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {풀 리퀘스트 검색 중} completed {풀 리퀘스트를 검색했습니다} failed {풀 리퀘스트를 검색하지 못했습니다} declined {풀 리퀘스트 검색이 거부되었습니다} stopped {풀 리퀘스트 검색을 중지했습니다} other {풀 리퀘스트 검색 중}}",
+  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
+  "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
+  "7a515088dd3a16ac": "The language file is not valid JSON.",
+  "cb46f86ee2725cd2": "Could not import the language file.",
+  "1e00727c73211cec": "Could not remove the language file.",
+  "8d60e6ffea40c10b": "Import language file",
+  "36d36101118277ff": "Missing translations use English.",
+  "3e80bb497e8060be": "Remove {language}",
+  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated"
 }

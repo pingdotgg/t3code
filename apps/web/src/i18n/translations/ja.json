@@ -13230,5 +13230,16 @@
   "5fa1bf9356566f49": "このキャプチャの元のチャットを開いて、もう一度お試しください。",
   "fe58cbefbe807434": "このプロンプトを一時保存する前に、失敗したファイルのアップロードを再試行するか削除してください",
   "987dc6b9898eff50": "ワークフローの実行",
-  "cc33fdbe7deb587e": "先に実行を選択してください"
+  "cc33fdbe7deb587e": "先に実行を選択してください",
+  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
+  "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
+  "7a515088dd3a16ac": "The language file is not valid JSON.",
+  "cb46f86ee2725cd2": "Could not import the language file.",
+  "1e00727c73211cec": "Could not remove the language file.",
+  "2773fb04f9df182d": "Custom languages",
+  "65bcd931c33eb2b0": "Import a JSON language file for this client. Missing translations use English.",
+  "8d60e6ffea40c10b": "Import language file",
+  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated",
+  "3e80bb497e8060be": "Remove {language}",
+  "2c5674665579a329": "Remove"
 }

@@ -436,7 +436,7 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(clientSettings)) return;
     const saved = yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isSome(saved)) {
-      yield* applyLanguage(saved.value.language).pipe(
+      yield* applyLanguage(saved.value.language, saved.value.customDesktopLanguage).pipe(
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
       );
     }

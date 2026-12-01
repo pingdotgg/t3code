@@ -1,4 +1,5 @@
 import { getTranslationsSnapshot } from "gt-react";
+import { resetGTLocaleRegistry } from "@t3tools/client-runtime/customLanguages";
 
 import {
   getClientSettings,
@@ -6,6 +7,7 @@ import {
   updateClientSettings,
 } from "../hooks/useSettings";
 import { initializeI18n } from "./initializeI18n";
+import { getCustomLanguages, subscribeCustomLanguages } from "./customLanguages";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 import { setActiveLocale } from "./messages";
 
@@ -37,6 +39,7 @@ function loadLocale(locale: string): Promise<void> {
     // GT resolves a failed load to an empty catalog. Leave it uncached: English renders now
     // and the next request retries.
     load = getTranslationsSnapshot(locale).then((loaded) => {
+      if (pendingLoads.get(locale) !== load) return;
       pendingLoads.delete(locale);
       const translations = loaded[locale];
       if (translations && Object.keys(translations).length > 0) {
@@ -65,9 +68,15 @@ function activateLocale(locale: string): void {
 }
 
 function applyLanguageSetting(): void {
+  const language = getClientSettings().language;
+  if (getCustomLanguages().some(({ locale }) => locale === language)) {
+    requestedLocale = { catalogLocale: language, formattingLocale: language };
+    void whenLocaleReady();
+    return;
+  }
   // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
   requestedLocale = resolveWebLocaleSelection(
-    getClientSettings().language,
+    language,
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
   );
@@ -82,6 +91,15 @@ export function persistGTLocale(locale: string): void {
 export function startI18n(): void {
   initializeI18n(persistGTLocale);
   subscribeClientSettings(applyLanguageSetting);
+  subscribeCustomLanguages(() => {
+    resetGTLocaleRegistry();
+    initializeI18n(persistGTLocale);
+    pendingLoads.clear();
+    for (const locale of Object.keys(loadedTranslations)) {
+      if (locale !== DEFAULT_LOCALE) delete loadedTranslations[locale];
+    }
+    applyLanguageSetting();
+  });
   window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
 }

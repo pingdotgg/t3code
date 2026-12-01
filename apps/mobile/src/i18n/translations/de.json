@@ -5883,5 +5883,14 @@
   "f8cfb0a4af931a49": "Favoriten",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
+  "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
+  "7a515088dd3a16ac": "The language file is not valid JSON.",
+  "cb46f86ee2725cd2": "Could not import the language file.",
+  "1e00727c73211cec": "Could not remove the language file.",
+  "8d60e6ffea40c10b": "Import language file",
+  "36d36101118277ff": "Missing translations use English.",
+  "3e80bb497e8060be": "Remove {language}",
+  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated"
 }

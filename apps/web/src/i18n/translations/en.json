@@ -13302,5 +13302,16 @@
   "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
-  "cc33fdbe7deb587e": "Select a run first"
+  "cc33fdbe7deb587e": "Select a run first",
+  "9b22a0cdb22fb695": "Language files must be 2 MB or smaller.",
+  "b75213a0e4b8bb8b": "This file needs a new locale, a name, and matching translations.",
+  "7a515088dd3a16ac": "The language file is not valid JSON.",
+  "cb46f86ee2725cd2": "Could not import the language file.",
+  "1e00727c73211cec": "Could not remove the language file.",
+  "2773fb04f9df182d": "Custom languages",
+  "65bcd931c33eb2b0": "Import a JSON language file for this client. Missing translations use English.",
+  "8d60e6ffea40c10b": "Import language file",
+  "793230ba34a27fd0": "{locale} · {count} of {total} messages translated",
+  "3e80bb497e8060be": "Remove {language}",
+  "2c5674665579a329": "Remove"
 }

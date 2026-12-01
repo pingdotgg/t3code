@@ -55,6 +55,10 @@
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
     },
+    "./customLanguages": {
+      "types": "./src/customLanguages.ts",
+      "default": "./src/customLanguages.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"

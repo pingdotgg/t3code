@@ -65,17 +65,23 @@ const loadCatalog = async (locale: string): Promise<Catalog> => {
 };
 
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
-export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {
+export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (
+  language: string,
+  custom?: { readonly locale: string; readonly messages: Catalog },
+) {
   const electronApp = yield* ElectronApp.ElectronApp;
-  const locale = resolveLocale(
-    language,
-    yield* electronApp.preferredSystemLanguages,
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
-  );
+  const customCatalog = custom?.locale === language ? custom.messages : undefined;
+  const locale = customCatalog
+    ? language
+    : resolveLocale(
+        language,
+        yield* electronApp.preferredSystemLanguages,
+        SUPPORTED_LOCALES,
+        DEFAULT_LOCALE,
+      );
   requestedLocale = locale;
-  if (locale === activeLocale) return;
-  const catalog = yield* Effect.promise(() => loadCatalog(locale));
+  const catalog = customCatalog ?? (yield* Effect.promise(() => loadCatalog(locale)));
+  if (locale === activeLocale && catalog === activeCatalog) return;
   // A later call may have asked for another language while this catalog loaded.
   if (requestedLocale !== locale) return;
   activeLocale = locale;

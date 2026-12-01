@@ -120,6 +120,11 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
+import {
+  CustomLanguageSettings,
+  selectCustomLanguage,
+  useCustomLanguages,
+} from "./CustomLanguageSettings";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
@@ -852,9 +857,12 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
-  const languageValue = SUPPORTED_LOCALES.includes(settings.language)
-    ? settings.language
-    : SYSTEM_LANGUAGE;
+  const customLanguages = useCustomLanguages();
+  const customLanguage = customLanguages.find(({ locale }) => locale === settings.language);
+  const languageValue =
+    customLanguage || SUPPORTED_LOCALES.includes(settings.language)
+      ? settings.language
+      : SYSTEM_LANGUAGE;
 
   return (
     <SettingsPageContainer>
@@ -1156,7 +1164,11 @@ export function GeneralSettingsPanel() {
               value={languageValue}
               onValueChange={(value) => {
                 if (value) {
-                  updateSettings({ language: value });
+                  if (customLanguages.some(({ locale }) => locale === value)) {
+                    void selectCustomLanguage(value);
+                  } else {
+                    updateSettings({ language: value });
+                  }
                 }
               }}
             >
@@ -1164,7 +1176,7 @@ export function GeneralSettingsPanel() {
                 <SelectValue>
                   {languageValue === SYSTEM_LANGUAGE
                     ? m(TIMESTAMP_FORMAT_LABELS.locale)
-                    : nativeLanguageName(languageValue)}
+                    : (customLanguage?.name ?? nativeLanguageName(languageValue))}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1176,10 +1188,16 @@ export function GeneralSettingsPanel() {
                     {nativeLanguageName(locale)}
                   </SelectItem>
                 ))}
+                {customLanguages.map(({ locale, name }) => (
+                  <SelectItem hideIndicator key={locale} value={locale}>
+                    {name}
+                  </SelectItem>
+                ))}
               </SelectPopup>
             </Select>
           }
         />
+        <CustomLanguageSettings />
         <SettingsRow
           {...setting("time-format")}
           description={<T>System default follows your browser or OS clock preference.</T>}
