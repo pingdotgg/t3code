@@ -14,6 +14,7 @@ import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
+import { serverEnvironment } from "./server";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
@@ -87,7 +88,14 @@ export function selectThreadRuntimeMode(
 ): Promise<void> {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   updateComposerDraftSettings(threadKey, { runtimeMode });
-  if (!appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))) return Promise.resolve();
+  // A server without `runtimeModePick` would end a running turn; the pick waits for a send there.
+  if (
+    !appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)) ||
+    appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.environment
+      .capabilities.runtimeModePick !== true
+  ) {
+    return Promise.resolve();
+  }
   const pick: Promise<void> = (
     latestRuntimeModePickByThreadKey.get(threadKey) ?? Promise.resolve()
   ).then(async () => {

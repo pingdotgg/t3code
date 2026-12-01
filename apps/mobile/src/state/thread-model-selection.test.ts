@@ -12,6 +12,14 @@ const sent = vi.hoisted(() => [] as Array<unknown>);
 const replies = vi.hoisted(() => [] as Array<Promise<void>>);
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("./server", () => ({
+  serverEnvironment: {
+    configValueAtom: (environmentId: string) =>
+      Atom.make({
+        environment: { capabilities: { runtimeModePick: environmentId !== "env-older" } },
+      }),
+  },
+}));
 vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
 vi.mock("./threads", () => ({
   environmentThreadShells: {
@@ -87,4 +95,17 @@ it("drops a permission pick the server refused, so the thread's own mode shows",
     },
   ]);
   expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBeUndefined();
+});
+
+// regression: #29632 a server without the guard drops the flag and ends a running turn on a pick
+it("keeps a pick in the draft on a server that does not advertise guarded picks", async () => {
+  const ref = { environmentId: EnvironmentId.make("env-older"), threadId: ThreadId.make("thread") };
+  sent.length = 0;
+
+  await selectThreadRuntimeMode(ref, "full-access");
+
+  expect(sent).toEqual([]);
+  expect(
+    getComposerDraftSnapshot(scopedThreadKey(ref.environmentId, ref.threadId)).runtimeMode,
+  ).toBe("full-access");
 });

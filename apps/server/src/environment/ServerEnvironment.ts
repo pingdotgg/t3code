@@ -224,6 +224,7 @@ export const make = Effect.gen(function* () {
     capabilities: {
       repositoryIdentity: true,
       connectionProbe: true,
+      runtimeModePick: true,
       attachmentUploads: true,
       accessTokenRenewal: true,
       questionAttachments: true,

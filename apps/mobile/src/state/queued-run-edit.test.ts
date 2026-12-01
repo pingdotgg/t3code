@@ -41,6 +41,7 @@ import {
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
+vi.mock("./server", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
 vi.mock("./threads", () => ({
   environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
   threadEnvironment: { setModelSelection: {} },

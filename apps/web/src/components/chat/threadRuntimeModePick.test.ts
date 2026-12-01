@@ -20,6 +20,7 @@ it("sends a pick back to the cached mode after the pick still in flight", async 
     return sendThreadRuntimeModePick({
       target,
       mode,
+      serverConfig: { environment: { capabilities: { runtimeModePick: true } } } as never,
       send: () => {
         sent.push(mode);
         return reply;
@@ -38,4 +39,22 @@ it("sends a pick back to the cached mode after the pick still in flight", async 
 
   expect(sent).toEqual(["full-access", "approval-required"]);
   expect(draftMode()).toBeNull();
+});
+
+// regression: #29632 a server without the guard drops the flag and ends a running turn on a pick
+it("keeps a pick in the draft on a server that does not advertise guarded picks", async () => {
+  const target = scopeThreadRef(EnvironmentId.make("env-older"), ThreadId.make("thread"));
+  useComposerDraftStore.getState().setRuntimeMode(target, "approval-required");
+
+  await sendThreadRuntimeModePick({
+    target,
+    mode: "approval-required",
+    serverConfig: { environment: { capabilities: { repositoryIdentity: true } } } as never,
+    send: () => expect.unreachable(),
+    onFailure: () => expect.unreachable(),
+  });
+
+  expect(
+    useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(target)]?.runtimeMode,
+  ).toBe("approval-required");
 });

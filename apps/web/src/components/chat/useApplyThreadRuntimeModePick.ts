@@ -7,6 +7,7 @@ import type { RuntimeMode } from "@t3tools/contracts";
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { environmentPresentations } from "../../state/presentation";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -26,6 +27,9 @@ export function useApplyThreadRuntimeModePick() {
     await sendThreadRuntimeModePick({
       target,
       mode,
+      serverConfig: registry
+        .get(environmentPresentations.serverConfigsAtom)
+        .get(target.environmentId),
       send: () =>
         setRuntimeMode({
           environmentId: target.environmentId,
