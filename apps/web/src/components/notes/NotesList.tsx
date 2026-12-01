@@ -1,5 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   threadIssueKeyOf,
   type EnvironmentId,
@@ -8,31 +14,57 @@ import {
   type ThreadIssueKey,
 } from "@t3tools/contracts";
 import {
+  ChevronRightIcon,
   CircleCheckIcon,
   CircleDotIcon,
   CircleIcon,
   ImageIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useGT } from "gt-react";
-import { memo } from "react";
+import { msg, useGT } from "gt-react";
+import { memo, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { encodeNoteDragPayload } from "~/components/chat/composerMentionDrag";
 import { issueListTargets } from "~/components/issue/issuesSearch.logic";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
-import { NOTES_TRACKER } from "~/components/issue/noteCapture.logic";
-import { noteChipRefFromEntry } from "~/components/issue/noteSelection.logic";
+import {
+  NOTES_TRACKER,
+  NOTE_TITLE_MAX,
+  noteListInput,
+  runNoteSave,
+  type NoteSaveAttempt,
+} from "~/components/issue/noteCapture.logic";
+import {
+  NOTE_ACTION_DEADLINE_MS,
+  noteChipRefFromEntry,
+  settleWithin,
+} from "~/components/issue/noteSelection.logic";
+import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { toastManager } from "~/components/ui/toast";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { m } from "~/i18n/messages";
 import { NOTE_DRAG_MIME } from "~/lib/noteContext";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { useIssueList } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
+import { useAtomCommand } from "~/state/use-atom-command";
 
-import { groupNotesByDay, type NoteDay } from "./noteGrouping.logic";
+import { groupNotesByDay, type NoteDay, type NoteRepositoryGroup } from "./noteGrouping.logic";
+import {
+  buildAddToTodayCommand,
+  buildNoteStateCommand,
+  NOTE_DONE_STATE,
+  NOTE_OPEN_STATE,
+  type NoteListActionState,
+} from "./noteListActions.logic";
 import {
   NotesEmptyState,
   NotesErrorState,
@@ -106,6 +138,26 @@ function linkKey(environmentId: EnvironmentId, key: ThreadIssueKey) {
   return `${environmentId}\u0000${threadIssueKeyOf(key)}`;
 }
 
+function noteRowKey(note: EnvironmentIssueEntry) {
+  return `${note.environmentId}\u0000${issueEntryKey(note)}`;
+}
+
+async function runListAction<A, E>(
+  run: (signal: AbortSignal) => Promise<AtomCommandResult<A, E>>,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const result = await settleWithin(() => run(controller.signal), NOTE_ACTION_DEADLINE_MS);
+  if (result.status === "timed-out") {
+    controller.abort();
+    return m(msg("The server did not answer."));
+  }
+  const hint = m(msg("The tracker refused it."));
+  if (result.status === "failed") return readableFailure(result.error, hint);
+  return result.value._tag === "Success"
+    ? null
+    : readableFailure(squashAtomCommandFailure(result.value), hint);
+}
+
 // Per note, the most recently updated thread linked to it that is not archived or deleted.
 function linkedThreadTitles(shells: ReadonlyArray<EnvironmentThreadShell>) {
   const latest = new Map<string, { readonly title: string; readonly updatedAt: number }>();
@@ -154,7 +206,7 @@ function NoteStateGlyph({ state }: { readonly state: IssueState }) {
       role="img"
       aria-label={state.name}
       className={cn(
-        "mt-0.5 size-4 shrink-0",
+        "size-4 shrink-0",
         inProgress || state.category === "closed"
           ? issueStatePresentation(state).toneClassName
           : "text-muted-foreground",
@@ -167,35 +219,64 @@ const NotesListRow = memo(function NotesListRow({
   note,
   selected,
   threadTitle,
+  changing,
   onSelect,
+  onStateChange,
 }: {
   readonly note: EnvironmentIssueEntry;
   readonly selected: boolean;
   readonly threadTitle: string | undefined;
+  readonly changing: boolean;
   readonly onSelect: (note: EnvironmentIssueEntry) => void;
+  readonly onStateChange: (note: EnvironmentIssueEntry, state: NoteListActionState) => void;
 }) {
   const gt = useGT();
+  const canWrite = useAtomValue(issueEnvironment.setState.permissionAtom(note.environmentId));
   const chip = noteChipRefFromEntry(note);
   const images = note.attachmentCount ?? 0;
+  const done = note.state.category === "closed";
   return (
-    <button
-      type="button"
-      aria-current={selected ? "true" : undefined}
-      draggable={chip !== null}
-      onDragStart={(event) => {
-        if (chip === null) return;
-        event.dataTransfer.effectAllowed = "copy";
-        event.dataTransfer.setData(NOTE_DRAG_MIME, encodeNoteDragPayload(chip));
-      }}
-      onClick={() => onSelect(note)}
+    <li
       className={cn(
-        "flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/note flex min-w-0 items-start rounded-md",
         selected ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60",
       )}
     >
-      <NoteStateGlyph state={note.state} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm">{note.title}</span>
+      <div className="ms-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6">
+        {done ? (
+          <NoteStateGlyph state={note.state} />
+        ) : (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt("Mark done: {title}", { title: note.title })}
+            disabled={changing || !canWrite}
+            onClick={() => onStateChange(note, NOTE_DONE_STATE)}
+          >
+            <NoteStateGlyph state={note.state} />
+          </Button>
+        )}
+      </div>
+      <button
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        draggable={chip !== null}
+        onDragStart={(event) => {
+          if (chip === null) return;
+          event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData(NOTE_DRAG_MIME, encodeNoteDragPayload(chip));
+        }}
+        onClick={() => onSelect(note)}
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-1.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span
+          className={cn(
+            "max-w-full truncate text-sm",
+            done && "text-muted-foreground line-through",
+          )}
+        >
+          {note.title}
+        </span>
         {images > 0 || threadTitle !== undefined ? (
           <span
             data-slot="note-row-meta"
@@ -217,10 +298,163 @@ const NotesListRow = memo(function NotesListRow({
             ) : null}
           </span>
         ) : null}
-      </span>
-    </button>
+      </button>
+      {done ? (
+        <div className="me-1 shrink-0 self-center pointer-fine:opacity-0 group-hover/note:opacity-100 group-focus-within/note:opacity-100">
+          <Button
+            size="compact"
+            variant="ghost-muted"
+            disabled={changing || !canWrite}
+            onClick={() => onStateChange(note, NOTE_OPEN_STATE)}
+          >
+            {gt("Reopen")}
+          </Button>
+        </div>
+      ) : null}
+    </li>
   );
 });
+
+type AddToTodayCommand = NonNullable<ReturnType<typeof buildAddToTodayCommand>>;
+
+function commandValue<A, E>(result: AtomCommandResult<A, E>): A {
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  return result.value;
+}
+
+function AddToToday({
+  group,
+  environmentId,
+}: {
+  readonly group: NoteRepositoryGroup<EnvironmentIssueEntry>;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const label = gt("Add to today…");
+  const canWrite = useAtomValue(issueEnvironment.create.permissionAtom(environmentId));
+  const create = useAtomCommand(issueEnvironment.create, { reportFailure: false });
+  const list = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
+  const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
+  const [title, setTitle] = useState("");
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  const lastAttempt = useRef<{ command: AddToTodayCommand; attempt: NoteSaveAttempt } | null>(null);
+  const draftVersion = useRef(0);
+
+  async function submit(command: AddToTodayCommand, submittedTitle: string) {
+    if (submitting.current || !canWrite || input.current?.value !== submittedTitle) return;
+    submitting.current = true;
+    const submittedVersion = ++draftVersion.current;
+    setSaving(true);
+    const { environmentId, input: createInput } = command;
+    const { projectId, tracker, host, scope } = createInput;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const deadline = setTimeout(() => controller.abort(), NOTE_ACTION_DEADLINE_MS);
+    const prior = lastAttempt.current;
+    const outcome = await runNoteSave({
+      create: createInput,
+      attempt:
+        prior?.command.environmentId === environmentId &&
+        prior.command.input.projectId === projectId
+          ? prior.attempt
+          : null,
+      signal: options.signal,
+      listNotes: async () => {
+        const listing = commandValue(
+          await list({ environmentId, input: noteListInput(projectId) }, options),
+        );
+        const error = listing.errors[0];
+        if (error !== undefined) throw new Error(error.message);
+        return listing.entries.filter((note) => note.tracker === NOTES_TRACKER);
+      },
+      createNote: async (input) => commandValue(await create({ environmentId, input }, options)),
+      updateNote: async (key, body) =>
+        commandValue(
+          await update(
+            { environmentId, input: { projectId, tracker, host, scope, key, body } },
+            options,
+          ),
+        ),
+    });
+    clearTimeout(deadline);
+    lastAttempt.current =
+      outcome.kind === "failed" && outcome.attempt !== null
+        ? { command, attempt: outcome.attempt }
+        : null;
+    submitting.current = false;
+    const field = input.current;
+    const active = field?.ownerDocument.activeElement;
+    const restoreFocus = active === field || active === field?.ownerDocument.body;
+    // A disabled input must be enabled in the DOM before it can take focus again.
+    flushSync(() => {
+      setSaving(false);
+      if (outcome.kind === "created") setTitle("");
+    });
+    if (restoreFocus) field?.focus();
+    if (outcome.kind === "created") {
+      refreshIssueLists(environmentId);
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: m(msg("The note could not be saved.")),
+      description: options.signal.aborted
+        ? m(msg("The server did not answer."))
+        : readableFailure(outcome.error, m(msg("The tracker refused it."))),
+      actionProps: {
+        children: m(msg("Retry")),
+        onClick: () => {
+          if (draftVersion.current !== submittedVersion) return;
+          input.current?.focus();
+          void submit(command, submittedTitle);
+        },
+      },
+    });
+  }
+
+  return (
+    <div className="ms-7 mb-1 rounded-md text-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-disabled:opacity-64">
+      <Input
+        ref={input}
+        unstyled
+        nativeInput
+        size="compact"
+        aria-label={label}
+        placeholder={label}
+        maxLength={NOTE_TITLE_MAX}
+        disabled={saving || !canWrite}
+        value={title}
+        onChange={(event) => {
+          draftVersion.current += 1;
+          lastAttempt.current = null;
+          setTitle(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || submitting.current || !canWrite) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            draftVersion.current += 1;
+            lastAttempt.current = null;
+            setTitle("");
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            const command = buildAddToTodayCommand(group, title);
+            if (command !== null) void submit(command, title);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+interface NoteStateChange {
+  readonly state: IssueState;
+  readonly pending: boolean;
+  readonly previous?: IssueState | undefined;
+}
 
 function NotesGroupedList({
   rows,
@@ -236,16 +470,102 @@ function NotesGroupedList({
   const gt = useGT();
   const dayLabel = useDayLabel(now);
   const threads = linkedThreadTitles(useQuietThreadShells());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const doneId = useId();
+  const [writes, setWrites] = useState(() => ({
+    rows,
+    changes: new Map<string, NoteStateChange>(),
+  }));
+  const inFlight = useRef(new Set<string>());
+  const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  if (writes.changes.size > 0 && writes.rows !== rows) {
+    const serverStates = new Map(rows.map((note) => [noteRowKey(note), note.state.name]));
+    const changes = new Map(
+      [...writes.changes].filter(([key, change]) => {
+        const seen = serverStates.get(key);
+        return change.pending || (seen !== undefined && seen !== change.state.name);
+      }),
+    );
+    setWrites({ rows, changes });
+  }
+
+  async function changeState(note: EnvironmentIssueEntry, name: NoteListActionState) {
+    const key = noteRowKey(note);
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    const state: IssueState = { name, category: name === NOTE_DONE_STATE ? "closed" : "open" };
+    setWrites(({ changes }) => ({
+      rows,
+      changes: new Map(changes).set(key, {
+        state,
+        pending: true,
+        previous: changes.get(key)?.state,
+      }),
+    }));
+    const command = buildNoteStateCommand(note, name);
+    const description = await runListAction((signal) => setState(command, { signal }));
+    inFlight.current.delete(key);
+    setWrites(({ rows: lastRows, changes }) => {
+      const next = new Map(changes);
+      const shown = description === null ? state : changes.get(key)?.previous;
+      if (
+        shown === undefined ||
+        lastRows.find((row) => noteRowKey(row) === key)?.state.name === shown.name
+      )
+        next.delete(key);
+      else next.set(key, { state: shown, pending: false });
+      return { rows: lastRows, changes: next };
+    });
+    if (description === null) {
+      refreshIssueLists(note.environmentId);
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: m(msg("The state could not be changed")),
+      description,
+      actionProps: { children: m(msg("Retry")), onClick: () => void changeState(note, name) },
+    });
+  }
+  const onStateChange = useStableCallback(changeState);
+
+  const displayed =
+    writes.changes.size === 0
+      ? rows
+      : rows.map((note) => {
+          const change = writes.changes.get(noteRowKey(note));
+          return change ? { ...note, state: change.state } : note;
+        });
+
+  const renderRow = (note: EnvironmentIssueEntry) => {
+    const key = noteRowKey(note);
+    return (
+      <NotesListRow
+        key={key}
+        note={note}
+        selected={isSelectedNote(search, note)}
+        threadTitle={threads.get(linkKey(note.environmentId, note))?.title}
+        changing={writes.changes.get(key)?.pending ?? false}
+        onSelect={onSelect}
+        onStateChange={onStateChange}
+      />
+    );
+  };
+
   return (
     <div className="flex flex-col gap-2 pb-4">
-      {groupNotesByDay(rows, { now }).map((group) => {
+      {groupNotesByDay(displayed, { now }).map((group) => {
         const label = dayLabel(group.day);
+        const dayExpanded = expanded.has(group.day.date);
+        const doneListId = `${doneId}-${group.day.date}`;
         return (
           <section key={group.day.date} aria-label={label} className="flex flex-col">
             <h2 className="sticky top-0 z-10 bg-background px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
               {label}
             </h2>
-            {group.open.map(({ repository, rows: repositoryRows }) => {
+            {group.open.map((repositoryGroup) => {
+              const { repository, rows: repositoryRows } = repositoryGroup;
+              const first = repositoryRows[0];
               const name = repository ?? gt("No repository");
               return (
                 <div
@@ -265,22 +585,37 @@ function NotesGroupedList({
                       {repositoryRows.length}
                     </span>
                   </h3>
-                  {repositoryRows.map((note) => (
-                    <NotesListRow
-                      key={`${note.environmentId}:${note.key}`}
-                      note={note}
-                      selected={isSelectedNote(search, note)}
-                      threadTitle={threads.get(linkKey(note.environmentId, note))?.title}
-                      onSelect={onSelect}
-                    />
-                  ))}
+                  <ul className="flex flex-col gap-0.5">{repositoryRows.map(renderRow)}</ul>
+                  {group.day.kind === "today" && first !== undefined ? (
+                    <AddToToday group={repositoryGroup} environmentId={first.environmentId} />
+                  ) : null}
                 </div>
               );
             })}
             {group.done.length > 0 ? (
-              <p className="px-4 pt-2 text-xs text-muted-foreground">
-                {gt("Done · {count}", { count: group.done.length })}
-              </p>
+              <div className="flex flex-col gap-0.5 px-2 pt-1">
+                <div className="self-start">
+                  <Button
+                    size="compact"
+                    variant="ghost-muted"
+                    aria-expanded={dayExpanded}
+                    aria-controls={doneListId}
+                    onClick={() =>
+                      setExpanded((current) => {
+                        const next = new Set(current);
+                        if (!next.delete(group.day.date)) next.add(group.day.date);
+                        return next;
+                      })
+                    }
+                  >
+                    <ChevronRightIcon aria-hidden className={cn(dayExpanded && "rotate-90")} />
+                    {gt("Done · {count}", { count: group.done.length })}
+                  </Button>
+                </div>
+                <ul id={doneListId} hidden={!dayExpanded}>
+                  {dayExpanded ? group.done.map(renderRow) : null}
+                </ul>
+              </div>
             ) : null}
           </section>
         );

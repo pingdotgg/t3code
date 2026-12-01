@@ -6636,6 +6636,8 @@
   "a2a3fa5baf64305c": "Nie udało się przekonwertować obrazu na PNG.",
   "c513f7712a1897aa": "Dzisiaj",
   "a1c886115c15952f": "Wczoraj",
+  "c35e44118694031b": "Oznacz jako ukończoną: {title}",
+  "80728a35ebd09028": "Dodaj na dziś…",
   "876625628647c4ba": "{count, plural, one {{count} obraz} few {{count} obrazy} many {{count} obrazów} other {{count} obrazu}}",
   "0d34497f459ffbf1": "W wątku: {title}",
   "26dca8ee72dc5d74": "Nie udało się odczytać ustawień",

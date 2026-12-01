@@ -49,6 +49,7 @@ const searchAtom = Atom.make<NotesSearch>(NO_SEARCH).pipe(Atom.keepAlive);
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]).pipe(
   Atom.keepAlive,
 );
+const canWrite = Atom.make(true);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -93,34 +94,42 @@ vi.mock(import("~/components/issue/NoteCaptureDialog"), async (original) => ({
   openNoteCapture: state.openCapture as never,
 }));
 // Stands in for the server: a listing with a query answers only the notes whose title has it.
-vi.mock(import("~/state/issues"), async (original) => ({
-  ...(await original()),
-  useIssueList: (targets) => {
-    state.targets = targets;
-    const all = useAtomValue(answers);
-    const query = targets[0]?.input.query?.toLowerCase();
-    return {
-      answers:
-        query === undefined
-          ? all
-          : all.map(([id, answer]) => [
-              id,
-              {
-                ...answer,
-                entries: answer.entries.filter((entry) =>
-                  entry.title.toLowerCase().includes(query),
-                ),
-              },
-            ]),
-      readAnswers: () => state.registry.get(answers),
-      isPending: state.listPending,
-      error: state.listError,
-      refresh: state.refresh,
-      reload: () => {},
-      retry: state.retry,
-    };
-  },
-}));
+vi.mock(import("~/state/issues"), async (original) => {
+  const { issueEnvironment, ...actual } = await original();
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...issueEnvironment,
+      create: { ...issueEnvironment.create, permissionAtom: () => canWrite },
+      setState: { ...issueEnvironment.setState, permissionAtom: () => canWrite },
+    },
+    useIssueList: (targets) => {
+      state.targets = targets;
+      const all = useAtomValue(answers);
+      const query = targets[0]?.input.query?.toLowerCase();
+      return {
+        answers:
+          query === undefined
+            ? all
+            : all.map(([id, answer]) => [
+                id,
+                {
+                  ...answer,
+                  entries: answer.entries.filter((entry) =>
+                    entry.title.toLowerCase().includes(query),
+                  ),
+                },
+              ]),
+        readAnswers: () => state.registry.get(answers),
+        isPending: state.listPending,
+        error: state.listError,
+        refresh: state.refresh,
+        reload: () => {},
+        retry: state.retry,
+      };
+    },
+  };
+});
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { CommandPalette } from "~/components/CommandPalette";
@@ -246,7 +255,7 @@ const roadmap = note("2026-11-30-roadmap", "Draft the roadmap", at(30, 10, 10), 
 });
 const oldIdea = note("2026-11-27-idea", "Try a darker sidebar", at(27, 10, 10));
 
-const rowFor = (title: string) => page.getByRole("button", { name: new RegExp(title) });
+const rowFor = (title: string) => page.getByRole("button", { name: new RegExp(`^${title}`) });
 const sectionLabels = (container: HTMLElement) =>
   [...container.querySelectorAll("section")].map((section) => section.getAttribute("aria-label"));
 const groupLabels = (section: Element) =>
@@ -289,15 +298,23 @@ describe("NotesPage list", () => {
     const group = screen.getByRole("group", { name: "mayberuk/rucode" });
     await expect.element(group.getByText("Write the changelog")).toBeVisible();
     const titles = group
-      .getByRole("button")
+      .getByRole("button", { name: /^(Ship the release notes|Write the changelog)$/ })
       .elements()
       .map((row) => row.textContent);
     expect(titles).toEqual(["Ship the release notes", "Write the changelog"]);
     await expect
-      .element(rowFor("Ship the release notes").getByRole("img", { name: "Open" }))
+      .element(
+        screen
+          .getByRole("button", { name: "Mark done: Ship the release notes" })
+          .getByRole("img", { name: "Open" }),
+      )
       .toBeInTheDocument();
     await expect
-      .element(rowFor("Fix the flaky login test").getByRole("img", { name: "In progress" }))
+      .element(
+        screen
+          .getByRole("button", { name: "Mark done: Fix the flaky login test" })
+          .getByRole("img", { name: "In progress" }),
+      )
       .toBeInTheDocument();
   });
 

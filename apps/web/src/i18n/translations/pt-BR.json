@@ -6634,6 +6634,8 @@
   "a2a3fa5baf64305c": "Não foi possível converter a imagem para PNG.",
   "c513f7712a1897aa": "Hoje",
   "a1c886115c15952f": "Ontem",
+  "c35e44118694031b": "Marcar como concluída: {title}",
+  "80728a35ebd09028": "Adicionar para hoje…",
   "876625628647c4ba": "{count, plural, one {{count} imagem} other {{count} imagens}}",
   "0d34497f459ffbf1": "Na thread: {title}",
   "26dca8ee72dc5d74": "Não foi possível ler as configurações",

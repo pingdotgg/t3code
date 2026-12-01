@@ -6634,6 +6634,8 @@
   "a2a3fa5baf64305c": "No se pudo convertir la imagen a PNG.",
   "c513f7712a1897aa": "Hoy",
   "a1c886115c15952f": "Ayer",
+  "c35e44118694031b": "Marcar como hecha: {title}",
+  "80728a35ebd09028": "Añadir a hoy…",
   "876625628647c4ba": "{count, plural, one {{count} imagen} other {{count} imágenes}}",
   "0d34497f459ffbf1": "En el hilo: {title}",
   "26dca8ee72dc5d74": "No se pudieron leer los ajustes",

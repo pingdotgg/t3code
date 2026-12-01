@@ -6636,6 +6636,8 @@
   "a2a3fa5baf64305c": "The image could not be converted to PNG.",
   "c513f7712a1897aa": "Today",
   "a1c886115c15952f": "Yesterday",
+  "c35e44118694031b": "Mark done: {title}",
+  "80728a35ebd09028": "Add to today…",
   "876625628647c4ba": "{count, plural, one {{count} image} other {{count} images}}",
   "0d34497f459ffbf1": "In thread: {title}",
   "26dca8ee72dc5d74": "Could not read settings",
