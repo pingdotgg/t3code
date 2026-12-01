@@ -146,7 +146,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     <BackgroundThreadContext value>
       <div role="dialog" data-slot="sheet-popup" data-open="">
         <div data-side-chat-pane="stash-side-thread">
-          <textarea aria-label="Side chat composer" />
+          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
           <Harness input={input} />
         </div>
       </div>
@@ -574,6 +574,78 @@ it("leaves the stash and focus alone on Mod+S while a dialog or context menu is 
       "Draft in composer",
       "Saved prompt",
     ]);
+  });
+});
+
+it("leaves the composer draft unstashed on Mod+S while typing in an editor outside the composer", async () => {
+  const target = DraftId.make("stash-outside-editor");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Draft in composer" };
+  const input = queuedEditInput(target, promptRef);
+
+  await using screen = await render(
+    <>
+      <Harness input={input} />
+      <textarea aria-label="Outside editor" />
+    </>,
+  );
+
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const dispatchModS = async (el: EventTarget) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    await act(() => {
+      el.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  const shadowHost = document.createElement("diffs-container");
+  const shadowRoot = shadowHost.attachShadow({ mode: "open" });
+  const shadowEditor = document.createElement("div");
+  shadowEditor.setAttribute("data-content", "");
+  shadowEditor.contentEditable = "true";
+  shadowRoot.append(shadowEditor);
+  screen.container.append(shadowHost);
+
+  shadowEditor.focus();
+  await vi.waitFor(() => {
+    expect(document.activeElement).toBe(shadowHost);
+    expect(shadowRoot.activeElement).toBe(shadowEditor);
+  });
+
+  const shadowEvent = await dispatchModS(shadowEditor);
+  await vi.waitFor(() => {
+    expect(shadowEvent.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(shadowHost);
+    expect(shadowRoot.activeElement).toBe(shadowEditor);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+
+  const outsideTextarea = screen.container.querySelector("textarea")!;
+  outsideTextarea.focus();
+  await expect.element(outsideTextarea).toHaveFocus();
+
+  const textareaEvent = await dispatchModS(outsideTextarea);
+  await expect.element(outsideTextarea).toHaveFocus();
+  await vi.waitFor(() => {
+    expect(textareaEvent.defaultPrevented).toBe(true);
+    expect(promptRef.current).toBe("Draft in composer");
+    expect(usePromptStashStore.getState().entries).toEqual([]);
   });
 });
 
