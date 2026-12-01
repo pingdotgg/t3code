@@ -6,6 +6,13 @@ import type {
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 
+import {
+  markdownReferenceDefinitions,
+  parseMarkdownSource,
+  withReferenceDefinitions,
+  type MarkdownNode,
+} from "../../lib/markdownDocument";
+
 export type MessageQuoteBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "quote"; readonly citation: AssistantCitation }
@@ -20,6 +27,20 @@ function responseRecord(href: string, records: ContextRecords | undefined) {
   if (reference?.kind !== "response") return undefined;
   const record = records?.find((entry) => entry.contextId === reference.contextId);
   return record?.kind === "response" && "citation" in record ? record : undefined;
+}
+
+/** Where the message has real links, so a link written inside code stays text. */
+function linkRanges(text: string) {
+  const ranges = new Set<string>();
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "link") {
+      ranges.add(`${node.position?.start.offset}:${node.position?.end.offset}`);
+      return;
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parseMarkdownSource(text));
+  return ranges;
 }
 
 /**
@@ -49,15 +70,22 @@ export function splitMessageQuoteBlocks(
         : [];
     }),
   ].sort((a, b) => a.start - b.start);
+  if (cards.length === 0) return [{ kind: "text", text }];
 
+  const links = linkRanges(text);
+  // Each fragment renders as its own document, so it carries the message's reference definitions.
+  const definitions = markdownReferenceDefinitions(text);
   const blocks: MessageQuoteBlock[] = [];
   let cursor = 0;
   const pushText = (value: string) => {
     // Drop only the blank lines around a card: the first line's indentation can be markdown.
-    const text = value.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
-    if (text.trim().length > 0) blocks.push({ kind: "text", text });
+    const fragment = value.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+    if (fragment.trim().length > 0) {
+      blocks.push({ kind: "text", text: withReferenceDefinitions(fragment, definitions) });
+    }
   };
   for (const card of cards) {
+    if (!links.has(`${card.start}:${card.end}`)) continue;
     pushText(text.slice(cursor, card.start));
     blocks.push(card.block);
     cursor = card.end;

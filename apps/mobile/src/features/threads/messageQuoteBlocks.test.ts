@@ -43,6 +43,23 @@ describe("splitMessageQuoteBlocks", () => {
     ]);
   });
 
+  it("leaves a quote written inside code as text", () => {
+    const quote = serializeAssistantCitation(citation);
+    const text = `\`${quote}\`\n\n\`\`\`md\n${quote}\n\`\`\``;
+
+    expect(splitMessageQuoteBlocks(text, [reply])).toEqual([{ kind: "text", text }]);
+  });
+
+  it("gives every fragment the message's reference definitions", () => {
+    const text = `[docs][ref]\n\n${serializeAssistantCitation(citation)}\n\n[ref]: https://example.com`;
+
+    expect(splitMessageQuoteBlocks(text, [reply])).toEqual([
+      { kind: "text", text: "[ref]: https://example.com\n\n[docs][ref]" },
+      { kind: "quote", citation },
+      { kind: "text", text: "[ref]: https://example.com\n\n[ref]: https://example.com" },
+    ]);
+  });
+
   it("keeps the indentation of a code block after a quote", () => {
     const text = `${serializeAssistantCitation(citation)}\n\n    const x = 1;\n`;
 
