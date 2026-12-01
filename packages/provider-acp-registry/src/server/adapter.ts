@@ -22,6 +22,7 @@ import {
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -98,6 +99,21 @@ const MistralVibeSessionRetrying = Schema.Struct({
   category: Schema.Literals(["rate_limited", "server_error", "timed_out", "connection", "unknown"]),
   detail: Schema.String,
 });
+
+// Mistral Vibe 3.2.0 made PromptResponse.usage per-turn; earlier releases
+// reported session-cumulative counters.
+const MISTRAL_VIBE_PER_TURN_USAGE_RELEASE = "3.2.0";
+
+function mistralVibeReportsPerTurnPromptUsage(
+  initializeResult: EffectAcpSchema.InitializeResponse,
+): boolean {
+  const version = initializeResult.agentInfo?.version;
+  return (
+    version !== undefined &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, MISTRAL_VIBE_PER_TURN_USAGE_RELEASE) >= 0
+  );
+}
 
 /** Mistral Vibe (v2.25.5) reports SDK backoff through this ACP extension. */
 export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionContext) {
@@ -288,8 +304,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
-    // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
+    // glm-acp-agent and mistral-vibe 3.2.0+ report per-turn usage on the prompt response.
     ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
+    // Vibe's own 3.2.0 release fixes the session-cumulative counters it reported before.
+    ...(isVibe ? { reportsPerTurnPromptUsage: mistralVibeReportsPerTurnPromptUsage } : {}),
     ...(watchKimiPromptOutcome === undefined
       ? {}
       : {

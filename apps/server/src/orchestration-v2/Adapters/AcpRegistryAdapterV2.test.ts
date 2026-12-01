@@ -206,6 +206,30 @@ const claudeFrames = {
   },
 };
 
+/** Replaces the replay's initialize reply with Mistral Vibe `version`. */
+const withVibeInitialize = (version: string, entries: ReadonlyArray<unknown>) =>
+  entries.map((entry) => {
+    const candidate = entry as {
+      readonly type?: string;
+      readonly frame?: { readonly method?: string; readonly result?: Record<string, unknown> };
+    };
+    if (candidate.type !== "emit_inbound" || candidate.frame?.method !== "initialize") {
+      return entry;
+    }
+    return {
+      ...candidate,
+      frame: {
+        ...candidate.frame,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "mistral-vibe", version },
+          agentCapabilities: {},
+          authMethods: [],
+        },
+      },
+    };
+  });
+
 const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   entries: ReadonlyArray<unknown>,
   replayGate?: ProviderReplayGate,
@@ -3001,6 +3025,108 @@ describe("AcpRegistryAdapterV2", () => {
           hasSubagents: false,
           inputTokens: 2_500,
           outputTokens: 500,
+        },
+      );
+      const terminal = events.at(-1)!;
+      if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("counts per-turn usage for a local vibe command on 3.2.0", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        withVibeInitialize("3.2.0", [
+          ...claudeFrames.open,
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: {
+                stopReason: "end_turn",
+                usage: {
+                  totalTokens: 3_000,
+                  inputTokens: 2_500,
+                  outputTokens: 500,
+                  cachedReadTokens: 2_000,
+                },
+              },
+            },
+          },
+          claudeFrames.closeRequest,
+          claudeFrames.closed,
+        ]),
+        undefined,
+        false,
+        { source: "local", commandPath: "/opt/vibe/bin/vibe-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const completed = events.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.deepEqual(
+        completed?.type === "provider_turn.updated" ? completed.providerTurn.turnTokenUsage : null,
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 2_500,
+          outputTokens: 500,
+          cachedInputTokens: 2_000,
+        },
+      );
+      const terminal = events.at(-1)!;
+      if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("leaves a local vibe command before 3.2.0 without turn usage", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        withVibeInitialize("3.1.5", [
+          ...claudeFrames.open,
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: {
+                stopReason: "end_turn",
+                usage: { totalTokens: 22_060, inputTokens: 22_046, outputTokens: 14 },
+              },
+            },
+          },
+          claudeFrames.closeRequest,
+          claudeFrames.closed,
+        ]),
+        undefined,
+        false,
+        { source: "local", commandPath: "/opt/vibe/bin/vibe-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const completed = events.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.deepEqual(
+        completed?.type === "provider_turn.updated" ? completed.providerTurn.turnTokenUsage : null,
+        {
+          usageScope: "main_agent",
+          usageStatus: "unavailable",
+          hasSubagents: false,
         },
       );
       const terminal = events.at(-1)!;

@@ -773,10 +773,11 @@ export interface AcpAdapterV2Flavor {
     readonly bound: Duration.Input;
   };
   /**
-   * The agent's PromptResponse.usage counters read per-turn. The ACP spec
-   * leaves usage semantics open, so this stays unset until proven live.
+   * PromptResponse.usage reads per-turn for this agent. Agents that report
+   * session totals stay unset until a live probe proves them; a release can
+   * change the semantics, so this may read the `initialize` version.
    */
-  readonly reportsPerTurnPromptUsage?: boolean;
+  readonly reportsPerTurnPromptUsage?: AcpNegotiatedFlag;
   /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
   readonly geminiPromptUsage?: boolean;
   /**
@@ -2026,6 +2027,8 @@ interface ActiveAcpTurn {
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
+  /** Captured at turn start: the agent version decides whether prompt usage is per-turn. */
+  readonly reportsPerTurnPromptUsage: boolean;
   backgroundFinalizeGeneration: number;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
@@ -10574,7 +10577,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // response must not flip a settled turn.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                if (context.reportsPerTurnPromptUsage && !context.finalized) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 return superseded()
@@ -10953,6 +10956,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 new Map(current).set(requestedSessionId, initialNativeMetadata),
               );
             }
+            const sessionSetup = yield* Ref.get(activeSessionSetup);
             const context: ActiveAcpTurn = {
               input: turnInput,
               providerTurnId,
@@ -11017,6 +11021,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
+              reportsPerTurnPromptUsage:
+                sessionSetup !== null &&
+                readNegotiatedFlag(flavor.reportsPerTurnPromptUsage, sessionSetup.initializeResult),
               backgroundFinalizeGeneration: 0,
               replyOpen: false,
               nativePromptId: undefined,
