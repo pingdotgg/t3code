@@ -63,7 +63,7 @@ import {
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
-  resolveDiffThemeName,
+  useDiffThemeName,
   resolveFileDiffPath,
 } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
@@ -244,6 +244,7 @@ export default function DiffPanel({
   const gt = useGT();
   const messages = useMessages();
   const resolvedTheme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
@@ -781,9 +782,10 @@ export default function DiffPanel({
   };
   const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
-  const defaultCollapsedDiffFileKeys = settings.diffFilesCollapsed
-    ? new Set(diffFileKeys)
-    : EMPTY_COLLAPSED_DIFF_FILE_KEYS;
+  const defaultCollapsedDiffFileKeys =
+    !toolCallSelection && settings.diffFilesCollapsed
+      ? new Set(diffFileKeys)
+      : EMPTY_COLLAPSED_DIFF_FILE_KEYS;
   const storedCollapsedDiffFileKeys = useDiffPanelSessionStore((state) =>
     collapseScopeKey ? state.collapsedFileKeysByScopeKey[collapseScopeKey] : undefined,
   );
@@ -907,22 +909,26 @@ export default function DiffPanel({
   };
   const renderImagePreview = (filePath: string) => {
     const absolutePath = workingTreeImagePath(filePath);
-    if (!routeThreadRef || !activeCwd || absolutePath === null) return null;
+    if (!panelThreadRef || !activeCwd || absolutePath === null) return null;
     const resource = workspaceAssetResource({
       kind: "workspace-file",
-      threadRef: routeThreadRef,
-      draft: false,
+      threadRef: panelThreadRef,
+      draft: routeThreadRef === null,
       workspaceRoot: activeCwd,
       absolutePath,
     });
-    return resource._tag === "workspace-file" || resource._tag === "media-file" ? (
+    return resource._tag === "workspace-file" ||
+      resource._tag === "media-file" ||
+      resource._tag === "draft-workspace-file" ? (
       <div className="flex justify-center p-3">
         <ChatMarkdownAssetImage
-          environmentId={routeThreadRef.environmentId}
+          environmentId={panelThreadRef.environmentId}
           resource={resource}
           alt={filePath}
           workspaceRoot={activeCwd}
-          workspaceMutationId={workspaceMutationId}
+          // A binary change keeps the same diff metadata, and a draft has no mutation id: follow
+          // each diff fetch so Refresh diff also re-reads the image.
+          workspaceMutationId={`${workspaceMutationId ?? ""}:${branchDiffPreview.dataUpdatedAt}`}
         />
       </div>
     ) : null;
@@ -1350,6 +1356,7 @@ export default function DiffPanel({
                 if (!value) return;
                 selectBranchBaseRef(value === AUTOMATIC_BASE_REF ? null : value);
               }}
+              autoHighlight
             >
               <ComboboxTrigger
                 render={<Button variant="ghost-muted" size="xs" />}
@@ -1831,7 +1838,7 @@ export default function DiffPanel({
                       diffStyle: diffLayout === "split" ? "split" : "unified",
                       lineDiffType: "none",
                       overflow: wordWrap ? "wrap" : "scroll",
-                      theme: resolveDiffThemeName(resolvedTheme),
+                      theme: diffThemeName,
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,

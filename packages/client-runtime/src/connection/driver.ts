@@ -40,6 +40,7 @@ export type ConnectionDriverProgress =
   | {
       readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
       readonly prepared: PreparedConnection;
+      readonly session?: RpcSession.RpcSession;
     };
 
 export interface RouteConnection {
@@ -106,18 +107,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   options: ConnectOptions = {},
 ) {
   const routes = usableRoutes(entry);
-  const checks =
-    routes.length === 1
-      ? []
-      : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-  const headStart = yield* Effect.forkChild(
-    Effect.gen(function* () {
-      const startedAt = yield* Clock.currentTimeMillis;
-      yield* Effect.sleep(ROUTE_CHECK_HEAD_START_MS);
-      const lateBy = (yield* Clock.currentTimeMillis) - startedAt - ROUTE_CHECK_HEAD_START_MS;
-      if (lateBy >= ROUTE_CHECK_LATE_TIMER_MS) yield* Effect.sleep(ROUTE_CHECK_LATE_GRACE_MS);
-    }),
-  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -147,18 +136,31 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     }
     return result;
   });
+  if (routes.length === 1) {
+    const result = yield* attempt(routes[0]!);
+    if (result._tag === "Failure") return yield* result.failure;
+    return { ...result.success, refusedRouteIds };
+  }
+  const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+  const headStart = yield* Effect.forkChild(
+    Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
+      yield* Effect.sleep(ROUTE_CHECK_HEAD_START_MS);
+      const lateBy = (yield* Clock.currentTimeMillis) - startedAt - ROUTE_CHECK_HEAD_START_MS;
+      if (lateBy >= ROUTE_CHECK_LATE_TIMER_MS) yield* Effect.sleep(ROUTE_CHECK_LATE_GRACE_MS);
+    }),
+  );
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
   for (const [index, route] of routes.entries()) {
     const trusted =
       options.trustedRouteId !== undefined &&
       connectionRouteId(route.target) === options.trustedRouteId;
-    const check =
-      checks.length === 0 || trusted
-        ? "unchecked"
-        : yield* Effect.raceFirst(
-            Fiber.join(checks[index]!),
-            Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
-          );
+    const check = trusted
+      ? "unchecked"
+      : yield* Effect.raceFirst(
+          Fiber.join(checks[index]!),
+          Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
+        );
     if (check === "silent") {
       silent.push({ route, index });
       continue;
@@ -168,34 +170,23 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
-  // A route that missed the head start is tried as soon as its check answers,
-  // instead of after every slower check finished: a LAN the device has left
-  // would otherwise hold a route that answered long ago for the whole check
-  // timeout. Checks that finished together go in route order.
-  const settledChecks = (entries: ReadonlyArray<(typeof silent)[number]>) =>
-    entries.flatMap((entry) => {
-      const exit = checks[entry.index]!.pollUnsafe();
-      if (exit === undefined) return [];
-      return [{ entry, check: Exit.isSuccess(exit) ? exit.value : ("silent" as const) }];
-    });
-  let pending: ReadonlyArray<(typeof silent)[number]> = silent;
-  const stillSilent: Array<(typeof silent)[number]> = [];
-  while (pending.length > 0) {
-    let settled = settledChecks(pending);
-    if (settled.length === 0) {
-      yield* Effect.raceAll(pending.map(({ index }) => Fiber.await(checks[index]!)));
-      settled = settledChecks(pending);
+  const stillSilent: typeof silent = [];
+  while (silent.length > 0) {
+    const { candidate, position, check } = yield* Effect.raceAllFirst(
+      silent.map((candidate, position) =>
+        Fiber.join(checks[candidate.index]!).pipe(
+          Effect.map((check) => ({ candidate, position, check })),
+        ),
+      ),
+    );
+    silent.splice(position, 1);
+    if (check === "silent") {
+      stillSilent.push(candidate);
+      continue;
     }
-    pending = pending.filter((entry) => !settled.some((done) => done.entry === entry));
-    for (const { entry, check } of settled) {
-      if (check === "silent") {
-        stillSilent.push(entry);
-        continue;
-      }
-      const result = yield* attempt(entry.route);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-      if (result.failure.reason === "unsupported") return yield* result.failure;
-    }
+    const result = yield* attempt(candidate.route);
+    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+    if (result.failure.reason === "unsupported") return yield* result.failure;
   }
   stillSilent.sort((left, right) => left.index - right.index);
   for (const { route } of stillSilent) {
@@ -313,7 +304,7 @@ export const make = Effect.gen(function* () {
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
         yield* reportProgress({ stage: "opening", prepared });
         const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared });
+        yield* reportProgress({ stage: "synchronizing", prepared, session });
         yield* session.ready;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {

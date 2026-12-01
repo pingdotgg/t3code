@@ -100,6 +100,30 @@ export function resolveThreadListV2SnoozePresets(
     : [];
 }
 
+export function resolveThreadListV2SnoozePresetsByEnvironment(
+  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  now: string,
+  resolve: MessageResolver,
+  // Keep the memo keyed to the catalog even if its resolver retains its identity.
+  _locale: string,
+): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
+  const bySettings = new Map<
+    ReadonlyArray<SnoozePresetSetting> | undefined,
+    ReadonlyArray<SnoozePreset>
+  >();
+  const date = new Date(now);
+  return new Map(
+    Array.from(presetsByEnvironment, ([environmentId, settings]) => {
+      let presets = bySettings.get(settings);
+      if (!presets) {
+        presets = resolveSnoozePresets(date, presetOptions(settings), resolve);
+        bySettings.set(settings, presets);
+      }
+      return [environmentId, presets];
+    }),
+  );
+}
+
 function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
   return presets ? { presets } : {};
 }
@@ -285,6 +309,7 @@ export function resolveThreadListV2Status(
     | "blockedOnThreadWait"
     | "connectionPhase"
     | "pendingBackgroundTasks"
+    | "remoteWorking"
   >,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
@@ -311,6 +336,7 @@ export function resolveThreadListV2Status(
   if (thread.runtime?.status === "idle") {
     return "waiting";
   }
+  if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }

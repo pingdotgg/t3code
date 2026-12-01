@@ -281,6 +281,8 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly target: ConnectionTarget;
     readonly state: SubscriptionRef.SubscriptionRef<SupervisorConnectionState>;
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
+    readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -336,6 +338,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
+  const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   // Learned routes arrive while a session is live, so the route list is read
   // fresh by each attempt and check instead of being fixed at creation.
@@ -507,7 +512,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const clearLease = Effect.all(
-    [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
+    [
+      SubscriptionRef.set(session, Option.none()),
+      SubscriptionRef.set(openingSession, Option.none()),
+      SubscriptionRef.set(prepared, Option.none()),
+    ],
     { discard: true },
   );
 
@@ -556,6 +565,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* SubscriptionRef.set(prepared, Option.some(progress.prepared));
+      yield* SubscriptionRef.set(
+        openingSession,
+        progress.stage === "synchronizing"
+          ? Option.fromUndefinedOr(progress.session)
+          : Option.none(),
+      );
+    } else {
+      yield* SubscriptionRef.set(openingSession, Option.none());
     }
     yield* setState(
       connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure, progress.stage),
@@ -1163,6 +1180,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     generation = nextGeneration;
     yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
     yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
+    yield* SubscriptionRef.set(openingSession, Option.none());
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
     }
@@ -1558,6 +1576,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target,
     state,
     session,
+    openingSession,
     prepared,
     connect,
     disconnect,

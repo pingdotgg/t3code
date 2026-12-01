@@ -580,7 +580,7 @@ const make = Effect.gen(function* () {
         referencedAncestors.add(ancestor);
       }
     }
-    const projectRoots = (yield* Effect.forEach(
+    const resolvedProjects = yield* Effect.forEach(
       yield* Effect.filter(projects, (project) =>
         fs.exists(path.resolve(project.workspaceRoot)).pipe(Effect.orElseSucceed(() => true)),
       ),
@@ -588,10 +588,11 @@ const make = Effect.gen(function* () {
         const resolved = path.resolve(project.workspaceRoot);
         return fs.realPath(resolved).pipe(
           Effect.orElseSucceed(() => resolved),
-          Effect.map((realPath) => [resolved, realPath]),
+          Effect.map((realPath) => ({ resolved, realPath })),
         );
       },
-    )).flat();
+    );
+    const projectRoots = resolvedProjects.flatMap(({ resolved, realPath }) => [resolved, realPath]);
     const inProject = (target: string, managedRoot: string) =>
       projectRoots.some(
         (root) =>
@@ -640,14 +641,36 @@ const make = Effect.gen(function* () {
       },
       Effect.orElseSucceed(() => undefined),
     );
+    // Git runs with safe.bareRepository=explicit, so a project without a `.git` entry at its
+    // root or any ancestor cannot list worktrees and only records not_a_repository failures.
+    const gitRepositoryRoot = Effect.fnUntraced(function* (root: string) {
+      let current = path.resolve(root);
+      while (true) {
+        if (yield* fs.exists(path.join(current, ".git")).pipe(Effect.orElseSucceed(() => false))) {
+          return current;
+        }
+        const parent = path.dirname(current);
+        if (parent === current) return null;
+        current = parent;
+      }
+    });
     // Linked worktrees can sit deeper inside a plain folder, like <repository>/replay/<n>. Ask
     // the projects' Git for them rather than walking folders that may hold large non-git trees.
     let registered: ReadonlyArray<string> | undefined;
     const nestedWorktrees = Effect.fnUntraced(function* (folder: string, managedRoot: string) {
       if (yield* fs.exists(path.join(folder, ".git"))) return [];
-      registered ??= (yield* Effect.forEach(new Set(projectRoots), (root) =>
-        git.listWorktreePaths(root).pipe(Effect.orElseSucceed((): string[] => [])),
-      )).flat();
+      if (registered === undefined) {
+        const gitRoots = new Map<string, string>();
+        for (const { realPath } of resolvedProjects) {
+          const gitRoot = yield* gitRepositoryRoot(realPath);
+          if (gitRoot === null) continue;
+          const key = pathKey(gitRoot);
+          if (!gitRoots.has(key)) gitRoots.set(key, realPath);
+        }
+        registered = (yield* Effect.forEach(gitRoots.values(), (root) =>
+          git.listWorktreePaths(root).pipe(Effect.orElseSucceed((): string[] => [])),
+        )).flat();
+      }
       // Locked registrations outlive their directory, whose path may since hold something else.
       return yield* Effect.filter(
         registered.filter(
@@ -723,9 +746,11 @@ const make = Effect.gen(function* () {
   });
 
   // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
+  // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
+  // and removal keeps branches.
   const branchChanged = Effect.fn("StorageCleanup.branchChanged")(function* (
     cwd: string,
-    branch: string | null,
+    branch: string | null | undefined,
   ) {
     const failure = (detail: string) =>
       new GitCommandError({
@@ -799,7 +824,7 @@ const make = Effect.gen(function* () {
     }
     const ref = trimAsciiWhitespace(head.stdout);
     const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-    return name !== branch;
+    return branch !== undefined && name !== branch;
   });
 
   // Nothing watches an idle worktree, so its threads still record the branch it left.
@@ -1280,13 +1305,14 @@ const make = Effect.gen(function* () {
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
         checkoutPath: string,
-        branch: string | null,
         rules: WorktreeCleanupRules,
         settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
       ) {
         const reason =
           (yield* worktreePathReason(checkoutPath)) ??
-          ((yield* branchChanged(checkoutPath, branch)) ? "repository or branch changed" : null) ??
+          ((yield* branchChanged(checkoutPath, undefined))
+            ? "repository or branch changed"
+            : null) ??
           (yield* localChangesReason(checkoutPath, rules));
         if (reason !== null) return { keep: reason, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(checkoutPath, true);
@@ -1692,12 +1718,7 @@ const make = Effect.gen(function* () {
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
                     Effect.ignore,
                     Effect.andThen(
-                      inspectCheckout(
-                        checkout.worktreePath,
-                        thread.branch,
-                        settings,
-                        settingsChangedSinceCheck,
-                      ),
+                      inspectCheckout(checkout.worktreePath, settings, settingsChangedSinceCheck),
                     ),
                     Effect.tap(({ bytes }) =>
                       Effect.sync(() => checkoutBytes.set(checkout.worktreePath, bytes)),
