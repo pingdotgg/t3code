@@ -213,46 +213,47 @@ describe("pull request summary cache", () => {
 
 effectIt.effect(
   "shares observed status across host aliases and keeps distinct hosts separate",
-  function* () {
-    const environmentId = EnvironmentId.make("multi-host-status");
-    const github = {
-      ...summary({ state: "merged" }),
-      host: "github.com",
-      projectTitle: "demo",
-      author: null,
-      isDraft: false,
-      mergeability: "mergeable",
-      additions: 0,
-      deletions: 0,
-      createdAt: "2026-09-01T00:00:00Z",
-      viewerReviewRequested: false,
-      labels: [],
-    } satisfies PullRequestListEntry;
-    const bitbucket = {
-      ...github,
-      provider: SourceControlProviderKind.make("bitbucket"),
-      host: "bitbucket.org",
-      url: "https://bitbucket.org/acme/widget/pull-requests/7",
-      state: "open",
-    } satisfies PullRequestListEntry;
-    yield* listObservation.onAnswer!(
-      { environmentId, input: { state: "all", involvement: "all" } },
-      {
-        viewers: {},
-        providers: [],
-        entries: [github, bitbucket],
-        errors: [],
-        truncated: false,
-        nextCursors: {},
-      },
-      registry,
-    );
-    expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
-    expect(
-      useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
-        ?.state,
-    ).toBe("open");
-  },
+  () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("multi-host-status");
+      const github = {
+        ...summary({ state: "merged" }),
+        host: "github.com",
+        projectTitle: "demo",
+        author: null,
+        isDraft: false,
+        mergeability: "mergeable",
+        additions: 0,
+        deletions: 0,
+        createdAt: "2026-09-01T00:00:00Z",
+        viewerReviewRequested: false,
+        labels: [],
+      } satisfies PullRequestListEntry;
+      const bitbucket = {
+        ...github,
+        provider: SourceControlProviderKind.make("bitbucket"),
+        host: "bitbucket.org",
+        url: "https://bitbucket.org/acme/widget/pull-requests/7",
+        state: "open",
+      } satisfies PullRequestListEntry;
+      yield* listObservation.onAnswer!(
+        { environmentId, input: { state: "all", involvement: "all" } },
+        {
+          viewers: {},
+          providers: [],
+          entries: [github, bitbucket],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
+      expect(
+        useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
+          ?.state,
+      ).toBe("open");
+    }),
 );
 
 describe("pull request observations", () => {
