@@ -312,7 +312,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR here. Y3 Code shows its status and settles the thread on merge. Batch: `link_pull_requests`.",
+    "Link a PR to this thread. Y3 Code shows its status and settles the thread on merge. Batch: `link_pull_requests`.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
