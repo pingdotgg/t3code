@@ -120,6 +120,33 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
   });
 });
 
+/** A linked worktree of an existing project's repository belongs under that project. */
+const refuseWorktreeOfProject = Effect.fn("mcp.refuseWorktreeOfProject")(function* (
+  workspaceRoot: string,
+) {
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const projects = yield* Project.ProjectService;
+  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => path));
+  // Git lists the main worktree first.
+  const [main, ...linked] = yield* git
+    .listWorktreePaths(workspaceRoot)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  if (main === undefined) return;
+  const requested = yield* real(workspaceRoot);
+  let isLinked = false;
+  for (const candidate of linked) {
+    if ((yield* real(candidate)) === requested) isLinked = true;
+  }
+  if (!isLinked) return;
+  const owner = yield* projects.getByWorkspaceRoot(main).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(owner)) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `This folder is a git worktree of project "${owner.value.title}" (${owner.value.id}). No project was created. Start work there with t3_thread_launch, projectId "${owner.value.id}" and workspaceStrategy {type: "existing_worktree", worktreePath}.`,
+  });
+});
+
 /** The composer falls back to the project's t3.json when no setting picks the mode. */
 const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
   workspaceRoot: string,
@@ -713,6 +740,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
+        yield* refuseWorktreeOfProject(workspaceRoot);
         const commandId = yield* newCommandId();
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
