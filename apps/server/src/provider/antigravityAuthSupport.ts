@@ -1,7 +1,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  AntigravityAuthMethod,
+  ProviderInstanceId,
+  ServerProviderSkill,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -21,6 +25,7 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityUserSkillDirectories,
+  discoverAntigravitySkills,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
@@ -255,12 +260,11 @@ const antigravityUserConfigFiles = [
 
 /**
  * agy reads ~/.agents/skills only beside a gemini dir named .gemini. Its stand-in, <gemini-dir>/skills,
- * outranks ~/.gemini/config/skills, so each skill is linked on its own and names ~/.gemini has stay out.
+ * outranks ~/.gemini, so only ~/.agents skills that win discovery's name resolution are linked.
  */
 const linkableAgentSkills = Effect.fn("linkableAgentSkills")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
-  readonly geminiSkills: string;
 }): Effect.fn.Return<
   ReadonlyArray<readonly [string, string]>,
   never,
@@ -270,8 +274,6 @@ const linkableAgentSkills = Effect.fn("linkableAgentSkills")(function* (input: {
   const path = yield* Path.Path;
   const agentsSkills = path.join(input.userHome, ".agents", "skills");
   const profileSkills = path.join(input.profileDirectory, "skills");
-  const list = (directory: string) =>
-    fs.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   const isLink = (link: string) =>
     fs.readLink(link).pipe(
       Effect.as(true),
@@ -279,14 +281,23 @@ const linkableAgentSkills = Effect.fn("linkableAgentSkills")(function* (input: {
     );
   // Links are made inside this folder, so it must not lead into the user's own.
   if (yield* isLink(profileSkills)) yield* fs.remove(profileSkills).pipe(Effect.ignore);
-  const shadowed = new Set(yield* list(input.geminiSkills));
-  const wanted = new Set<string>();
-  for (const name of yield* list(agentsSkills)) {
-    if (shadowed.has(name)) continue;
-    const info = yield* fs.stat(path.join(agentsSkills, name)).pipe(Effect.option);
-    if (info._tag === "Some" && info.value.type === "Directory") wanted.add(name);
-  }
-  for (const name of yield* list(profileSkills)) {
+  // The profile has no project skills, so only user skills compete for a name.
+  const skills = yield* discoverAntigravitySkills({
+    cwd: input.profileDirectory,
+    userHome: input.userHome,
+    profileDirectory: input.profileDirectory,
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<ServerProviderSkill> => []));
+  const wanted = new Set(
+    skills.flatMap((skill) =>
+      path.dirname(path.dirname(skill.path)) === agentsSkills
+        ? [path.basename(path.dirname(skill.path))]
+        : [],
+    ),
+  );
+  const existing = yield* fs
+    .readDirectory(profileSkills)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  for (const name of existing) {
     const link = path.join(profileSkills, name);
     if (!wanted.has(name) && (yield* isLink(link))) yield* fs.remove(link).pipe(Effect.ignore);
   }
@@ -307,7 +318,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   const links = antigravityUserSkillDirectories(path, input.profileDirectory);
   const targets = antigravityUserSkillDirectories(path, userGemini);
   const directoryType = input.platform === "win32" ? "junction" : "dir";
-  const agentSkillLinks = yield* linkableAgentSkills({ ...input, geminiSkills: targets[0] });
+  const agentSkillLinks = yield* linkableAgentSkills(input);
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],

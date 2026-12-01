@@ -644,14 +644,23 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
         // ~/.gemini wins a name clash, but agy ranks <gemini-dir>/skills above it.
         const agentsSkills = path.join(userHome, ".agents", "skills");
-        yield* fs.makeDirectory(path.join(agentsSkills, "review"), { recursive: true });
-        yield* fs.makeDirectory(path.join(agentsSkills, "shared"), { recursive: true });
+        const writeSkill = (directory: string, name: string) =>
+          fs
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fs.writeFileString(path.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`),
+              ),
+            );
+        yield* writeSkill(path.join(configSkills, "gemini-review"), "review");
+        yield* writeSkill(path.join(agentsSkills, "agents-review"), "review");
+        yield* writeSkill(path.join(agentsSkills, "shared"), "shared");
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         const profileSkills = path.join(profileDirectory, "skills");
         expect(yield* fs.readLink(path.join(profileSkills, "shared"))).toBe(
           path.join(agentsSkills, "shared"),
         );
-        expect(yield* fs.exists(path.join(profileSkills, "review"))).toBe(false);
+        expect(yield* fs.exists(path.join(profileSkills, "agents-review"))).toBe(false);
 
         yield* fs.remove(path.join(agentsSkills, "shared"), { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
