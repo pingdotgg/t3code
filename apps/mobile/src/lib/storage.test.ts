@@ -92,12 +92,26 @@ vi.mock("react-native", () => ({
   },
 }));
 
-import { loadPreferences, savePreferencesPatch } from "../persistence/imperative";
+// Each test is a fresh launch: the store keeps preferences in memory for the runtime's life.
+let loadPreferences: typeof import("../persistence/imperative").loadPreferences;
+let savePreferencesPatch: typeof import("../persistence/imperative").savePreferencesPatch;
 
 describe("mobile connection storage", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mocks.clear();
     vi.clearAllMocks();
+    vi.resetModules();
+    ({ loadPreferences, savePreferencesPatch } = await import("../persistence/imperative"));
+  });
+
+  it("reads storage once per launch and serves later loads from memory", async () => {
+    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 15 });
+    mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 99 }), 20);
+    await savePreferencesPatch({ codeWordBreak: true });
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 15, codeWordBreak: true });
+    expect(mocks.database.getFirstAsync).toHaveBeenCalledTimes(1);
+    expect(mocks.getItem).toHaveBeenCalledTimes(1);
   });
 
   it("persists tab order locally and retains it when another preference changes", async () => {

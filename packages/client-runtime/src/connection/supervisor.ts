@@ -161,6 +161,8 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
+  /** The status the caller already read, so a new supervisor does not read it again. */
+  readonly initialNetwork?: NetworkStatus;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -326,7 +328,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     network === "offline" && target._tag === "PrimaryConnectionTarget" ? "unknown" : network;
   const initialIntent: SupervisorIntent = {
     desired: options?.initiallyDesired ?? false,
-    network: targetNetwork(yield* connectivity.status),
+    network: targetNetwork(options?.initialNetwork ?? (yield* connectivity.status)),
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();

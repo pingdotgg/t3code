@@ -143,29 +143,50 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
   },
 );
 
-export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
-  function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
-    const stored = yield* Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
+const invalidStoredKey = () =>
+  new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
+
+const storedKeyMatches = (privateJwk: DpopPrivateJwk) => {
+  const { d, ...publicJwk } = privateJwk;
+  return nativeDpopKeys().then((keys) =>
+    keys.dpopKeyMatches(base64UrlToBytes(d), uncompressedPublicKeyFromJwk(publicJwk)),
+  );
+};
+
+const requireMatch = (matches: Promise<boolean>) =>
+  Effect.tryPromise({ try: () => matches, catch: () => invalidStoredKey() }).pipe(
+    Effect.flatMap((ok) => (ok ? Effect.void : Effect.fail(invalidStoredKey()))),
+  );
+
+/**
+ * The saved key pair, or a new one. A saved key's native match check starts now, and `verified`
+ * waits for it, so the check can overlap the caller's next step.
+ */
+const loadOrCreateUnverifiedKeyPair = Effect.fn("dpop.loadOrCreateUnverifiedKeyPair")(
+  function* (): Effect.fn.Return<
+    { readonly keyPair: DpopProofKeyPair; readonly verified: Effect.Effect<void, CloudDpopError> },
+    CloudDpopError
+  > {
+    // Synchronous: the relay connect at launch reads it before its first request.
+    const stored = yield* Effect.try({
+      try: () => SecureStore.getItem(DPOP_PROOF_KEY_STORAGE_KEY),
       catch: cloudDpopError(m(msg("Could not read the DPoP proof key."))),
     });
     if (stored) {
       const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
         Effect.mapError(cloudDpopError(m(msg("Stored DPoP proof key is invalid.")))),
       );
-      const { d, ...publicJwk } = storedPrivateJwk;
-      const matches = yield* Effect.tryPromise({
-        try: async () =>
-          (await nativeDpopKeys()).dpopKeyMatches(
-            base64UrlToBytes(d),
-            uncompressedPublicKeyFromJwk(publicJwk),
-          ),
-        catch: cloudDpopError(m(msg("Stored DPoP proof key is invalid."))),
+      const { d: _d, ...publicJwk } = storedPrivateJwk;
+      const verified = yield* Effect.try({
+        try: () => {
+          const matches = storedKeyMatches(storedPrivateJwk);
+          // Observed here so a key that is never verified does not report an unhandled rejection.
+          matches.catch(() => undefined);
+          return requireMatch(matches);
+        },
+        catch: () => invalidStoredKey(),
       });
-      if (!matches) {
-        return yield* new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
-      }
-      return { privateJwk: storedPrivateJwk, publicJwk };
+      return { keyPair: { privateJwk: storedPrivateJwk, publicJwk }, verified };
     }
     const generated = yield* generateDpopProofKeyPair();
     const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
@@ -175,13 +196,24 @@ export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProo
       try: () => SecureStore.setItemAsync(DPOP_PROOF_KEY_STORAGE_KEY, encodedPrivateJwk),
       catch: cloudDpopError(m(msg("Could not store the DPoP proof key."))),
     });
-    return generated;
+    return { keyPair: generated, verified: Effect.void };
   },
 );
 
-/** The installation's DPoP key, signing with the platform's P-256. */
+export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
+  function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
+    const { keyPair, verified } = yield* loadOrCreateUnverifiedKeyPair();
+    yield* verified;
+    return keyPair;
+  },
+);
+
+/**
+ * The installation's DPoP key, signing with the platform's P-256. A saved key's native match
+ * check runs while the caller hashes its thumbprint, and the first signature waits for it.
+ */
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
-  const keyPair = yield* loadOrCreateDpopProofKeyPair();
+  const { keyPair, verified } = yield* loadOrCreateUnverifiedKeyPair();
   const privateKey = yield* Effect.try({
     try: () => base64UrlToBytes(keyPair.privateJwk.d),
     catch: cloudDpopError(m(msg("Could not import DPoP private key."))),
@@ -189,10 +221,18 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
   return {
     publicJwk: keyPair.publicJwk,
     sign: (signingInput) =>
-      Effect.tryPromise({
-        try: async () => (await nativeDpopKeys()).signDpop(privateKey, signingInput),
-        catch: (cause) =>
-          new DpopProof.DpopProofError({ message: m(msg("Could not sign DPoP proof.")), cause }),
-      }),
+      verified.pipe(
+        Effect.mapError((cause) => new DpopProof.DpopProofError({ message: cause.message, cause })),
+        Effect.andThen(
+          Effect.tryPromise({
+            try: async () => (await nativeDpopKeys()).signDpop(privateKey, signingInput),
+            catch: (cause) =>
+              new DpopProof.DpopProofError({
+                message: m(msg("Could not sign DPoP proof.")),
+                cause,
+              }),
+          }),
+        ),
+      ),
   } satisfies DpopProof.DpopProofKey;
 });

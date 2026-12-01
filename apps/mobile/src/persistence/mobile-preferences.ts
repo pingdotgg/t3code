@@ -504,6 +504,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  // Every write goes through this store, so storage is read once per runtime.
+  const cached = yield* Ref.make(Option.none<Preferences>());
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -665,8 +667,16 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     return parsed === null ? {} : sanitizePreferences(parsed);
   });
 
+  const loadCached = Effect.gen(function* () {
+    const current = yield* Ref.get(cached);
+    if (Option.isSome(current)) return current.value;
+    const loaded = yield* loadUnlocked;
+    yield* Ref.set(cached, Option.some(loaded));
+    return loaded;
+  });
+
   const load = lock
-    .withPermits(1)(loadUnlocked)
+    .withPermits(1)(loadCached)
     .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
@@ -674,7 +684,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked;
+            const current = yield* loadCached;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
@@ -682,6 +692,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
+            yield* Ref.set(cached, Option.some(next));
             return next;
           }),
         )

@@ -34,7 +34,7 @@ vi.mock("expo-crypto", () => ({
 
 const secureStore = new Map<string, string>();
 vi.mock("expo-secure-store", () => ({
-  getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
+  getItem: (key: string) => secureStore.get(key) ?? null,
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
     return Promise.resolve();
@@ -89,6 +89,24 @@ describe("mobile DPoP", () => {
       );
 
       const error = yield* loadOrCreateDpopProofKeyPair().pipe(Effect.flip);
+
+      expect(error.message).toBe("Stored DPoP proof key is invalid.");
+    }),
+  );
+
+  it.effect("fails the first signature, not the load, when a persisted key does not match", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      const { privateJwk } = yield* loadOrCreateDpopProofKeyPair();
+      secureStore.clear();
+      const other = yield* loadOrCreateDpopProofKeyPair();
+      secureStore.set(
+        "t3code.cloud.dpop-proof-key",
+        JSON.stringify({ ...privateJwk, x: other.publicJwk.x, y: other.publicJwk.y }),
+      );
+
+      const key = yield* loadOrCreateProofKey();
+      const error = yield* key.sign(new Uint8Array([1])).pipe(Effect.flip);
 
       expect(error.message).toBe("Stored DPoP proof key is invalid.");
     }),
