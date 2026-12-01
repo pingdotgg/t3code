@@ -237,3 +237,17 @@ it("leaves modified Enter in the composer alone while the stash is open", async 
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
 });
+
+it("does not restore on Shift+Enter when a stash restore button is focused", async () => {
+  await using _screen = await render(<Composer />);
+  const restoreFirst = stash().getByRole("button", {
+    name: "Restore stashed prompt: first prompt",
+  });
+  await focus(restoreFirst.element());
+  await expect.element(restoreFirst).toHaveFocus();
+  await press("{Shift>}{Enter}{/Shift}");
+
+  await expect.element(editor()).toHaveValue("Unsent draft");
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
+});
