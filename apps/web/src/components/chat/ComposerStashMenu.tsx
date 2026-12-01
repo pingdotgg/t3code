@@ -16,7 +16,7 @@ const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Deleting the last entry closes the menu before the held key stops repeating.
-function suppressHeldBackspace() {
+function suppressHeldBackspace(composerForm: HTMLFormElement | null, drawer: HTMLElement) {
   const heldKey = new AbortController();
   const capture = { capture: true, signal: heldKey.signal };
   const onBackspace = (event: KeyboardEvent) => {
@@ -24,6 +24,13 @@ function suppressHeldBackspace() {
     // A fresh press also clears the listener if the browser missed the keyup.
     if (event.type === "keyup" || !event.repeat) {
       heldKey.abort();
+      return;
+    }
+    const target = event.target;
+    if (
+      !(target instanceof Node) ||
+      (!composerForm?.contains(target) && !drawer.contains(target))
+    ) {
       return;
     }
     event.preventDefault();
@@ -165,7 +172,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
-      suppressHeldBackspace();
+      suppressHeldBackspace(composerFormRef.current, drawer);
       onDelete(highlightedEntry);
     }
   });
