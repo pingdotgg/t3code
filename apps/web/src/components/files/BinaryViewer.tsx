@@ -121,6 +121,8 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The worker answers entry requests in order, so this counts replies to members the user left.
+  const dismissedEntriesRef = useRef(0);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -158,8 +160,12 @@ export default function BinaryViewer(props: {
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
       const result = event.data;
+      if (dismissedEntriesRef.current > 0 && (result.type === "entry" || result.type === "error")) {
+        dismissedEntriesRef.current -= 1;
+        return;
+      }
+      if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(previewFailureText(result));
@@ -240,6 +246,11 @@ export default function BinaryViewer(props: {
             onPress={() => {
               setError(null);
               setEntry(null);
+              if (selectedPath && busy) {
+                dismissedEntriesRef.current += 1;
+                if (timerRef.current) clearTimeout(timerRef.current);
+                setBusy(false);
+              }
               if (selectedPath) setSelectedPath(null);
               else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}
