@@ -364,6 +364,22 @@ const DEVICE_SURFACE: RightPanelSurface = {
 };
 
 describe("device tab rename", () => {
+  it("starts from a double-click on the tab's padding, not only its label", async () => {
+    const props = panel(DEVICE_SURFACE).props as RightPanelTabsProps;
+    await using screen = await render(
+      <RightPanelTabs {...props} surfaces={[DEVICE_SURFACE]} onRenameDevice={() => {}}>
+        {null}
+      </RightPanelTabs>,
+    );
+    const tab = screen
+      .getByRole("button", { name: "Phone", exact: true })
+      .element()
+      .closest("[data-active-tab]")!;
+    const { width } = tab.getBoundingClientRect();
+    await userEvent.dblClick(tab, { position: { x: width - 2, y: 1 } });
+    await expect.element(screen.getByRole("textbox", { name: "Device tab name" })).toBeVisible();
+  });
+
   it("keeps the editor open on an Enter that confirms an IME candidate", async () => {
     const onRenameDevice = vi.fn();
     const props = panel(DEVICE_SURFACE).props as RightPanelTabsProps;
