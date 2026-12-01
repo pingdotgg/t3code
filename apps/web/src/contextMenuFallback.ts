@@ -381,6 +381,13 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const closeMenusFromLevel = (level: number) => {
+      if (
+        level > 0 &&
+        menuStack.length > level &&
+        isNodeWithinMenuStack(document.activeElement, menuStack.slice(level))
+      ) {
+        menuStack[level - 1]?.focus({ preventScroll: true });
+      }
       while (menuStack.length > level) {
         submenuTriggerStack.pop()?.setAttribute("aria-expanded", "false");
         menuStack.pop()?.remove();
