@@ -1,5 +1,6 @@
 import {
   isExplicitRelativePath,
+  isNetworkPath,
   isUncPath,
   isWindowsAbsolutePath,
   isWindowsDrivePath,
@@ -57,14 +58,14 @@ function splitAbsolutePath(value: string): {
     const segments = splitPathSegments(value.slice(root.length), "\\");
     return { root, separator: "\\", segments };
   }
-  if (isUncPath(value)) {
-    const segments = splitPathSegments(value, "\\");
-    const [server, share, ...rest] = segments;
+  if (isNetworkPath(value)) {
+    const separator = isUncPath(value) ? "\\" : "/";
+    const [server, share, ...segments] = splitPathSegments(value, separator);
     if (!server || !share) return null;
     return {
-      root: `\\\\${server}\\${share}\\`,
-      separator: "\\",
-      segments: rest,
+      root: `${separator}${separator}${server}${separator}${share}${separator}`,
+      separator,
+      segments,
     };
   }
   if (value.startsWith("/")) {
@@ -96,20 +97,19 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
 
 export function resolveProjectPathForDispatch(value: string, cwd?: string | null): string {
   const trimmedValue = value.trim();
-  const relative = isExplicitRelativePath(trimmedValue) && Boolean(cwd);
-  const absoluteBase = splitAbsolutePath(
-    normalizeProjectPathForDispatch(relative ? (cwd ?? "") : trimmedValue),
-  );
-  const segments = absoluteBase
-    ? relative
-      ? splitPathSegments(trimmedValue, absoluteBase.separator)
-      : absoluteBase.segments
-    : [];
-  if (!absoluteBase || (!relative && !segments.some((s) => s === "." || s === ".."))) {
+  const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
+  const base = splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
+  if (!base) {
+    return normalizeProjectPathForDispatch(trimmedValue);
+  }
+  const segments = relativeTo
+    ? [...base.segments, ...splitPathSegments(trimmedValue, base.separator)]
+    : base.segments;
+  if (!relativeTo && !segments.some((segment) => segment === "." || segment === "..")) {
     return normalizeProjectPathForDispatch(trimmedValue);
   }
 
-  const nextSegments = relative ? [...absoluteBase.segments] : [];
+  const nextSegments: string[] = [];
   for (const segment of segments) {
     if (segment === ".") continue;
     if (segment === "..") {
@@ -119,10 +119,7 @@ export function resolveProjectPathForDispatch(value: string, cwd?: string | null
     nextSegments.push(segment);
   }
 
-  const joinedPath = nextSegments.join(absoluteBase.separator);
-  return normalizeProjectPathForDispatch(
-    joinedPath.length === 0 ? absoluteBase.root : `${absoluteBase.root}${joinedPath}`,
-  );
+  return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(
