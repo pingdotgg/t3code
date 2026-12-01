@@ -169,7 +169,7 @@ describe("openCodeToolTurnItem", () => {
     });
   });
 
-  it("keeps glob paths that look like grep matches", () => {
+  it("projects glob results as a filename search even when paths look like grep matches", () => {
     const item = openCodeToolTurnItem(
       {
         id: TurnItemId.make("glob-item"),
@@ -197,6 +197,7 @@ describe("openCodeToolTurnItem", () => {
     );
     expect(item).toMatchObject({
       type: "file_search",
+      title: "Searched files *.ts in src",
       results: [
         {
           fileName: "/workspace/src",
