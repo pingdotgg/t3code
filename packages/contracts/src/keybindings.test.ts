@@ -32,10 +32,18 @@ it.effect("drops resolved rules with commands this build does not know", () =>
       { command: "prefix.start", shortcut },
       { command: "thread.nextWaiting", shortcut },
       { command: "slack.open", shortcut },
+      { command: "notes.capture", shortcut },
     ]);
     assert.deepEqual(
       parsed.map((rule) => rule.command),
-      ["terminal.toggle", "filePicker.toggle", "prefix.start", "thread.nextWaiting", "slack.open"],
+      [
+        "terminal.toggle",
+        "filePicker.toggle",
+        "prefix.start",
+        "thread.nextWaiting",
+        "slack.open",
+        "notes.capture",
+      ],
     );
   }),
 );

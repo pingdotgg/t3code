@@ -1,0 +1,239 @@
+import {
+  ISSUE_CREATE_MAX_ATTACHMENTS,
+  IssueTrackerKind,
+  type EnvironmentId,
+  type IssueCreateInput,
+  type IssueListInput,
+  type ProjectId,
+  type RepositoryIdentity,
+} from "@t3tools/contracts";
+
+import type { AttachmentUploadState } from "~/lib/attachmentUploadState";
+
+export const NOTES_TRACKER = "notes";
+
+export const NOTE_TITLE_MAX = 1024;
+export const NOTE_BODY_MAX = 65_536;
+export const NOTE_LABELS_MAX = 50;
+export const NOTE_MAX_FILES = ISSUE_CREATE_MAX_ATTACHMENTS;
+
+export function defaultNoteRepository(
+  identity: Pick<RepositoryIdentity, "owner" | "name"> | null | undefined,
+): string {
+  return identity?.owner && identity.name ? `${identity.owner}/${identity.name}` : "";
+}
+
+export interface NoteCaptureTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+/**
+ * The current thread's project when its environment can hold notes; otherwise the first
+ * project of the first environment that can. Every project carries the notes tracker, so the
+ * project only names where the request is routed.
+ */
+export function resolveNoteCaptureTarget(input: {
+  readonly current: NoteCaptureTarget | null;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly supportsIssues: boolean;
+  }>;
+  readonly projects: ReadonlyArray<NoteCaptureTarget>;
+}): NoteCaptureTarget | null {
+  const supporting = new Set(
+    input.environments.filter((env) => env.supportsIssues).map((env) => env.environmentId),
+  );
+  if (input.current && supporting.has(input.current.environmentId)) return input.current;
+  for (const environment of input.environments) {
+    if (!environment.supportsIssues) continue;
+    const project = input.projects.find(
+      (entry) => entry.environmentId === environment.environmentId,
+    );
+    if (project) return { environmentId: project.environmentId, projectId: project.projectId };
+  }
+  return null;
+}
+
+export type NoteFileStatus = "uploading" | "ready" | "failed";
+
+/** A file whose upload has not started yet counts as uploading, as does one another environment holds. */
+export function noteFileStatus(
+  upload: AttachmentUploadState | undefined,
+  environmentId: EnvironmentId,
+): NoteFileStatus {
+  if (upload === undefined || upload.environmentId !== environmentId) return "uploading";
+  return upload.status === "ready" ? "ready" : upload.status === "failed" ? "failed" : "uploading";
+}
+
+export interface NoteUploadSummary {
+  readonly uploading: number;
+  readonly failedIds: ReadonlyArray<string>;
+  readonly attachmentIds: ReadonlyArray<string>;
+}
+
+export function summarizeNoteUploads(
+  files: ReadonlyArray<{ readonly id: string }>,
+  uploads: Readonly<Record<string, AttachmentUploadState | undefined>>,
+  environmentId: EnvironmentId,
+): NoteUploadSummary {
+  let uploading = 0;
+  const failedIds: string[] = [];
+  const attachmentIds: string[] = [];
+  for (const file of files) {
+    const upload = uploads[file.id];
+    const status = noteFileStatus(upload, environmentId);
+    if (status === "failed") failedIds.push(file.id);
+    else if (status === "uploading") uploading += 1;
+    else if (upload?.status === "ready") attachmentIds.push(upload.attachmentId);
+  }
+  return { uploading, failedIds, attachmentIds };
+}
+
+export type NoteSaveBlock =
+  | "saving"
+  | "no-target"
+  | "title"
+  | "title-too-long"
+  | "body-too-long"
+  | "upload-failed"
+  | "uploading";
+
+export function noteSaveBlock(input: {
+  readonly title: string;
+  readonly body: string;
+  readonly saving: boolean;
+  readonly hasTarget: boolean;
+  readonly uploads: NoteUploadSummary;
+}): NoteSaveBlock | null {
+  const title = input.title.trim();
+  if (input.saving) return "saving";
+  if (!input.hasTarget) return "no-target";
+  if (title.length === 0) return "title";
+  if (title.length > NOTE_TITLE_MAX) return "title-too-long";
+  if (input.body.length > NOTE_BODY_MAX) return "body-too-long";
+  if (input.uploads.failedIds.length > 0) return "upload-failed";
+  if (input.uploads.uploading > 0) return "uploading";
+  return null;
+}
+
+export function hasUnsavedNoteContent(input: {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly fileCount: number;
+}): boolean {
+  return (
+    input.title.trim().length > 0 ||
+    input.body.trim().length > 0 ||
+    input.labels.length > 0 ||
+    input.fileCount > 0
+  );
+}
+
+/** Adds a label typed by hand; a name already chosen, in any case, is not added twice. */
+export function addNoteLabel(labels: ReadonlyArray<string>, typed: string): ReadonlyArray<string> {
+  const name = typed.trim();
+  if (name.length === 0 || labels.length >= NOTE_LABELS_MAX) return labels;
+  const taken = labels.some((label) => label.toLowerCase() === name.toLowerCase());
+  return taken ? labels : [...labels, name];
+}
+
+export function buildNoteCreateInput(input: {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly body: string;
+  readonly repository: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly attachmentIds: ReadonlyArray<string>;
+}): IssueCreateInput {
+  const repository = input.repository.trim();
+  return {
+    projectId: input.projectId,
+    tracker: IssueTrackerKind.make(NOTES_TRACKER),
+    host: NOTES_TRACKER,
+    scope: NOTES_TRACKER,
+    title: input.title.trim(),
+    body: input.body.trim().length === 0 ? "" : input.body,
+    labels: input.labels,
+    assignees: [],
+    ...(repository.length > 0 ? { repository } : {}),
+    ...(input.attachmentIds.length > 0 ? { attachmentIds: input.attachmentIds } : {}),
+  };
+}
+
+/** Newest-created first and past the server's shared copy, so a note made a moment ago is in it. */
+export function noteListInput(projectId: ProjectId): IssueListInput {
+  return {
+    state: "all",
+    host: NOTES_TRACKER,
+    projectId,
+    limit: 200,
+    sort: "created",
+    refresh: true,
+  };
+}
+
+export interface ListedNote {
+  readonly key: string;
+  readonly title: string;
+  readonly repository?: string | undefined;
+}
+
+/** The notes that existed before the first create was sent. */
+export interface NoteSaveAttempt {
+  readonly knownKeys: ReadonlySet<string>;
+}
+
+export type NoteSaveOutcome =
+  | { readonly kind: "created"; readonly key: string }
+  | { readonly kind: "failed"; readonly error: unknown; readonly attempt: NoteSaveAttempt | null };
+
+function raceSignal<A>(promise: Promise<A>, signal: AbortSignal | undefined): Promise<A> {
+  if (!signal) return promise;
+  return new Promise<A>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/**
+ * Saves a note so a retry can never duplicate it. The first try lists the notes before it
+ * creates; a retry lists again and, if a note that was not there before matches the one being
+ * saved, takes it as the earlier try's answer instead of creating another. The signal bounds
+ * every call, since a dropped connection may never answer.
+ */
+export async function runNoteSave(input: {
+  readonly create: IssueCreateInput;
+  readonly attempt: NoteSaveAttempt | null;
+  readonly listNotes: () => Promise<ReadonlyArray<ListedNote>>;
+  readonly createNote: (create: IssueCreateInput) => Promise<{ readonly key: string }>;
+  readonly signal?: AbortSignal;
+}): Promise<NoteSaveOutcome> {
+  let attempt = input.attempt;
+  try {
+    const listed = await raceSignal(input.listNotes(), input.signal);
+    if (attempt === null) {
+      attempt = { knownKeys: new Set(listed.map((note) => note.key)) };
+    } else {
+      const known = attempt.knownKeys;
+      const repository = input.create.repository ?? "";
+      const existing = listed.find(
+        (note) =>
+          !known.has(note.key) &&
+          note.title.trim() === input.create.title &&
+          (note.repository ?? "") === repository,
+      );
+      if (existing) return { kind: "created", key: existing.key };
+    }
+    const created = await raceSignal(input.createNote(input.create), input.signal);
+    return { kind: "created", key: created.key };
+  } catch (error) {
+    return { kind: "failed", error, attempt };
+  }
+}

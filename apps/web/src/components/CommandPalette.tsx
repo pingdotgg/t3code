@@ -85,6 +85,8 @@ import {
   SquareTerminalIcon,
   SettingsIcon,
   MonitorIcon,
+  NotebookPenIcon,
+  StickyNoteIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -305,6 +307,8 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
+import { NoteCaptureDialogHost, openNoteCapture } from "~/components/issue/NoteCaptureDialog";
+import { NOTES_TRACKER } from "~/components/issue/noteCapture.logic";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -354,6 +358,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
+      <NoteCaptureDialogHost />
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {
@@ -1838,6 +1843,39 @@ function OpenCommandPaletteDialog(props: {
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
+      },
+    });
+  }
+
+  if (
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.issues === true,
+    )
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:notes-new",
+      searchTerms: ["note", "notes", "new note", "capture", "jot", "idea", "todo"],
+      title: gt("New note"),
+      icon: <NotebookPenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "notes.capture",
+      run: async () => {
+        openNoteCapture();
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:notes-open",
+      searchTerms: ["note", "notes", "open notes", "captured", "inbox"],
+      title: gt("Open notes"),
+      icon: <StickyNoteIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/issues",
+          search: { ...readIssueListPreferences(), host: NOTES_TRACKER },
+        });
       },
     });
   }

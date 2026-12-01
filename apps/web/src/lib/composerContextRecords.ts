@@ -31,6 +31,7 @@ import type {
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
+  UnknownContextRecord,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { decodeMsg, msg } from "gt-react";
@@ -581,6 +582,11 @@ export function buildMessageContext(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   slackContexts?: ReadonlyArray<SlackContextRecord>;
+  /** Notes as read at send time, each with the records of its files. */
+  notes?: ReadonlyArray<{
+    readonly note: UnknownContextRecord;
+    readonly files: ReadonlyArray<ImageContextRecord | FileContextRecord>;
+  }>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -595,6 +601,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.slackContexts ?? []),
+    ...(input.notes ?? []).map(({ note }) => note),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {
@@ -602,6 +609,7 @@ export function buildMessageContext(input: {
       }),
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
+    ...(input.notes ?? []).flatMap(({ files }) => files),
   ];
   return records.length === 0 ? undefined : { version: 1, records };
 }

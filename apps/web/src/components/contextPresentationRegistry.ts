@@ -1,5 +1,10 @@
 import { COMPOSER_CONTEXT_KINDS, type KnownComposerContextKind } from "@t3tools/contracts";
 
+import { NOTE_CONTEXT_KIND } from "../lib/noteContext";
+
+/** The contract's kinds plus the web's own: a note travels as an unknown record's payload. */
+export type ContextPresentationKind = KnownComposerContextKind | typeof NOTE_CONTEXT_KIND;
+
 export interface ContextPresentationCapability {
   details: "none" | "tooltip" | "popover";
   expanded: "none" | "inline-block" | "modal";
@@ -7,7 +12,7 @@ export interface ContextPresentationCapability {
 }
 
 export interface ContextPresentationDefinition {
-  kind: KnownComposerContextKind;
+  kind: ContextPresentationKind;
   capabilities: ContextPresentationCapability;
 }
 
@@ -60,19 +65,24 @@ const DEFINITIONS = [
     kind: "response",
     capabilities: { details: "none", expanded: "inline-block", defaultDraftView: "compact" },
   },
+  {
+    kind: NOTE_CONTEXT_KIND,
+    capabilities: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+  },
 ] as const satisfies ReadonlyArray<ContextPresentationDefinition>;
 
 function buildDefinitionRegistry(
   definitions: ReadonlyArray<ContextPresentationDefinition>,
-): ReadonlyMap<KnownComposerContextKind, ContextPresentationDefinition> {
-  const registry = new Map<KnownComposerContextKind, ContextPresentationDefinition>();
+): ReadonlyMap<ContextPresentationKind, ContextPresentationDefinition> {
+  const registry = new Map<ContextPresentationKind, ContextPresentationDefinition>();
   for (const definition of definitions) {
     if (registry.has(definition.kind)) {
       throw new Error(`Duplicate context presentation definition: ${definition.kind}`);
     }
     registry.set(definition.kind, definition);
   }
-  for (const kind of COMPOSER_CONTEXT_KINDS) {
+  const kinds: ReadonlyArray<ContextPresentationKind> = [...COMPOSER_CONTEXT_KINDS, NOTE_CONTEXT_KIND];
+  for (const kind of kinds) {
     if (!registry.has(kind)) {
       throw new Error(`Missing context presentation definition: ${kind}`);
     }
@@ -83,13 +93,13 @@ function buildDefinitionRegistry(
 const CONTEXT_PRESENTATION_DEFINITIONS = buildDefinitionRegistry(DEFINITIONS);
 
 function contextPresentationDefinition(
-  kind: KnownComposerContextKind,
+  kind: ContextPresentationKind,
 ): ContextPresentationDefinition {
   return CONTEXT_PRESENTATION_DEFINITIONS.get(kind)!;
 }
 
 export interface ContextPresentationHandler<TRecord, TRenderContext, TResult> {
-  kind: KnownComposerContextKind;
+  kind: ContextPresentationKind;
   canRender?: (record: TRecord, context: TRenderContext) => boolean;
   render: (
     record: TRecord,
@@ -99,17 +109,17 @@ export interface ContextPresentationHandler<TRecord, TRenderContext, TResult> {
 }
 
 export interface ContextPresentationRegistry<TRecord, TRenderContext, TResult> {
-  definition(kind: KnownComposerContextKind): ContextPresentationDefinition;
+  definition(kind: ContextPresentationKind): ContextPresentationDefinition;
   render(kind: string, record: TRecord | undefined, context: TRenderContext): TResult;
 }
 
 export function createContextPresentationRegistry<TRecord, TRenderContext, TResult>(options: {
   handlers: ReadonlyArray<ContextPresentationHandler<TRecord, TRenderContext, TResult>>;
-  requiredKinds?: ReadonlyArray<KnownComposerContextKind>;
+  requiredKinds?: ReadonlyArray<ContextPresentationKind>;
   fallback: (kind: string, record: TRecord | undefined, context: TRenderContext) => TResult;
 }): ContextPresentationRegistry<TRecord, TRenderContext, TResult> {
   const handlers = new Map<
-    KnownComposerContextKind,
+    ContextPresentationKind,
     ContextPresentationHandler<TRecord, TRenderContext, TResult>
   >();
   for (const handler of options.handlers) {
@@ -127,7 +137,7 @@ export function createContextPresentationRegistry<TRecord, TRenderContext, TResu
   return {
     definition: contextPresentationDefinition,
     render(kind, record, context) {
-      const handler = handlers.get(kind as KnownComposerContextKind);
+      const handler = handlers.get(kind as ContextPresentationKind);
       if (!handler || record === undefined || handler.canRender?.(record, context) === false) {
         return options.fallback(kind, record, context);
       }

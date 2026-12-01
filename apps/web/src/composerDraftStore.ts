@@ -95,6 +95,12 @@ import {
   environmentContextReference,
   slackContextReference,
 } from "./lib/composerContextRecords";
+import {
+  isNoteChipRef,
+  NoteChipRef,
+  noteContextId,
+  noteContextReference,
+} from "./lib/noteContext";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
@@ -350,6 +356,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   slackContexts: Schema.optionalKey(Schema.Array(SlackContextRecord)),
+  noteContexts: Schema.optionalKey(Schema.Array(NoteChipRef)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -481,6 +488,8 @@ export interface ComposerThreadDraftState {
   threadContexts: ThreadContextRecord[];
   environmentContexts: EnvironmentContextRecord[];
   slackContexts: SlackContextRecord[];
+  /** Notes are read when the message is sent; until then the draft holds only which ones. */
+  noteContexts: NoteChipRef[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -507,6 +516,7 @@ export function composerDraftHasUserContent(
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
     draft.slackContexts.length > 0 ||
+    draft.noteContexts.length > 0 ||
     draft.replyTo !== null
   );
 }
@@ -785,6 +795,13 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<SlackContextRecord>,
   ) => void;
+  /** Attaches notes by reference; an already-attached note is skipped. */
+  addNoteContexts: (
+    threadRef: ComposerThreadTarget,
+    notes: ReadonlyArray<NoteChipRef>,
+    options?: ComposerContextAddOptions,
+  ) => void;
+  setNoteContexts: (threadRef: ComposerThreadTarget, notes: ReadonlyArray<NoteChipRef>) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   syncPersistedAttachments: (
     threadRef: ComposerThreadTarget,
@@ -902,6 +919,7 @@ const EMPTY_REVIEW_COMMENTS: ReviewCommentContext[] = [];
 const EMPTY_THREAD_CONTEXTS: ThreadContextRecord[] = [];
 const EMPTY_ENVIRONMENT_CONTEXTS: EnvironmentContextRecord[] = [];
 const EMPTY_SLACK_CONTEXTS: SlackContextRecord[] = [];
+const EMPTY_NOTE_CONTEXTS: NoteChipRef[] = [];
 Object.freeze(EMPTY_IMAGES);
 Object.freeze(EMPTY_FILES);
 Object.freeze(EMPTY_IDS);
@@ -911,6 +929,7 @@ Object.freeze(EMPTY_REVIEW_COMMENTS);
 Object.freeze(EMPTY_THREAD_CONTEXTS);
 Object.freeze(EMPTY_ENVIRONMENT_CONTEXTS);
 Object.freeze(EMPTY_SLACK_CONTEXTS);
+Object.freeze(EMPTY_NOTE_CONTEXTS);
 const EMPTY_MODEL_SELECTION_BY_PROVIDER: Partial<Record<ProviderDriverKind, ModelSelection>> =
   Object.freeze({});
 const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>({
@@ -931,6 +950,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   threadContexts: EMPTY_THREAD_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
   slackContexts: EMPTY_SLACK_CONTEXTS,
+  noteContexts: EMPTY_NOTE_CONTEXTS,
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
@@ -951,6 +971,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     threadContexts: [],
     environmentContexts: [],
     slackContexts: [],
+    noteContexts: [],
     replyTo: null,
     modelSelectionByProvider: {},
     activeProvider: null,
@@ -1066,6 +1087,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.slackContexts.length === 0 &&
+    draft.noteContexts.length === 0 &&
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
@@ -2215,6 +2237,9 @@ function normalizePersistedDraftsByThreadId(
     const slackContexts = Array.isArray(draftCandidate.slackContexts)
       ? draftCandidate.slackContexts.filter(isSlackContextRecord)
       : [];
+    const noteContexts = Array.isArray(draftCandidate.noteContexts)
+      ? draftCandidate.noteContexts.filter(isNoteChipRef)
+      : [];
     const previewAnnotations = Array.isArray(draftCandidate.previewAnnotations)
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
@@ -2334,6 +2359,7 @@ function normalizePersistedDraftsByThreadId(
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
       slackContexts.length === 0 &&
+      noteContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
@@ -2363,6 +2389,7 @@ function normalizePersistedDraftsByThreadId(
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(slackContexts.length > 0 ? { slackContexts } : {}),
+      ...(noteContexts.length > 0 ? { noteContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {
@@ -2390,6 +2417,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
     (draft.slackContexts?.length ?? 0) > 0 ||
+    (draft.noteContexts?.length ?? 0) > 0 ||
     draft.replyTo !== undefined
   );
 }
@@ -2471,6 +2499,7 @@ export function partializeComposerDraftStoreState(
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
       draft.slackContexts.length === 0 &&
+      draft.noteContexts.length === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
@@ -2532,6 +2561,9 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.slackContexts.length > 0
         ? { slackContexts: draft.slackContexts.map((record) => ({ ...record })) }
+        : {}),
+      ...(draft.noteContexts.length > 0
+        ? { noteContexts: draft.noteContexts.map((note) => ({ ...note })) }
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
@@ -2804,6 +2836,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
       ...(persistedDraft.slackContexts ?? []).map(slackContextReference),
+      ...(persistedDraft.noteContexts ?? []).map(noteContextReference),
       ...files.map(fileContextReference),
     ]),
     images: hydrateImagesFromPersisted(persistedDraft.attachments),
@@ -2821,6 +2854,7 @@ function toHydratedThreadDraft(
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     slackContexts: persistedDraft.slackContexts?.map((record) => ({ ...record })) ?? [],
+    noteContexts: persistedDraft.noteContexts?.map((note) => ({ ...note })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -4507,6 +4541,71 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        addNoteContexts: (threadRef, notes, options) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const ids = new Set(
+            (get().draftsByThreadKey[threadKey]?.noteContexts ?? []).map(noteContextId),
+          );
+          const incoming = notes.filter((note) => {
+            const id = noteContextId(note);
+            if (ids.has(id)) return false;
+            ids.add(id);
+            return true;
+          });
+          if (incoming.length === 0) return;
+          const references = incoming.map(noteContextReference);
+          const placedAtCaret =
+            options?.appendReference !== false &&
+            options?.insertAtCaret !== false &&
+            (contextInsertionHandlers.get(threadKey)?.(references) ?? false);
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const known = new Set(existing.noteContexts.map(noteContextId));
+            const accepted = incoming.filter((note) => !known.has(noteContextId(note)));
+            if (accepted.length === 0) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...existing,
+                  prompt:
+                    placedAtCaret || options?.appendReference === false
+                      ? existing.prompt
+                      : ensureInlineContextReferences(
+                          existing.prompt,
+                          accepted.map(noteContextReference),
+                        ),
+                  noteContexts: [...existing.noteContexts, ...accepted.map((note) => ({ ...note }))],
+                },
+              },
+            };
+          });
+        },
+        setNoteContexts: (threadRef, notes) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const noteContexts = notes.filter(isNoteChipRef).map((note) => ({ ...note }));
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const retainedIds = new Set(noteContexts.map(noteContextId));
+            let prompt = existing.prompt;
+            for (const previous of existing.noteContexts) {
+              const id = noteContextId(previous);
+              if (retainedIds.has(id)) continue;
+              prompt = removeInlineContextReference(prompt, id).prompt;
+            }
+            prompt = ensureInlineContextReferences(
+              prompt,
+              noteContexts.map(noteContextReference),
+            );
+            const nextDraft = { ...existing, prompt, noteContexts };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
+            else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
         removeReviewComment: (threadRef, commentId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey || !commentId) return;
@@ -4643,6 +4742,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.threadContexts.map(threadContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
                 ...current.slackContexts.map(slackContextReference),
+                ...current.noteContexts.map(noteContextReference),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),
               images: [],
@@ -4740,6 +4840,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
 
 export const useComposerDraftStore = composerDraftStore;
+
+/** Notes travel by reference: nothing of their content is read until the message is sent. */
+export function addComposerDraftNoteContexts(
+  target: ComposerThreadTarget,
+  notes: ReadonlyArray<NoteChipRef>,
+  options?: { appendReference?: boolean },
+): void {
+  composerDraftStore.getState().addNoteContexts(target, notes, options);
+}
 
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;

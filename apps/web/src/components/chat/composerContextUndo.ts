@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import { type NoteChipRef, noteContextId } from "../../lib/noteContext";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
@@ -37,6 +38,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   threads: Map<string, ThreadContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
   slacks: Map<string, SlackContextRecord>;
+  notes: Map<string, NoteChipRef>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {
@@ -46,6 +48,7 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     threads: new Map(),
     environments: new Map(),
     slacks: new Map(),
+    notes: new Map(),
     files: new Map(),
     previewAnnotations: new Map(),
     restoredQueuedImageIds: new Set(),
@@ -94,6 +97,25 @@ export function reconcileRetainedRecords<T extends { contextId: string }>(input:
     }
   }
   return { next, changed: next.length !== input.live.length || restored.length > 0 };
+}
+
+/** `reconcileRetainedRecords` for note chips, which carry no context id of their own. */
+export function reconcileRetainedNotes(input: {
+  referencedContextIds: ReadonlySet<string>;
+  live: ReadonlyArray<NoteChipRef>;
+  retained: Map<string, NoteChipRef>;
+}): { next: ReadonlyArray<NoteChipRef>; changed: boolean } {
+  const keyed = (ref: NoteChipRef) => ({ contextId: noteContextId(ref), ref });
+  const retained = new Map(
+    [...input.retained.entries()].map(([contextId, ref]) => [contextId, { contextId, ref }]),
+  );
+  const { next, changed } = reconcileRetainedRecords({
+    referencedContextIds: input.referencedContextIds,
+    live: input.live.map(keyed),
+    retained,
+  });
+  for (const [contextId, entry] of retained) input.retained.set(contextId, entry.ref);
+  return { next: changed ? next.map((entry) => entry.ref) : input.live, changed };
 }
 
 export function reconcileAttachmentContextReferences(input: {
