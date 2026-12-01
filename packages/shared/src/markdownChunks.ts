@@ -616,10 +616,6 @@ function splitMarkdownBlocks(
       if (blank || indent < itemIndent) {
         if (nestedListIndents.length) nestedListIndents.pop();
         else listContentIndent = Infinity;
-      } else if (indent >= itemIndent + 4) {
-        // Indented code ends on a dedent, which can itself begin a definition.
-        listCodeIndent = itemIndent + 4;
-        closes = () => false;
       }
       emptyListItem = false;
     }
@@ -787,6 +783,7 @@ function splitMarkdownBlocks(
           let startsIndentedCode = false;
           let itemFenceIndent = 0;
           if (item && opensItem) {
+            const interruptsProse = paragraphOpen && listContentIndent === Infinity;
             const markerEnd = indent + item[1]!.length;
             const paddedColumn = indentationColumn(item[2]!, markerEnd);
             emptyListItem = itemIsEmpty;
@@ -803,7 +800,12 @@ function splitMarkdownBlocks(
               itemFenceIndent = paddedColumn;
               let nestedMarkerEnd = 0;
               let nestedMarkerColumn = 0;
+              const contentEnd = itemContent.endsWith("\r")
+                ? itemContent.length - 1
+                : itemContent.length;
               for (const [matched, marker, padding] of itemContent.matchAll(NESTED_LIST_MARKER)) {
+                // A trailing empty marker stays as paragraph text when the list interrupts prose.
+                if (interruptsProse && nestedMarkerEnd + matched.length === contentEnd) break;
                 nestedMarkerEnd += matched.length;
                 nestedMarkerColumn = itemFenceIndent + marker!.length;
                 itemFenceIndent = indentationColumn(padding!, nestedMarkerColumn);
@@ -832,10 +834,14 @@ function splitMarkdownBlocks(
               : "";
           const listCloser =
             fenceIndent && FENCE_OPEN.test(fenceContent) ? blockCloser(fenceContent) : null;
-          listCodeIndent = listCloser ? fenceIndent : 0;
-          const closer = listCloser
-            ? (next: string) => listCloser(next.slice(fenceIndent))
-            : blockCloser(line);
+          const indentedListCode = contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
+          // Indented code has no closing marker. Reprocess the first dedented line outside it.
+          listCodeIndent = indentedListCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          const closer = indentedListCode
+            ? () => false
+            : listCloser
+              ? (next: string) => listCloser(next.slice(fenceIndent))
+              : blockCloser(line);
           openedStandaloneBlock =
             Boolean(listCloser) ||
             (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
