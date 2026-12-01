@@ -3,7 +3,7 @@ import {
   type ClientSettings,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -42,11 +42,12 @@ function seedGroupingMode(mode: SidebarProjectGroupingMode) {
   __resetClientSettingsPersistenceForTests();
   mocks.setClientSettings.mockReset().mockResolvedValue(undefined);
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarProjectGroupingMode: mode });
+  return {
+    [Symbol.dispose]() {
+      __resetClientSettingsPersistenceForTests();
+    },
+  };
 }
-
-afterEach(() => {
-  __resetClientSettingsPersistenceForTests();
-});
 
 describe("SidebarProjectGroupingMenu", () => {
   it.each([
@@ -57,7 +58,7 @@ describe("SidebarProjectGroupingMenu", () => {
     picked: SidebarProjectGroupingMode;
     starting: SidebarProjectGroupingMode;
   }>)("saves $picked picked from $starting and marks it checked", async ({ picked, starting }) => {
-    seedGroupingMode(starting);
+    using _settings = seedGroupingMode(starting);
     await using _screen = await render(
       <SidebarProvider>
         <SidebarProjectGroupingMenu />
