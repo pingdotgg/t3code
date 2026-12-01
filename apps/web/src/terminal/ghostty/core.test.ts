@@ -633,6 +633,51 @@ describe("GhosttyTerminalCore scrollback", () => {
   });
 });
 
+describe("GhosttyTerminalCore prompt redraw", () => {
+  // Bytes bash 5.3 wrote in a real PTY with T3 Code's shell integration: the
+  // integration's OSC 133;A;redraw=1, the prompt with its last line marked, and,
+  // after the PTY narrowed from 44 to 23 columns, bash's redraw of that last line.
+  const prompt = "user@workstation:~/projects/a-rather-long-folder $ ";
+  const last = `\x1b]133;P;k=i\x07${prompt}\x1b]133;I\x07`;
+  const redraw = `\r\x1b[K\r\x1b[A\x1b[K\r${last}`;
+
+  it.each([
+    { lines: "one line", before: "", kept: [] },
+    { lines: "two lines", before: "first-line\r\r\n", kept: ["first-line"] },
+  ])("leaves one copy of a bash prompt of $lines after narrowing", async ({ before, kept }) => {
+    const core = await GhosttyTerminalCore.create(
+      44,
+      10,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write(`out\r\n\x1b]133;A;redraw=1\x07\x1b[?2004h${before}${last}`);
+      core.resize(23, 10, 8, 16);
+      core.write(redraw);
+      const rows = core
+        .snapshot()
+        .rowData.map((row) => row.text.trimEnd())
+        .filter(Boolean);
+      expect(rows).toEqual([
+        "out",
+        ...kept,
+        "user@workstation:~/proj",
+        "ects/a-rather-long-fold",
+        "er $",
+      ]);
+    } finally {
+      core.dispose();
+    }
+  });
+});
+
 describe("GhosttyTerminalCore mouse encoding", () => {
   it("reports the cell drawn under the pointer on a fractional grid", async () => {
     // The default 13px font measures a fractional 7.82666015625px cell; rows are 18px.
