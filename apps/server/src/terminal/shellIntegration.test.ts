@@ -216,12 +216,16 @@ describe("terminal shell integration", () => {
             });
             return stderr.slice(stderr.lastIndexOf("first> ") + "first> ".length);
           };
-          const unmarked = afterFirstPrompt(null);
-          expect.soft(unmarked, prompt).toMatch(/^[^]+exit\n$/);
-          const drawn = unmarked.slice(0, -"exit\n".length);
-          expect
-            .soft(afterFirstPrompt(paths), prompt)
-            .toBe(`${INPUT_START}${LAST_LINE_PROMPT_START}${drawn}${INPUT_START}exit\n`);
+          // Readline's piped-mode echo and redraws differ by host, so compare the prompt
+          // drawn between the marks with the unmarked output instead of whole streams.
+          const marked = afterFirstPrompt(paths);
+          const start = marked.lastIndexOf(LAST_LINE_PROMPT_START);
+          expect.soft(start, prompt).toBeGreaterThanOrEqual(0);
+          const rest = marked.slice(start + LAST_LINE_PROMPT_START.length);
+          const drawn = rest.slice(0, rest.indexOf(INPUT_START));
+          expect.soft(drawn, prompt).toMatch(/(> |:\) )$/);
+          expect.soft(drawn, prompt).not.toContain("\u001b]133;");
+          expect.soft(afterFirstPrompt(null), prompt).toContain(drawn);
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
