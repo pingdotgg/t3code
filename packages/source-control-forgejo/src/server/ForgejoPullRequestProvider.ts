@@ -2,7 +2,12 @@ import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3to
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
-import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
+import type {
+  PullRequestAction,
+  PullRequestCapabilities,
+  PullRequestMergeMethod,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as ForgejoCli from "./ForgejoCli.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
@@ -24,7 +29,9 @@ import {
   ForgejoStatus,
   ForgejoLabel,
   ForgejoReaction,
+  ForgejoTimelineEvent,
   FORGEJO_REACTIONS,
+  forgejoAutoMergeScheduled,
   forgejoChangeRequest,
   forgejoActor,
   forgejoComment,
@@ -61,6 +68,15 @@ const CAPABILITIES: PullRequestCapabilities = {
   reviewers: { request: true, listCandidates: true, searchCandidates: false },
   edit: { changeRequest: true, comment: true },
 };
+/** Merging, and scheduling or cancelling a merge, need write access; the author's own edits do not. */
+const WRITE_ACTIONS: ReadonlySet<PullRequestAction> = new Set([
+  "merge",
+  "update-branch",
+  "enable-auto-merge",
+  "disable-auto-merge",
+]);
+/** Timeline rows read before giving up on finding the latest auto-merge event. */
+const TIMELINE_LIMIT = 500;
 const USER_SEARCH_LIMIT = 50;
 const ForgejoUserSearch = Schema.Struct({
   data: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
@@ -222,9 +238,7 @@ export const make = Effect.gen(function* () {
     const active = !repo.archived;
     return {
       actions: active
-        ? CAPABILITIES.actions.filter((action) =>
-            action === "merge" || action === "update-branch" ? canWrite : canEdit,
-          )
+        ? CAPABILITIES.actions.filter((action) => (WRITE_ACTIONS.has(action) ? canWrite : canEdit))
         : [],
       comment: active && (!pr.is_locked || canWrite),
       resolve: false,
@@ -286,6 +300,59 @@ export const make = Effect.gen(function* () {
     );
     return markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy);
   });
+  /** Undefined when the timeline is too long to reach its end, or the server has none to read. */
+  const readAutoMerge = Effect.fn("ForgejoPullRequestProvider.readAutoMerge")(
+    function* (input: ProviderRepositoryRef & { readonly number: number }) {
+      const { items, truncated } = yield* page(
+        { ...input, path: `${issuePath(input)}/timeline` },
+        ForgejoTimelineEvent,
+        TIMELINE_LIMIT,
+      );
+      return truncated ? undefined : forgejoAutoMergeScheduled(items);
+    },
+    Effect.catchTags({
+      PullRequestProviderError: (error) =>
+        Effect.logWarning("could not read Forgejo auto-merge state", { error }).pipe(
+          Effect.as(undefined),
+        ),
+    }),
+  );
+  /** Forgejo's merge endpoint both merges and, with `merge_when_checks_succeed`, schedules one. */
+  const merge = Effect.fn("ForgejoPullRequestProvider.merge")(function* (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly mergeMethod?: PullRequestMergeMethod | undefined;
+      readonly expectedHeadSha?: string | undefined;
+    },
+    whenChecksSucceed: boolean,
+  ) {
+    const deleteBranch = (yield* getRepo(input)).default_delete_branch_after_merge ?? false;
+    yield* write({
+      ...input,
+      path: `${pullPath(input)}/merge`,
+      method: "POST",
+      body: {
+        Do:
+          input.mergeMethod === "fast-forward"
+            ? "fast-forward-only"
+            : (input.mergeMethod ?? "merge"),
+        delete_branch_after_merge: deleteBranch,
+        ...(input.expectedHeadSha === undefined ? {} : { head_commit_id: input.expectedHeadSha }),
+        ...(whenChecksSucceed ? { merge_when_checks_succeed: true } : {}),
+      },
+    }).pipe(
+      Effect.catchTags({
+        // Forgejo merges before deleting the branch, so a refused deletion still merged.
+        PullRequestProviderError: (error) =>
+          deleteBranch
+            ? getPull(input).pipe(
+                Effect.mapError(() => error),
+                Effect.flatMap((pr) => (pr.merged ? Effect.void : Effect.fail(error))),
+              )
+            : Effect.fail(error),
+      }),
+    );
+  });
   const readLabels = Effect.fn("ForgejoPullRequestProvider.readLabels")(function* (
     input: ProviderRepositoryRef,
   ) {
@@ -299,7 +366,8 @@ export const make = Effect.gen(function* () {
     );
     const all = [...repo.items, ...org.items];
     const items = all.filter((label, i) => all.findIndex((x) => x.name === label.name) === i);
-    return { items, all, truncated: repo.truncated || org.truncated };
+    const orgIds = new Set(org.items.map((label) => label.id));
+    return { items, all, orgIds, truncated: repo.truncated || org.truncated };
   });
   const unsupported = (operation: string) =>
     Effect.fail(failure(operation, `Forgejo does not expose ${operation} through its API.`));
@@ -392,9 +460,14 @@ export const make = Effect.gen(function* () {
         [getPull(input), getRepo(input), getViewer(input)],
         { concurrency: 3 },
       );
-      const checks = yield* readChecks(input, pr);
+      const summary = forgejoChangeRequest(pr);
+      const [checks, autoMergeEnabled] = yield* Effect.all(
+        [readChecks(input, pr), summary.state === "open" ? readAutoMerge(input) : Effect.undefined],
+        { concurrency: 2 },
+      );
       return {
-        ...forgejoChangeRequest(pr),
+        ...summary,
+        ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,
         mergedBy: forgejoActor(pr.merged_by),
@@ -568,35 +641,11 @@ export const make = Effect.gen(function* () {
     runAction: (input) => {
       switch (input.action) {
         case "merge":
-          return Effect.gen(function* () {
-            const deleteBranch = (yield* getRepo(input)).default_delete_branch_after_merge ?? false;
-            yield* write({
-              ...input,
-              path: `${pullPath(input)}/merge`,
-              method: "POST",
-              body: {
-                Do:
-                  input.mergeMethod === "fast-forward"
-                    ? "fast-forward-only"
-                    : (input.mergeMethod ?? "merge"),
-                delete_branch_after_merge: deleteBranch,
-                ...(input.expectedHeadSha === undefined
-                  ? {}
-                  : { head_commit_id: input.expectedHeadSha }),
-              },
-            }).pipe(
-              Effect.catchTags({
-                // Forgejo merges before deleting the branch, so a refused deletion still merged.
-                PullRequestProviderError: (error) =>
-                  deleteBranch
-                    ? getPull(input).pipe(
-                        Effect.mapError(() => error),
-                        Effect.flatMap((pr) => (pr.merged ? Effect.void : Effect.fail(error))),
-                      )
-                    : Effect.fail(error),
-              }),
-            );
-          });
+          return merge(input, false);
+        case "enable-auto-merge":
+          return merge(input, true);
+        case "disable-auto-merge":
+          return write({ ...input, path: `${pullPath(input)}/merge`, method: "DELETE" });
         case "close":
         case "reopen":
           return request({
@@ -710,10 +759,9 @@ export const make = Effect.gen(function* () {
       }),
     listLabelCandidates: Effect.fn("ForgejoPullRequestProvider.listLabelCandidates")(
       function* (input) {
-        const [pr, labels] = yield* Effect.all(
-          [getPull(input), page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel)],
-          { concurrency: 2 },
-        );
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
+        });
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -767,24 +815,45 @@ export const make = Effect.gen(function* () {
       },
     ),
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
-      const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
-      const selected = labels.items.filter((label) => input.labels.includes(label.name));
-      if (selected.length !== input.labels.length)
-        return yield* failure("setLabels", "One or more requested labels could not be found.");
-      if (input.applied)
-        yield* write({
-          ...input,
-          path: `${issuePath(input)}/labels`,
-          method: "POST",
-          body: { labels: selected.map((label) => label.id) },
+      if (!input.applied) {
+        const [pr, labels] = yield* Effect.all([getPull(input), readLabels(input)], {
+          concurrency: 2,
         });
-      else
+        const removed = (pr.labels ?? []).filter((label) => input.labels.includes(label.name));
         yield* Effect.forEach(
-          selected,
+          removed.filter((label) => !labels.orgIds.has(label.id)),
           (label) =>
             write({ ...input, path: `${issuePath(input)}/labels/${label.id}`, method: "DELETE" }),
           { concurrency: 1 },
         );
+        const orgIds = new Set(
+          removed.filter((label) => labels.orgIds.has(label.id)).map((label) => label.id),
+        );
+        if (orgIds.size === 0) return;
+        // Forgejo 17 answers 422 to deleting an organization label by id, so only those replace
+        // the set, re-read right before the write to keep a concurrent edit's window small.
+        const current = yield* getPull(input);
+        return yield* write({
+          ...input,
+          path: `${issuePath(input)}/labels`,
+          method: "PUT",
+          body: {
+            labels: (current.labels ?? [])
+              .filter((label) => !orgIds.has(label.id))
+              .map((label) => label.id),
+          },
+        });
+      }
+      const labels = yield* readLabels(input);
+      const selected = labels.items.filter((label) => input.labels.includes(label.name));
+      if (selected.length !== input.labels.length)
+        return yield* failure("setLabels", "One or more requested labels could not be found.");
+      yield* write({
+        ...input,
+        path: `${issuePath(input)}/labels`,
+        method: "POST",
+        body: { labels: selected.map((label) => label.id) },
+      });
     }),
     setReaction: Effect.fn("ForgejoPullRequestProvider.setReaction")(function* (input) {
       let commentId = input.subjectId;
