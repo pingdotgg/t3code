@@ -38,6 +38,11 @@ import "~/index.css";
 import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
 
+// These cases cover checkouts grouped across machines, which RuCode's "separate" default turns off.
+const GROUPED_CLIENT_SETTINGS = {
+  ...DEFAULT_CLIENT_SETTINGS,
+  sidebarProjectGroupingMode: "repository" as const,
+};
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 type SettingsResult = AtomCommandResult<ServerSettings, Error>;
 type SuggestResult = AtomCommandResult<ProjectActionsSuggestResult, Error>;
@@ -151,7 +156,7 @@ vi.mock(import("~/state/server"), async (original) => {
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
   useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
-    selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS) as never,
+    selector ? selector(GROUPED_CLIENT_SETTINGS) : GROUPED_CLIENT_SETTINGS) as never,
 }));
 vi.mock(import("~/localApi"), async (original) => ({
   ...(await original()),
@@ -295,7 +300,7 @@ function setup() {
 function projectKey() {
   return buildSidebarProjectSnapshots({
     projects: state.projects,
-    settings: DEFAULT_CLIENT_SETTINGS,
+    settings: GROUPED_CLIENT_SETTINGS,
     primaryEnvironmentId: primaryId,
     resolveEnvironmentLabel: (id) => id,
   })[0]!.projectKey;

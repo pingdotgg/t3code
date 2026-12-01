@@ -9,9 +9,9 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, RunId, SlackChannelId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, SlackChannelId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -204,6 +204,13 @@ it.each(["footer", "row"] as const)(
 
 it("adds to the current local draft without selecting a server thread", async () => {
   const { app } = setup({ path: "/draft/deploy-draft" });
+  useComposerDraftStore
+    .getState()
+    .setLogicalProjectDraftThreadId(
+      "deploy-project",
+      scopeProjectRef(environmentId, ProjectId.make("deploy-project")),
+      draftId,
+    );
   // The test router defines the draft params the shared render router lacks.
   await using screen = await render(app, { router: false });
   await screen.getByRole("button", { name: label }).click();
