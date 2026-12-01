@@ -20,6 +20,7 @@ import {
   encodeThreadHistoryCursor,
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
+  resolveSnapshotUserTurnLimit,
   selectHistoryPageFromCursor,
   selectDeferredWorkPage,
   selectRecentTimelineWindow,
@@ -1018,5 +1019,14 @@ describe("threadHistoryPaging", () => {
       markdown: "",
       detailInTurnItem: true,
     });
+  });
+});
+
+describe("resolveSnapshotUserTurnLimit", () => {
+  it("keeps a client's first window within the policy and falls back on bad input", () => {
+    const max = THREAD_HISTORY_PAGE_POLICY.maxUserTurns;
+    expect(
+      [undefined, 3, "3", max + 5, "0", -1, 2.5, "abc", ""].map(resolveSnapshotUserTurnLimit),
+    ).toEqual([max, 3, 3, max, max, max, max, max, max]);
   });
 });

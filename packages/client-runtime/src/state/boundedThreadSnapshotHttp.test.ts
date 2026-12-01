@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
+import { ThreadFirstWindowTurns } from "./threadFirstWindow.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -163,6 +164,30 @@ describe("boundedThreadSnapshotLoader", () => {
         Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),
       ),
     );
+  });
+
+  it.effect("asks for the first-window size only when the client sets one", () => {
+    const urls: string[] = [];
+    const fetchFn = ((input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return Promise.resolve(Response.json(boundedBody(true)));
+    }) satisfies typeof fetch;
+    const loadOnce = Effect.gen(function* () {
+      const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+      yield* loader.load(PREPARED, THREAD_ID);
+    });
+    const loaderLayer = Layer.provide(
+      BoundedThreadSnapshotHttp.layer,
+      RpcHttp.layerRemoteHttpClient(fetchFn),
+    );
+
+    return Effect.gen(function* () {
+      yield* loadOnce.pipe(Effect.provide(loaderLayer));
+      yield* loadOnce.pipe(
+        Effect.provide(Layer.provide(loaderLayer, Layer.succeed(ThreadFirstWindowTurns, 3))),
+      );
+      expect(urls.map((url) => new URL(url).searchParams.get("userTurns"))).toEqual([null, "3"]);
+    });
   });
 
   it.effect("treats structured EnvironmentResourceNotFoundError from bounded as missing", () => {

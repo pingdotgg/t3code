@@ -24,6 +24,15 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
 export const OLDER_THREAD_USER_TURN_LIMIT = 20;
 
+/** A client's first-window size, kept within 1..`maxUserTurns`; anything else gets the default. */
+export function resolveSnapshotUserTurnLimit(requested: number | string | undefined): number {
+  const turns = typeof requested === "string" ? Number(requested) : requested;
+  if (turns === undefined || !Number.isInteger(turns) || turns < 1) {
+    return THREAD_HISTORY_PAGE_POLICY.maxUserTurns;
+  }
+  return Math.min(turns, THREAD_HISTORY_PAGE_POLICY.maxUserTurns);
+}
+
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }

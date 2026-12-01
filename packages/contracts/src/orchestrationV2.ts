@@ -4379,6 +4379,11 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `acceptBoundedSnapshot`, the most user turns the first window holds. Smaller first
+   * windows open a thread sooner; earlier turns page in. The server caps it at its own limit.
+   */
+  snapshotUserTurns: Schema.optionalKey(PositiveInt),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 

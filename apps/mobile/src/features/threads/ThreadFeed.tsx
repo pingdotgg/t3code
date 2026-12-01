@@ -3949,6 +3949,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  // Threads open on their newest turns; nearing the top pages the rest in (LegendList holds this
+  // back during its initial scroll). A failed page waits for the retry button rather than looping.
+  const history = props.historyControls;
+  const handleStartReached = () => {
+    if (!history?.hasMoreHistory || history.loading || history.error !== null) return;
+    history.onLoadEarlier();
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
@@ -4534,6 +4541,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onStartReached={handleStartReached}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>

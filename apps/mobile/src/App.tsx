@@ -59,6 +59,7 @@ import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
 import { installLateActivityUnsettle } from "./features/threads/lateActivityUnsettle";
+import { installThreadPrefetch } from "./features/threads/threadPrefetch";
 import { startVoiceOutbox } from "./features/voice-input/voiceOutboxRuntime";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -220,6 +221,7 @@ const appServiceDisposers = [
   installAccountEnvironmentAutoConnect(),
   installThreadOutboxDelivery(),
   installLateActivityUnsettle(),
+  installThreadPrefetch(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),

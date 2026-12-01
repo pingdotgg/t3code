@@ -13,6 +13,7 @@ import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
+import { ThreadFirstWindowTurns } from "./threadFirstWindow.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS = 6_000;
@@ -27,6 +28,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
   readonly timeoutMs?: number;
+  readonly userTurns?: number | undefined;
 }) {
   const endpoint = {
     params: { threadId: input.threadId },
@@ -35,6 +37,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       dedupeBodies: "1",
       compactIds: "1",
       deferWork: "1",
+      ...(input.userTurns === undefined ? {} : { userTurns: String(input.userTurns) }),
     },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
@@ -72,6 +75,7 @@ export const layer: Layer.Layer<
     const remoteAuthorization = yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
+    const userTurns = yield* ThreadFirstWindowTurns;
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
       load: Effect.fn("ThreadSnapshotLoader.load")(function (
         prepared: PreparedConnection,
@@ -82,6 +86,7 @@ export const layer: Layer.Layer<
           threadId,
           signer,
           remoteAuthorization,
+          userTurns,
         }).pipe(
           Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
             _tag: "present",

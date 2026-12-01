@@ -3,6 +3,7 @@ import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import {
   BoundedThreadSnapshotLoader,
+  ThreadFirstWindowTurns,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,9 @@ import * as ConnectionPlatform from "./platform";
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
+
+// A phone opens a thread on its newest few turns; scrolling up pages in the rest.
+const MOBILE_THREAD_FIRST_WINDOW_TURNS = 3;
 
 const layerSnapshotLoader = Layer.mergeAll(
   PullRequestDiffLoader.layer,
@@ -49,6 +53,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivity.layerObserver,
+      Layer.succeed(ThreadFirstWindowTurns, MOBILE_THREAD_FIRST_WINDOW_TURNS),
     ),
   ),
 );
