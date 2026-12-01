@@ -466,6 +466,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         : pullRequestLinkPanelTarget({
             url: link.url,
             environmentId: threadRef.environmentId,
+            projectId: thread?.projectId,
             primaryEnvironmentId,
             lendHostProject: true,
           });

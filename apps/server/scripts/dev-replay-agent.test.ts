@@ -16,6 +16,7 @@ interface AgentMessage {
       readonly sessionUpdate?: string;
       readonly toolCallId?: string;
       readonly status?: string;
+      readonly rawInput?: { readonly path?: string };
     };
   };
   readonly result?: { readonly sessionId?: string; readonly stopReason?: string };
@@ -110,6 +111,15 @@ describe("dev replay agent", () => {
     const methods = turns[0]!.frames.map(({ frame }) => frame.method);
     expect(methods).toContain("session/request_permission");
     expect(turns[0]!.stopReason).toBe("end_turn");
+  });
+
+  it("inserts a workspace path with dollar sequences literally", async () => {
+    const { received } = await talkToAgent([
+      () => ({ method: "session/new", params: { cwd: "/tmp/scout$&dir" } }),
+      (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
+    ]);
+    const paths = received.flatMap((message) => message.params?.update?.rawInput?.path ?? []);
+    expect(paths[0]).toBe("/tmp/scout$&dir/package.json");
   });
 
   it("rejects an unknown scenario instead of playing another one", async () => {

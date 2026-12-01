@@ -7,8 +7,10 @@ import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
   installCustomTheme,
+  isReservedThemeId,
   removeCustomTheme,
   renameTheme,
+  themeIdFromName,
   updateCustomTheme,
   type ThemeDefinition,
 } from "../../themePalette";
@@ -202,7 +204,11 @@ function versionedCopy(theme: ThemeDefinition, preferredName?: string | null): T
   // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
   if (preferredName) {
     const name = truncateThemeName(preferredName).trimEnd();
-    if (name && name.toLowerCase() !== theme.label.toLowerCase()) {
+    if (
+      name &&
+      name.toLowerCase() !== theme.label.toLowerCase() &&
+      !isReservedThemeId(themeIdFromName(name))
+    ) {
       const candidate = renameTheme(theme, name);
       if (!isThemeIdTaken(candidate.id)) return candidate;
     }
@@ -358,6 +364,7 @@ function ThemeImportBody({
   const [isReading, setIsReading] = useState(false);
   const [isDropTarget, setIsDropTarget] = useState(false);
   const [conflicts, setConflicts] = useState<ReadonlyArray<ThemeDefinition> | null>(null);
+  const [conflictFileName, setConflictFileName] = useState<string | null>(null);
   // A new file selection supersedes a pending import even if the selection is rejected.
   const importRequestRef = useRef(0);
   const isCurrentRequest = (requestId: number) =>
@@ -446,7 +453,7 @@ function ThemeImportBody({
     }
     let jsonError: string | null = null;
     if (json.trim()) {
-      const oversized = describeOversizedThemeFile(json.length);
+      const oversized = describeOversizedThemeFile(new TextEncoder().encode(json).byteLength);
       if (oversized) jsonError = oversized;
       else {
         try {
@@ -460,6 +467,8 @@ function ThemeImportBody({
     return {
       themes,
       jsonError,
+      // A copy is named after its file only when it is the one theme being added.
+      soleSourceName: entries.length === 1 ? (entries[0]!.sourceName ?? null) : null,
       newCount: themes.filter((theme) => !isInstalledTheme(theme)).length,
     };
   })();
@@ -468,10 +477,9 @@ function ThemeImportBody({
     if (!conflicts) return;
     const resolved: ThemeDefinition[] = [];
     const failures: string[] = [];
-    const fileName = staged.length === 1 ? staged[0]!.fileName : null;
     const preferredName =
-      conflicts.length === 1 && fileName
-        ? humanizeThemeName(fileName.replace(/\.[^.]+$/, ""))
+      conflicts.length === 1 && conflictFileName
+        ? humanizeThemeName(conflictFileName.replace(/\.[^.]+$/, ""))
         : null;
     for (const theme of conflicts) {
       try {
@@ -551,8 +559,10 @@ function ThemeImportBody({
     }
     if (installed.length > 0) onImportedMany(installed, { updated: false });
     setError(failures.length > 0 ? failures.join("; ") : null);
-    if (conflicting.length > 0) setConflicts(conflicting);
-    else if (installed.length > 0 && failures.length === 0) onClose();
+    if (conflicting.length > 0) {
+      setConflictFileName(conflicting.length === 1 ? pending.soleSourceName : null);
+      setConflicts(conflicting);
+    } else if (installed.length > 0 && failures.length === 0) onClose();
   };
 
   const dropHandlers = {

@@ -247,6 +247,8 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   return (
     <div
       ref={mountSurface}
+      // The preview fits its transcript; wheel input belongs to the Settings page.
+      onWheelCapture={(event) => event.stopPropagation()}
       className="relative mt-1 mb-2 overflow-hidden rounded-control border border-border"
       aria-label={gt("Terminal font preview")}
     />

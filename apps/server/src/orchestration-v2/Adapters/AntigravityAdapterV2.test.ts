@@ -1647,6 +1647,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly steerDispatchGate?: {
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
     /** Finalization pauses here between marking the turn finalized and clearing it. */
     readonly finalizeGate?: {
       readonly reached: Deferred.Deferred<void>;
@@ -1724,6 +1728,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+              if (prompts.length > 1 && options?.steerDispatchGate !== undefined) {
+                yield* Deferred.succeed(options.steerDispatchGate.reached, undefined);
+                yield* Deferred.await(options.steerDispatchGate.release);
+              }
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
@@ -1876,6 +1884,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   return {
     session,
     providerThread,
+    threadId,
     command,
     usage,
     offers,
@@ -2647,6 +2656,126 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { label: "steers alone preserve the inactivity deadline", providerProgress: false },
+    {
+      label: "provider progress after a steer extends the inactivity deadline",
+      providerProgress: true,
+    },
+  ])("$label", ({ providerProgress }) =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        { initialToolCalls: [] },
+      );
+      yield* opened.startTurn(1, false);
+      const began = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      const running = began.find((event) => event.type === "provider_turn.updated");
+      if (running === undefined) throw new Error("Missing provider turn");
+      const terminal = yield* opened.throughTerminal.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const steer = (id: string) =>
+        opened.session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text: "Are you still working?",
+            attachments: [],
+          },
+        });
+
+      yield* TestClock.adjust("13 minutes");
+      yield* steer("first-check-in");
+      yield* TestClock.adjust("1 minute");
+      yield* steer("second-check-in");
+      assert.lengthOf(opened.prompts, 3);
+      if (providerProgress) {
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Still working." },
+        });
+      }
+
+      yield* TestClock.adjust("59999 millis");
+      assert.isUndefined(terminal.pollUnsafe());
+      yield* TestClock.adjust("1 millis");
+      if (providerProgress) {
+        assert.isUndefined(terminal.pollUnsafe());
+        yield* TestClock.adjust("14 minutes");
+      }
+      assert.isDefined(terminal.pollUnsafe(), "the silent turn should retire at its deadline");
+      const failed = (yield* Fiber.join(terminal)).at(-1);
+      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+      assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");
+
+      yield* opened.releaseSteer;
+      yield* opened.startTurn(2, false);
+      const next = (yield* opened.throughTerminal).at(-1);
+      assert.equal(next?.type === "turn.terminal" && next.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("rejects a steer that has yet to dispatch when the silent turn times out", () =>
+    Effect.gen(function* () {
+      const steerDispatchGate = {
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        { initialToolCalls: [], steerDispatchGate },
+      );
+      yield* opened.startTurn(1, false);
+      const began = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      const running = began.find((event) => event.type === "provider_turn.updated");
+      if (running === undefined) throw new Error("Missing provider turn");
+      const terminal = yield* opened.throughTerminal.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* TestClock.adjust("14 minutes");
+      const steer = yield* opened.session
+        .steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("check-in-before-deadline"),
+            text: "Are you still working?",
+            attachments: [],
+          },
+        })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(steerDispatchGate.reached);
+
+      yield* TestClock.adjust("1 minute");
+      assert.isDefined(terminal.pollUnsafe());
+      const failed = (yield* Fiber.join(terminal)).at(-1);
+      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+      assert.isDefined(steer.pollUnsafe(), "a steer awaiting dispatch should end with the turn");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(steer)));
     }).pipe(Effect.provide(layerSession)),
   );
 
