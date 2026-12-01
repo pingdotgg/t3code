@@ -28,7 +28,9 @@ def _git(runner: CommandRunner, path: str, args: list[str], timeout: float = 30)
 def git_dirty(runner: CommandRunner, path: str) -> tuple[bool, str]:
     ok, output = _git(runner, path, ["rev-parse", "--is-inside-work-tree"])
     if not ok or output.strip() != "true":
-        return False, "not a git checkout"
+        # Cleanliness must be positively proven. A path that is not a valid git
+        # checkout is treated as dirty so it is never deleted on a failed probe.
+        return True, "not a valid git checkout"
     ok, output = _git(
         runner,
         path,
@@ -78,6 +80,13 @@ def audit_worktrees(
     include_sizes: bool = True,
 ) -> WorktreeAudit:
     audit = WorktreeAudit()
+    if not snapshot.verified:
+        # Without a complete reference list every worktree would look like an
+        # orphan. Fail closed instead of planning any worktree deletion.
+        audit.warnings.append(
+            "T3 state is missing, unavailable, or incomplete; skipping worktree orphan detection"
+        )
+        return audit
     root = Path(config.paths.worktrees_dir)
     project_roots = {
         os.path.realpath(project.workspace_root)
@@ -206,6 +215,17 @@ def plan_worktrees(
                     )
                 )
                 continue
+            if not state.is_git_worktree:
+                decisions.append(
+                    Decision(
+                        "worktree",
+                        path,
+                        "kept",
+                        "path is not a linked git worktree; refusing filesystem deletion",
+                        bytes=state.size_bytes or 0,
+                    )
+                )
+                continue
             if config.safety.worktree_mode == "report":
                 decisions.append(
                     Decision(
@@ -273,6 +293,10 @@ def plan_worktrees(
 def audit_scratch(config: Config, snapshot: T3Snapshot) -> list[Decision]:
     root = Path(config.paths.scratch_dir)
     decisions: list[Decision] = []
+    if not snapshot.verified:
+        # Scratch folders can themselves be referenced worktrees (for threads with
+        # no project). Without complete state, nothing is safe to classify.
+        return decisions
     if not root.exists():
         return decisions
     referenced = {os.path.realpath(path) for path in snapshot.worktree_threads}

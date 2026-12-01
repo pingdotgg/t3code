@@ -271,6 +271,11 @@ class DockerClient:
         inv.errors.extend(self.warnings)
         return inv
 
+    def stop_container(self, name_or_id: str, timeout: int = 15) -> CommandResult:
+        return self.runner.run(
+            ["docker", "stop", "--time", str(timeout), name_or_id], timeout=timeout + 30
+        )
+
     def remove_container(self, name_or_id: str) -> CommandResult:
         return self.runner.run(["docker", "rm", name_or_id], timeout=60)
 

@@ -118,15 +118,20 @@ Decision pipeline:
    aggressive/critical).
 2. Load T3 state read-only and compute active threads: running turn, pending
    runtime request, live provider session, or activity within
-   `recent_protection_hours`.
+   `recent_protection_hours`. Live activity wins over archived/deleted state. A
+   missing, unreadable, or partially read database marks the snapshot unavailable
+   and skips every T3-owned destructive action; there is no stale fallback.
 3. Audit worktrees and scratch folders. Referenced worktrees are always reported,
    never deleted. Dirty orphan worktrees are kept. Orphan deletion is opt-in.
 4. Inventory Docker. Classify volume contents from the mountpoint.
-5. Resolve ownership: explicit `io.t3code.*` labels first, then the adoption
-   registry. Anything else is unowned and kept.
-6. Apply retention, task retirement, attachment, and level gates.
+5. Resolve ownership: an explicit adoption record is authoritative; otherwise
+   complete `io.t3code.*` labels. Anything else is unowned and kept.
+6. Validate ownership metadata (managed flag, owner, resource type, existing task
+   ID, valid lifecycle) and apply lifecycle, retention, task retirement,
+   attachment, and level gates.
 7. Execute only at routine or above, re-reading Docker and T3 state immediately
-   before each destructive action.
+   before each destructive action and revalidating identity, ownership, task
+   retirement, attachment/classification, retention, and references.
 8. Write the report, action journal, history, and alert. Individual failures are
    recorded and never abort the sweep.
 
@@ -139,14 +144,24 @@ io.t3code.managed=true
 io.t3code.owner=t3code
 io.t3code.task=<T3 thread id>
 io.t3code.resource=volume|container|network|image
+io.t3code.state=active|retired
 io.t3code.role=postgres|redis|mysql|database|data   # for data volumes
 io.t3code.created-at=<RFC3339>                      # optional
 ```
 
 Docker labels on existing containers and volumes are immutable, so migration
 uses `registry.json` plus `adopt --confirm`. The registry is authoritative only
-for resources explicitly registered by an operator. A compose project name
-starting with `t3-` is **not** accepted as ownership evidence.
+for resources explicitly registered by an operator. Each record stores an
+identity fingerprint (container/network/image Docker ID, volume creation time)
+so a recreated same-name resource cannot inherit stale adoption. Overwrites
+require `--replace` and a matching identity. `adopt` and `release` take the same
+advisory lock as cleanup.
+
+`active` means protected; only `retired` resources are cleanup-eligible. Adopt a
+resource as `active` while its task is live, then re-adopt it as `retired` after
+the task retires. `adopt --lifecycle retired` refuses a task with live activity.
+A compose project name starting with `t3-` is **not** accepted as ownership
+evidence.
 
 ### Retention defaults
 
@@ -205,14 +220,23 @@ The audit is read-only. It did not create reports or modify the registry.
 python3 -m unittest discover -s tests -v
 ```
 
-29 tests, all passing. Coverage:
+51 tests, all passing. Coverage:
 
-- Ownership label round trip; malformed schema label; registry persistence;
-  config rejection of `allow_unowned`.
+- Ownership label round trip; malformed schema label; registry persistence and
+  locking; config rejection of `allow_unowned`.
 - Unowned containers, volumes, networks, and images are kept.
 - Anonymous dangling volume is kept.
-- Active task protects its container and volume.
-- Stopped container of a retired task is removable; running container is kept.
+- Missing/partial T3 state fails closed; no stale snapshot is reused.
+- Live activity on archived/deleted threads protects resources.
+- Incomplete ownership metadata, invalid lifecycle, wrong owner/type, unknown
+  task IDs, and adoption identity mismatches are kept.
+- Adopt rejects missing/unknown tasks and refuses silent overwrites; records
+  carry identity fingerprints.
+- Stopped container of a retired task is removable; running container is kept by
+  default and stop-removed only with explicit opt-in.
+- Recreated same-name volumes are not removed.
+- Worktree deletion requires a linked, clean worktree; scratch deletion rechecks
+  references and path containment.
 - Postgres and Redis volumes are kept without opt-in and planned with it.
 - Longer retention for data volumes.
 - Unknown creation time protects a resource.

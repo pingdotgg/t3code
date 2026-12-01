@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sqlite3
@@ -12,6 +13,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from t3lifecycle.adoption import (
+    AdoptionError,
+    build_adoption,
+    find_target,
+    register_adoption,
+)
 from t3lifecycle.caches import CacheScan, CacheUsage, plan_caches, scan_caches
 from t3lifecycle.config import (
     CacheConfig,
@@ -21,8 +28,9 @@ from t3lifecycle.config import (
     SafetyConfig,
     StorageConfig,
 )
-from t3lifecycle.docker import CommandResult
-from t3lifecycle.executor import run_cleanup
+from t3lifecycle.cli import cmd_adopt
+from t3lifecycle.docker import CommandResult, CommandRunner
+from t3lifecycle.executor import _execute_docker, _remove_scratch, _remove_worktree, run_cleanup
 from t3lifecycle.model import (
     Decision,
     DockerContainer,
@@ -36,6 +44,7 @@ from t3lifecycle.model import (
     StorageSnapshot,
     Thread,
     WorktreeState,
+    resource_identity,
 )
 from t3lifecycle.policy import (
     CleanupContext,
@@ -48,7 +57,7 @@ from t3lifecycle.policy import (
 from t3lifecycle.registry import Registry
 from t3lifecycle.reporting import FileLock, LockBusy
 from t3lifecycle.storage import evaluate
-from t3lifecycle.t3state import T3Snapshot
+from t3lifecycle.t3state import T3Snapshot, load_t3_snapshot, task_is_retired
 from t3lifecycle.worktrees import WorktreeAudit, audit_scratch, plan_worktrees
 
 NOW = datetime.now(timezone.utc)
@@ -108,7 +117,7 @@ def make_thread(
 
 
 def make_snapshot(threads=(), active=(), projects=None) -> T3Snapshot:
-    snapshot = T3Snapshot(available=True, database="test")
+    snapshot = T3Snapshot(available=True, complete=True, database="test")
     for project in projects or [Project("project-1", "project", "/repo")]:
         snapshot.projects[project.id] = project
     for thread in threads:
@@ -119,16 +128,46 @@ def make_snapshot(threads=(), active=(), projects=None) -> T3Snapshot:
     return snapshot
 
 
-def managed_labels(**extra: str) -> LabelSet:
+def managed_labels(kind: str = "volume", **extra: str) -> LabelSet:
     values = {
         "io.t3code.managed": "true",
         "io.t3code.owner": "t3code",
         "io.t3code.schema": "1",
-        "io.t3code.resource": "volume",
-        "io.t3code.state": "active",
+        "io.t3code.resource": kind,
+        "io.t3code.state": "retired",
         **extra,
     }
     return LabelSet(values)
+
+
+def volume_ownership(name: str, task_id: str, *, created=OLD, lifecycle="retired") -> Ownership:
+    return Ownership(
+        managed=True,
+        owner="t3code",
+        task_id=task_id,
+        resource_type="volume",
+        created_at=created,
+        lifecycle=lifecycle,
+        source="adoption",
+        verified=True,
+        identity=resource_identity("volume", name, created_at=created),
+    )
+
+
+def container_ownership(name: str, task_id: str, *, created=OLD, lifecycle="retired") -> Ownership:
+    return Ownership(
+        managed=True,
+        owner="t3code",
+        task_id=task_id,
+        resource_type="container",
+        created_at=created,
+        lifecycle=lifecycle,
+        source="adoption",
+        verified=True,
+        identity=resource_identity(
+            "container", name, docker_id=f"id-{name}", created_at=created
+        ),
+    )
 
 
 def container(name="c1", state="exited", labels=None, created=OLD, mounts=()):
@@ -298,7 +337,7 @@ class PlanningTests(unittest.TestCase):
             thread = make_thread(updated=NOW)
             snapshot = make_snapshot([thread], active=[thread.id])
             inv = inventory(
-                containers=[container("c1", labels=managed_labels(**{"io.t3code.task": thread.id}))],
+                containers=[container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread.id}))],
                 volumes=[
                     volume(
                         "v1",
@@ -319,7 +358,7 @@ class PlanningTests(unittest.TestCase):
             snapshot = make_snapshot([thread])
             inv = inventory(
                 containers=[
-                    container("c1", labels=managed_labels(**{"io.t3code.task": thread.id}))
+                    container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread.id}))
                 ]
             )
             decisions = plan_containers(context(config, snapshot), inv)
@@ -334,7 +373,9 @@ class PlanningTests(unittest.TestCase):
             inv = inventory(
                 containers=[
                     container(
-                        "c1", state="running", labels=managed_labels(**{"io.t3code.task": thread.id})
+                        "c1",
+                        state="running",
+                        labels=managed_labels(kind="container", **{"io.t3code.task": thread.id}),
                     )
                 ]
             )
@@ -349,19 +390,9 @@ class PlanningTests(unittest.TestCase):
             snapshot = make_snapshot([thread])
             registry = Registry.load(config.registry_path)
             for index, kind in enumerate(("postgres:16", "redis")):
-                registry.put(
-                    "volume",
-                    f"data-{index}",
-                    Ownership(
-                        managed=True,
-                        owner="t3code",
-                        task_id=thread.id,
-                        resource_type="volume",
-                        role="data",
-                        created_at=OLD,
-                        verified=True,
-                    ),
-                )
+                ownership = volume_ownership(f"data-{index}", thread.id)
+                ownership.role = "data"
+                registry.put("volume", f"data-{index}", ownership)
             inv = inventory(
                 volumes=[
                     volume("data-0", content_kind="postgres:16"),
@@ -385,19 +416,11 @@ class PlanningTests(unittest.TestCase):
             thread = make_thread(deleted=True)
             snapshot = make_snapshot([thread])
             registry = Registry.load(config.registry_path)
-            registry.put(
-                "volume",
-                "v1",
-                Ownership(
-                    managed=True,
-                    owner="t3code",
-                    task_id=thread.id,
-                    resource_type="volume",
-                    role="data",
-                    created_at=NOW - timedelta(days=10),
-                    verified=True,
-                ),
+            ownership = volume_ownership(
+                "v1", thread.id, created=NOW - timedelta(days=10)
             )
+            ownership.role = "data"
+            registry.put("volume", "v1", ownership)
             decisions = plan_volumes(
                 context(config, snapshot, registry),
                 inventory(volumes=[volume("v1", created=NOW - timedelta(days=10), content_kind="redis")]),
@@ -523,7 +546,7 @@ class PlanningTests(unittest.TestCase):
                         "sha256:1",
                         "old",
                         "latest",
-                        managed_labels(**{"io.t3code.task": thread.id}),
+                        managed_labels(kind="image", **{"io.t3code.task": thread.id}),
                         OLD,
                         1000,
                         (),
@@ -643,6 +666,9 @@ class FakeDockerClient:
             return CommandResult(["docker", action], 1, "", "simulated failure")
         return CommandResult(["docker", action], 0, target, "")
 
+    def stop_container(self, target, timeout=15):
+        return self._result("stop", target)
+
     def remove_container(self, target):
         return self._result("rm", target)
 
@@ -689,18 +715,7 @@ class ExecutorTests(unittest.TestCase):
             volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))]
         )
         registry = Registry.load(self.config.registry_path)
-        registry.put(
-            "volume",
-            "v1",
-            Ownership(
-                managed=True,
-                owner="t3code",
-                task_id=thread_id,
-                resource_type="volume",
-                created_at=OLD,
-                verified=True,
-            ),
-        )
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
         registry.save()
         result = self._run(dry_run=True)
         self.assertEqual(self.client.calls, [])
@@ -714,7 +729,7 @@ class ExecutorTests(unittest.TestCase):
         thread_id = "thread-1"
         self.client.inventory_data = inventory(
             containers=[
-                container("c1", labels=managed_labels(**{"io.t3code.task": thread_id}))
+                container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
             ]
         )
         result = self._run(dry_run=False)
@@ -731,23 +746,12 @@ class ExecutorTests(unittest.TestCase):
         self.client.fail = {"volume-rm"}
         self.client.inventory_data = inventory(
             containers=[
-                container("c1", labels=managed_labels(**{"io.t3code.task": thread_id}))
+                container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
             ],
             volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))],
         )
         registry = Registry.load(self.config.registry_path)
-        registry.put(
-            "volume",
-            "v1",
-            Ownership(
-                managed=True,
-                owner="t3code",
-                task_id=thread_id,
-                resource_type="volume",
-                created_at=OLD,
-                verified=True,
-            ),
-        )
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
         registry.save()
         result = self._run(dry_run=False)
         entries = {d.name: d for d in result.report.decisions}
@@ -762,18 +766,7 @@ class ExecutorTests(unittest.TestCase):
             volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))]
         )
         registry = Registry.load(self.config.registry_path)
-        registry.put(
-            "volume",
-            "v1",
-            Ownership(
-                managed=True,
-                owner="t3code",
-                task_id=thread_id,
-                resource_type="volume",
-                created_at=OLD,
-                verified=True,
-            ),
-        )
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
         registry.save()
 
         from t3lifecycle.t3state import load_t3_snapshot
@@ -788,7 +781,7 @@ class ExecutorTests(unittest.TestCase):
             result = self._run(dry_run=False)
         entry = next(d for d in result.report.decisions if d.kind == "volume")
         self.assertEqual(entry.outcome, "kept")
-        self.assertIn("became active", entry.reason)
+        self.assertIn("no longer verifiably retired", entry.reason)
         self.assertEqual(self.client.calls, [])
 
     def test_unowned_volume_is_reported_not_removed(self):
@@ -799,12 +792,136 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(entry.outcome, "kept")
         self.assertEqual(self.client.calls, [])
 
+    def test_executor_skips_docker_deletion_when_state_refresh_fails(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        planned = load_t3_snapshot(self.config)
+        unavailable = T3Snapshot(available=False, complete=False, database="gone")
+        with mock.patch(
+            "t3lifecycle.executor.load_t3_snapshot",
+            side_effect=[planned, unavailable],
+        ):
+            result = self._run(dry_run=False)
+        entry = next(d for d in result.report.decisions if d.kind == "volume")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("could not be verified", entry.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_executor_rejects_recreated_volume_with_same_name(self):
+        self._state_file()
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        ctx = context(self.config, load_t3_snapshot(self.config))
+        decision = plan_volumes(ctx, inventory(volumes=[volume("v1", created=OLD)]))[0]
+        self.assertEqual(decision.outcome, "planned")
+        self.client.inventory_data = inventory(volumes=[volume("v1", created=NOW)])
+        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
+            _execute_docker(
+                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
+            )
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("identity changed", decision.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_running_container_of_retired_task_is_stopped_when_enabled(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.config.safety.stop_retired_running_containers = True
+        self.client.inventory_data = inventory(
+            containers=[
+                container(
+                    "c1",
+                    state="running",
+                    labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}),
+                )
+            ]
+        )
+        result = self._run(dry_run=False)
+        self.assertIn(("stop", "id-c1"), self.client.calls)
+        self.assertIn(("rm", "id-c1"), self.client.calls)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "removed")
+
+    def test_executor_rechecks_ownership_lifecycle_before_volume_delete(self):
+        self._state_file()
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        ownership = volume_ownership("v1", thread_id)
+        registry.put("volume", "v1", ownership)
+        registry.save()
+        ctx = context(self.config, load_t3_snapshot(self.config))
+        decision = plan_volumes(ctx, inventory(volumes=[volume("v1")]))[0]
+        self.assertEqual(decision.outcome, "planned")
+        ownership.lifecycle = "active"
+        registry.save()
+        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
+            _execute_docker(
+                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
+            )
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("no longer valid", decision.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_executor_rechecks_data_classification_before_volume_delete(self):
+        self._state_file()
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        ctx = context(self.config, load_t3_snapshot(self.config))
+        decision = plan_volumes(
+            ctx, inventory(volumes=[volume("v1", content_kind="unknown")])
+        )[0]
+        self.assertEqual(decision.outcome, "planned")
+        self.client.inventory_data = inventory(
+            volumes=[volume("v1", content_kind="postgres:16")]
+        )
+        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
+            _execute_docker(
+                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
+            )
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("allow_data_volume_removal", decision.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_orphan_worktree_without_git_link_is_not_planned_for_deletion(self):
+        path = str(self.root / "worktrees" / "copy")
+        audit = WorktreeAudit(
+            states={
+                path: WorktreeState(
+                    path=path,
+                    exists=True,
+                    is_git_worktree=False,
+                    dirty=False,
+                    dirty_reason="clean",
+                    thread_ids=(),
+                    active_thread_ids=(),
+                    referenced=False,
+                    mtime=NOW - timedelta(days=30),
+                    size_bytes=10,
+                )
+            }
+        )
+        self.config.safety.worktree_mode = "delete-orphans"
+        decisions = plan_worktrees(
+            self.config, audit, make_snapshot(), NOW
+        )
+        self.assertEqual(decisions[0].outcome, "kept")
+        self.assertIn("linked git worktree", decisions[0].reason)
+
     def test_below_threshold_does_not_execute_planned_actions(self):
         self._state_file()
         thread_id = "thread-1"
         self.client.inventory_data = inventory(
             containers=[
-                container("c1", labels=managed_labels(**{"io.t3code.task": thread_id}))
+                container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
             ]
         )
         # Force a simulated low-usage filesystem by patching the threshold evaluation
@@ -826,6 +943,299 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
 
 
+class FailClosedTests(unittest.TestCase):
+    def test_incomplete_state_keeps_managed_resource(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            snapshot.complete = False
+            labels = managed_labels(**{"io.t3code.task": thread.id})
+            decisions = plan_volumes(
+                context(config, snapshot),
+                inventory(volumes=[volume("v1", labels=labels)]),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("cannot be verified", decisions[0].reason)
+
+    def test_missing_state_database_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            state = load_t3_snapshot(config)
+            self.assertFalse(state.available)
+            self.assertFalse(state.verified)
+
+    def test_partial_database_read_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            userdata = root / "userdata"
+            userdata.mkdir()
+            db = sqlite3.connect(userdata / "statev2.sqlite")
+            db.execute("CREATE TABLE projection_projects (project_id TEXT, title TEXT, workspace_root TEXT, deleted_at TEXT)")
+            db.commit()
+            db.close()
+            state = load_t3_snapshot(config)
+            self.assertFalse(state.available)
+            self.assertFalse(state.verified)
+            self.assertTrue(state.warnings)
+
+    def test_live_activity_protects_archived_deleted_threads(self):
+        cases = [
+            make_thread(archived=True, run_status="running"),
+            make_thread(archived=True, cwd="/live/session"),
+        ]
+        pending = make_thread(deleted=True)
+        pending.pending_request = True
+        cases.append(pending)
+        for thread in cases:
+            with self.subTest(thread=thread.id):
+                with tempfile.TemporaryDirectory() as tmp:
+                    config = make_config(Path(tmp))
+                    snapshot = make_snapshot([thread])
+                    self.assertFalse(
+                        task_is_retired(snapshot, thread.id, now=NOW, recent_hours=24)
+                    )
+                    labels = managed_labels(**{"io.t3code.task": thread.id})
+                    decisions = plan_volumes(
+                        context(config, snapshot),
+                        inventory(volumes=[volume("v1", labels=labels)]),
+                    )
+                    self.assertEqual(decisions[0].outcome, "kept")
+                    self.assertIn("live activity", decisions[0].reason)
+
+    def test_fully_retired_thread_is_eligible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            self.assertTrue(task_is_retired(snapshot, thread.id, now=NOW, recent_hours=24))
+            labels = managed_labels(**{"io.t3code.task": thread.id})
+            decisions = plan_volumes(
+                context(config, snapshot),
+                inventory(volumes=[volume("v1", labels=labels)]),
+            )
+            self.assertEqual(decisions[0].outcome, "planned")
+
+    def test_incomplete_ownership_is_not_eligible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            cases = {
+                "missing task": managed_labels(),
+                "invalid lifecycle": managed_labels(
+                    **{"io.t3code.task": thread.id, "io.t3code.state": "zombie"}
+                ),
+                "active lifecycle": managed_labels(
+                    **{"io.t3code.task": thread.id, "io.t3code.state": "active"}
+                ),
+                "wrong owner": managed_labels(
+                    **{"io.t3code.task": thread.id, "io.t3code.owner": "someone-else"}
+                ),
+            }
+            for name, labels in cases.items():
+                with self.subTest(name):
+                    decisions = plan_volumes(
+                        context(config, snapshot),
+                        inventory(volumes=[volume("v1", labels=labels)]),
+                    )
+                    self.assertEqual(decisions[0].outcome, "kept")
+            wrong_kind = managed_labels(kind="container", **{"io.t3code.task": thread.id})
+            decisions = plan_volumes(
+                context(config, snapshot),
+                inventory(volumes=[volume("v1", labels=wrong_kind)]),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("resource type", decisions[0].reason)
+
+    def test_unknown_task_identity_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            snapshot = make_snapshot([make_thread(deleted=True)])
+            labels = managed_labels(**{"io.t3code.task": "not-a-real-thread"})
+            decisions = plan_volumes(
+                context(config, snapshot),
+                inventory(volumes=[volume("v1", labels=labels)]),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("does not exist", decisions[0].reason)
+
+    def test_adoption_identity_mismatch_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            registry = Registry.load(config.registry_path)
+            registry.put("volume", "v1", volume_ownership("v1", thread.id))
+            decisions = plan_volumes(
+                context(config, snapshot, registry),
+                inventory(volumes=[volume("v1", created=NOW)]),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("identity no longer matches", decisions[0].reason)
+
+
+class AdoptionTests(unittest.TestCase):
+    def test_adoption_requires_task_identity_and_valid_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            snapshot = load_t3_snapshot(config)
+            target = find_target(inventory(volumes=[volume("v1")]), "volume", "v1")
+            with self.assertRaises(AdoptionError):
+                build_adoption(config, snapshot, target, task_id="", lifecycle="active")
+            with self.assertRaises(AdoptionError):
+                build_adoption(config, snapshot, target, task_id="unknown", lifecycle="active")
+            active_snapshot = load_t3_snapshot(config)
+            active_snapshot.active_thread_ids = {"thread-1"}
+            with self.assertRaises(AdoptionError):
+                build_adoption(
+                    config, active_snapshot, target, task_id="thread-1", lifecycle="retired"
+                )
+            retired = build_adoption(
+                config, snapshot, target, task_id="thread-1", lifecycle="retired"
+            )
+            self.assertEqual(retired.lifecycle, "retired")
+
+    def test_adoption_records_identity_and_refuses_silent_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            snapshot = load_t3_snapshot(config)
+            target = find_target(inventory(volumes=[volume("v1")]), "volume", "v1")
+            ownership = build_adoption(
+                config, snapshot, target, task_id="thread-1", lifecycle="retired"
+            )
+            self.assertTrue(ownership.identity)
+            registry = Registry.load(config.registry_path)
+            register_adoption(registry, target, ownership)
+            with self.assertRaises(AdoptionError):
+                register_adoption(registry, target, ownership)
+            changed = build_adoption(
+                config,
+                snapshot,
+                find_target(inventory(volumes=[volume("v1", created=NOW)]), "volume", "v1"),
+                task_id="thread-1",
+                lifecycle="retired",
+            )
+            with self.assertRaises(AdoptionError):
+                register_adoption(registry, target, changed, replace=True)
+
+
+class AdoptionCliTests(unittest.TestCase):
+    def _args(self, root: Path, **overrides):
+        values = {
+            "confirm": True,
+            "kind": "volume",
+            "name": "v1",
+            "task_id": "thread-1",
+            "project_id": "",
+            "worktree_id": "",
+            "session_id": "",
+            "role": "",
+            "lifecycle": "active",
+            "replace": False,
+            "config": None,
+            "base_dir": str(root),
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def test_adopt_refuses_missing_task_and_records_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_state(root, deleted=True)
+            FakeDockerClient.inventory_data = inventory(volumes=[volume("v1")])
+            with mock.patch("t3lifecycle.cli.DockerClient", FakeDockerClient):
+                self.assertEqual(cmd_adopt(self._args(root, task_id="")), 1)
+                self.assertEqual(cmd_adopt(self._args(root)), 0)
+                self.assertEqual(cmd_adopt(self._args(root)), 1)
+            registry = Registry.load(root / "userdata" / "resource-lifecycle" / "registry.json")
+            stored = registry.get("volume", "v1")
+            self.assertIsNotNone(stored)
+            self.assertTrue(stored.identity)
+            self.assertEqual(stored.lifecycle, "active")
+
+    def test_adopt_is_serialized_by_the_cleanup_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_state(root, deleted=True)
+            FakeDockerClient.inventory_data = inventory(volumes=[volume("v1")])
+            state_dir = root / "userdata" / "resource-lifecycle"
+            state_dir.mkdir(parents=True)
+            with FileLock(state_dir / "cleanup.lock"):
+                with mock.patch("t3lifecycle.cli.DockerClient", FakeDockerClient):
+                    self.assertEqual(cmd_adopt(self._args(root)), 1)
+            self.assertFalse((state_dir / "registry.json").exists())
+
+
+class WorktreeSafetyTests(unittest.TestCase):
+    def test_copy_directory_is_not_deleted_as_a_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            target = root / "worktrees" / "copy"
+            target.mkdir()
+            (target / "file.txt").write_text("data")
+            decision = Decision(
+                "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
+            )
+            _remove_worktree(config, mock.Mock(warnings=[]), decision)
+            self.assertEqual(decision.outcome, "kept")
+            self.assertIn("linked git worktree", decision.reason)
+            self.assertTrue(target.exists())
+
+    def test_worktree_with_unverified_cleanliness_is_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            target = root / "worktrees" / "broken"
+            target.mkdir()
+            (target / ".git").write_text("gitdir: /does/not/exist\n")
+            decision = Decision(
+                "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
+            )
+            _remove_worktree(config, mock.Mock(warnings=[]), decision)
+            self.assertEqual(decision.outcome, "kept")
+            self.assertIn("cleanliness could not be proven", decision.reason)
+            self.assertTrue(target.exists())
+
+    def test_referenced_scratch_directory_is_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            target = root / "scratch" / "referenced"
+            target.mkdir()
+            make_state(root, deleted=True, worktree_path=str(target))
+            decision = Decision(
+                "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
+            )
+            _remove_scratch(config, mock.Mock(warnings=[]), decision)
+            self.assertEqual(decision.outcome, "kept")
+            self.assertIn("became referenced", decision.reason)
+            self.assertTrue(target.exists())
+
+    def test_scratch_outside_configured_root_is_not_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            outside = root / "outside"
+            outside.mkdir()
+            decision = Decision(
+                "scratch", str(outside), "planned", "orphan", action="remove-orphan-scratch"
+            )
+            _remove_scratch(config, mock.Mock(warnings=[]), decision)
+            self.assertEqual(decision.outcome, "failed")
+            self.assertIn("outside", decision.error)
+            self.assertTrue(outside.exists())
+
+
 class ConcurrencyTests(unittest.TestCase):
     def test_second_cleanup_cannot_start(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -838,7 +1248,9 @@ class ConcurrencyTests(unittest.TestCase):
                 pass
 
 
-def make_state(root: Path, deleted: bool = True) -> None:
+def make_state(
+    root: Path, deleted: bool = True, worktree_path: str | None = None
+) -> None:
     userdata = root / "userdata"
     userdata.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(userdata / "statev2.sqlite")
@@ -879,7 +1291,12 @@ def make_state(root: Path, deleted: bool = True) -> None:
         (
             "thread-1", "project-1", "thread", "opencode", "default", "default", None,
             OLD.isoformat(), OLD.isoformat(), None, deleted_at,
-            json.dumps({"worktreePath": None, "settledAt": OLD.isoformat()}),
+            json.dumps(
+                {
+                    "worktreePath": worktree_path,
+                    "settledAt": OLD.isoformat(),
+                }
+            ),
             None, None,
         ),
     )

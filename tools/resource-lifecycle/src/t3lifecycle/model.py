@@ -10,6 +10,10 @@ from typing import Any, Iterable, Literal
 
 ResourceKind = Literal["container", "volume", "network", "image", "build-cache"]
 TaskState = Literal["active", "retired", "unknown"]
+OwnershipKind = Literal["container", "volume", "network", "image"]
+
+VALID_RESOURCE_KINDS = {"container", "volume", "network", "image"}
+VALID_LIFECYCLES = {"active", "retired"}
 
 
 def utcnow() -> datetime:
@@ -95,6 +99,7 @@ class Ownership:
     schema: int = 1
     source: str = "labels"
     verified: bool = False
+    identity: str = ""
 
     @classmethod
     def from_labels(cls, labels: LabelSet, prefix: str = "io.t3code") -> Ownership:
@@ -111,7 +116,9 @@ class Ownership:
             resource_type=get("resource"),
             role=get("role"),
             created_at=parse_timestamp(get("created-at")),
-            lifecycle=get("state") or "active",
+            # Missing lifecycle is not assumed active: it is invalid metadata and the
+            # resource stays ineligible until labelled or adopted correctly.
+            lifecycle=get("state"),
             schema=_schema_version(get("schema")),
             source="labels",
             verified=True,
@@ -154,6 +161,7 @@ class Ownership:
             "schema": self.schema,
             "source": self.source,
             "verified": self.verified,
+            "identity": self.identity,
         }
 
     @classmethod
@@ -168,11 +176,65 @@ class Ownership:
             resource_type=str(raw.get("resourceType") or ""),
             role=str(raw.get("role") or ""),
             created_at=parse_timestamp(raw.get("createdAt")),
-            lifecycle=str(raw.get("lifecycle") or "active"),
+            lifecycle=str(raw.get("lifecycle") or ""),
             schema=int(raw.get("schema") or 1),
             source=str(raw.get("source") or "registry"),
             verified=bool(raw.get("verified")),
+            identity=str(raw.get("identity") or ""),
         )
+
+
+def resource_identity(
+    kind: str,
+    name: str,
+    *,
+    docker_id: str = "",
+    created_at: datetime | None = None,
+) -> str:
+    """Stable fingerprint that changes when a resource is recreated.
+
+    Docker names are reusable. Containers, networks, and images have immutable IDs;
+    volumes do not, so their creation timestamp is part of the fingerprint.
+    """
+    raw = "\0".join((kind, name, docker_id, iso(created_at) or ""))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def ownership_problem(
+    ownership: Ownership,
+    *,
+    kind: str,
+    owner: str,
+    identity: str,
+    require_retired: bool = True,
+) -> str | None:
+    """Return why an ownership record is invalid or not cleanup-eligible."""
+    if not ownership.managed:
+        return "ownership record is not marked managed"
+    if not ownership.owner:
+        return "ownership record is missing the owner"
+    if ownership.owner != owner:
+        return f"ownership owner {ownership.owner!r} does not match expected owner {owner!r}"
+    if ownership.resource_type != kind:
+        return (
+            f"ownership resource type {ownership.resource_type!r} does not match "
+            f"actual resource type {kind!r}"
+        )
+    if not ownership.task_id:
+        return "ownership record is missing a task identity"
+    if ownership.lifecycle not in VALID_LIFECYCLES:
+        return (
+            f"ownership lifecycle {ownership.lifecycle!r} is invalid; "
+            "expected 'active' or 'retired'"
+        )
+    if ownership.source in {"registry", "adoption"}:
+        if not ownership.identity:
+            return "adoption record is missing a resource identity fingerprint"
+        if ownership.identity != identity:
+            return "resource identity no longer matches the adoption record; it was replaced"
+    if require_retired and ownership.lifecycle != "retired":
+        return "resource lifecycle is active; mark it retired before cleanup can consider it"
+    return None
 
 
 @dataclass(slots=True)
@@ -202,6 +264,11 @@ class Thread:
     @property
     def retired(self) -> bool:
         return self.deleted or self.archived
+
+    @property
+    def live_activity(self) -> bool:
+        """Live work protects resources even when the thread is archived/deleted."""
+        return bool(self.active_run or self.pending_request or self.session_cwds)
 
     @property
     def active_run(self) -> bool:

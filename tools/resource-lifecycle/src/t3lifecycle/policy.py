@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Iterable
+from datetime import datetime
 
 from .config import Config
 from .model import (
@@ -18,10 +17,12 @@ from .model import (
     age_seconds,
     human_bytes,
     iso,
+    ownership_problem,
+    resource_identity,
     utcnow,
 )
 from .registry import Registry
-from .t3state import T3Snapshot
+from .t3state import T3Snapshot, task_is_retired
 from .worktrees import WorktreeAudit
 
 DATA_ROLES = {"postgres", "postgresql", "redis", "mysql", "mariadb", "database", "db", "data"}
@@ -37,23 +38,20 @@ class CleanupContext:
     level: str = "routine"
     now: datetime = field(default_factory=utcnow)
 
+    @property
+    def state_verified(self) -> bool:
+        return self.snapshot.verified
+
     def thread(self, task_id: str) -> Thread | None:
         return self.snapshot.threads.get(task_id)
 
     def task_retired(self, task_id: str) -> bool:
-        thread = self.thread(task_id)
-        if thread is None:
-            return False
-        if thread.retired:
-            return True
-        if task_id in self.snapshot.active_thread_ids or thread.active_run or thread.pending_request:
-            return False
-        if thread.session_cwds:
-            return False
-        if thread.settled_at is not None:
-            age = (self.now - thread.settled_at).total_seconds()
-            return age >= self.config.retention.recent_protection_hours * 3600
-        return False
+        return task_is_retired(
+            self.snapshot,
+            task_id,
+            now=self.now,
+            recent_hours=self.config.retention.recent_protection_hours,
+        )
 
     def task_dirty_worktree(self, task_id: str) -> str | None:
         thread = self.thread(task_id)
@@ -70,16 +68,30 @@ class CleanupContext:
         name: str,
         labels: LabelSet,
     ) -> Ownership | None:
-        labeled = Ownership.from_labels(labels, self.config.labels.prefix)
-        if labeled.managed:
-            return labeled
-        # A compose project name is not ownership evidence: projects are user-named and
-        # can coincidentally start with "t3-". Only explicit labels or an operator
-        # adoption record count.
-        entry = self.registry.get(kind, name)
-        if entry is not None and entry.managed:
-            return entry
-        return None
+        return resolve_ownership(self.config, self.registry, kind, name, labels)
+
+
+def resolve_ownership(
+    config: Config,
+    registry: Registry,
+    kind: str,
+    name: str,
+    labels: LabelSet,
+) -> Ownership | None:
+    """Registry adoption is authoritative, then explicit T3 labels.
+
+    A compose project name is not ownership evidence: projects are user-named and
+    can coincidentally start with "t3-".
+    """
+    entry = registry.get(kind, name)
+    if entry is not None:
+        # A registry record is authoritative even when malformed: do not let
+        # labels silently replace a broken adoption record.
+        return entry
+    labeled = Ownership.from_labels(labels, config.labels.prefix)
+    if labeled.managed:
+        return labeled
+    return None
 
 
 def _age(created: datetime | None, now: datetime) -> float | None:
@@ -92,54 +104,108 @@ def _age(created: datetime | None, now: datetime) -> float | None:
     return age_seconds(created, now)
 
 
+def _ownership_metadata(ownership: Ownership) -> dict[str, str]:
+    return {
+        "managed": str(ownership.managed).lower(),
+        "owner": ownership.owner,
+        "taskId": ownership.task_id,
+        "resourceType": ownership.resource_type,
+        "lifecycle": ownership.lifecycle,
+        "source": ownership.source,
+        "identity": ownership.identity,
+    }
+
+
+def _identity_metadata(identity: str, created_at: datetime | None, **extra: object) -> dict:
+    return {"identity": identity, "createdAt": iso(created_at), **extra}
+
+
+def _validate(
+    ctx: CleanupContext,
+    kind: str,
+    ownership: Ownership | None,
+    identity: str,
+    base: dict,
+) -> Decision | None:
+    """Return a kept decision when ownership or T3 state cannot be trusted."""
+    if ownership is None:
+        return Decision(
+            **base,
+            outcome="kept",
+            reason=f"unowned {kind} (no T3 ownership metadata); never deleted automatically",
+        )
+    if not ownership.verified and ctx.config.safety.require_verified_adoption:
+        return Decision(
+            **base,
+            outcome="kept",
+            reason="ownership is unverified; explicit operator adoption is required",
+        )
+    if not ctx.state_verified:
+        return Decision(
+            **base,
+            outcome="kept",
+            reason=(
+                "T3 state is missing, unavailable, or incomplete; "
+                "task retirement cannot be verified"
+            ),
+        )
+    problem = ownership_problem(
+        ownership,
+        kind=kind,
+        owner=ctx.config.labels.owner,
+        identity=identity,
+    )
+    if problem:
+        return Decision(**base, outcome="kept", reason=problem)
+    if ownership.task_id not in ctx.snapshot.threads:
+        return Decision(
+            **base,
+            outcome="kept",
+            reason="task identity does not exist in T3 state; refusing to guess",
+        )
+    thread = ctx.thread(ownership.task_id)
+    if thread is not None and thread.live_activity:
+        return Decision(**base, outcome="kept", reason="task/session has live activity")
+    if ownership.task_id in ctx.snapshot.active_thread_ids:
+        return Decision(**base, outcome="kept", reason="task/session is active")
+    return None
+
+
 def plan_containers(ctx: CleanupContext, inventory: DockerInventory) -> list[Decision]:
     decisions: list[Decision] = []
     now = ctx.now
     for container in inventory.containers:
         ownership = ctx.ownership_for("container", container.name, container.labels)
+        identity = resource_identity(
+            "container",
+            container.name,
+            docker_id=container.id,
+            created_at=container.created_at,
+        )
         base = {
             "kind": "container",
             "name": container.name,
             "bytes": container.size_bytes,
             "task_id": ownership.task_id if ownership else "",
             "project_id": ownership.project_id if ownership else "",
+            "metadata": _identity_metadata(
+                identity,
+                container.created_at,
+                dockerId=container.id,
+                ownership=_ownership_metadata(ownership) if ownership else {},
+            ),
         }
-        if ownership is None:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="unowned container (no T3 ownership metadata); never deleted automatically",
-                )
-            )
+        blocked = _validate(ctx, "container", ownership, identity, base)
+        if blocked is not None:
+            decisions.append(blocked)
             continue
-        if not ownership.verified and ctx.config.safety.require_verified_adoption:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="ownership is unverified; adoption must be confirmed by an operator",
-                )
-            )
-            continue
+        assert ownership is not None
         task_id = ownership.task_id
-        if task_id and task_id in ctx.snapshot.active_thread_ids:
-            decisions.append(Decision(**base, outcome="kept", reason="task/session is active"))
-            continue
-        if task_id and task_id not in ctx.snapshot.threads:
-            decisions.append(Decision(**base, outcome="kept", reason="task is unknown; refusing to guess"))
-            continue
         if container.state == "running":
-            if ctx.config.safety.stop_retired_running_containers and task_id and ctx.task_retired(task_id):
-                decisions.append(
-                    Decision(
-                        **base,
-                        outcome="planned",
-                        reason="running container belongs to a retired task; configured to stop and remove",
-                        action="stop-remove-container",
-                    )
-                )
-            else:
+            if not (
+                ctx.config.safety.stop_retired_running_containers
+                and ctx.task_retired(task_id)
+            ):
                 decisions.append(
                     Decision(
                         **base,
@@ -147,6 +213,37 @@ def plan_containers(ctx: CleanupContext, inventory: DockerInventory) -> list[Dec
                         reason="container is running; cleanup only removes stopped managed containers",
                     )
                 )
+                continue
+            running_age = _age(ownership.created_at or container.created_at, now)
+            if running_age is None:
+                decisions.append(
+                    Decision(
+                        **base,
+                        outcome="kept",
+                        reason="running container creation time is unknown; refusing to stop it",
+                    )
+                )
+                continue
+            if running_age / 3600 < ctx.config.retention.stopped_container_hours:
+                decisions.append(
+                    Decision(
+                        **base,
+                        outcome="kept",
+                        reason=(
+                            f"running container is {running_age / 3600:.1f}h old; retention is "
+                            f"{ctx.config.retention.stopped_container_hours}h"
+                        ),
+                    )
+                )
+                continue
+            decisions.append(
+                Decision(
+                    **base,
+                    outcome="planned",
+                    reason="running container belongs to a verified retired task; configured to stop and remove",
+                    action="stop-remove-container",
+                )
+            )
             continue
         age_seconds_value = _age(ownership.created_at or container.created_at, now)
         if age_seconds_value is None:
@@ -164,10 +261,10 @@ def plan_containers(ctx: CleanupContext, inventory: DockerInventory) -> list[Dec
                 )
             )
             continue
-        if task_id and not ctx.task_retired(task_id):
+        if not ctx.task_retired(task_id):
             decisions.append(Decision(**base, outcome="kept", reason="task is not retired"))
             continue
-        dirty = ctx.task_dirty_worktree(task_id) if task_id else None
+        dirty = ctx.task_dirty_worktree(task_id)
         if dirty:
             decisions.append(Decision(**base, outcome="kept", reason=dirty))
             continue
@@ -189,24 +286,26 @@ def plan_networks(ctx: CleanupContext, inventory: DockerInventory) -> list[Decis
         if network.name in {"bridge", "host", "none"}:
             continue
         ownership = ctx.ownership_for("network", network.name, network.labels)
+        identity = resource_identity(
+            "network", network.name, docker_id=network.id, created_at=network.created_at
+        )
         base = {
             "kind": "network",
             "name": network.name,
             "task_id": ownership.task_id if ownership else "",
             "project_id": ownership.project_id if ownership else "",
+            "metadata": _identity_metadata(
+                identity,
+                network.created_at,
+                dockerId=network.id,
+                ownership=_ownership_metadata(ownership) if ownership else {},
+            ),
         }
-        if ownership is None:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="unowned network; never deleted automatically",
-                )
-            )
+        blocked = _validate(ctx, "network", ownership, identity, base)
+        if blocked is not None:
+            decisions.append(blocked)
             continue
-        if not ownership.verified and ctx.config.safety.require_verified_adoption:
-            decisions.append(Decision(**base, outcome="kept", reason="ownership is unverified"))
-            continue
+        assert ownership is not None
         if network.containers:
             decisions.append(
                 Decision(
@@ -232,7 +331,7 @@ def plan_networks(ctx: CleanupContext, inventory: DockerInventory) -> list[Decis
                 )
             )
             continue
-        if ownership.task_id and not ctx.task_retired(ownership.task_id):
+        if not ctx.task_retired(ownership.task_id):
             decisions.append(Decision(**base, outcome="kept", reason="task is not retired"))
             continue
         decisions.append(
@@ -257,32 +356,27 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
     now = ctx.now
     for volume in sorted(inventory.volumes, key=lambda v: v.name):
         ownership = ctx.ownership_for("volume", volume.name, volume.labels)
+        identity = resource_identity("volume", volume.name, created_at=volume.created_at)
         base = {
             "kind": "volume",
             "name": volume.name,
             "bytes": volume.size_bytes,
             "task_id": ownership.task_id if ownership else "",
             "project_id": ownership.project_id if ownership else "",
-            "metadata": {"contentKind": volume.content_kind, "anonymous": volume.anonymous},
+            "metadata": _identity_metadata(
+                identity,
+                volume.created_at,
+                contentKind=volume.content_kind,
+                anonymous=volume.anonymous,
+                role=ownership.role if ownership else "",
+                ownership=_ownership_metadata(ownership) if ownership else {},
+            ),
         }
-        if ownership is None:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="unowned volume (anonymous/unlabelled); never deleted automatically",
-                )
-            )
+        blocked = _validate(ctx, "volume", ownership, identity, base)
+        if blocked is not None:
+            decisions.append(blocked)
             continue
-        if not ownership.verified and ctx.config.safety.require_verified_adoption:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="ownership is unverified; explicit operator adoption is required",
-                )
-            )
-            continue
+        assert ownership is not None
         if volume.in_use_by:
             decisions.append(
                 Decision(
@@ -291,26 +385,6 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
                     reason=f"volume is attached to {', '.join(volume.in_use_by)}",
                 )
             )
-            continue
-        task_id = ownership.task_id
-        if task_id and task_id in ctx.snapshot.active_thread_ids:
-            decisions.append(Decision(**base, outcome="kept", reason="task/session is active"))
-            continue
-        if task_id and task_id not in ctx.snapshot.threads:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="task is unknown; a missing worktree alone does not make data disposable",
-                )
-            )
-            continue
-        if task_id and not ctx.task_retired(task_id):
-            decisions.append(Decision(**base, outcome="kept", reason="task is not retired"))
-            continue
-        dirty = ctx.task_dirty_worktree(task_id) if task_id else None
-        if dirty:
-            decisions.append(Decision(**base, outcome="kept", reason=dirty))
             continue
         data_volume = _is_data_volume(volume, ownership)
         retention_days = (
@@ -335,6 +409,13 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
                     reason=f"{'data ' if data_volume else ''}volume is {age_days:.1f} days old; retention is {retention_days} days",
                 )
             )
+            continue
+        if not ctx.task_retired(ownership.task_id):
+            decisions.append(Decision(**base, outcome="kept", reason="task is not retired"))
+            continue
+        dirty = ctx.task_dirty_worktree(ownership.task_id)
+        if dirty:
+            decisions.append(Decision(**base, outcome="kept", reason=dirty))
             continue
         if data_volume and not ctx.config.safety.allow_data_volume_removal:
             decisions.append(
@@ -364,26 +445,28 @@ def plan_images(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisio
     for image in inventory.images:
         ownership = ctx.ownership_for("image", image.id, image.labels)
         label = f"{image.repository}:{image.tag}" if image.repository else image.id[:12]
+        identity = resource_identity(
+            "image", image.id, docker_id=image.id, created_at=image.created_at
+        )
         base = {
             "kind": "image",
             "name": label,
             "bytes": image.size_bytes,
             "task_id": ownership.task_id if ownership else "",
             "project_id": ownership.project_id if ownership else "",
-            "metadata": {"id": image.id, "dangling": image.dangling},
+            "metadata": _identity_metadata(
+                identity,
+                image.created_at,
+                id=image.id,
+                dangling=image.dangling,
+                ownership=_ownership_metadata(ownership) if ownership else {},
+            ),
         }
-        if ownership is None:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="unowned image; images and base layers are never pruned globally",
-                )
-            )
+        blocked = _validate(ctx, "image", ownership, identity, base)
+        if blocked is not None:
+            decisions.append(blocked)
             continue
-        if not ownership.verified and ctx.config.safety.require_verified_adoption:
-            decisions.append(Decision(**base, outcome="kept", reason="ownership is unverified"))
-            continue
+        assert ownership is not None
         if image.in_use_by:
             decisions.append(
                 Decision(
@@ -409,7 +492,7 @@ def plan_images(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisio
                 )
             )
             continue
-        if ownership.task_id and not ctx.task_retired(ownership.task_id):
+        if not ctx.task_retired(ownership.task_id):
             decisions.append(Decision(**base, outcome="kept", reason="task is not retired"))
             continue
         if ctx.level not in {"aggressive", "critical"}:

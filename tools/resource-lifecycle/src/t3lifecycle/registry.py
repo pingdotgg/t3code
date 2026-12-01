@@ -28,7 +28,12 @@ class Registry:
             return registry
         for key, value in (raw.get("resources") or {}).items():
             if isinstance(value, dict):
-                registry.resources[key] = Ownership.from_dict(value)
+                ownership = Ownership.from_dict(value)
+                # Everything persisted in this file is an adoption record and must
+                # carry an identity fingerprint, even if the file was hand-edited.
+                if ownership.source not in {"registry", "adoption"}:
+                    ownership.source = "registry"
+                registry.resources[key] = ownership
         return registry
 
     @staticmethod

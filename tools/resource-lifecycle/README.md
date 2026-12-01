@@ -24,19 +24,33 @@ These are enforced in code, not just documented:
 - **Adoption is explicit and durable.** Labels on existing Docker containers and
   volumes cannot be changed in place, so pre-existing resources are registered
   in `registry.json` by an operator with `adopt --confirm`. Until then they are
-  reported as unowned and left alone.
-- **Live work is protected.** Active T3 threads (running turn, pending request,
-  live provider session, or activity within `recent_protection_hours`), dirty
-  worktrees, attached volumes, running containers, and attached networks are
-  kept.
+  reported as unowned and left alone. Each record stores an identity fingerprint
+  (Docker ID plus creation time where needed) so a recreated resource that reuses
+  the same name cannot inherit the old adoption. Overwriting a record requires
+  `--replace` and the identity must still match.
+- **Ownership metadata must be complete.** A resource needs `managed=true`, the
+  expected owner, a valid resource type, a task ID that exists in T3 state, and a
+  lifecycle of `active` or `retired`. A missing task ID is never treated as a
+  retired task. Only `retired` resources are cleanup-eligible; `active` means
+  protected. Registry mutations take the same advisory lock as cleanup.
+- **Live work is protected.** A running turn, pending request, or live provider
+  session protects resources even when the thread is archived or deleted, as do
+  activity within `recent_protection_hours`, dirty worktrees, attached volumes,
+  running containers, and attached networks.
+- **Fail closed.** If the T3 state database is missing, unreadable, or only
+  partially read, the snapshot is marked unavailable and no T3-owned destructive
+  action runs. There is no fallback to a stale snapshot.
 - **Stopped does not mean disposable.** A database volume is not deleted because
   its container is stopped, and a missing worktree does not make its data
   disposable. Database/cache volumes also require
   `safety.allow_data_volume_removal = true` and a longer retention window.
 - **Re-check before delete.** The executor re-reads Docker and T3 state
-  immediately before each destructive action. A resource that became active
-  after planning is skipped.
-- **One sweep at a time.** An advisory file lock prevents concurrent runs.
+  immediately before each destructive action, then revalidates the resource
+  identity, ownership record, task retirement, volume attachment/classification,
+  retention, and worktree reference/session state. A resource that changed or
+  became active after planning is skipped.
+- **One sweep at a time.** An advisory file lock covers cleanup, `adopt`, and
+  `release`, so registry updates cannot race a sweep.
 - **Dry-run by default.** `safety.dry_run = true` ships on. `audit` never writes.
 - **Failures are isolated.** One failed removal is recorded and the sweep
   continues. The T3 server is never restarted or signalled.
@@ -45,9 +59,9 @@ These are enforced in code, not just documented:
 
 | Area | Policy |
 | --- | --- |
-| Worktrees | Reported only by default; T3 Code's built-in cleanup owns deletion. Optional `delete-orphans` removes clean orphans past retention after a final `git status`. |
+| Worktrees | Reported only by default; T3 Code's built-in cleanup owns deletion. Optional `delete-orphans` removes only linked git worktrees that are clean and unreferenced past retention, after a final reference check and `git status`. |
 | Scratch folders | Reported only by default; orphan removal is opt-in. |
-| Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are kept unless explicitly configured. |
+| Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are kept unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
 | Networks | Managed, unused, past retention, task retired. |
 | Volumes | Managed, unattached, task retired, past retention. DB/cache volumes need an extra opt-in. |
 | Images | Managed, unused, past retention; removal only at aggressive/critical. |
@@ -156,8 +170,11 @@ volumes:
       io.t3code.role: "postgres"
 ```
 
-Required labels: `io.t3code.managed=true` and `io.t3code.task`. The task ID must
-match a T3 thread ID; a resource whose task is unknown is kept. `role` should be
+Required labels: `io.t3code.managed=true`, `io.t3code.owner` (must match the
+configured `labels.owner`, default `t3code`), `io.t3code.resource`,
+`io.t3code.state` (`active` or `retired`), and `io.t3code.task`. The task ID must
+match a T3 thread ID; a resource whose task is unknown is kept. A missing or
+invalid lifecycle label is invalid metadata, not an implicit `active`. `role` should be
 `postgres`, `redis`, `mysql`, `database`, or `data` for data volumes so the
 stricter retention and extra opt-in apply. `created-at` is optional; Docker's
 creation time is used when absent.
@@ -170,13 +187,18 @@ creation time is used when absent.
 3. For each resource that is genuinely owned by a retired T3 task, register it:
 
    ```sh
-   t3-lifecycle adopt volume <name> --task-id <thread-id> --role postgres --confirm
-   t3-lifecycle adopt container <name> --task-id <thread-id> --confirm
+   t3-lifecycle adopt volume <name> --task-id <thread-id> --role postgres \
+     --lifecycle retired --confirm
+   t3-lifecycle adopt container <name> --task-id <thread-id> \
+     --lifecycle retired --confirm
    ```
 
-   `adopt` only records ownership. It does not delete anything. `verify` checks
-   the registry against the host afterwards.
-4. Re-run `audit`. Adopted resources now appear with a retention decision.
+   `adopt` only records ownership and refuses missing/unknown task IDs, active
+   tasks marked `retired`, or overwriting an existing record without `--replace`.
+   Adopt an active task as `active` (protected), then later re-run with
+   `--lifecycle retired --replace --confirm` once T3 reports it retired. `verify`
+   checks identities and metadata against the host afterwards.
+4. Re-run `audit`. Retired adopted resources now appear with a retention decision.
 5. Leave `allow_data_volume_removal = false` until the audit has shown correct
    decisions for at least one full retention window.
 6. Flip `dry_run = false`, run `clean --apply` manually, then enable the timer.
@@ -205,8 +227,10 @@ and dry-run are separate, explicit steps.
 python3 -m unittest discover -s tests -v
 ```
 
-The suite covers ownership/label round trips, registry persistence, unowned and
-anonymous volumes, active-task protection, stopped-container cleanup,
-PostgreSQL/Redis persistence, missing worktrees, uncommitted changes, orphan
-retention, dry-run, concurrency locking, interruption re-checks, retention and
+The suite covers ownership/label round trips, registry persistence and locking,
+unowned and anonymous volumes, live activity on archived/deleted threads,
+fail-closed missing/partial state, complete ownership metadata, identity
+revalidation for recreated resources, stopped and running-container cleanup,
+PostgreSQL/Redis persistence, linked-worktree and reference checks for filesystem
+deletion, orphan retention, dry-run, interruption re-checks, retention and
 threshold boundaries, native cache policies, and failure recovery.

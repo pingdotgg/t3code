@@ -15,12 +15,19 @@ from .model import Project, Thread, parse_timestamp, utcnow
 class T3Snapshot:
     available: bool
     database: str
+    # True only when every required table was read successfully. A partially read
+    # snapshot is treated as unavailable for destructive decisions.
+    complete: bool = False
     projects: dict[str, Project] = field(default_factory=dict)
     threads: dict[str, Thread] = field(default_factory=dict)
     worktree_threads: dict[str, list[str]] = field(default_factory=dict)
     active_thread_ids: set[str] = field(default_factory=set)
     storage_settings: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+
+    @property
+    def verified(self) -> bool:
+        return self.available and self.complete
 
     def thread(self, thread_id: str) -> Thread | None:
         return self.threads.get(thread_id)
@@ -35,25 +42,49 @@ class T3Snapshot:
         return self._thread_active(thread, now or utcnow(), recent_hours)
 
     def task_retired(self, thread_id: str) -> bool:
+        if not self.verified:
+            return False
         thread = self.threads.get(thread_id)
         if thread is None:
             return False
-        return thread.retired
+        return thread.retired and not thread.live_activity
 
     def threads_for_worktree(self, path: str) -> list[Thread]:
         return [self.threads[tid] for tid in self.worktree_threads.get(path, []) if tid in self.threads]
 
     def _thread_active(self, thread: Thread, now, recent_hours: int) -> bool:
+        # Live activity wins over retirement state. An archived or deleted thread
+        # can still have a running turn, a pending request, or a live provider
+        # session, and those resources must stay protected.
+        if thread.live_activity:
+            return True
         if thread.deleted or thread.archived:
             return False
-        if thread.active_run or thread.pending_request:
-            return True
-        if thread.session_cwds:
-            # A live provider session in this worktree is enough to protect it.
-            return True
         if thread.updated_at and now - thread.updated_at < timedelta(hours=recent_hours):
             return True
         return False
+
+
+def task_is_retired(
+    snapshot: T3Snapshot,
+    task_id: str,
+    *,
+    now,
+    recent_hours: int,
+) -> bool:
+    """Retirement check that fails closed on missing/incomplete state."""
+    if not snapshot.verified:
+        return False
+    thread = snapshot.threads.get(task_id)
+    if thread is None:
+        return False
+    if thread.live_activity or task_id in snapshot.active_thread_ids:
+        return False
+    if thread.retired:
+        return True
+    if thread.settled_at is not None:
+        return (now - thread.settled_at).total_seconds() >= recent_hours * 3600
+    return False
 
 
 def _decode_json(raw: Any) -> dict[str, Any]:
@@ -88,13 +119,15 @@ def load_t3_snapshot(config: Config) -> T3Snapshot:
     if not db_path.exists():
         return T3Snapshot(
             available=False,
+            complete=False,
             database=str(db_path),
             storage_settings=storage_settings,
             warnings=[*warnings, f"T3 state database not found at {db_path}"],
         )
 
     snapshot = T3Snapshot(
-        available=True,
+        available=False,
+        complete=False,
         database=str(db_path),
         storage_settings=storage_settings,
         warnings=warnings,
@@ -102,23 +135,34 @@ def load_t3_snapshot(config: Config) -> T3Snapshot:
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     except sqlite3.Error as exc:
-        snapshot.available = False
         snapshot.warnings.append(f"could not open T3 state database read-only: {exc}")
         return snapshot
 
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only = ON")
+        # One read transaction so every table comes from the same snapshot even if
+        # T3 writes while this audit is running.
+        conn.execute("BEGIN")
         _load_projects(conn, snapshot)
         _load_threads(conn, snapshot)
         _load_runs(conn, snapshot)
         _load_sessions(conn, snapshot)
         _load_runtime_requests(conn, snapshot)
-    except sqlite3.Error as exc:
-        snapshot.warnings.append(f"could not read T3 state database: {exc}")
+    except (sqlite3.Error, KeyError, TypeError, ValueError) as exc:
+        # Do not expose a partially populated snapshot: a table that failed to
+        # read could make a live thread look retired.
+        snapshot.projects.clear()
+        snapshot.threads.clear()
+        snapshot.worktree_threads.clear()
+        snapshot.active_thread_ids.clear()
+        snapshot.warnings.append(f"could not read complete T3 state: {exc}")
+        return snapshot
     finally:
         conn.close()
 
+    snapshot.available = True
+    snapshot.complete = True
     now = utcnow()
     for thread in snapshot.threads.values():
         if snapshot._thread_active(thread, now, config.retention.recent_protection_hours):

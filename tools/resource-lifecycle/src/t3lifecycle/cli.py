@@ -8,13 +8,27 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .adoption import (
+    AdoptionError,
+    build_adoption,
+    find_target,
+    register_adoption,
+)
 from .config import Config, ConfigError, load_config
 from .docker import CommandRunner, DockerClient
 from .executor import build_plan, print_report, run_cleanup
-from .model import Ownership, human_bytes, iso, utcnow
+from .model import (
+    Ownership,
+    human_bytes,
+    iso,
+    ownership_problem,
+    resource_identity,
+    utcnow,
+)
 from .registry import Registry
 from .reporting import FileLock, LockBusy
 from .storage import evaluate, snapshot
+from .t3state import load_t3_snapshot
 
 DEFAULT_CONFIG = "/etc/t3code/resource-lifecycle.toml"
 
@@ -184,45 +198,37 @@ def cmd_adopt(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    kind = args.kind
-    if kind not in {"container", "volume", "network", "image"}:
-        print(f"unsupported kind {kind!r}", file=sys.stderr)
-        return 2
     runner = CommandRunner()
     client = DockerClient(runner)
     inventory = client.inventory(measure_volumes=False)
     if inventory.errors:
         print("Docker inspection failed:", "; ".join(inventory.errors), file=sys.stderr)
         return 1
-    name = args.name
-    existing = {
-        "container": [c for c in inventory.containers if c.name == name or c.id == name],
-        "volume": [v for v in inventory.volumes if v.name == name],
-        "network": [n for n in inventory.networks if n.name == name or n.id == name],
-        "image": [i for i in inventory.images if i.id == name],
-    }[kind]
-    if not existing:
-        print(f"{kind} {name!r} not found", file=sys.stderr)
+    try:
+        with _lock(config, blocking=False):
+            state = load_t3_snapshot(config)
+            target = find_target(inventory, args.kind, args.name)
+            ownership = build_adoption(
+                config,
+                state,
+                target,
+                task_id=args.task_id,
+                lifecycle=args.lifecycle,
+                role=args.role,
+                project_id=args.project_id,
+                worktree_id=args.worktree_id,
+                session_id=args.session_id,
+            )
+            registry = Registry.load(config.registry_path)
+            register_adoption(registry, target, ownership, replace=args.replace)
+            registry.save()
+    except LockBusy as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    registry = Registry.load(config.registry_path)
-    created = existing[0].created_at
-    ownership = Ownership(
-        managed=True,
-        owner=config.labels.owner,
-        project_id=args.project_id or "",
-        worktree_id=args.worktree_id or "",
-        task_id=args.task_id or "",
-        session_id=args.session_id or "",
-        resource_type=kind,
-        role=args.role or "",
-        created_at=created,
-        lifecycle="active",
-        source="adoption",
-        verified=True,
-    )
-    registry.put(kind, name, ownership)
-    registry.save()
-    print(f"adopted {kind} {name} as {ownership.task_id or 'unassigned'}")
+    except AdoptionError as exc:
+        print(f"adoption refused: {exc}", file=sys.stderr)
+        return 1
+    print(f"adopted {target.kind} {target.name} for task {ownership.task_id}")
     print(f"registry: {config.registry_path}")
     print(
         "note: Docker labels on existing resources cannot be changed in place; "
@@ -233,10 +239,16 @@ def cmd_adopt(args: argparse.Namespace) -> int:
 
 def cmd_release(args: argparse.Namespace) -> int:
     config = _load(args)
-    registry = Registry.load(config.registry_path)
-    removed = registry.remove(args.kind, args.name)
+    try:
+        with _lock(config, blocking=False):
+            registry = Registry.load(config.registry_path)
+            removed = registry.remove(args.kind, args.name)
+            if removed:
+                registry.save()
+    except LockBusy as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     if removed:
-        registry.save()
         print(f"released {args.kind} {args.name}")
     else:
         print(f"{args.kind} {args.name} was not registered", file=sys.stderr)
@@ -244,7 +256,7 @@ def cmd_release(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    """Check registry entries still exist and have not changed hands."""
+    """Check registry entries still exist and still describe the same resources."""
     config = _load(args)
     registry = Registry.load(config.registry_path)
     runner = CommandRunner()
@@ -253,21 +265,56 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if inventory.errors:
         print("Docker inspection failed:", "; ".join(inventory.errors), file=sys.stderr)
         return 1
-    live = {
-        "container": {c.name for c in inventory.containers},
-        "volume": {v.name for v in inventory.volumes},
-        "network": {n.name for n in inventory.networks},
-        "image": {i.id for i in inventory.images},
+    live: dict[str, dict[str, str]] = {
+        "container": {
+            c.name: resource_identity(
+                "container", c.name, docker_id=c.id, created_at=c.created_at
+            )
+            for c in inventory.containers
+        },
+        "volume": {
+            v.name: resource_identity("volume", v.name, created_at=v.created_at)
+            for v in inventory.volumes
+        },
+        "network": {
+            n.name: resource_identity(
+                "network", n.name, docker_id=n.id, created_at=n.created_at
+            )
+            for n in inventory.networks
+        },
+        "image": {
+            i.id: resource_identity(
+                "image", i.id, docker_id=i.id, created_at=i.created_at
+            )
+            for i in inventory.images
+        },
     }
     missing: list[str] = []
+    invalid: list[tuple[str, str]] = []
     for key, ownership in sorted(registry.resources.items()):
         kind, _, name = key.partition(":")
-        if name not in live.get(kind, set()):
+        identity = live.get(kind, {}).get(name)
+        if identity is None:
             missing.append(key)
-    if missing:
-        print("registry entries no longer present on the host:")
-        for key in missing:
-            print(f"  {key}")
+            continue
+        problem = ownership_problem(
+            ownership,
+            kind=kind,
+            owner=config.labels.owner,
+            identity=identity,
+            require_retired=False,
+        )
+        if problem:
+            invalid.append((key, problem))
+    if missing or invalid:
+        if missing:
+            print("registry entries no longer present on the host:")
+            for key in missing:
+                print(f"  {key}")
+        if invalid:
+            print("registry entries are not cleanup-eligible:")
+            for key, problem in invalid:
+                print(f"  {key}: {problem}")
         return 1
     print(f"registry verified: {len(registry.resources)} resource(s)")
     return 0
@@ -349,6 +396,17 @@ def build_parser() -> argparse.ArgumentParser:
     adopt.add_argument("--worktree-id", default="")
     adopt.add_argument("--session-id", default="")
     adopt.add_argument("--role", default="")
+    adopt.add_argument(
+        "--lifecycle",
+        choices=["active", "retired"],
+        default="active",
+        help="active keeps the resource protected; retired makes it cleanup-eligible",
+    )
+    adopt.add_argument(
+        "--replace",
+        action="store_true",
+        help="overwrite an existing record for the same identity",
+    )
     adopt.add_argument("--confirm", action="store_true")
     adopt.add_argument("--config")
     adopt.add_argument("--base-dir")
@@ -373,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     labels.add_argument("--session-id", default="")
     labels.add_argument("--role", default="")
     labels.add_argument("--kind", default="volume")
-    labels.add_argument("--state", default="active")
+    labels.add_argument("--state", choices=["active", "retired"], default="active")
     labels.add_argument("--format", choices=["env", "args", "json"], default="env")
     labels.add_argument("--config")
     labels.add_argument("--base-dir")

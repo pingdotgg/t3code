@@ -15,20 +15,38 @@ from .caches import (
 )
 from .config import Config
 from .docker import CommandRunner, DockerClient, dir_size
-from .model import Decision, Report, StorageSnapshot, human_bytes, iso, utcnow
+from .model import (
+    Decision,
+    Ownership,
+    Report,
+    human_bytes,
+    iso,
+    ownership_problem,
+    resource_identity,
+    utcnow,
+)
 from .policy import (
+    DATA_ROLES,
     CleanupContext,
     plan_build_cache,
     plan_containers,
     plan_images,
     plan_networks,
     plan_volumes,
+    resolve_ownership,
 )
 from .registry import Registry
 from .reporting import format_summary, journal_decisions, send_alert, write_report
 from .storage import evaluate, snapshot
-from .t3state import T3Snapshot, load_t3_snapshot
-from .worktrees import WorktreeAudit, audit_scratch, audit_worktrees, plan_worktrees
+from .t3state import T3Snapshot, load_t3_snapshot, task_is_retired
+from .worktrees import (
+    WorktreeAudit,
+    audit_scratch,
+    audit_worktrees,
+    git_dirty,
+    is_linked_worktree,
+    plan_worktrees,
+)
 
 SCHEMA = 1
 
@@ -116,7 +134,7 @@ def build_plan(
         plan.decisions.extend(plan_volumes(ctx, inventory))
         plan.decisions.extend(plan_images(ctx, inventory))
         plan.decisions.extend(plan_build_cache(ctx))
-        inventory_summary = _inventory_summary(inventory)
+        inventory_summary = _inventory_summary(inventory, registry)
     plan.inventory = {
         "threshold": plan.threshold,
         "docker": inventory_summary,
@@ -132,6 +150,8 @@ def build_plan(
         "t3": {
             "database": state.database,
             "available": state.available,
+            "complete": state.complete,
+            "verified": state.verified,
             "projects": len(state.projects),
             "threads": len(state.threads),
             "activeThreads": len(state.active_thread_ids),
@@ -145,13 +165,16 @@ def build_plan(
     return plan
 
 
-def _inventory_summary(inventory) -> dict[str, Any]:
+def _inventory_summary(inventory, registry: Registry) -> dict[str, Any]:
     return {
         "containers": len(inventory.containers),
         "runningContainers": sum(1 for c in inventory.containers if c.state == "running"),
         "volumes": len(inventory.volumes),
         "unownedVolumes": sum(
-            1 for v in inventory.volumes if v.labels.get("io.t3code.managed") != "true"
+            1
+            for v in inventory.volumes
+            if registry.get("volume", v.name) is None
+            and v.labels.get("io.t3code.managed") != "true"
         ),
         "networks": len(inventory.networks),
         "images": len(inventory.images),
@@ -229,12 +252,21 @@ def run_cleanup(
     return ExecuteResult(report, plan, report_path)
 
 
-def _refresh_snapshot(config: Config, plan: Plan) -> T3Snapshot:
+def _refresh_snapshot(config: Config, plan: Plan | None = None) -> T3Snapshot | None:
+    """Read fresh T3 state or return None. Never reuse a stale planning snapshot."""
     try:
-        return load_t3_snapshot(config)
-    except Exception as exc:  # noqa: BLE001 - never block cleanup safety on state reads
-        plan.warnings.append(f"could not refresh T3 state before destructive action: {exc}")
-        return plan.snapshot
+        live = load_t3_snapshot(config)
+    except Exception as exc:  # noqa: BLE001 - fail closed on any state read error
+        if plan is not None:
+            plan.warnings.append(f"could not refresh T3 state before destructive action: {exc}")
+        return None
+    if not live.verified:
+        if plan is not None:
+            plan.warnings.append(
+                "fresh T3 state is missing, unavailable, or incomplete; destructive action skipped"
+            )
+        return None
+    return live
 
 
 def _execute(config: Config, runner: CommandRunner, plan: Plan, report: Report) -> None:
@@ -264,10 +296,10 @@ def _execute_one(
         _run_command(runner, decision)
         return
     if action == "remove-orphan-worktree":
-        _remove_worktree(config, decision)
+        _remove_worktree(config, plan, decision)
         return
     if action == "remove-orphan-scratch":
-        _remove_scratch(config, decision)
+        _remove_scratch(config, plan, decision)
         return
     if action.startswith("remove-") or action.startswith("stop-"):
         _execute_docker(config, runner, plan, report, decision)
@@ -289,7 +321,31 @@ def _run_command(runner: CommandRunner, decision: Decision) -> None:
         decision.error = (result.stderr or result.stdout).strip()[:2000]
 
 
-def _remove_worktree(config: Config, decision: Decision) -> None:
+def _path_referenced(snapshot: T3Snapshot, target: Path) -> str | None:
+    target_real = os.path.realpath(target)
+    for thread in snapshot.threads.values():
+        if thread.worktree_path:
+            ref = os.path.realpath(thread.worktree_path)
+            if (
+                ref == target_real
+                or _is_inside(target_real, ref)
+                or _is_inside(ref, target_real)
+            ):
+                return f"thread {thread.id} still references this path"
+        for cwd in thread.session_cwds:
+            if _is_inside(target_real, os.path.realpath(cwd)):
+                return f"thread {thread.id} has a live session in this path"
+    return None
+
+
+def _is_inside(root: str, target: str) -> bool:
+    try:
+        return os.path.commonpath([root, target]) == root
+    except ValueError:
+        return False
+
+
+def _remove_worktree(config: Config, plan: Plan, decision: Decision) -> None:
     target = Path(decision.name)
     root = Path(config.paths.worktrees_dir)
     if not _is_child_of(root, target):
@@ -297,16 +353,28 @@ def _remove_worktree(config: Config, decision: Decision) -> None:
         decision.error = "refusing to delete a path outside the configured worktrees directory"
         return
     if not target.exists():
-        decision.outcome = "removed"
+        decision.outcome = "kept"
+        decision.bytes = 0
         decision.reason += " (already absent)"
         return
-    # Re-check cleanliness at the last moment.
-    from .worktrees import git_dirty
-
+    live = _refresh_snapshot(config, plan)
+    if live is None:
+        decision.outcome = "kept"
+        decision.reason = "T3 state could not be verified before worktree deletion; skipping"
+        return
+    reference = _path_referenced(live, target)
+    if reference:
+        decision.outcome = "kept"
+        decision.reason = f"worktree became referenced during cleanup: {reference}"
+        return
+    if not is_linked_worktree(CommandRunner(), str(target)):
+        decision.outcome = "kept"
+        decision.reason = "path is not a linked git worktree; refusing filesystem deletion"
+        return
     dirty, reason = git_dirty(CommandRunner(), str(target))
     if dirty:
         decision.outcome = "kept"
-        decision.reason = f"worktree changed during cleanup: {reason}; not deleting"
+        decision.reason = f"worktree cleanliness could not be proven ({reason}); not deleting"
         return
     size = dir_size(target)
     shutil.rmtree(target)
@@ -314,7 +382,7 @@ def _remove_worktree(config: Config, decision: Decision) -> None:
     decision.bytes = size
 
 
-def _remove_scratch(config: Config, decision: Decision) -> None:
+def _remove_scratch(config: Config, plan: Plan, decision: Decision) -> None:
     target = Path(decision.name)
     root = Path(config.paths.scratch_dir)
     if not _is_child_of(root, target):
@@ -322,8 +390,19 @@ def _remove_scratch(config: Config, decision: Decision) -> None:
         decision.error = "refusing to delete a path outside the configured scratch directory"
         return
     if not target.exists():
-        decision.outcome = "removed"
+        decision.outcome = "kept"
+        decision.bytes = 0
         decision.reason += " (already absent)"
+        return
+    live = _refresh_snapshot(config, plan)
+    if live is None:
+        decision.outcome = "kept"
+        decision.reason = "T3 state could not be verified before scratch deletion; skipping"
+        return
+    reference = _path_referenced(live, target)
+    if reference:
+        decision.outcome = "kept"
+        decision.reason = f"scratch folder became referenced during cleanup: {reference}"
         return
     size = dir_size(target)
     shutil.rmtree(target)
@@ -340,6 +419,69 @@ def _is_child_of(root: Path, target: Path) -> bool:
         return False
 
 
+def _keep(decision: Decision, reason: str) -> None:
+    decision.outcome = "kept"
+    decision.bytes = 0
+    decision.reason = reason
+
+
+def _ownership_changed(decision: Decision, ownership: Ownership) -> str | None:
+    planned = decision.metadata.get("ownership")
+    if not isinstance(planned, dict) or not planned:
+        return "planned ownership metadata is missing"
+    current = {
+        "managed": str(ownership.managed).lower(),
+        "owner": ownership.owner,
+        "taskId": ownership.task_id,
+        "resourceType": ownership.resource_type,
+        "lifecycle": ownership.lifecycle,
+        "source": ownership.source,
+        "identity": ownership.identity,
+    }
+    for key, value in current.items():
+        if planned.get(key) != value:
+            return f"ownership changed during cleanup ({key})"
+    return None
+
+
+def _live_ownership(
+    config: Config,
+    kind: str,
+    name: str,
+    labels,
+    identity: str,
+) -> tuple[Ownership | None, str | None]:
+    registry = Registry.load(config.registry_path)
+    ownership = resolve_ownership(config, registry, kind, name, labels)
+    if ownership is None:
+        return None, "ownership disappeared during cleanup"
+    if not ownership.verified and config.safety.require_verified_adoption:
+        return None, "ownership is no longer verified"
+    problem = ownership_problem(
+        ownership,
+        kind=kind,
+        owner=config.labels.owner,
+        identity=identity,
+    )
+    if problem:
+        return None, f"ownership is no longer valid: {problem}"
+    return ownership, None
+
+
+def _age_too_young(
+    created_at,
+    *,
+    retention_seconds: float,
+    now,
+) -> str | None:
+    if created_at is None:
+        return "creation time is unknown"
+    age = (now - created_at).total_seconds()
+    if age < retention_seconds:
+        return f"age {age / 3600:.1f}h is below retention {retention_seconds / 3600:.1f}h"
+    return None
+
+
 def _execute_docker(
     config: Config,
     runner: CommandRunner,
@@ -347,12 +489,14 @@ def _execute_docker(
     report: Report,
     decision: Decision,
 ) -> None:
-    # Re-read live state so a session or container that became active after planning
-    # is never removed by a stale decision.
+    # Re-read live state so a session that became active after planning, or a
+    # database that disappeared, is never treated as permission to delete.
     live = _refresh_snapshot(config, plan)
-    if decision.task_id and decision.task_id in live.active_thread_ids:
-        decision.outcome = "kept"
-        decision.reason = "task became active after planning; skipping"
+    if live is None:
+        _keep(
+            decision,
+            "T3 state could not be verified before deletion; destructive action skipped",
+        )
         return
 
     client = DockerClient(runner)
@@ -360,64 +504,243 @@ def _execute_docker(
     if inventory.errors:
         raise RuntimeError("; ".join(inventory.errors[:3]))
 
+    planned_identity = str(decision.metadata.get("identity") or "")
+    if not planned_identity:
+        _keep(decision, "planned resource identity is missing; destructive action skipped")
+        return
+
     if decision.kind == "container":
-        container = next((c for c in inventory.containers if c.name == decision.name), None)
-        if container is None:
-            decision.outcome = "removed"
-            decision.reason += " (already absent)"
-            return
-        if container.state == "running":
-            decision.outcome = "kept"
-            decision.reason = "container is running now; skipping"
-            return
-        result = client.remove_container(container.id)
-        _finish(result, decision)
+        _execute_container(config, client, live, decision, inventory, planned_identity)
     elif decision.kind == "volume":
-        volume = next((v for v in inventory.volumes if v.name == decision.name), None)
-        if volume is None:
-            decision.outcome = "removed"
-            decision.reason += " (already absent)"
-            return
-        if volume.in_use_by:
-            decision.outcome = "kept"
-            decision.reason = f"volume became attached to {', '.join(volume.in_use_by)}; skipping"
-            return
-        if volume.content_kind.startswith(("postgres", "redis", "mysql")) and not (
-            config.safety.allow_data_volume_removal
-        ):
-            decision.outcome = "kept"
-            decision.reason = "data volume requires safety.allow_data_volume_removal=true"
-            return
-        result = client.remove_volume(volume.name)
-        _finish(result, decision)
+        _execute_volume(config, client, live, decision, inventory, planned_identity)
     elif decision.kind == "network":
-        network = next((n for n in inventory.networks if n.name == decision.name), None)
-        if network is None:
-            decision.outcome = "removed"
-            decision.reason += " (already absent)"
-            return
-        if network.containers:
-            decision.outcome = "kept"
-            decision.reason = "network has containers attached now; skipping"
-            return
-        result = client.remove_network(network.id)
-        _finish(result, decision)
+        _execute_network(config, client, live, decision, inventory, planned_identity)
     elif decision.kind == "image":
-        image_id = str(decision.metadata.get("id") or "")
-        image = next((i for i in inventory.images if i.id == image_id), None)
-        if image is None:
-            decision.outcome = "removed"
-            decision.reason += " (already absent)"
-            return
-        if image.in_use_by:
-            decision.outcome = "kept"
-            decision.reason = f"image is used by {', '.join(image.in_use_by)}; skipping"
-            return
-        result = client.remove_image(image.id)
-        _finish(result, decision)
+        _execute_image(config, client, live, decision, inventory, planned_identity)
     else:
         decision.outcome = "failed"
         decision.error = f"unknown docker decision kind {decision.kind!r}"
+
+
+def _task_still_retired(config: Config, live: T3Snapshot, task_id: str) -> bool:
+    if not task_id:
+        return False
+    return task_is_retired(
+        live,
+        task_id,
+        now=utcnow(),
+        recent_hours=config.retention.recent_protection_hours,
+    )
+
+
+def _execute_container(
+    config: Config,
+    client: DockerClient,
+    live: T3Snapshot,
+    decision: Decision,
+    inventory,
+    planned_identity: str,
+) -> None:
+    container = next((c for c in inventory.containers if c.name == decision.name), None)
+    if container is None:
+        _keep(decision, "container is already absent")
+        return
+    identity = resource_identity(
+        "container",
+        container.name,
+        docker_id=container.id,
+        created_at=container.created_at,
+    )
+    if identity != planned_identity:
+        _keep(decision, "container identity changed during cleanup; a new container reused the name")
+        return
+    ownership, problem = _live_ownership(
+        config, "container", container.name, container.labels, identity
+    )
+    if ownership is None:
+        _keep(decision, problem or "ownership could not be verified")
+        return
+    changed = _ownership_changed(decision, ownership)
+    if changed:
+        _keep(decision, changed)
+        return
+    if not _task_still_retired(config, live, ownership.task_id):
+        _keep(decision, "task is no longer verifiably retired")
+        return
+    if container.state == "running":
+        if not config.safety.stop_retired_running_containers:
+            _keep(decision, "container is running now; skipping")
+            return
+        result = client.stop_container(container.id)
+        if not result.ok:
+            decision.outcome = "failed"
+            decision.error = (result.stderr or result.stdout).strip()[:2000]
+            return
+        # Re-check after stopping: if the task became active, leave the container
+        # stopped for the operator instead of removing it.
+        live_after_stop = _refresh_snapshot(config)
+        if live_after_stop is None or not _task_still_retired(
+            config, live_after_stop, ownership.task_id
+        ):
+            _keep(decision, "task became active while stopping the container; not removing")
+            return
+    too_young = _age_too_young(
+        ownership.created_at or container.created_at,
+        retention_seconds=config.retention.stopped_container_hours * 3600,
+        now=utcnow(),
+    )
+    if too_young:
+        _keep(decision, f"container no longer meets retention: {too_young}")
+        return
+    result = client.remove_container(container.id)
+    _finish(result, decision)
+
+
+def _execute_volume(
+    config: Config,
+    client: DockerClient,
+    live: T3Snapshot,
+    decision: Decision,
+    inventory,
+    planned_identity: str,
+) -> None:
+    volume = next((v for v in inventory.volumes if v.name == decision.name), None)
+    if volume is None:
+        _keep(decision, "volume is already absent")
+        return
+    identity = resource_identity("volume", volume.name, created_at=volume.created_at)
+    if identity != planned_identity:
+        _keep(decision, "volume identity changed during cleanup; a new volume reused the name")
+        return
+    ownership, problem = _live_ownership(
+        config, "volume", volume.name, volume.labels, identity
+    )
+    if ownership is None:
+        _keep(decision, problem or "ownership could not be verified")
+        return
+    changed = _ownership_changed(decision, ownership)
+    if changed:
+        _keep(decision, changed)
+        return
+    if not _task_still_retired(config, live, ownership.task_id):
+        _keep(decision, "task is no longer verifiably retired")
+        return
+    if volume.in_use_by:
+        _keep(decision, f"volume became attached to {', '.join(volume.in_use_by)}")
+        return
+    data_volume = (
+        ownership.role.lower() in DATA_ROLES
+        or volume.content_kind.startswith(("postgres", "redis", "mysql", "leveldb"))
+    )
+    if data_volume and not config.safety.allow_data_volume_removal:
+        _keep(decision, "data volume requires safety.allow_data_volume_removal=true")
+        return
+    retention_days = (
+        config.retention.data_volume_days if data_volume else config.retention.volume_days
+    )
+    too_young = _age_too_young(
+        ownership.created_at or volume.created_at,
+        retention_seconds=retention_days * 86400,
+        now=utcnow(),
+    )
+    if too_young:
+        _keep(decision, f"volume no longer meets retention: {too_young}")
+        return
+    result = client.remove_volume(volume.name)
+    _finish(result, decision)
+
+
+def _execute_network(
+    config: Config,
+    client: DockerClient,
+    live: T3Snapshot,
+    decision: Decision,
+    inventory,
+    planned_identity: str,
+) -> None:
+    network = next((n for n in inventory.networks if n.name == decision.name), None)
+    if network is None:
+        _keep(decision, "network is already absent")
+        return
+    identity = resource_identity(
+        "network", network.name, docker_id=network.id, created_at=network.created_at
+    )
+    if identity != planned_identity:
+        _keep(decision, "network identity changed during cleanup; a new network reused the name")
+        return
+    ownership, problem = _live_ownership(
+        config, "network", network.name, network.labels, identity
+    )
+    if ownership is None:
+        _keep(decision, problem or "ownership could not be verified")
+        return
+    changed = _ownership_changed(decision, ownership)
+    if changed:
+        _keep(decision, changed)
+        return
+    if not _task_still_retired(config, live, ownership.task_id):
+        _keep(decision, "task is no longer verifiably retired")
+        return
+    if network.containers:
+        _keep(decision, "network now has attached containers")
+        return
+    too_young = _age_too_young(
+        ownership.created_at or network.created_at,
+        retention_seconds=config.retention.network_hours * 3600,
+        now=utcnow(),
+    )
+    if too_young:
+        _keep(decision, f"network no longer meets retention: {too_young}")
+        return
+    result = client.remove_network(network.id)
+    _finish(result, decision)
+
+
+def _execute_image(
+    config: Config,
+    client: DockerClient,
+    live: T3Snapshot,
+    decision: Decision,
+    inventory,
+    planned_identity: str,
+) -> None:
+    image_id = str(decision.metadata.get("id") or "")
+    image = next((i for i in inventory.images if i.id == image_id), None)
+    if image is None:
+        _keep(decision, "image is already absent")
+        return
+    identity = resource_identity(
+        "image", image.id, docker_id=image.id, created_at=image.created_at
+    )
+    if identity != planned_identity:
+        _keep(decision, "image identity changed during cleanup")
+        return
+    ownership, problem = _live_ownership(
+        config, "image", image.id, image.labels, identity
+    )
+    if ownership is None:
+        _keep(decision, problem or "ownership could not be verified")
+        return
+    changed = _ownership_changed(decision, ownership)
+    if changed:
+        _keep(decision, changed)
+        return
+    if not _task_still_retired(config, live, ownership.task_id):
+        _keep(decision, "task is no longer verifiably retired")
+        return
+    if image.in_use_by:
+        _keep(decision, f"image is used by {', '.join(image.in_use_by)}")
+        return
+    too_young = _age_too_young(
+        ownership.created_at or image.created_at,
+        retention_seconds=config.retention.image_days * 86400,
+        now=utcnow(),
+    )
+    if too_young:
+        _keep(decision, f"image no longer meets retention: {too_young}")
+        return
+    result = client.remove_image(image.id)
+    _finish(result, decision)
 
 
 def _finish(result, decision: Decision) -> None:
