@@ -680,12 +680,18 @@ export function PreviewView({
     }
 
     function copyPath() {
-      const copyPathErrorTitle =
-        kind === "screenshot"
-          ? gt("Unable to copy screenshot path")
-          : gt("Unable to copy recording path");
+      // A copy failure gets its own notice so it never replaces the attach result.
+      const reportCopyFailure = (description: string) =>
+        toastManager.add({
+          type: "error",
+          title:
+            kind === "screenshot"
+              ? gt("Unable to copy screenshot path")
+              : gt("Unable to copy recording path"),
+          description,
+        });
       if (!navigator.clipboard?.writeText) {
-        setCaptureStatus("error", copyPathErrorTitle, gt("Clipboard API unavailable."));
+        reportCopyFailure(gt("Clipboard API unavailable."));
         return;
       }
       void navigator.clipboard.writeText(artifact.path).then(
@@ -697,7 +703,7 @@ export function PreviewView({
             renderCaptureToast();
           }, 2_000);
         },
-        (error) => setCaptureStatus("error", copyPathErrorTitle, failureDescription(error)),
+        (error) => reportCopyFailure(failureDescription(error)),
       );
     }
 

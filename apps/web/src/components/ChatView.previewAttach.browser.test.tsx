@@ -46,6 +46,8 @@ const desktop = vi.hoisted(() => {
     preview,
     recordingRuntimeTabId: null as string | null,
     stopBrowserRecording: vi.fn(),
+    // While set, image compression waits on it, as a large screenshot would.
+    compression: null as { started: boolean; gate: Promise<void> } | null,
   };
 });
 
@@ -109,6 +111,22 @@ vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
 }));
+vi.mock(import("~/lib/imageCompression"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    prepareImageForAttachment: async (
+      ...args: Parameters<typeof actual.prepareImageForAttachment>
+    ) => {
+      const held = desktop.compression;
+      if (held) {
+        held.started = true;
+        await held.gate;
+      }
+      return actual.prepareImageForAttachment(...args);
+    },
+  };
+});
 vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => desktop.recordingRuntimeTabId,
@@ -217,4 +235,42 @@ it("Attach to chat leaves another thread's composer alone when the chat changes 
     .toBeVisible();
   expect(draftOf(threads[1]!.id)?.images ?? []).toEqual([]);
   expect(draftOf(threads[0]!.id)?.images ?? []).toEqual([]);
+});
+
+it("a screenshot whose intake finishes after a chat switch leaves that chat's caret alone", async () => {
+  desktop.recordingRuntimeTabId = null;
+  const { environment, router, app, threads } = await openThreadWithBrowser([
+    "thread-focus-origin",
+    "thread-focus-elsewhere",
+  ]);
+  using _environment = environment;
+  await using _app = app;
+  await saveCapture("screenshot");
+  let releaseCompression!: () => void;
+  const held = {
+    started: false,
+    gate: new Promise<void>((resolve) => (releaseCompression = resolve)),
+  };
+  desktop.compression = held;
+  try {
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await vi.waitFor(() => expect(held.started).toBe(true));
+
+    await router.navigate({ href: `/${ENVIRONMENT_ID}/${threads[1]!.id}` });
+    await expect.element(page.getByText("Answer 0 for thread-focus-elsewhere.")).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await userEvent.keyboard("hello");
+    await expect.element(editor).toHaveTextContent("hello");
+    await userEvent.keyboard("{Home}");
+
+    releaseCompression();
+    // The image still lands in the chat it was captured in.
+    await vi.waitFor(() => expect(draftOf(threads[0]!.id)?.images).toHaveLength(1));
+    await userEvent.keyboard("X");
+    await expect.element(editor).toHaveTextContent("Xhello");
+    expect(draftOf(threads[1]!.id)?.images ?? []).toEqual([]);
+  } finally {
+    desktop.compression = null;
+  }
 });

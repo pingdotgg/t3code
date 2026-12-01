@@ -347,7 +347,10 @@ describe("PreviewView", () => {
   it("reports a capture the chat's intake declines, and keeps that result past Copy path", async () => {
     setup();
     savedCapture("recording");
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("Clipboard write denied."))
+      .mockResolvedValue(undefined);
     await using _screen = await renderWithComposer({
       attachFilesToThread: async () => false,
       attachmentLimitFor: () => ({ maxBytes: 1024 }),
@@ -361,9 +364,19 @@ describe("PreviewView", () => {
     await expect
       .element(page.getByText("Open the chat this capture came from and try again."))
       .not.toBeInTheDocument();
+    // A failed copy is reported on its own; the attach result stays.
+    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
+    await expect.element(page.getByText("Unable to copy recording path")).toBeVisible();
+    await expect.element(page.getByText("Clipboard write denied.")).toBeVisible();
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
+
     await userEvent.click(page.getByRole("button", { name: "Copy path" }));
     await expect.element(page.getByRole("button", { name: "Copied!" })).toBeVisible();
-    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
     expect(writeText).toHaveBeenCalledWith("/artifacts/clip.webm");
     writeText.mockRestore();
   });

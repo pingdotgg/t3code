@@ -3479,8 +3479,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       attachFilesToThread: (threadRef, files) => {
         if (!composerBelongsToThread(threadRef)) return null;
+        const draftKey = attachmentTargetKeyRef.current;
         return stageComposerAttachments(files).then(({ inserted, staged }) => {
-          if (!inserted) focusComposer();
+          // Intake can finish after a switch to another chat; leave that chat's caret alone.
+          const sameDraft =
+            composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
+          if (!inserted && sameDraft) focusComposer();
           return staged > 0;
         });
       },
