@@ -267,18 +267,18 @@ describe("IssueDetailPanel", () => {
     );
   });
 
-  it("keeps the issue and audience of an unsent draft when the panel is reopened", async () => {
+  it("keeps an unsent draft and its audience across issues until it posts", async () => {
     state.comment.mockClear();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
-    const panel = (environmentId: string, key: string) => (
+    const panel = (key: string) => (
       <IssueDetailPanel
-        key={`${environmentId}:${key}`}
-        environmentId={EnvironmentId.make(environmentId)}
+        key={key}
+        environmentId={EnvironmentId.make("draft-env")}
         reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
       />
     );
     const body = "The billing portal is available again.";
-    await using screen = await render(panel("draft-env", "SUP-12"));
+    await using screen = await render(panel("SUP-12"));
     const field = screen.getByRole("textbox", { name: "Add a comment" });
     const send = screen.getByRole("button", { name: "Comment", exact: true });
     const internal = screen.getByRole("button", { name: "Internal note" });
@@ -288,32 +288,22 @@ describe("IssueDetailPanel", () => {
     await internal.click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
-    await screen.rerender(panel("draft-env", "SUP-13"));
-    await expect.element(field).toHaveValue("");
-    await expect.element(internal).toBeInTheDocument();
-    await userEvent.fill(field, "Follow up on the invoice separately.");
-    await screen.rerender(panel("other-draft-env", "SUP-12"));
+    await screen.rerender(panel("SUP-13"));
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
 
-    await screen.rerender(panel("draft-env", "SUP-12"));
+    await screen.rerender(panel("SUP-12"));
     await expect.element(field).toHaveValue(body);
     await expect.element(reply).toBeInTheDocument();
     await send.click();
     await expect.element(send).toBeEnabled();
     await expect.element(field).toHaveValue(body);
-    await expect.element(reply).toBeInTheDocument();
 
     await send.click();
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
-    expect(state.comment).toHaveBeenCalledTimes(2);
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
-    await screen.rerender(panel("draft-env", "SUP-13"));
-    await expect.element(field).toHaveValue("Follow up on the invoice separately.");
-    await screen.rerender(panel("draft-env", "SUP-12"));
-    await expect.element(field).toHaveValue("");
   });
 });

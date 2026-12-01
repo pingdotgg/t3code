@@ -828,7 +828,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   issueUrl={detail.url}
                   label={issue?.displayKey ?? params.issueKey}
                   blocked={commentBlocked}
-                  audiences={detail?.commentAudiences === true}
+                  audiences={detail.commentAudiences === true}
                   bottomInset={composerBottomInset}
                   contentMaxWidth={contentMaxWidth}
                   onSubmit={submitComment}
