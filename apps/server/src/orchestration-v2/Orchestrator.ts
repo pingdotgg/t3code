@@ -5340,8 +5340,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             botReport: command.botId === thread.botId ? thread.botReport : null,
           };
         case "thread.bot.report": {
-          const { asks, status, due } = command;
-          return { ...thread, botReport: forkBotReport({ asks, status, due }, now) };
+          const { asks, owed, status, due } = command;
+          return { ...thread, botReport: forkBotReport({ asks, owed, status, due }, now) };
         }
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.

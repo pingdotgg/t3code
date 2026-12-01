@@ -15,9 +15,10 @@ import { dispatchFailure, newCommandId, readThread } from "../../threadAccess.ts
 
 export const ForkBotStatusTool = Tool.make("t3_bot_status", {
   description:
-    "End every bot run with this, on your own bot thread. `asks`: questions or decisions waiting on the user. `status`: one line, under 80 characters, on what you did or need. `due`: true if something is due within 48 hours. The sidebar shows it on your row.",
+    "End every bot run with this, on your own bot thread. `asks`: decisions waiting on the user. `owed`: messages and acts only the user can do, such as replies and important letters; not counted in `asks`. `status`: one line, under 80 characters, on where your area stands. `due`: true only if a counted ask or owed item is due within 48 hours. The sidebar shows it on your row.",
   parameters: Schema.Struct({
     asks: NonNegativeInt,
+    owed: Schema.optional(NonNegativeInt),
     status: Schema.String.check(Schema.isMaxLength(2000)),
     due: Schema.optional(Schema.Boolean),
   }),
@@ -36,8 +37,20 @@ export const ForkBotStatusTool = Tool.make("t3_bot_status", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const forkBotStatusHandler = McpToolAccess.actsAsCaller(
-  (input: { readonly asks: number; readonly status: string; readonly due?: boolean | undefined }) =>
+  (input: {
+    readonly asks: number;
+    readonly owed?: number | undefined;
+    readonly status: string;
+    readonly due?: boolean | undefined;
+  }) =>
     Effect.gen(function* () {
+      if (input.due === true && input.asks === 0 && (input.owed ?? 0) === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "`due: true` needs something counted: set `asks` or `owed` to the items that are due, or drop `due`.",
+        });
+      }
       const { threads, projection } = yield* readThread();
       if (!projection.thread.botId) {
         return yield* new OrchestratorMcpFailure({
@@ -51,6 +64,7 @@ export const forkBotStatusHandler = McpToolAccess.actsAsCaller(
           commandId: yield* newCommandId(),
           threadId: projection.thread.id,
           asks: input.asks,
+          ...(input.owed === undefined ? {} : { owed: input.owed }),
           status: input.status,
           due: input.due ?? false,
         })

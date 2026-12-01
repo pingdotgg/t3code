@@ -4,6 +4,7 @@ import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   FORK_BOT_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
+  forkBotStoredLayout,
   moveSidebarRowToken,
   resolveSidebarRowLayout,
   storedSidebarRowLayout,
@@ -19,7 +20,7 @@ const ids = (layout: SidebarRowLayout) => ({
 describe("bot row layout", () => {
   it("defaults to one line, with the asks right after the name", () => {
     expect(ids(resolveSidebarRowLayout({}, FORK_BOT_DEFAULT_STORED_LAYOUT))).toEqual({
-      top: ["botIcon", "title", "botAsks", "spacer", "time"],
+      top: ["botIcon", "title", "botAsks", "botOwed", "spacer", "time"],
       middle: [],
       bottom: [],
       hidden: [
@@ -46,6 +47,15 @@ describe("bot row layout", () => {
     );
     const saved = storedSidebarRowLayout(compact, FORK_BOT_DEFAULT_STORED_LAYOUT);
     expect(resolveSidebarRowLayout(saved, FORK_BOT_DEFAULT_STORED_LAYOUT)).toEqual(compact);
+  });
+
+  it("puts owed right after the asks in a layout saved before owed existed", () => {
+    const saved = { top: ["botIcon", "title", "botAsks", "spacer", "time"], hidden: ["botStatus"] };
+    expect(
+      ids(resolveSidebarRowLayout(forkBotStoredLayout(saved), FORK_BOT_DEFAULT_STORED_LAYOUT)).top,
+    ).toEqual(["botIcon", "title", "botAsks", "botOwed", "spacer", "time"]);
+    const placed = { top: ["title"], hidden: ["botOwed", "botAsks"] };
+    expect(forkBotStoredLayout(placed)).toBe(placed);
   });
 
   it("leaves the thread rows' layout without bot items", () => {

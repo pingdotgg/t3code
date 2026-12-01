@@ -33,6 +33,7 @@ import {
   type BotThread,
   botAsksDue,
   botRowAsks,
+  botRowOwed,
   botNotice,
   botRowState,
   resolveBotsSection,
@@ -44,6 +45,7 @@ import { RelativeTimeLabel } from "./sidebar/SidebarThreadRow";
 import { SortableSidebarMarker } from "./sidebar/SidebarListMarkers";
 import {
   FORK_BOT_DEFAULT_STORED_LAYOUT,
+  forkBotStoredLayout,
   resolveSidebarRowLayout,
   type SidebarRowToken,
 } from "./sidebar/sidebarRowLayout";
@@ -74,7 +76,7 @@ export function useBotsSection(
   const grouping = useForkBotsLookup(bots);
   const nextRunAt = useForkBotNextRuns(bots);
   const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.forkBotRowLayoutV2),
+    forkBotStoredLayout(useClientSettings((settings) => settings.forkBotRowLayoutV2)),
     FORK_BOT_DEFAULT_STORED_LAYOUT,
   );
   const section = resolveBotsSection(bots, {
@@ -331,6 +333,30 @@ export function BotAsksBadge(props: { readonly count: number; readonly due: bool
   );
 }
 
+/** What the bot says is the user's own to do: quieter than asks, and tinted only when it alone is due. */
+export function BotOwedCount(props: {
+  readonly count: number;
+  readonly asks: number;
+  readonly due: boolean;
+}) {
+  const gt = useGT();
+  if (props.count === 0) return null;
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-2xs tabular-nums whitespace-nowrap",
+        props.due && props.asks === 0 ? "text-warning-foreground" : "text-muted-foreground",
+      )}
+    >
+      {props.asks > 0 ? "· " : ""}
+      {gt("{count} owed", {
+        $context: "acts only the user can do, e.g. 5 owed",
+        count: props.count,
+      })}
+    </span>
+  );
+}
+
 function SidebarBotLastRun(props: { readonly timestamp: string | null }) {
   if (props.timestamp === null) return null;
   return (
@@ -412,6 +438,7 @@ export function BotGroupHeader(props: {
         </span>
         <span className="min-w-0 truncate text-sm font-medium">{group.name}</span>
         {group.open ? null : <BotAsksBadge count={group.asks} due={group.due} />}
+        {group.open ? null : <BotOwedCount count={group.owed} asks={group.asks} due={group.due} />}
         <span className="flex-1" />
         {group.open ? null : <BotGroupSignal group={group} />}
       </button>
@@ -475,6 +502,16 @@ export function sidebarBotRow(
           <BotAsksBadge count={group.asks} due={group.due} />
         ) : (
           <BotAsksBadge count={botRowAsks(state, thread)} due={botAsksDue(thread)} />
+        );
+      case "botOwed":
+        return collapsed ? (
+          <BotOwedCount count={group.owed} asks={group.asks} due={group.due} />
+        ) : (
+          <BotOwedCount
+            count={botRowOwed(state, thread)}
+            asks={botRowAsks(state, thread)}
+            due={botAsksDue(thread)}
+          />
         );
       case "botStatus":
         return thread.botReport?.status ? (

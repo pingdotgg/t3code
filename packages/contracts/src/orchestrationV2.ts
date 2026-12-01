@@ -3596,6 +3596,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     asks: NonNegativeInt,
+    owed: Schema.optional(NonNegativeInt),
     status: Schema.String,
     due: Schema.Boolean,
   }),

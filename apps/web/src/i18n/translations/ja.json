@@ -85,6 +85,7 @@
   "7c0af279ecb3da3a": "このランタイムではファイルのストリーミングプレビューを利用できません。",
   "8a691de0f6d94e55": "Bot icon",
   "9aadf17b209c2359": "Asks",
+  "2f2ae58857ae8617": "Owed",
   "e4972bf435770e06": "Status line",
   "596cd74d21a76922": "Next run",
   "526c559b70e03bcf": "Group",
@@ -2582,6 +2583,7 @@
   "37ffec8201f153c1": "失敗",
   "0f54dc9c41a8f072": "{count, plural, one {{count} ask, due soon} other {{count} asks, due soon}}",
   "6f416212e690d913": "{count, plural, one {{count} ask} other {{count} asks}}",
+  "9ae6c434d4c7aed4": "{count} owed",
   "4cb546c7fcd2ea84": [
     "Last run ",
     {

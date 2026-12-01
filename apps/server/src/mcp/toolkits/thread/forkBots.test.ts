@@ -177,3 +177,25 @@ it.effect("t3_bot_status refuses a thread with no bot, and a negative count", ()
     expect(dispatched).toEqual([]);
   }).pipe(Effect.provide(withServer(dispatched)));
 });
+
+it.effect("t3_bot_status keeps owed apart from asks, and refuses due with nothing counted", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const owed = yield* reportStatus({
+      asks: 0,
+      owed: 5,
+      status: "Five replies are yours",
+      due: true,
+    });
+    expect(owed.isError).toBe(false);
+    const empty = yield* reportStatus({ asks: 0, owed: 0, status: "Nothing for you", due: true });
+    expect(declaredFailure(empty)).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("`due: true` needs something counted"),
+    });
+    expect(dispatched).toMatchObject([
+      { type: "thread.bot.report", threadId, asks: 0, owed: 5, due: true },
+    ]);
+    expect(dispatched).toHaveLength(1);
+  }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+});

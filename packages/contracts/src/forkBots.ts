@@ -42,9 +42,11 @@ const FORK_BOT_STATUS_MAX_LENGTH = 80;
 export const ForkBotReport = Schema.Struct({
   /** Open questions or decisions waiting on the user. */
   asks: NonNegativeInt,
+  /** Messages and acts only the user can do, such as replies and important letters; not asks. */
+  owed: Schema.optional(NonNegativeInt),
   /** One line, at most `FORK_BOT_STATUS_MAX_LENGTH` characters. */
   status: Schema.String,
-  /** Something is due within 48 hours. */
+  /** An ask or owed item is due within 48 hours. */
   due: Schema.Boolean,
   reportedAt: IsoDateTime,
 });
@@ -52,12 +54,13 @@ export type ForkBotReport = typeof ForkBotReport.Type;
 
 /** A bot's report as stored: the status flattened to one line and cut to fit. */
 export function forkBotReport(
-  input: Pick<ForkBotReport, "asks" | "status" | "due">,
+  input: Pick<ForkBotReport, "asks" | "owed" | "status" | "due">,
   now: DateTime.Utc,
 ): ForkBotReport {
   const line = Array.from(input.status.replace(/\s+/g, " ").trim());
   return {
     asks: input.asks,
+    ...(input.owed ? { owed: input.owed } : {}),
     status:
       line.length > FORK_BOT_STATUS_MAX_LENGTH
         ? `${line

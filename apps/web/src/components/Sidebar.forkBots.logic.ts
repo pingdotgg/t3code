@@ -38,6 +38,12 @@ export function botAsks(thread: Pick<BotThread, "botReport" | "settledOverride">
   return thread.botReport?.asks ?? 0;
 }
 
+/** The messages and acts the bot says are the user's own to do, kept apart from asks. */
+export function botOwed(thread: Pick<BotThread, "botReport" | "settledOverride">) {
+  if (thread.settledOverride === "settled") return 0;
+  return thread.botReport?.owed ?? 0;
+}
+
 /** The asks a row's badge shows: none while Awaiting Input, Failed, or the spinner holds the slot. */
 export function botRowAsks(
   state: BotRowState,
@@ -46,8 +52,16 @@ export function botRowAsks(
   return state === "asks" ? botAsks(thread) : 0;
 }
 
+/** The owed count a row shows beside its asks, under the same rule. */
+export function botRowOwed(
+  state: BotRowState,
+  thread: Pick<BotThread, "botReport" | "settledOverride">,
+) {
+  return state === "asks" ? botOwed(thread) : 0;
+}
+
 export function botAsksDue(thread: Pick<BotThread, "botReport" | "settledOverride">) {
-  return botAsks(thread) > 0 && thread.botReport?.due === true;
+  return botAsks(thread) + botOwed(thread) > 0 && thread.botReport?.due === true;
 }
 
 export function botRowState(thread: BotThread): BotRowState {
@@ -67,7 +81,7 @@ export function botRowState(thread: BotThread): BotRowState {
     return "failed";
   }
   if (ownRun && isThreadWorking(thread)) return "working";
-  return botAsks(thread) > 0 ? "asks" : "quiet";
+  return botAsks(thread) + botOwed(thread) > 0 ? "asks" : "quiet";
 }
 
 /** Bot threads leave every other section, so settling or pinning a bot never moves it. */
@@ -87,7 +101,6 @@ export interface BotGrouping {
   readonly lead?: boolean | undefined;
 }
 
-/** The count bots kept in their title before they reported asks, as in `Needs you · 81`. */
 export interface BotGroupView<T> {
   readonly name: string;
   /** What the group row reads: the lead bot's name, or the group's when it has no lead. */
@@ -98,6 +111,7 @@ export interface BotGroupView<T> {
   readonly notices: readonly BotNotice[];
   /** Every member's asks, shown on the group's row while it is collapsed. */
   readonly asks: number;
+  readonly owed: number;
   readonly due: boolean;
   readonly working: boolean;
 }
@@ -176,6 +190,7 @@ export function resolveBotsSection<T extends BotThread>(
       iconThread: (lead ?? members[0]!).thread,
       notices: members.flatMap(({ state }) => botNotice(state) ?? []),
       asks: members.reduce((sum, { thread }) => sum + botAsks(thread), 0),
+      owed: members.reduce((sum, { thread }) => sum + botOwed(thread), 0),
       due: members.some(({ thread }) => botAsksDue(thread)),
       working: members.some(({ state }) => state === "working"),
     };

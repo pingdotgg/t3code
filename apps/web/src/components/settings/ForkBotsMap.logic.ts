@@ -1,7 +1,7 @@
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ForkBot } from "@t3tools/contracts";
 
-import { type BotThread, botAsks, botAsksDue } from "../Sidebar.forkBots.logic";
+import { type BotThread, botAsks, botAsksDue, botOwed } from "../Sidebar.forkBots.logic";
 import type { FleetRect } from "./environmentsMap.logic";
 
 export interface BotsMapNode<T> {
@@ -11,6 +11,7 @@ export interface BotsMapNode<T> {
   readonly thread: T | null;
   /** What the sidebar shows: the asks the bot last reported, and its one-line status. */
   readonly count: number;
+  readonly owed: number;
   readonly due: boolean;
   readonly status: string | null;
   readonly running: boolean;
@@ -60,6 +61,7 @@ export function buildBotsMap<T extends BotThread>(
       bot,
       thread,
       count: thread === null ? 0 : botAsks(thread),
+      owed: thread === null ? 0 : botOwed(thread),
       due: thread !== null && botAsksDue(thread),
       status: thread?.botReport?.status || null,
       running: thread !== null && isThreadWorking(thread),
