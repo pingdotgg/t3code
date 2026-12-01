@@ -79,6 +79,29 @@ it.effect("opens a run's transcript and pull request in tabs beside it, in the a
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("closes the run's right panel, reopens it, and shows a run its link names (#46644)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const panel = HtmlLocator.role("complementary", { name: "Release 2.0.1" });
+
+    yield* play.expect(panel).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close Release 2.0.1" }));
+    yield* play.expect(panel).toBeAbsent();
+    assert.notMatch(router.location().url, /run=/);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+    yield* play.expect(panel).toExist();
+    assert.match(router.location().url, /run=wf-2/);
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+    yield* play.expect(panel).toBeAbsent();
+
+    // Another page's link to the run, as a thread's "Open run" makes.
+    yield* router.push(AppRoute.Workflows({ search: { run: "wf-1" } }));
+    yield* play.expect(HtmlLocator.role("complementary", { name: "Nightly PR triage" })).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("opens workflow definitions and edits a file", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(App, Router.props(AppRoute));

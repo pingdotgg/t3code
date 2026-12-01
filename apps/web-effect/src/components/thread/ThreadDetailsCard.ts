@@ -792,7 +792,10 @@ export const ThreadDetailsCard = Html.component({
         .attr("data-workspace-order", "3")
         .attr("tabindex", "-1")
         .attr("data-thread-details-panel", "inline")
-        .class("absolute right-3 z-20 w-[280px]", props.belowFind ? "top-[112px]" : "top-[64px]")
+        .class(
+          "absolute right-3 z-20 w-(--thread-details-panel-width)",
+          props.belowFind ? "top-[112px]" : "top-[64px]",
+        )
         .children(
           h.div
             .attr("data-thread-details-card", "true")

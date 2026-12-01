@@ -1769,7 +1769,7 @@ const ThreadViewBase = Html.component({
                   .attr("data-thread-timeline", h.props.threadId)
                   .class(
                     "min-h-0 flex-1 overflow-y-auto px-5 py-6 transition-[padding] sm:px-12",
-                    detailsOpen ? "xl:pr-[248px]" : "",
+                    detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
                   )
                   .onMount(
                     FollowTimeline().pipe(
@@ -1857,7 +1857,7 @@ const ThreadViewBase = Html.component({
                   h.div
                     .class(
                       "pointer-events-none absolute inset-x-0 bottom-1.5 z-30 flex justify-center py-1.5",
-                      detailsOpen ? "xl:pr-[248px]" : "",
+                      detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
                     )
                     .children(
                       Button(h, {
@@ -1882,7 +1882,10 @@ const ThreadViewBase = Html.component({
               .attr("role", meta?.providerSubagent != null ? "region" : undefined)
               .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
               .onMount(FocusPromptOnRequest({ nonce: model.composerFocus }))
-              .class("transition-[padding] sm:px-7", detailsOpen ? "xl:pr-[228px]" : "")
+              .class(
+                "transition-[padding] sm:px-7",
+                detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_52px)]" : "",
+              )
               .children(
                 meta?.providerSubagent != null
                   ? renderProviderSubagentBar(h, m, {

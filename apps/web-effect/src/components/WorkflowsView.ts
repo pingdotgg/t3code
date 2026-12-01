@@ -1,6 +1,6 @@
 import { Component, Subscription, UiSchema, type View } from "@effect/ui";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlSubscription } from "@effect/ui/html";
 import {
   allWorkflowRunNodes,
   defaultWorkflowListTab,
@@ -34,10 +34,14 @@ import type { MFunctionType } from "gt-i18n/types";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { resolveHandledCommand } from "../lib/keybindings.ts";
+import { storedJson } from "../lib/storage.ts";
 import { AppRoute } from "../routes.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
 import { Icons } from "./Icons.ts";
+import { ResizeHandle } from "./panel/resize.ts";
+import { PanelToggle } from "./pullRequest/listShared.ts";
 import { WorkflowDefinitions } from "./workflows/WorkflowDefinitions.ts";
 import { WorkflowPane } from "./workflows/WorkflowPane.ts";
 import {
@@ -65,6 +69,7 @@ import {
   LucideIcon,
   NativeSelect,
   PlainButton,
+  TabStrip,
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 
@@ -82,6 +87,14 @@ const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: str
   { value: "running", label: msg("Running", { $context: "tab: workflow runs under way" }) },
   { value: "all", label: msg("All", { $context: "tab: every workflow run" }) },
 ];
+const runPanelWidthStore = storedJson(
+  "t3code:workflow-run-panel-width",
+  Schema.NullOr(Schema.Number),
+);
+const paneWidthStore = storedJson("t3code:workflow-pane-width", Schema.NullOr(Schema.Number));
+const PANEL_MIN_WIDTH = 360;
+const PANEL_MAX_WIDTH = 2400;
+
 const NOTHING: Record<WorkflowListTab, string> = {
   "needs-you": msg("Nothing waits on you."),
   running: msg("Nothing is running."),
@@ -128,6 +141,11 @@ export const WorkflowsModel = Schema.Struct({
   /** What is open beside the run, as the address writes it. */
   pane: Schema.NullOr(Schema.String),
   tab: Schema.NullOr(Schema.String),
+  /** apps/web's right panel holding the run: closing it closes the run, and a run named opens it. */
+  runPanelOpen: Schema.Boolean,
+  /** The dragged widths of the run's panel and of the pane beside it; null is the default. */
+  runPanelWidth: Schema.NullOr(Schema.Number),
+  paneWidth: Schema.NullOr(Schema.Number),
   /** Whether the server has workflows on in Labs; null until it says. */
   enabled: Schema.NullOr(Schema.Boolean),
 });
@@ -153,6 +171,11 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   RequestedOpenThreadPane: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
   RequestedOpenRoutePane: { route: AppRoute },
   SelectedEnvironment: { environmentId: EnvironmentId },
+  ClosedRunPanel: {},
+  ToggledRunPanel: {},
+  PressedShortcut: { command: Schema.String },
+  ResizedRunPanel: { width: Schema.Number },
+  ResizedPane: { width: Schema.Number },
 });
 export type WorkflowsMessage = typeof WorkflowsMessage.Type;
 
@@ -220,7 +243,12 @@ const paneStep = (current: WorkflowsModel, runId: string, tab: WorkflowPaneTab) 
     ...withPane(toggleWorkflowPaneTab(runId === current.selectedRunId ? paneOf(current) : {}, tab)),
   };
   return {
-    patch: { selectedRunId: next.selectedRunId, pane: next.pane, tab: next.tab },
+    patch: {
+      selectedRunId: next.selectedRunId,
+      pane: next.pane,
+      tab: next.tab,
+      runPanelOpen: true,
+    },
     event: WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
   };
 };
@@ -228,6 +256,25 @@ const paneStep = (current: WorkflowsModel, runId: string, tab: WorkflowPaneTab) 
 /** The run the feed shows, which a control in it opens things beside. */
 const shownRunId = (model: WorkflowsModel): string | null =>
   model.snapshot === null ? null : (listState(model, model.snapshot).shown?.run.runId ?? null);
+
+const runPanelShows = (model: WorkflowsModel) => model.selectedRunId !== null || model.runPanelOpen;
+
+/** Opening the run's panel names the run it shows, so the address keeps it; closing closes the run. */
+const runPanelStep = (current: WorkflowsModel, open: boolean) => {
+  const selectedRunId = open ? shownRunId(current) : null;
+  const next = { ...current, selectedRunId, ...NO_PANE };
+  return {
+    patch: { runPanelOpen: open, selectedRunId, ...NO_PANE },
+    event: WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
+  };
+};
+
+/** The step `rightPanel.toggle` and the header's toggle take, or null where the run has no panel. */
+const runPanelToggle = (current: WorkflowsModel) => {
+  if (current.editing) return null;
+  if (runPanelShows(current)) return runPanelStep(current, false);
+  return shownRunId(current) === null ? null : runPanelStep(current, true);
+};
 
 interface ListState {
   readonly groups: ReturnType<typeof groupWorkflowRuns>;
@@ -339,6 +386,9 @@ const WorkflowsViewBase = Html.component({
     file: null,
     pane: null,
     tab: null,
+    runPanelOpen: true,
+    runPanelWidth: runPanelWidthStore.readOr(null),
+    paneWidth: paneWidthStore.readOr(null),
     enabled: null,
   }),
   update: {
@@ -389,6 +439,7 @@ const WorkflowsViewBase = Html.component({
       return $.evolve({
         selectedRunId,
         ...NO_PANE,
+        runPanelOpen: true,
         ...(state !== null && state.kind !== EVERY_KIND ? { pickedTab: "needs-you" as const } : {}),
       }).emit(WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }));
     },
@@ -412,7 +463,7 @@ const WorkflowsViewBase = Html.component({
     },
     RequestedSelectRunFeed: ($, { runId }) => {
       const next = { ...opened($.model, $.props), selectedRunId: runId, ...NO_PANE };
-      return $.evolve({ selectedRunId: runId, ...NO_PANE }).emit(
+      return $.evolve({ selectedRunId: runId, ...NO_PANE, runPanelOpen: true }).emit(
         WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
       );
     },
@@ -457,39 +508,82 @@ const WorkflowsViewBase = Html.component({
     RequestedOpenThreadPane: ($, { thread, via }) =>
       $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via })),
     RequestedOpenRoutePane: ($, { route }) => $.emit(WorkflowsEvents.RequestedOpenRoute({ route })),
+    ClosedRunPanel: ($) => {
+      const step = runPanelStep(opened($.model, $.props), false);
+      return $.evolve(step.patch).emit(step.event);
+    },
+    ToggledRunPanel: ($) => {
+      const step = runPanelToggle(opened($.model, $.props));
+      return step === null ? $ : $.evolve(step.patch).emit(step.event);
+    },
+    PressedShortcut: ($, { command }) => {
+      const current = opened($.model, $.props);
+      const step =
+        command !== "rightPanel.close"
+          ? runPanelToggle(current)
+          : current.editing || !runPanelShows(current)
+            ? null
+            : runPanelStep(current, false);
+      return step === null ? $ : $.evolve(step.patch).emit(step.event);
+    },
+    ResizedRunPanel: ($, { width }) =>
+      $.evolve({ runPanelWidth: width }).run(runPanelWidthStore.save(width)),
+    ResizedPane: ($, { width }) => $.evolve({ paneWidth: width }).run(paneWidthStore.save(width)),
   },
-  subscriptions: ({ model }) => [
-    Subscription.make(
-      "workflows-enabled",
-      Stream.unwrap(
-        Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-          api.enabled.pipe(
-            // A server that cannot say keeps the page usable; the runs stream reports errors.
-            Stream.catch(() => Stream.make(true)),
-            Stream.map((enabled) => WorkflowsMessage.ChangedWorkflowsEnabled({ enabled })),
+  subscriptions: ({ model: stored, props }) => {
+    const model = opened(stored, props);
+    // App leaves `rightPanel.toggle` to this page, whose right panel holds the run.
+    const shortcuts: ReadonlySet<string> = new Set(
+      model.editing
+        ? []
+        : runPanelShows(model)
+          ? ["rightPanel.toggle", "rightPanel.close"]
+          : ["rightPanel.toggle"],
+    );
+    return [
+      HtmlSubscription.onDocument(
+        "keydown",
+        (press) => {
+          if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+          const command = resolveHandledCommand(press, shortcuts, {
+            context: { rightPanelOpen: runPanelShows(model) },
+          });
+          return command === null ? undefined : WorkflowsMessage.PressedShortcut({ command });
+        },
+        { preventDefault: true },
+      ),
+      Subscription.make(
+        "workflows-enabled",
+        Stream.unwrap(
+          Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
+            api.enabled.pipe(
+              // A server that cannot say keeps the page usable; the runs stream reports errors.
+              Stream.catch(() => Stream.make(true)),
+              Stream.map((enabled) => WorkflowsMessage.ChangedWorkflowsEnabled({ enabled })),
+            ),
           ),
         ),
       ),
-    ),
-    model.enabled === true &&
-      Subscription.make(
-        "workflow-runs",
-        Stream.unwrap(
-          Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-            api.runs.pipe(
-              Stream.map((snapshot) => WorkflowsMessage.ReceivedRuns({ snapshot })),
-              Stream.catch((error) =>
-                Stream.make(
-                  WorkflowsMessage.FailedStream({
-                    message: WorkflowsApi.workflowsErrorText(error),
-                  }),
+      model.enabled === true &&
+        Subscription.make(
+          "workflow-runs",
+          Stream.unwrap(
+            Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
+              api.runs.pipe(
+                Stream.map((snapshot) => WorkflowsMessage.ReceivedRuns({ snapshot })),
+                Stream.catch((error) =>
+                  Stream.make(
+                    WorkflowsMessage.FailedStream({
+                      message: WorkflowsApi.workflowsErrorText(error),
+                    }),
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-  ],
+    ];
+  },
   view: (h, stored) => {
     const model = opened(stored, h.props);
     const m = messagesFor(h.reads.i18n?.locale);
@@ -504,82 +598,97 @@ const WorkflowsViewBase = Html.component({
         )
         .children(Breadcrumb.Text(h).children(label));
 
-    const header = h.header
-      .class(
-        "workspace-titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5",
-      )
-      .children(
-        Breadcrumb.Root(h, {
-          label: m(msg("Workflows breadcrumb")),
-          children: [
-            Breadcrumb.Item(h, { current: !model.editing })
-              .key("workflows")
-              .children(
-                model.editing
-                  ? ancestor(WorkflowsMessage.PressedBackToRuns(), m(msg("Workflows")))
-                  : h.h1.class("truncate").children(m(msg("Workflows"))),
-              ),
-            model.editing ? Breadcrumb.Separator(h).key("definitions-separator") : null,
-            model.editing
-              ? Breadcrumb.Item(h, { current: model.file === null })
-                  .key("definitions")
-                  .children(
-                    model.file === null
-                      ? h.h1.class("truncate").children(definitionsLabel)
-                      : ancestor(
-                          WorkflowsMessage.RequestedOpenFileDefinitions({ name: null }),
-                          definitionsLabel,
-                        ),
-                  )
-              : null,
-            model.file === null ? null : Breadcrumb.Separator(h).key("file-separator"),
-            model.file === null
-              ? null
-              : Breadcrumb.Item(h, { current: true })
-                  .key("file")
-                  .class("min-w-10 flex-1")
-                  .children(
-                    h.h1
-                      .class("min-w-0")
-                      .children(Breadcrumb.Text(h).class("font-mono").children(model.file)),
-                  ),
-          ],
-        }).class("flex-1"),
-        (h.props.environments ?? []).length > 1
-          ? NativeSelect(h, {
-              label: m(msg("Environment", { $context: "a T3 Code server to pick" })),
-              size: "sm",
-              value: h.props.environmentId,
-              options: (h.props.environments ?? []).map((environment) => ({
-                value: environment.environmentId,
-                label: environment.label,
-              })),
-              onChange: (value) => {
-                const picked = (h.props.environments ?? []).find(
-                  (environment) => environment.environmentId === value,
-                );
-                return picked === undefined
-                  ? undefined
-                  : WorkflowsMessage.SelectedEnvironment({ environmentId: picked.environmentId });
-              },
-            })
-          : null,
-        model.editing || model.enabled !== true
-          ? null
-          : Button(h, {
-              variant: "outline",
-              size: "sm",
-              onPress: WorkflowsMessage.PressedOpenDefinitions(),
-            }).children(LucideIcon(h, FileCode2), definitionsLabel),
-      );
+    /** The header's right-panel toggle, off until there is a run to show in the panel. */
+    const header = (runPanel: { readonly available: boolean; readonly open: boolean }) =>
+      h.header
+        .class(
+          "workspace-titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5",
+        )
+        .children(
+          Breadcrumb.Root(h, {
+            label: m(msg("Workflows breadcrumb")),
+            children: [
+              Breadcrumb.Item(h, { current: !model.editing })
+                .key("workflows")
+                .children(
+                  model.editing
+                    ? ancestor(WorkflowsMessage.PressedBackToRuns(), m(msg("Workflows")))
+                    : h.h1.class("truncate").children(m(msg("Workflows"))),
+                ),
+              model.editing ? Breadcrumb.Separator(h).key("definitions-separator") : null,
+              model.editing
+                ? Breadcrumb.Item(h, { current: model.file === null })
+                    .key("definitions")
+                    .children(
+                      model.file === null
+                        ? h.h1.class("truncate").children(definitionsLabel)
+                        : ancestor(
+                            WorkflowsMessage.RequestedOpenFileDefinitions({ name: null }),
+                            definitionsLabel,
+                          ),
+                    )
+                : null,
+              model.file === null ? null : Breadcrumb.Separator(h).key("file-separator"),
+              model.file === null
+                ? null
+                : Breadcrumb.Item(h, { current: true })
+                    .key("file")
+                    .class("min-w-10 flex-1")
+                    .children(
+                      h.h1
+                        .class("min-w-0")
+                        .children(Breadcrumb.Text(h).class("font-mono").children(model.file)),
+                    ),
+            ],
+          }).class("flex-1"),
+          (h.props.environments ?? []).length > 1
+            ? NativeSelect(h, {
+                label: m(msg("Environment", { $context: "a T3 Code server to pick" })),
+                size: "sm",
+                value: h.props.environmentId,
+                options: (h.props.environments ?? []).map((environment) => ({
+                  value: environment.environmentId,
+                  label: environment.label,
+                })),
+                onChange: (value) => {
+                  const picked = (h.props.environments ?? []).find(
+                    (environment) => environment.environmentId === value,
+                  );
+                  return picked === undefined
+                    ? undefined
+                    : WorkflowsMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+                },
+              })
+            : null,
+          model.editing || model.enabled !== true
+            ? null
+            : Button(h, {
+                variant: "outline",
+                size: "sm",
+                onPress: WorkflowsMessage.PressedOpenDefinitions(),
+              }).children(LucideIcon(h, FileCode2), definitionsLabel),
+          model.editing
+            ? null
+            : PanelToggle(h, {
+                pressed: runPanel.open,
+                disabled: !runPanel.available,
+                unavailableLabel: m(msg("Select a run first")),
+                onToggle: WorkflowsMessage.ToggledRunPanel(),
+                m,
+              }),
+        );
 
-    const frame = <C extends View.Input<WorkflowsMessage, any>>(body: C, besidePane = false) =>
+    const frame = <C extends View.Input<WorkflowsMessage, any>>(
+      body: C,
+      besidePane = false,
+      runPanel = { available: false, open: false },
+    ) =>
       h.section
         .class(
           "min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground",
           besidePane ? "hidden md:flex" : "flex",
         )
-        .children(header, body);
+        .children(header(runPanel), body);
 
     if (model.editing) {
       return frame(
@@ -761,7 +870,7 @@ const WorkflowsViewBase = Html.component({
 
     const list = h.div
       .class(
-        "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e md:border-border",
+        "min-h-0 min-w-0 flex-1 flex-col",
         model.selectedRunId === null ? "flex" : "hidden",
         paneOpen ? "xl:flex" : "md:flex",
       )
@@ -861,37 +970,67 @@ const WorkflowsViewBase = Html.component({
           ),
       );
 
-    const feed = h.div
-      .class(
-        "min-h-0 min-w-0 flex-1 overflow-y-auto",
-        model.selectedRunId === null ? "hidden md:block" : "block",
-      )
-      .children(
-        state.shown === null
-          ? model.selectedRunId === null
-            ? null
-            : notHere
-          : WorkflowRunFeed(h, {
-              key: state.shown.run.runId,
-              props: { runId: state.shown.run.runId, snapshot, theme, shownTab },
-              onEmit: (event) => {
-                switch (event._tag) {
-                  case "RequestedSelectRun":
-                    return WorkflowsMessage.RequestedSelectRunFeed({ runId: event.runId });
-                  case "RequestedOpenThread":
-                    return WorkflowsMessage.RequestedOpenThreadFeed({
-                      threadId: event.threadId,
-                      environmentId: event.environmentId,
-                    });
-                  case "RequestedOpenReference":
-                    return WorkflowsMessage.RequestedOpenReferenceFeed({
-                      kind: event.kind,
-                      key: event.key,
-                    });
-                }
-              },
-            }),
-      );
+    const panelRunId = state.shown?.run.runId ?? model.selectedRunId;
+    const runPanelOpen = panelRunId !== null && runPanelShows(model);
+    const runTitle = state.shown?.run.title ?? m(msg("Workflow run"));
+    const runTabId = `workflow-run:${h.props.environmentId}:${panelRunId ?? ""}`;
+    // Below md (xl beside an open pane) the run takes the row, in place of the list.
+    const runPanel = !runPanelOpen
+      ? null
+      : SidePanel(h, {
+          label: runTitle,
+          width: model.runPanelWidth,
+          fallback: "50vw",
+          inlineFrom: paneOpen ? "xl" : "md",
+          onResize: (width) => WorkflowsMessage.ResizedRunPanel({ width }),
+          m,
+          children: [
+            h.div.class("flex h-[52px] min-h-[52px] shrink-0 items-center pr-3 pl-2").children(
+              h.div.class("min-w-0 flex-1").children(
+                TabStrip(h, {
+                  label: m(msg("Panel tabs")),
+                  tabs: [
+                    {
+                      id: runTabId,
+                      title: runTitle,
+                      icon: Icons.workflow(h, 12),
+                      closable: true,
+                    },
+                  ],
+                  activeId: runTabId,
+                  onSelect: () => undefined,
+                  onClose: () => WorkflowsMessage.ClosedRunPanel(),
+                  variant: "panel",
+                  resolve: m,
+                }),
+              ),
+            ),
+            h.div.class("min-h-0 min-w-0 flex-1 overflow-y-auto").children(
+              state.shown === null
+                ? notHere
+                : WorkflowRunFeed(h, {
+                    key: state.shown.run.runId,
+                    props: { runId: state.shown.run.runId, snapshot, theme, shownTab },
+                    onEmit: (event) => {
+                      switch (event._tag) {
+                        case "RequestedSelectRun":
+                          return WorkflowsMessage.RequestedSelectRunFeed({ runId: event.runId });
+                        case "RequestedOpenThread":
+                          return WorkflowsMessage.RequestedOpenThreadFeed({
+                            threadId: event.threadId,
+                            environmentId: event.environmentId,
+                          });
+                        case "RequestedOpenReference":
+                          return WorkflowsMessage.RequestedOpenReferenceFeed({
+                            kind: event.kind,
+                            key: event.key,
+                          });
+                      }
+                    },
+                  }),
+            ),
+          ],
+        }).class(model.selectedRunId === null ? "max-md:hidden" : "");
 
     const runs = frame(
       h.div
@@ -901,21 +1040,24 @@ const WorkflowsViewBase = Html.component({
           model.error === null
             ? null
             : Alert(h, { variant: "error", size: "sm" }).class("mx-3 mt-3").children(model.error),
-          h.div.class("flex min-h-0 min-w-0 flex-1").children(list, feed),
+          h.div.class("flex min-h-0 min-w-0 flex-1").children(list, runPanel),
         ),
       paneOpen,
+      { available: panelRunId !== null, open: runPanelOpen },
     );
     if (!paneOpen) return runs;
     const shownRun = snapshot.runs.find((run) => run.runId === model.selectedRunId);
     // Below md there is room for one thing, and an open pane is that thing.
     return h.div.class("flex min-h-0 min-w-0 flex-1").children(
       runs,
-      h.aside
-        .attr("aria-label", m(msg("Beside the run")))
-        .class(
-          "min-h-0 w-full shrink-0 bg-background text-foreground md:w-1/2 md:max-w-2xl md:border-s md:border-border",
-        )
-        .children(
+      SidePanel(h, {
+        label: m(msg("Beside the run")),
+        width: model.paneWidth,
+        fallback: "min(672px, 50vw)",
+        inlineFrom: "md",
+        onResize: (width) => WorkflowsMessage.ResizedPane({ width }),
+        m,
+        children: [
           WorkflowPane(h, {
             props: {
               environmentId: h.props.environmentId,
@@ -946,10 +1088,53 @@ const WorkflowsViewBase = Html.component({
               }
             },
           }),
-        ),
+        ],
+      }),
     );
   },
 });
+
+/**
+ * apps/web's resizable right panel: the dragged width from `inlineFrom` up, at most 70% of the
+ * window and leaving the column beside it 360px, and the whole row below that.
+ */
+function SidePanel<M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  input: {
+    readonly label: string;
+    readonly width: number | null;
+    /** The width until the user drags the panel's edge. */
+    readonly fallback: string;
+    readonly inlineFrom: "md" | "xl";
+    readonly onResize: (width: number) => M;
+    readonly m: MFunctionType;
+    readonly children: C;
+  },
+) {
+  const md = input.inlineFrom === "md";
+  return h.aside
+    .attr("aria-label", input.label)
+    .class(
+      "relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-background text-foreground",
+      md
+        ? "max-md:w-full! md:min-w-[360px] md:max-w-[70vw] md:border-s md:border-border"
+        : "max-xl:w-full! xl:min-w-[360px] xl:max-w-[70vw] xl:border-s xl:border-border",
+    )
+    .style({ width: input.width === null ? input.fallback : `${input.width}px` })
+    .children(
+      ResizeHandle(h, {
+        edge: "left",
+        label: input.m(msg("Resize workspace panel")),
+        value: input.width ?? PANEL_MIN_WIDTH,
+        min: PANEL_MIN_WIDTH,
+        max: PANEL_MAX_WIDTH,
+        siblingMin: PANEL_MIN_WIDTH,
+        maxFraction: 0.7,
+        onResize: input.onResize,
+      }).class(md ? "max-md:hidden" : "max-xl:hidden"),
+      input.children,
+    );
+}
 
 /** The runs, feeds and definitions below all read the chosen environment, as apps/web's page. */
 export const WorkflowsView = Component.provide(WorkflowsViewBase, {

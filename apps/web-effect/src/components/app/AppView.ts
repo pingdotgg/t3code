@@ -49,6 +49,10 @@ const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
 const APP_COMMANDS = [...APP_SHORTCUT_COMMANDS];
 const APP_COMMANDS_WITHOUT_FIND = APP_COMMANDS.filter((command) => command !== "chat.find");
+// The Workflows page's right panel holds its run, so the page owns the toggle there.
+const WORKFLOWS_COMMANDS = APP_COMMANDS_WITHOUT_FIND.filter(
+  (command) => command !== "rightPanel.toggle",
+);
 
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
 const hereOr = (environmentId: EnvironmentId | typeof LINK_HERE, primaryId: EnvironmentId) =>
@@ -814,7 +818,11 @@ export function AppView(h: AppH, model: AppModel) {
       KeybindingListener(h, {
         props: {
           // Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs.
-          handles: findablePage(model) ? APP_COMMANDS : APP_COMMANDS_WITHOUT_FIND,
+          handles: findablePage(model)
+            ? APP_COMMANDS
+            : model.route._tag === "Workflows"
+              ? WORKFLOWS_COMMANDS
+              : APP_COMMANDS_WITHOUT_FIND,
           terminalOpen: terminalOpenOf(model),
           usagePageOpen: model.route._tag === "Usage",
           rightPanelOpen: rightPanelOpen(model),
