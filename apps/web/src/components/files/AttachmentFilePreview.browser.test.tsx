@@ -2927,8 +2927,6 @@ it("does not show a broken illustration when returning to an EPUB chapter before
   await screen.getByRole("button", { name: "Previous chapter" }).click();
   const [worker, send] = await held.promise;
   await act(async () => worker.dispatchEvent(new MessageEvent("message", { data: firstReply })));
-  await vi.waitFor(() => expect(!frame() || art()?.complete).toBe(true));
-  if (frame()) expect(art()?.naturalWidth).toBe(60);
   expect(frame()).toBeNull();
   send();
   await vi.waitFor(() => expect(art()?.naturalWidth).toBe(60));
