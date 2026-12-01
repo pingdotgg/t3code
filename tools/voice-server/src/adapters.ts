@@ -214,6 +214,12 @@ export class WhisperTranscriber implements Transcriber {
   }
 
   /** The phone's AAC comes to about 6 kB a second; close enough until the WAV is decoded. */
+  /** Decoding plus local and cloud engines each at their limit, from a generous guess of the length. */
+  async deadlineMillis(job: Job): Promise<number> {
+    const guessedSeconds = (await this.uploadedSeconds(job.id)) * 1.5;
+    return 5 * 60_000 + 2 * transcriptionTimeoutMillis(guessedSeconds);
+  }
+
   private async uploadedSeconds(id: string): Promise<number> {
     const { size } = await NodeFSP.stat(this.store.audioPath(id)).catch(() => ({ size: 0 }));
     return size / 6_000;

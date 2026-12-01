@@ -620,7 +620,7 @@ describe("VoiceOutbox", () => {
 
     await h.outbox.poll();
     await h.outbox.dismiss("voice-1");
-    expect(h.drafts.get("owner")).toBe("typed");
+    expect(h.drafts.get("owner")).toBe("typed\n\ngehoert");
     expect(h.stored.size).toBe(0);
   });
 
@@ -630,9 +630,6 @@ describe("VoiceOutbox", () => {
     h.jobs.set("voice-1", h.queued({ status: "transcribing" }));
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.phase).toBe("processing");
-
-    await h.outbox.dismiss("voice-1");
-    expect(h.stored.size).toBe(1);
 
     await h.outbox.discard("voice-1");
     expect(h.client.acknowledge).toHaveBeenCalledWith("voice-1");
@@ -885,6 +882,65 @@ describe("VoiceOutbox", () => {
     expect(h.outbox.getProgress("voice-1")).toBeNull();
   });
 
+  it("lets a dictation be given up while it transcribes, with its words heard so far", async () => {
+    const h = harness();
+    await h.finish("draft");
+    h.jobs.set("voice-1", h.queued({ status: "transcribing", mode: "draft" }));
+    await h.outbox.poll();
+    await h.outbox.dismiss("voice-1");
+    expect(h.drafts.get("owner")).toBe("gehoert");
+    expect(h.client.claim).not.toHaveBeenCalled();
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("keeps the service from sending a recording given up while it transcribes", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.jobs.set("voice-1", h.queued({ status: "transcribing" }));
+    await h.outbox.poll();
+    await h.outbox.dismiss("voice-1");
+    expect(h.client.claim).toHaveBeenCalledWith("voice-1");
+    expect(h.drafts.get("owner")).toBe("typed\n\ngehoert");
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("keeps a recording the service started sending when it is given up too late", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.jobs.set("voice-1", h.queued({ status: "transcribing" }));
+    await h.outbox.poll();
+    h.client.claim.mockResolvedValueOnce("too-late");
+    await h.outbox.dismiss("voice-1");
+    expect(h.drafts.get("owner")).toBeUndefined();
+    expect(h.stored.size).toBe(1);
+  });
+
+  it("returns the words of a held message's recording to the chat's draft", async () => {
+    const held = {
+      environmentId: "env",
+      threadId: "thread",
+      messageId: "m",
+      draftKey: "thread-draft",
+      sendsAlone: false,
+    };
+    const h = harness({
+      saved: [
+        item({
+          phase: "processing",
+          remoteStatus: "transcribing",
+          environmentId: "env",
+          heldMessage: held,
+          prefixText: "typed",
+          previewText: "gehoert",
+        }),
+      ],
+    });
+    await h.outbox.recover();
+    await h.outbox.dismiss("voice-1");
+    expect(h.heldMessages.remove).toHaveBeenCalledWith(held);
+    expect(h.drafts.get("thread-draft")).toBe("typed\n\ngehoert");
+  });
+
   it("lets a recording be given up while it uploads", async () => {
     const h = harness();
     await h.finish("send");
@@ -1025,6 +1081,50 @@ describe("VoiceOutbox on a busy host", () => {
     await h.outbox.poll();
     await h.outbox.poll();
     expect(h.stored.get("voice-1")).toMatchObject({ environmentId: "env", phase: "uploading" });
+  });
+
+  it("fails a transcription that hangs when no other host can take it, and looks again on retry", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env"] });
+    await h.finish("draft");
+    const progress = {
+      stage: "transcribing",
+      fraction: 0.96,
+      remainingSeconds: 0,
+      engine: "local",
+      audioSeconds: 20,
+    } as const;
+    h.jobs.set("voice-1", h.queued({ status: "transcribing", mode: "draft", progress }));
+    await h.outbox.poll();
+    time.advance(3 * 60_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+
+    time.advance(61_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ phase: "failed", errorFromService: false });
+
+    // The service refuses a retry of a job it still holds; the phone just looks again.
+    h.client.retry.mockRejectedValueOnce(new Error("405"));
+    await h.outbox.retry("voice-1");
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+    h.jobs.set("voice-1", h.done("endlich", { mode: "draft" }));
+    await h.outbox.poll();
+    expect(h.drafts.get("owner")).toBe("endlich");
+  });
+
+  it("fails a recording queued without any change for long", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env"] });
+    await h.finish("draft");
+    h.jobs.set("voice-1", h.queued({ mode: "draft", queuePosition: 1 }));
+    await h.outbox.poll();
+    time.advance(9 * 60_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+    time.advance(2 * 60_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("failed");
   });
 
   it("gives every host one turn", async () => {
