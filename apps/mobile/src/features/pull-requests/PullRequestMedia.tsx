@@ -48,8 +48,9 @@ export function usePullRequestMediaUrl(url: string) {
         ? assetImageCacheKey(context.environmentId, resource)
         : undefined,
     unavailable,
-    source,
-    resolvePlaybackUri: resource ? async () => (await refresh()) ?? null : undefined,
+    // Media the server will not proxy plays and previews from its own URL, as it shows inline.
+    source: proxied ? source : { uri: url },
+    resolvePlaybackUri: resource && proxied ? async () => (await refresh()) ?? null : undefined,
   };
 }
 
