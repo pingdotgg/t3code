@@ -814,6 +814,8 @@ type HostAsk = {
   readonly to: KinPersonId | { readonly level: "owner" };
   readonly about: ReadonlyArray<string>;
   readonly dueAt?: number;
+  /** When it stops taking answers, if not due + 7 days (`KinAsks.open`'s ceiling holds). */
+  readonly expiresAt?: number;
   readonly clientId: string;
   /** The chat an agent asked from; without one Kin asks for itself and wakes no agent. */
   readonly askerChatId?: KinChatId;

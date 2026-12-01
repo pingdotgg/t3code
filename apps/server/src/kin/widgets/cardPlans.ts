@@ -41,6 +41,7 @@ export const KIN_CARD_ACTIONS = {
   "facts.waited": "waited_answer",
   "facts.move_due": "move_due",
   "facts.keep_due": "keep_due",
+  "recommend.suggestion": "recommend",
 } as const;
 
 /**

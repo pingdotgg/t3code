@@ -39,6 +39,8 @@ import * as BillSenders from "../work/billMail/billSenders.ts";
 import { leaverShown, runLeaver } from "../people/leaver.ts";
 import { factCardShown } from "../pulse/factCards.ts";
 import { runFactCard } from "../pulse/factCardTaps.ts";
+import { recommendShown, runRecommend } from "../recommend/card.ts";
+import { onlyOwner, storedRows } from "../recommend/ledger.ts";
 import { LEAVER_OWNERS_ONLY } from "../work/deals.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
@@ -113,6 +115,7 @@ import {
   type DuePlan,
   type FactCardPlan,
   type LeaverPlan,
+  type RecommendPlan,
   type InvoiceAmountPlan,
   type PaymentPlan,
   type RepaidPlan,
@@ -1064,12 +1067,57 @@ const dueEntry = (name: "facts.move_due" | "facts.keep_due", kind: DuePlan["kind
     }),
   });
 
+const suggestionShown = (plan: RecommendPlan) => {
+  const shown = recommendShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** A suggestion's row while it still waits: none yet while its card is being drawn. */
+const suggestionWaits = Effect.fn("KinActionCatalogue.suggestionWaits")(function* (
+  orgId: KinOrgId,
+  plan: RecommendPlan,
+) {
+  const [row] = yield* storedRows(orgId, { recId: plan.recId }, 1);
+  return row === undefined || row.state === "open";
+});
+
+const suggestionEntry = define({
+  name: "recommend.suggestion",
+  kind: "recommend",
+  protected: true,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: RecommendPlan) => suggestionShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareSuggestion")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "recommend") return yield* notTheKind();
+    if (!(yield* suggestionWaits(ctx.orgId, plan)))
+      return yield* refuse("This suggestion was already answered.");
+    return { plan, ...suggestionShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkSuggestion")(function* (
+    plan: RecommendPlan,
+    ctx: TapCtx,
+  ) {
+    yield* onlyOwner(ctx.tap.orgId, ctx.tap.personId);
+    if (!(yield* suggestionWaits(ctx.tap.orgId, plan)))
+      return yield* stale("this was already answered");
+  }),
+  run: Effect.fn("KinActionCatalogue.runSuggestion")(function* (plan: RecommendPlan, ctx: TapCtx) {
+    return yield* runRecommend(ctx.tap, plan);
+  }),
+});
+
 const KIN_CARD_ENTRIES = [
   billSenderEntry,
   leaverEntry,
   waitedEntry,
   dueEntry("facts.move_due", "move_due"),
   dueEntry("facts.keep_due", "keep_due"),
+  suggestionEntry,
 ] as const;
 
 /** What only an agent's live call can seal: its turn's own chat and writer go into the plan. */

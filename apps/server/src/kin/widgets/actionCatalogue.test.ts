@@ -6,8 +6,10 @@ import {
   KinWidgetId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { KinConnections } from "../connections/ConnectionsService.ts";
 import { DAY_MS } from "../durations.ts";
 import { recordReceipt } from "../gendocs/receipts.ts";
 import {
@@ -41,6 +43,9 @@ import {
   KIN_CARD_ACTIONS,
   planFor,
 } from "./cardPlans.ts";
+
+/** A suggestion's tap reaches Connections only to resume one, which no fixture does. */
+const withConnections = Layer.merge(layer, Layer.mock(KinConnections)({}));
 
 type Env = Effect.Success<ReturnType<typeof seed>> & {
   readonly lead: Effect.Success<ReturnType<typeof askTurn>>;
@@ -347,6 +352,45 @@ const KIN_CARD_FIXTURES = {
   }),
   "facts.move_due": (env: Env) => milestoneDue(env, "move_due"),
   "facts.keep_due": (env: Env) => milestoneDue(env, "keep_due"),
+  "recommend.suggestion": Effect.fn("test.suggestion")(function* (env: Env) {
+    const limits = (leadUnits: number) =>
+      env.sql`INSERT INTO kin_budget_limits (org_id, limits_json)
+        VALUES (${orgId}, ${JSON.stringify({ leadUnits, workerUnits: 40 })})
+        ON CONFLICT (org_id) DO UPDATE SET limits_json = excluded.limits_json`;
+    yield* limits(100);
+    const recId = "rec-limit";
+    const plan = {
+      kind: "recommend" as const,
+      answer: "not_now" as const,
+      recId,
+      rule: "daily_limit",
+      subject: "daily_limit",
+      change: {
+        kind: "daily_limit" as const,
+        fromLeadUnits: 100,
+        fromWorkerUnits: 40,
+        fromName: "Usual",
+        toLeadUnits: 200,
+        toWorkerUnits: 80,
+        toName: "Twice usual",
+      },
+    };
+    const state = (to: string) =>
+      env.sql`UPDATE kin_recommendations SET state = ${to}
+        WHERE org_id = ${orgId} AND rec_id = ${recId}`;
+    yield* env.sql`INSERT INTO kin_recommendations (org_id, rec_id, rule, subject, widget_id,
+        change_json, noticed, state, posted_at)
+      VALUES (${orgId}, ${recId}, ${plan.rule}, ${plan.subject}, 'run-recommend.suggestion',
+        ${JSON.stringify(plan.change)}, 'The daily limit ran out on 4 of the last 7 days.',
+        'open', ${started})`;
+    return {
+      ready: { input: { plan }, ctx: hostCtx },
+      change: state("stale"),
+      again: state("open").pipe(Effect.as({ input: { plan }, ctx: hostCtx })),
+      witness: env.sql`SELECT state FROM kin_recommendations
+        WHERE org_id = ${orgId} AND rec_id = ${recId}`,
+    };
+  }),
 };
 
 /**
@@ -637,7 +681,7 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
       yield* sql.withTransaction(entry.run(offered.plan, ctx)).pipe(Effect.exit);
       assert.strictEqual(JSON.stringify(yield* witness), once, `${name} applied once`);
     }
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(withConnections)),
 );
 
 // Kin's own cards' actions are the host's alone: no agent turn seals one, through the catalogue,
@@ -682,7 +726,7 @@ it.effect("no agent turn or kin_ask input reaches an action of Kin's own cards",
       assert.strictEqual(carried.message, "This action can't run from an ask.", name);
       assert.deepStrictEqual(yield* asks, before, name);
     }
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(withConnections)),
 );
 
 it("an entry without check can't be defined", () => {
@@ -716,6 +760,7 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       "facts.waited": ["turn_people", false],
       "facts.move_due": ["turn_people", false],
       "facts.keep_due": ["turn_people", false],
+      "recommend.suggestion": ["owner_level", true],
       "task.done": ["turn_people", false],
       "task.drop": ["turn_people", false],
       "list.create": ["owner_level", false],
@@ -771,5 +816,5 @@ it.effect("a stale list card says whether the list was made or the proposal chan
       (yield* tap(changed.plan, "changed")).text,
       "The proposal changed, so nothing was done.",
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(withConnections)),
 );

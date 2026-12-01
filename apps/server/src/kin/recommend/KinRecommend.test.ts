@@ -36,6 +36,7 @@ import { environment } from "../chat/TaskCard.testkit.ts";
 import { authorityLayer, startWakeupRun } from "../chat/WakeupAuthority.testkit.ts";
 import * as Kin from "../layer.ts";
 import * as Handoff from "../lead/Handoff.ts";
+import { openAskLines } from "../questions/KinAsks.ts";
 import { makeKinHandlers } from "../rpcHandlers.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { newCompanyProfileJson } from "../work/companyProfile.ts";
@@ -266,7 +267,7 @@ const NOTICED =
   "Tech lead has been paused since 30 Dec, and 3 things wait for it, 1 of them a message from you.";
 
 it.effect(
-  "the pass posts one silent card in Needs you, once, and stays silent in a company's first 14 days",
+  "the pass posts one card in Needs you, once, and stays silent in a company's first 14 days",
   () =>
     run(({ ctx }) =>
       Effect.gen(function* () {
@@ -287,7 +288,8 @@ it.effect(
         yield* sweep;
         const [card, ...more] = yield* cards(ctx);
         assert.lengthOf(more, 0);
-        assert.strictEqual(card!.silent, 1);
+        // Kin's own ask rings as any ask does, unless she is off.
+        assert.strictEqual(card!.silent, 0);
         assert.strictEqual(card!.state.question, "Resume Tech lead?");
         assert.include(card!.state.detail, NOTICED);
         assert.deepStrictEqual(
@@ -345,6 +347,48 @@ it.effect(
         ]);
       }).pipe(Effect.scoped),
     ),
+);
+
+// Kin's own suggestion is an ask to the owner: it waits until answered, its own run-out or a
+// moot, ends once, and no agent hears of it or lists it as its own.
+it.effect("recommend: its card is an ask that lives until answered, expiry or moot", () =>
+  run(({ ctx }) =>
+    Effect.gen(function* () {
+      yield* techWaits(ctx);
+      yield* tick(ctx);
+      const [card] = yield* cards(ctx);
+      const askOf = ctx.sql<{ askId: string; ending: string | null }>`SELECT ask_id AS "askId",
+          ending FROM kin_asks WHERE org_id = ${ctx.orgId} AND widget_id = ${card!.widgetId}`;
+      const [ask] = yield* askOf;
+      assert.match(ask?.askId ?? "", /^ASK-[0-9A-Z]{5}$/);
+      assert.strictEqual(yield* waitingOn(ctx, card!), 1);
+      assert.deepStrictEqual(
+        yield* openAskLines({ orgId: ctx.orgId, agentId: chief, chatId: ctx.chiefChat }),
+        [],
+      );
+
+      // A day on, the ask's own life still holds it: only the suggestion's run-out ends it.
+      yield* TestClock.adjust("24 hours");
+      yield* ctx.chats.sweepAsks(ctx.orgId, yield* Clock.currentTimeMillis);
+      assert.deepStrictEqual(yield* askOf, [{ askId: ask!.askId, ending: null }]);
+      yield* KinRecommend.closeRanOut(yield* Clock.currentTimeMillis);
+      assert.deepStrictEqual(yield* askOf, [{ askId: ask!.askId, ending: "moot" }]);
+      assert.deepStrictEqual((yield* cards(ctx))[0]!.state.outcome, {
+        title: "Ran out",
+        text: "This suggestion ran out before you answered, so nothing changed. Settings, under Recommendations, can ask again.",
+      });
+      assert.strictEqual(yield* waitingOn(ctx, card!), 0);
+      // It ended once: the ask's own expiry after it finds nothing to end.
+      yield* TestClock.adjust("2 hours");
+      yield* ctx.chats.sweepAsks(ctx.orgId, yield* Clock.currentTimeMillis);
+      assert.deepStrictEqual(yield* askOf, [{ askId: ask!.askId, ending: "moot" }]);
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT dedupe_key FROM kin_events
+          WHERE org_id = ${ctx.orgId} AND dedupe_key LIKE 'ask:%'`,
+        [],
+      );
+    }),
+  ),
 );
 
 it.effect(
