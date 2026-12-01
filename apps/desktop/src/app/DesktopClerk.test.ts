@@ -469,6 +469,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       assert.strictEqual(open("http://localhost:3000/"), 1);
       assert.strictEqual(open("t3code://new?prompt=hi"), 1);
       assert.strictEqual(open("t3code://threads/env-1/thread-1"), 1);
+      listeners.get("second-instance")!({}, ["Y3 Code.exe", "y3code://threads/env-1/thread-1"]);
       assert.strictEqual(open(pairLink), 1);
       assert.strictEqual(open("t3code://pair"), 0);
       assert.strictEqual(open("mailto:hello@example.com"), 0);
@@ -479,6 +480,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
         "http://localhost:3000/",
         "t3code://new?prompt=hi",
         "t3code://threads/env-1/thread-1",
+        "y3code://threads/env-1/thread-1",
         pairLink,
       ]);
     }).pipe(

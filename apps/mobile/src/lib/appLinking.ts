@@ -1,4 +1,17 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { LEGACY_T3_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+export function appLinkPrefixes(expoPrefix: string, hostedAppOrigin: unknown): string[] {
+  return [
+    expoPrefix,
+    "y3code://",
+    "t3code://",
+    "t3code-dev://",
+    "t3code-preview://",
+    ...(typeof hostedAppOrigin === "string" && hostedAppOrigin ? [hostedAppOrigin] : []),
+    LEGACY_T3_HOSTED_APP_URL,
+  ];
+}
 
 /**
  * The Expo dev client launches the app via

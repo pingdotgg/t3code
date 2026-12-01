@@ -27,6 +27,14 @@ describe("Y3 product identity", () => {
     expect(contents).not.toMatch(/\bT3 Code\b/);
   });
 
+  it("registers native Windows links with the installed executable", () => {
+    const installer = source("apps/desktop/resources/installer.nsh");
+    expect(installer).toContain(String.raw`Software\Classes\y3code`);
+    expect(installer).toContain("$INSTDIR\\${APP_EXECUTABLE_FILENAME}");
+    expect(installer).toContain('"URL Protocol" ""');
+    expect(installer).toContain("!macro customUnInstall");
+  });
+
   it("does not provision upstream services by copying the example env", () => {
     const assignments = source(".env.example")
       .split("\n")

@@ -42,6 +42,7 @@ it.each([
     { faceIDPermission: "Allow Y3 Code to use Face ID." },
   ]);
   expect(config.ios?.associatedDomains).toEqual([]);
+  expect(config.extra?.hostedAppOrigin).toBeNull();
   expect(config.android?.intentFilters).toEqual([]);
   expect(config.updates).toMatchObject({ enabled: false });
   expect(config.updates?.url).toBeUndefined();
@@ -56,9 +57,11 @@ it("discards former upstream endpoints but accepts an independent hosted app", a
   expect(retired.extra?.relay).toEqual({ url: null });
   expect(retired.updates?.enabled).toBe(false);
   expect(retired.ios?.associatedDomains).toEqual([]);
+  expect(retired.extra?.hostedAppOrigin).toBeNull();
 
   for (const key of Object.keys(configEnv)) delete configEnv[key];
-  const own = await loadConfig({ T3CODE_HOSTED_APP_URL: "https://code.example.com" });
+  const own = await loadConfig({ T3CODE_HOSTED_APP_URL: "https://code.example.com/welcome" });
+  expect(own.extra?.hostedAppOrigin).toBe("https://code.example.com");
   expect(own.ios?.associatedDomains).toContain("applinks:code.example.com");
   expect(own.android?.intentFilters?.[0]?.data).toEqual([
     { scheme: "https", host: "code.example.com", pathPrefix: "/threads/" },

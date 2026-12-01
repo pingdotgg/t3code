@@ -36,7 +36,14 @@
   Pop $0
 !macroend
 
+!define Y3_PROTOCOL_KEY "Software\Classes\y3code"
+!define Y3_PROTOCOL_COMMAND '$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\" $\"%1$\"'
+
 !macro customInstall
+  WriteRegStr SHELL_CONTEXT "${Y3_PROTOCOL_KEY}" "" "URL:Y3 Code"
+  WriteRegStr SHELL_CONTEXT "${Y3_PROTOCOL_KEY}" "URL Protocol" ""
+  WriteRegStr SHELL_CONTEXT "${Y3_PROTOCOL_KEY}\shell\open\command" "" "${Y3_PROTOCOL_COMMAND}"
+
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
     ${IfNot} ${FileExists} "$newStartMenuLink"
       !insertmacro createMenuDirectory
@@ -53,4 +60,13 @@
     HideWindow
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
   ${EndIf}
+!macroend
+
+!macro customUnInstall
+  Push $0
+  ReadRegStr $0 SHELL_CONTEXT "${Y3_PROTOCOL_KEY}\shell\open\command" ""
+  ${If} $0 == "${Y3_PROTOCOL_COMMAND}"
+    DeleteRegKey SHELL_CONTEXT "${Y3_PROTOCOL_KEY}"
+  ${EndIf}
+  Pop $0
 !macroend

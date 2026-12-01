@@ -132,11 +132,20 @@ const y3Scheme = variant.scheme.replace("t3code", "y3code");
 const appScheme =
   repoEnv.Y3CODE_MOBILE_SCHEME?.trim() || repoEnv.T3CODE_MOBILE_SCHEME?.trim() || y3Scheme;
 const androidPackage = repoEnv.T3CODE_ANDROID_PACKAGE?.trim() || variant.androidPackage;
-const hostedAppUrl = repoEnv.T3CODE_HOSTED_APP_URL?.trim();
-const hostedAppHost =
-  hostedAppUrl && !isUpstreamT3Url(hostedAppUrl) && hostedAppUrl.startsWith("https://")
-    ? new URL(hostedAppUrl).hostname
-    : null;
+function resolveHostedAppOrigin(value: string | undefined): URL | null {
+  try {
+    const url = new URL(value ?? "");
+    if (url.protocol !== "https:" || url.username || url.password || isUpstreamT3Url(url.href)) {
+      return null;
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+const hostedApp = resolveHostedAppOrigin(repoEnv.T3CODE_HOSTED_APP_URL);
+const hostedAppHost = hostedApp?.hostname;
 const passkeyDomains = (repoEnv.T3CODE_CLERK_PASSKEY_RP_DOMAINS ?? "")
   .split(",")
   .map((domain) => domain.trim())
@@ -521,6 +530,7 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    hostedAppOrigin: hostedApp?.origin ?? null,
     relay: {
       url: relayUrl,
     },

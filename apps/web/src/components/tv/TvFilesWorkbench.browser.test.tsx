@@ -262,10 +262,6 @@ it("keeps the three persistent layouts and real dark code and diff surfaces insi
   await using screen = await render(workbench(atoms.registry), { router: "/tv/files" });
   await screen.getByRole("button", { name: "src", exact: true }).click();
   await screen.getByRole("button", { name: "feature.ts", exact: true }).click();
-  expect(fake.readFile).toHaveBeenCalledWith({
-    environmentId: tvTestId,
-    input: { cwd: checkoutPath, relativePath: changedFile.path, includeSha256: true },
-  });
   const code = screen.container.querySelector("[data-workbench-code]")!;
   expect(getComputedStyle(code).backgroundColor).toBe("rgb(14, 10, 28)");
   await vi.waitFor(
@@ -273,6 +269,10 @@ it("keeps the three persistent layouts and real dark code and diff surfaces insi
       const root = code.querySelector("diffs-container")?.shadowRoot;
       const pre = root?.querySelector("pre");
       expect(pre?.textContent).toContain("export const feature");
+      expect(fake.readFile).toHaveBeenCalledWith({
+        environmentId: tvTestId,
+        input: { cwd: checkoutPath, relativePath: changedFile.path, includeSha256: true },
+      });
       expect(root?.querySelector("[data-theme-css]")?.textContent).toContain("color-scheme: dark");
       expect(pre?.querySelector("[data-line] span[style]")).toBeTruthy();
       const host = root?.host;
