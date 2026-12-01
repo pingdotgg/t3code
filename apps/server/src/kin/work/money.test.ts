@@ -7922,7 +7922,7 @@ describe("money answers", () => {
           values: [inr(6_000)],
           ...shared,
           source: "recorded in Kin",
-          line: "2 expenses they paid, since 2 Oct",
+          line: "2 expenses paid personally, since 2 Oct",
           behind: { _tag: "entries", keys: [domain.key, fonts.key], more: 0 },
         },
       ]);
@@ -7933,7 +7933,7 @@ describe("money answers", () => {
           values: [inr(-3_000)],
           ...shared,
           source: "recorded in Kin",
-          line: "holds ₹3,000.00: a refund paid to them",
+          line: "holds ₹3,000.00: a refund received personally",
           behind: { _tag: "entries", keys: [refund.key], more: 0 },
         },
       ]);
@@ -8219,7 +8219,7 @@ describe("money answers", () => {
       assert.deepInclude(named(cash, "partners.holds")[0], {
         label: "Zoya Rao",
         values: [inr(-3_000)],
-        line: "holds ₹3,000.00: a refund paid to them, less 1 expense they paid",
+        line: "holds ₹3,000.00: a refund received personally, less 1 expense paid personally",
         behind: { _tag: "entries", keys: [refund.key, taxi.key], more: 0 },
       });
     }).pipe(Effect.provide(layer)),

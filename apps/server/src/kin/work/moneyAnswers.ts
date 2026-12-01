@@ -686,8 +686,8 @@ export const bankFiguresShown = (
 
 /**
  * Each named partner's balance as figures of its own, read as the outlook reads them: one for
- * what they are owed back, one for refunds paid to them they hold. Never netted across partners;
- * an address no person matches waits in the outlook for the owner's word.
+ * what a partner is owed back, one for refunds received personally that the partner holds. Never
+ * netted across partners; an address no person matches waits in the outlook for the owner's word.
  */
 export const partnerFiguresShown = (
   partners: PartnersOwed,
@@ -706,9 +706,11 @@ export const partnerFiguresShown = (
       const paid = entries.filter((one) => one.money.minor > 0);
       const refunds = entries.filter((one) => one.money.minor < 0);
       const expenses =
-        paid.length === 1 ? "1 expense they paid" : `${paid.length} expenses they paid`;
+        paid.length === 1 ? "1 expense paid personally" : `${paid.length} expenses paid personally`;
       const refunded =
-        refunds.length === 1 ? "a refund paid to them" : `${refunds.length} refunds paid to them`;
+        refunds.length === 1
+          ? "a refund received personally"
+          : `${refunds.length} refunds received personally`;
       const line = owed
         ? `${expenses}, since ${shortDay(dayIn(paid[0]!.at, zone), locale)}${refunds.length === 0 ? "" : `, less ${refunded}`}`
         : `holds ${shown(values.map((one) => ({ minor: -one.minor, currency: one.currency })))}: ${refunded}${paid.length === 0 ? "" : `, less ${expenses}`}`;
