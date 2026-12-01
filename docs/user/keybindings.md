@@ -6,6 +6,10 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 > Note: `mod` means `Cmd` on macOS and `Ctrl` on Windows and Linux.
 
+## Scroll to the end
+
+`Ctrl+End` with the message area or chat input focused jumps to the bottom and resumes following a streaming response, in main conversations and side chats. Click message text or empty space to focus the message area. Plain `End` keeps its editing behavior. Remap **Scroll to end** (`chat.scrollToEnd`) in **Settings → Keybindings**; custom mappings stay limited to the message area and chat input.
+
 ## Common composer shortcuts
 
 | Action                      | Default           | Notes                                                              |
@@ -64,7 +68,7 @@ Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`
 
 ### When conditions
 
-Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `messageAreaFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
 
 Combine with `!`, `&&`, `||`, and parentheses:
 
