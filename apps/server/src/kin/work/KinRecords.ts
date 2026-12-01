@@ -79,7 +79,6 @@ import {
   checkFor,
   encodeFieldValues,
   type FieldValue,
-  fieldText,
   isMoney,
   LISTS,
   type ListName,
@@ -118,6 +117,7 @@ import {
   type Principal,
   invoiceDue,
   isClosed,
+  issuedInvoice,
   isSuggestion,
   keptEntry,
   stillSuggestion,
@@ -2979,18 +2979,14 @@ const make = Effect.gen(function* () {
                 : `Nothing was changed: ${row.key} is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.`,
             );
         }
-        // An issued invoice's amount changes only on an owner's tap (`money.invoice_amount`); the
-        // first amount issuing writes, and a draft's, stay free.
+        // An issued invoice's amount, first or changed, is an owner's tap (`money.invoice_amount`).
+        // A draft's stays free, as does what the issuing write itself sets (`also` numbers it).
         if (
           writer.actor._tag === "agent" &&
           list === "invoices" &&
-          patch.amount !== undefined &&
-          row.amountMinor !== null &&
-          (patch.amount?.minor !== row.amountMinor || patch.amount?.currency !== row.currency) &&
-          !isSuggestion(row) &&
-          ((fieldText(parseFields(row.fieldsJson), "number") ?? "").trim() !== "" ||
-            (yield* sql`SELECT 1 FROM kin_issued_numbers
-              WHERE org_id = ${orgId} AND record_id = ${row.recordId} LIMIT 1`).length > 0)
+          amountChanged &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
         )
           return yield* invalid(INVOICE_AMOUNT_ON_A_CARD);
         // An agent never issues or settles an invoice by its state: Issue gives it its number.

@@ -299,7 +299,8 @@ const InvoiceAmountPlan = Schema.Struct({
   key: Schema.String,
   number: Schema.String,
   rev: Schema.Number,
-  from: KinMoney,
+  /** Null when the issued invoice had no amount yet. */
+  from: Schema.NullOr(KinMoney),
   to: KinMoney,
   paidMinor: Schema.Number,
   payments: Schema.Number,

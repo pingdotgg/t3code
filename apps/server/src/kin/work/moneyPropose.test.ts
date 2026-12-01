@@ -289,3 +289,28 @@ it.effect(
       assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("invoice_amount puts a first amount on an issued invoice that has none, on a card", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, invoice } = yield* juniperInvoice(null);
+    const lead = yield* askTurn("INV/26-27/031 is 450", direct.chatId);
+    const opened = yield* proposeMoney(lead, {
+      kind: "invoice_amount",
+      target: invoice.key,
+      amount: "450",
+    });
+    const { widget } = yield* chat.readAsk([meera], opened.askId);
+    const state = decode(widget.state);
+    const blocks = decodeKinAskBlocks(state.blocks)!;
+    assert.deepStrictEqual(blocks.show[0], {
+      type: "table",
+      rows: [
+        { label: "Amount", value: "₹450.00", was: "No amount" },
+        { label: "Still owed", value: "₹450.00", was: "Nothing" },
+      ],
+      fallback: "INV/26-27/031: no amount yet becomes ₹450.00; ₹450.00 stays owed on it",
+    });
+    yield* chat.act(meera, tapOf(widget, "first-amount"));
+    assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 450_00);
+  }).pipe(Effect.provide(layer)),
+);

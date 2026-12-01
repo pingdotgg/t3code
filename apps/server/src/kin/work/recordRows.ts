@@ -691,6 +691,27 @@ type ChangeRow = {
   readonly kind: KinRecordChange["kind"];
   readonly fieldsJson: string;
 };
+/**
+ * Whether an invoice is issued: kept, and numbered as printed or by Kin's issue. The one test
+ * for both the write guard and the invoice-amount card: its amount changes only on that card.
+ */
+export const issuedInvoice = Effect.fn("KinRecords.issuedInvoice")(function* (
+  orgId: KinOrgId,
+  row: {
+    readonly recordId: string;
+    readonly registerId: string;
+    readonly confirmed: number;
+    readonly fieldsJson: string;
+  },
+) {
+  if (row.registerId !== "invoices" || isSuggestion(row)) return false;
+  if (numberText(parseFields(row.fieldsJson).number) !== undefined) return true;
+  const sql = yield* SqlClient.SqlClient;
+  const issued = yield* sql`SELECT 1 FROM kin_issued_numbers
+    WHERE org_id = ${orgId} AND record_id = ${row.recordId} LIMIT 1`;
+  return issued.length > 0;
+});
+
 const numberText = (value: unknown) =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 /** An entry's issued number from its `$.number` field, as an optional `number` to spread. */

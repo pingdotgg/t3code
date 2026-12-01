@@ -33,12 +33,14 @@ import { ownerLevel } from "../people/KinAccess.ts";
 import { retell } from "../pulse/KinPulse.ts";
 import { billPaidFactKey } from "../work/statements/debitBill.ts";
 import { KinRecords } from "../work/KinRecords.ts";
+import { homeCurrency } from "../work/companyProfile.ts";
 import { paymentChange } from "../work/leadMoney.ts";
 import { type Lead, viewOf } from "../work/leadWork.ts";
 import { parseFields } from "../work/lists.ts";
 import { dayIn, formatMoney, parseAmount } from "../work/money.ts";
 import {
   byKey,
+  issuedInvoice,
   isSuggestion,
   issuedNumber,
   ownerZone,
@@ -948,11 +950,13 @@ const AmountInput = Schema.Struct({
 });
 const owedOn = (to: { readonly minor: number; readonly currency: string }, paidMinor: number) =>
   formatMoney({ minor: to.minor - paidMinor, currency: to.currency });
+const wasAmount = (plan: Pick<InvoiceAmountPlan, "from">) =>
+  plan.from === null ? "no amount yet" : formatMoney(plan.from);
 const amountShown = (plan: InvoiceAmountPlan) => {
   const button = `Change ${plan.number} to ${formatMoney(plan.to)}`;
   return {
     button: button.length <= 80 ? button : `Change ${plan.key} to ${formatMoney(plan.to)}`,
-    line: `${plan.number}: ${formatMoney(plan.from)} becomes ${formatMoney(plan.to)}; ${owedOn(plan.to, plan.paidMinor)} stays owed on it`.slice(
+    line: `${plan.number}: ${wasAmount(plan)} becomes ${formatMoney(plan.to)}; ${owedOn(plan.to, plan.paidMinor)} stays owed on it`.slice(
       0,
       200,
     ),
@@ -979,28 +983,30 @@ const invoiceAmountEntry = define({
     if (row === undefined || row.registerId !== "invoices")
       return yield* notFound(`invoice ${input.target.slice(0, 40)}`);
     if (isSuggestion(row)) return yield* refuse(stillSuggestion(row.key));
-    const number = issuedNumber(parseFields(row.fieldsJson).number).number;
-    if (number === undefined)
+    if (!(yield* issuedInvoice(orgId, row)))
       return yield* refuse(
         `${row.key} is a draft, so its amount changes with record_update. Nothing was put to anyone.`,
       );
+    const number = issuedNumber(parseFields(row.fieldsJson).number).number ?? row.key;
     if (row.state === "dropped")
       return yield* refuse(`${row.key} is void, so its amount stays. Nothing was put to anyone.`);
-    if (row.amountMinor === null || row.currency === null)
-      return yield* refuse(`${row.key} has no amount to change. Nothing was put to anyone.`);
-    const from = { minor: row.amountMinor, currency: row.currency };
-    const parsed = parseAmount(input.amount, from.currency);
+    const from =
+      row.amountMinor === null || row.currency === null
+        ? null
+        : { minor: row.amountMinor, currency: row.currency };
+    const currency = from?.currency ?? row.currency ?? (yield* homeCurrency(orgId));
+    const parsed = parseAmount(input.amount, currency);
     if ("error" in parsed) return yield* parsed.error;
     const to = parsed.money;
-    if (to.currency !== from.currency)
+    if (to.currency !== currency)
       return yield* refuse(
-        `${number} is in ${from.currency}; give its new amount in ${from.currency}. Nothing was put to anyone.`,
+        `${number} is in ${currency}; give its new amount in ${currency}. Nothing was put to anyone.`,
       );
-    if (to.minor === from.minor)
+    if (from !== null && to.minor === from.minor)
       return yield* refuse(`${number} is ${formatMoney(from)} already. Nothing was put to anyone.`);
     if (to.minor <= 0 || to.minor < row.paid)
       return yield* refuse(
-        `${formatMoney({ minor: row.paid, currency: from.currency })} is paid on ${number} already, so its amount can't go below that. Nothing was put to anyone.`,
+        `${formatMoney({ minor: row.paid, currency })} is paid on ${number} already, so its amount can't go below that. Nothing was put to anyone.`,
       );
     const sql = yield* SqlClient.SqlClient;
     const [payments] = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
@@ -1026,8 +1032,16 @@ const invoiceAmountEntry = define({
         {
           type: "table" as const,
           rows: [
-            { label: "Amount", value: formatMoney(to), was: formatMoney(from) },
-            { label: "Still owed", value: owedOn(to, row.paid), was: owedOn(from, row.paid) },
+            {
+              label: "Amount",
+              value: formatMoney(to),
+              was: from === null ? "No amount" : formatMoney(from),
+            },
+            {
+              label: "Still owed",
+              value: owedOn(to, row.paid),
+              was: from === null ? "Nothing" : owedOn(from, row.paid),
+            },
           ],
           fallback: shown.line,
         },
@@ -1054,8 +1068,8 @@ const invoiceAmountEntry = define({
       return yield* stale(`a payment on ${plan.number} changed since this card was made`);
     if (
       row.rev !== plan.rev ||
-      row.amountMinor !== plan.from.minor ||
-      row.currency !== plan.from.currency
+      row.amountMinor !== (plan.from?.minor ?? null) ||
+      (plan.from !== null && row.currency !== plan.from.currency)
     )
       return yield* stale(`${plan.number} changed since this card was made`);
   }),
@@ -1069,7 +1083,7 @@ const invoiceAmountEntry = define({
     );
     return {
       title: "Amount changed",
-      text: `${plan.number} is ${formatMoney(plan.to)} now; it was ${formatMoney(plan.from)}. ${owedOn(plan.to, plan.paidMinor)} stays owed on it.`,
+      text: `${plan.number} is ${formatMoney(plan.to)} now; it was ${wasAmount(plan)}. ${owedOn(plan.to, plan.paidMinor)} stays owed on it.`,
     };
   }),
 });
