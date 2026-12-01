@@ -922,7 +922,10 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
   # it again could catch a momentary stall and launch a second server beside it.
   if server_running "$ADOPTED_PID"; then
     :
-  elif [ -z "$REMOTE_PORT" ] || ! wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+  # Only a live runtime record shows this account's server still owns the recorded port.
+  # Once that server is gone, another OS account can listen there and answer the probe.
+  elif [ -z "$REMOTE_PORT" ] || [ "$REMOTE_PORT" != "$DEFAULT_REMOTE_PORT" ] ||
+    ! wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
@@ -2159,30 +2162,35 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         answered = true;
       });
       const client = yield* HttpClient.HttpClient;
-      const readinessExit = yield* Effect.exit(
-        waitForHttpReady({
-          baseUrl: entry.httpBaseUrl,
-          timeoutMs: SSH_TUNNEL_READY_PROBE_TIMEOUT_MS,
-        }).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            client.pipe(
-              HttpClient.transform((request) =>
-                request.pipe(
-                  Effect.tap(() => markAnswered),
-                  Effect.tapError(() => markAnswered),
+      // Once ssh exits, its local port is free and another OS account may listen there, so
+      // whatever answers on a forward whose ssh is gone is never probed or reused.
+      const sshRunning = yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false));
+      const readinessExit = sshRunning
+        ? yield* Effect.exit(
+            waitForHttpReady({
+              baseUrl: entry.httpBaseUrl,
+              timeoutMs: SSH_TUNNEL_READY_PROBE_TIMEOUT_MS,
+            }).pipe(
+              Effect.provideService(
+                HttpClient.HttpClient,
+                client.pipe(
+                  HttpClient.transform((request) =>
+                    request.pipe(
+                      Effect.tap(() => markAnswered),
+                      Effect.tapError(() => markAnswered),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      );
+          )
+        : Exit.fail(new SshReadinessError({ message: "The SSH tunnel process exited." }));
       // ssh closes the channel when nothing listens remotely, so a forward that
       // is up but got no answer leads to a live server that is only slow.
       const keepSlowForward =
         Exit.isFailure(readinessExit) &&
         !answered &&
-        (yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false))) &&
+        sshRunning &&
         (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
       if (keepSlowForward) {
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
