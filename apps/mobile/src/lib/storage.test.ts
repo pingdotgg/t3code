@@ -118,6 +118,14 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("persists the dictation language and drops a malformed one", async () => {
+    await savePreferencesPatch({ speechLanguage: "de" });
+    await savePreferencesPatch({ baseFontSize: 18 });
+    await expect(loadPreferences()).resolves.toEqual({ speechLanguage: "de", baseFontSize: 18 });
+    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: 3, baseFontSize: 18 }), 100);
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
+  });
+
   it("ignores invalid tab-order entries without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({

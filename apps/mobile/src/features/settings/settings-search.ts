@@ -70,6 +70,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsVoice: [
     msg("microphone", { $context: "settings search keyword" }),
     msg("dictation", { $context: "settings search keyword" }),
+    msg("language", { $context: "settings search keyword" }),
     msg("transcription", { $context: "settings search keyword" }),
     msg("transcribe on", { $context: "settings search keyword" }),
     msg("transcription model", { $context: "settings search keyword" }),

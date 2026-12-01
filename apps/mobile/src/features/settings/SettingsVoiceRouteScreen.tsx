@@ -1,7 +1,8 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useState } from "react";
 import { Linking, Platform, useWindowDimensions, View } from "react-native";
@@ -19,10 +20,11 @@ import {
   type MicrophoneKind,
   microphoneEntryKey,
 } from "../../lib/microphonePriority";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { Sheet } from "../../components/ui/Sheet";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import {
@@ -30,9 +32,10 @@ import {
   cloudVoiceConnectionAtom,
   voiceConnectionAtom,
   voiceGrantAtom,
+  voiceSpeechModelsAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { LocalModelChoice } from "./VoiceModelSection";
+import { languageLabel, LocalModelChoice } from "./VoiceModelSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -219,6 +222,107 @@ function EnvironmentMethodSection({
   );
 }
 
+type DictationModel = {
+  readonly languages: ReadonlyArray<string>;
+  readonly supportsLanguageDetection: boolean;
+};
+
+/** One spoken language for the destination in use: the device, an environment, or a cloud key. */
+function DictationLanguageRow({
+  model,
+  autoLabel,
+}: {
+  readonly model: DictationModel | null;
+  readonly autoLabel: string;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const [open, setOpen] = useState(false);
+  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const preference = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.speechLanguage ?? "auto")
+    : "auto";
+  if (!model || model.languages.length === 0) return null;
+
+  const resolved = effectiveSpeechLanguage(model, preference);
+  const label = resolved === "auto" ? autoLabel : languageLabel(resolved, locale);
+  const languages = [...model.languages].sort((left, right) =>
+    languageLabel(left, locale).localeCompare(languageLabel(right, locale), locale),
+  );
+  return (
+    <SettingsSection title={gt("Dictation language")}>
+      <SettingsActionRow
+        icon="globe"
+        label={label}
+        disabled={!ready}
+        onPress={() => setOpen(true)}
+      />
+      {open ? (
+        <Sheet title={gt("Dictation language")} onClose={() => setOpen(false)}>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="px-5 pt-2 pb-8"
+          >
+            <ListChoiceRow
+              label={autoLabel}
+              selected={resolved === "auto"}
+              onPress={() => {
+                void savePreferences({ speechLanguage: "auto" });
+                setOpen(false);
+              }}
+            />
+            {languages.map((code) => (
+              <ListChoiceRow
+                key={code}
+                label={languageLabel(code, locale)}
+                selected={resolved === code}
+                separated
+                onPress={() => {
+                  void savePreferences({ speechLanguage: code });
+                  setOpen(false);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </Sheet>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function EnvironmentDictationLanguage({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const models = AsyncResult.getOrElse(
+    useAtomValue(voiceSpeechModelsAtom(environmentId)),
+    () => null,
+  )?.models;
+  const active = models?.find((model) => model.active);
+  const model = active
+    ? {
+        languages: active.languages,
+        supportsLanguageDetection: active.supportsLanguageDetection,
+      }
+    : null;
+  return <DictationLanguageRow model={model} autoLabel={gt("Auto")} />;
+}
+
+function CloudDictationLanguage() {
+  const gt = useGT();
+  return <DictationLanguageRow model={cloudSpeechLanguages} autoLabel={gt("Auto")} />;
+}
+
+function DictationLanguageSection({ grant }: { readonly grant: VoiceGrant | null }) {
+  if (!grant) return null;
+  if (grant.destination.kind === "cloud") return <CloudDictationLanguage />;
+  return <EnvironmentDictationLanguage environmentId={grant.destination.environmentId} />;
+}
+
 export function SettingsVoiceRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -340,6 +444,7 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
+        <DictationLanguageSection grant={grant} />
         {!grant && transcriber === null ? (
           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
         ) : null}
