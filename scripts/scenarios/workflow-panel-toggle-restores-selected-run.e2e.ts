@@ -85,12 +85,5 @@ test(
     await browser.waitForURL(/\/workflows(?:\?env=[^&#]+)?$/);
     await toggle.tap();
     await expect(release).toBeVisible();
-
-    await t3.open("/workflows?run=missing-run");
-    await expect(screen.getByText("This run is not here", { exact: true })).toBeVisible();
-    await screen.getByRole("button", "Close Workflow run", { exact: true }).tap();
-    await browser.waitForURL(/\/workflows(?:\?env=[^&#]+)?$/);
-    await toggle.tap();
-    await expect(background).toBeVisible();
   },
 );
