@@ -222,7 +222,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     start < text.length &&
     (text.charCodeAt(start) >= 0x80 || text.charCodeAt(start - 1) >= 0x80)
   ) {
-    // Walk back to the nearest ASCII boundary so long flag/ZWJ runs keep exact parity without scanning huge messages.
+    // Segment from an ASCII pair, a sure grapheme boundary: flag pairing depends on every indicator before it.
     let segmentStart = start;
     while (
       segmentStart > 0 &&
