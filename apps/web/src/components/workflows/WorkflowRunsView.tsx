@@ -111,7 +111,7 @@ export function WorkflowsEmpty({
 export function WorkflowRunsView({
   environmentId,
   selectedRunId,
-  paneOpen,
+  compactReference,
   shownTab,
   onSelect,
   onOpenThread,
@@ -120,8 +120,8 @@ export function WorkflowRunsView({
 }: {
   readonly environmentId: EnvironmentId;
   readonly selectedRunId: string | null;
-  /** Something is open beside the run, so the list makes room below `xl`. */
-  readonly paneOpen: boolean;
+  /** The reference leaves room for the list or the run, but not both. */
+  readonly compactReference: boolean;
   /** What shows beside the run, so what opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
@@ -138,7 +138,7 @@ export function WorkflowRunsView({
   const [showSkipped, setShowSkipped] = useState(false);
   const wide = useMediaQuery("md");
   // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
-  const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
+  const listBeside = wide && !compactReference;
   const panelOpen = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF).isOpen,
   );
@@ -322,18 +322,13 @@ export function WorkflowRunsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1",
-          paneOpen && "xl:[&>[data-preview-panel-mode=inline]]:shrink",
-        )}
-      >
+      <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col",
             selectedRunId === null || !panelOpen ? "flex" : "hidden",
-            paneOpen ? "xl:flex xl:min-w-min" : "md:flex",
+            !compactReference && "md:flex",
           )}
         >
           <div className="space-y-2 p-2 pb-1">

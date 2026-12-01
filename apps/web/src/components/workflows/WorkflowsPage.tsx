@@ -16,6 +16,8 @@ import {
 } from "~/rightPanelStore";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { PREVIEW_PANEL_MIN_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -48,6 +50,9 @@ import {
 } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
+// Room for the filters and run in addition to the reference panel's own minimum.
+const RUN_COLUMNS_MIN_WIDTH = 600;
+const THREE_COLUMNS_MIN_WIDTH = RUN_COLUMNS_MIN_WIDTH + PREVIEW_PANEL_MIN_WIDTH;
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
@@ -104,6 +109,8 @@ export function WorkflowsPage() {
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
   const wide = useMediaQuery("md");
+  const extraWide = useMediaQuery("xl");
+  const [roomForThreeColumns, setRoomForThreeColumns] = useState(false);
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -142,6 +149,12 @@ export function WorkflowsPage() {
         : { pane: search.pane, tab: search.tab };
   const paneOpen = pane.pane !== undefined;
   const shownTab = activeWorkflowPaneTab(pane);
+  const showListBesideReference = extraWide && roomForThreeColumns;
+  const observeColumns = (row: HTMLDivElement) => {
+    const measure = () => setRoomForThreeColumns(row.clientWidth >= THREE_COLUMNS_MIN_WIDTH);
+    measure();
+    return observeResize(row, measure);
+  };
   // Opening something pins the run it is from, so the address keeps naming the run it belongs to.
   // A tab of another run's starts a pane of that run's own.
   const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
@@ -194,17 +207,14 @@ export function WorkflowsPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1",
-          paneOpen && "xl:[&>[data-preview-panel-mode=inline]]:shrink",
-        )}
+        ref={paneOpen && extraWide ? observeColumns : undefined}
+        className="flex min-h-0 min-w-0 flex-1"
       >
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col bg-background",
-            // Share space with the reference before it squeezes the list and run together.
-            paneOpen ? "hidden md:flex xl:basis-xl" : "flex",
+            paneOpen ? "hidden md:flex" : "flex",
           )}
         >
           <WorkspacePageHeader
@@ -386,7 +396,7 @@ export function WorkflowsPage() {
               onOpenDefinitions={() => openDefinitions(null)}
               environmentId={environmentId}
               selectedRunId={search.run ?? null}
-              paneOpen={paneOpen}
+              compactReference={paneOpen && !showListBesideReference}
               shownTab={shownTab}
               onSelect={selectRun}
               onOpenThread={(runId, thread) =>
@@ -412,8 +422,11 @@ export function WorkflowsPage() {
           <PreviewPanelShell
             mode={wide ? "inline" : "embedded"}
             widthStorageKey="t3code:workflow-pane-width"
+            siblingMinWidth={showListBesideReference ? RUN_COLUMNS_MIN_WIDTH : undefined}
             defaultWidth={
-              typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))
+              showListBesideReference || typeof window === "undefined"
+                ? 540
+                : Math.min(672, Math.floor(window.innerWidth / 2))
             }
           >
             <aside aria-label={gt("Beside the run")} className="flex min-h-0 flex-1 flex-col">

@@ -197,7 +197,7 @@ const page = (
   <WorkflowRunsView
     environmentId={environmentId}
     selectedRunId={selectedRunId}
-    paneOpen={shownTab !== null}
+    compactReference={false}
     shownTab={shownTab}
     onSelect={on.select ?? vi.fn()}
     onOpenThread={on.thread ?? vi.fn()}
