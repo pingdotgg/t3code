@@ -338,7 +338,10 @@ export function surroundSelectionWithMark(
   });
   const paragraph = state.schema.nodes.paragraph!.create(null, children);
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
-  const rebuilt = buildTiptapContent(markdown, () => null, { blocks: false });
+  const rebuilt = buildTiptapContent(markdown, () => null, {
+    blocks: false,
+    underscoreEmphasis: false,
+  });
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
 }

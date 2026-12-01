@@ -185,10 +185,13 @@ export function parseInlineMarkdown(text: string, underscores = true): RichTextS
 /** Marks text the composer shows as editable Markdown source while the caret is in it. */
 export const MARKDOWN_SOURCE_MARK = "markdownSource";
 
-/** Marks for each UTF-16 unit of `text`, or null for a delimiter that parsing drops. */
+/**
+ * Marks for each UTF-16 unit of composer `text`, or null for a delimiter that parsing drops.
+ * The composer writes emphasis with `*`, so `_` stays text.
+ */
 export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, false)) {
     result.fill(marks, start, end);
   }
   return result;
