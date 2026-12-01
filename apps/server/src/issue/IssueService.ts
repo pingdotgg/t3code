@@ -854,8 +854,20 @@ const make = Effect.gen(function* () {
    * A pending upload's file, or why the id cannot be used. The stored file is named for its id,
    * so the name the user gave it comes from `names`.
    */
-  const resolvePendingUploads = (ids: ReadonlyArray<string>, names: ReadonlyArray<string>) =>
-    Effect.forEach(ids, (attachmentId, index) => {
+  const resolvePendingUploads = (
+    operation: "create" | "update",
+    ids: ReadonlyArray<string>,
+    names: ReadonlyArray<string>,
+  ) => {
+    if (names.length > 0 && names.length !== ids.length) {
+      return Effect.fail(
+        new IssueOperationError({
+          operation,
+          detail: "Each attachment needs exactly one file name.",
+        }),
+      );
+    }
+    return Effect.forEach(ids, (attachmentId, index) => {
       const filePath =
         parseAttachmentUuid(attachmentId) !== null &&
         parseThreadSegmentFromAttachmentId(attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT
@@ -864,7 +876,7 @@ const make = Effect.gen(function* () {
       if (filePath === null) {
         return Effect.fail(
           new IssueOperationError({
-            operation: "create",
+            operation,
             detail: `Attachment ${attachmentId} is not a pending upload, or it expired.`,
           }),
         );
@@ -876,6 +888,7 @@ const make = Effect.gen(function* () {
         path: filePath,
       });
     });
+  };
 
   const create: IssueService["Service"]["create"] = (input) =>
     requireWritable(input, "create").pipe(
@@ -888,16 +901,7 @@ const make = Effect.gen(function* () {
         if (attachmentIds.length > 0 && project.api.capabilities.attachments !== true) {
           return Effect.fail(unsupported("create", "attachments"));
         }
-        const attachmentNames = input.attachmentNames ?? [];
-        if (attachmentNames.length > 0 && attachmentNames.length !== attachmentIds.length) {
-          return Effect.fail(
-            new IssueOperationError({
-              operation: "create",
-              detail: "Each attachment needs exactly one file name.",
-            }),
-          );
-        }
-        return resolvePendingUploads(attachmentIds, attachmentNames).pipe(
+        return resolvePendingUploads("create", attachmentIds, input.attachmentNames ?? []).pipe(
           Effect.flatMap((attachments) =>
             createInTracker({
               cwd: project.project.workspaceRoot,
@@ -1018,42 +1022,65 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const update: IssueService["Service"]["update"] = (input) =>
-    requireWritable(input, "update").pipe(
-      Effect.flatMap((project) => {
-        const { capabilities } = project.api;
-        const wantsWords =
-          input.title !== undefined || input.body !== undefined || input.repository !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
-          return Effect.fail(
-            new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
-          );
-        }
-        if (project.api.update === undefined) return Effect.fail(unsupported("update", "edits"));
-        if (wantsWords && !capabilities.edit)
-          return Effect.fail(unsupported("update", "editing the title or body"));
-        if (input.labels !== undefined && !capabilities.labels)
-          return Effect.fail(unsupported("update", "labels"));
-        if (input.assignees !== undefined && !capabilities.assignees)
-          return Effect.fail(unsupported("update", "assignees"));
-        return project.api
-          .update({
-            cwd: project.project.workspaceRoot,
-            host: project.host,
-            scope: project.scope,
-            key: input.key,
-            title: input.title,
-            body: input.body,
-            labels: input.labels,
-            assignees: input.assignees,
-            repository: input.repository,
-          })
-          .pipe(
-            Effect.mapError(toIssueError("update")),
-            Effect.ensuring(invalidateDetail(project, input.key)),
-          );
-      }),
-    );
+  const update: IssueService["Service"]["update"] = Effect.fn("IssueService.update")(
+    function* (input) {
+      const project = yield* requireWritable(input, "update");
+      const { capabilities } = project.api;
+      const wantsWords =
+        input.title !== undefined || input.body !== undefined || input.repository !== undefined;
+      const wantsAttachments =
+        input.addAttachmentIds !== undefined ||
+        input.addAttachmentNames !== undefined ||
+        input.removeAttachmentNames !== undefined;
+      if (
+        !wantsWords &&
+        !wantsAttachments &&
+        input.labels === undefined &&
+        input.assignees === undefined
+      ) {
+        return yield* new IssueOperationError({
+          operation: "update",
+          detail: "Nothing to change.",
+        });
+      }
+      if (wantsAttachments && capabilities.attachments !== true)
+        return yield* unsupported("update", "attachments");
+      if (project.api.update === undefined) return yield* unsupported("update", "edits");
+      if (wantsWords && !capabilities.edit)
+        return yield* unsupported("update", "editing the title or body");
+      if (input.labels !== undefined && !capabilities.labels)
+        return yield* unsupported("update", "labels");
+      if (input.assignees !== undefined && !capabilities.assignees)
+        return yield* unsupported("update", "assignees");
+      const attachmentChanges = wantsAttachments
+        ? {
+            addAttachments: yield* resolvePendingUploads(
+              "update",
+              input.addAttachmentIds ?? [],
+              input.addAttachmentNames ?? [],
+            ),
+            removeAttachmentNames: input.removeAttachmentNames,
+          }
+        : {};
+      yield* project.api
+        .update({
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          scope: project.scope,
+          key: input.key,
+          title: input.title,
+          body: input.body,
+          labels: input.labels,
+          assignees: input.assignees,
+          repository: input.repository,
+          ...attachmentChanges,
+        })
+        .pipe(
+          Effect.mapError(toIssueError("update")),
+          Effect.ensuring(invalidateDetail(project, input.key)),
+        );
+    },
+  );
 
   const setState: IssueService["Service"]["setState"] = (input) =>
     requireWritable(input, "setState").pipe(
@@ -1341,7 +1368,7 @@ const make = Effect.gen(function* () {
     create: interactive(traced("create", create)),
     snapshot: interactive(snapshot),
     comment: interactive(traced("comment", comment)),
-    update: interactive(traced("update", update)),
+    update: interactive(update),
     setState: interactive(traced("setState", setState)),
     react: interactive(traced("react", react)),
     projectScope,

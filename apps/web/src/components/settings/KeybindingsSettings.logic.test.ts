@@ -138,13 +138,35 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual([]);
   });
 
-  it("binds note capture to mod+alt+k outside the terminal, and no other command to that key", () => {
+  it("binds note capture to alt+n outside the terminal, and no other command to that key", () => {
     const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS).filter(
-      (row) => row.key === "mod+alt+k",
+      (row) => row.key === "alt+n" || row.command === "notes.capture",
     );
     expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
-      { command: "notes.capture", key: "mod+alt+k", when: "!terminalFocus" },
+      { command: "notes.capture", key: "alt+n", when: "!terminalFocus" },
     ]);
+    expect(commandLabel("notes.capture")).toBe("Notes: Capture");
+  });
+
+  it.each([
+    { context: { terminalFocus: false }, expected: "notes.capture" },
+    { context: {}, expected: "notes.capture" },
+    { context: { terminalFocus: true }, expected: null },
+  ])("dispatches Option+N with context $context to $expected", ({ context, expected }) => {
+    expect(
+      resolveShortcutCommand(
+        {
+          key: "Dead",
+          code: "KeyN",
+          altKey: true,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+        },
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context },
+      ),
+    ).toBe(expected);
   });
 
   it("lists Board: Open as a default row bound to mod+alt+g", () => {

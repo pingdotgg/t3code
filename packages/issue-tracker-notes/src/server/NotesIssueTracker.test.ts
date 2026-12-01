@@ -79,6 +79,10 @@ const nodeFileSystem = (clock: { readonly current: Date }) =>
       node("makeDirectory", path, () => {
         NodeFS.mkdirSync(path, { recursive: options?.recursive ?? false });
       }),
+    makeTempDirectory: ({ directory = NodeOS.tmpdir(), prefix = "" } = {}) =>
+      node("makeTempDirectory", directory, () =>
+        NodeFS.mkdtempSync(NodePath.join(directory, prefix)),
+      ),
     readDirectory: (path) => node("readDirectory", path, () => NodeFS.readdirSync(path)),
     readFileString: (path) => node("readFileString", path, () => NodeFS.readFileSync(path, "utf8")),
     remove: (path, options) =>
@@ -231,6 +235,7 @@ describe("NotesIssueTracker", () => {
               { name: "p1", color: null },
             ],
             commentCount: 0,
+            attachmentCount: 2,
             repository: "acme/app",
           },
         ],
@@ -748,6 +753,288 @@ describe("NotesIssueTracker", () => {
       expect(write.reason).toBe("failed");
       expect(NodeFS.lstatSync(link).isSymbolicLink()).toBe(true);
       expect(NodeFS.readFileSync(secret, "utf8")).toBe("# Secret\n\nprivate key\n");
+    }),
+  );
+
+  describe("attachment updates", () => {
+    const ref = { ...target, key: KEY_A };
+
+    it.effect(
+      "suffixes a clashing name without replacing files, and updates the note timestamp",
+      () =>
+        Effect.gen(function* () {
+          const { root, notes, clock, tracker } = setup();
+          const api = yield* tracker;
+          yield* api.create({ ...createInput, title: "Sketches" });
+          const folder = NodePath.join(notes, "attachments", KEY_A);
+          NodeFS.mkdirSync(folder, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(folder, "sketch.png"), "original");
+          NodeFS.writeFileSync(NodePath.join(folder, "sketch-2.png"), "other original");
+          const upload = NodePath.join(root, "upload");
+          NodeFS.writeFileSync(upload, "new sketch");
+
+          clock.current = new Date(T1);
+          yield* api.update({
+            ...ref,
+            addAttachments: [
+              { name: "sketch.png", mimeType: "image/png", path: upload },
+              { name: "overview.png", mimeType: "image/png", path: upload },
+            ],
+          });
+
+          expect(NodeFS.readdirSync(folder).toSorted()).toEqual([
+            "overview.png",
+            "sketch-2.png",
+            "sketch-3.png",
+            "sketch.png",
+          ]);
+          expect(NodeFS.readFileSync(NodePath.join(folder, "sketch.png"), "utf8")).toBe("original");
+          expect(NodeFS.readFileSync(NodePath.join(folder, "sketch-2.png"), "utf8")).toBe(
+            "other original",
+          );
+          expect(NodeFS.readFileSync(NodePath.join(folder, "sketch-3.png"), "utf8")).toBe(
+            "new sketch",
+          );
+          expect((yield* api.getIssue(ref)).updatedAt).toBe(T1);
+        }),
+    );
+
+    it.effect("keeps both uploads when concurrent updates ask for the same name", () =>
+      Effect.gen(function* () {
+        const held = Deferred.makeUnsafe<void>();
+        const release = Deferred.makeUnsafe<void>();
+        let holdNextCopy = true;
+        const { root, notes, tracker } = setup({
+          fileSystem: (fs) => ({
+            ...fs,
+            copyFile: (from, to) => {
+              if (!holdNextCopy) return fs.copyFile(from, to);
+              holdNextCopy = false;
+              return Deferred.succeed(held, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(fs.copyFile(from, to)),
+              );
+            },
+          }),
+        });
+        const api = yield* tracker;
+        yield* api.create({ ...createInput, title: "Sketches" });
+        const upload = (name: string) => {
+          const file = NodePath.join(root, name);
+          NodeFS.writeFileSync(file, name);
+          return api.update({
+            ...ref,
+            addAttachments: [{ name: "draft.png", mimeType: "image/png", path: file }],
+          });
+        };
+
+        const first = yield* upload("first").pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(Deferred.await(held), Fiber.join(first));
+        const second = yield* upload("second").pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+
+        const folder = NodePath.join(notes, "attachments", KEY_A);
+        expect(NodeFS.readdirSync(folder).toSorted()).toEqual(["draft-2.png", "draft.png"]);
+        expect(NodeFS.readFileSync(NodePath.join(folder, "draft.png"), "utf8")).toBe("first");
+        expect(NodeFS.readFileSync(NodePath.join(folder, "draft-2.png"), "utf8")).toBe("second");
+      }),
+    );
+
+    it.effect("deletes only the requested file and refuses a later removal of the same file", () =>
+      Effect.gen(function* () {
+        const { notes, clock, tracker } = setup();
+        const api = yield* tracker;
+        yield* api.create({ ...createInput, title: "Sketches" });
+        const folder = NodePath.join(notes, "attachments", KEY_A);
+        NodeFS.mkdirSync(folder, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(folder, "draft.png"), "old");
+        NodeFS.writeFileSync(NodePath.join(folder, "draft-2.png"), "keep");
+
+        clock.current = new Date(T1);
+        yield* api.update({ ...ref, removeAttachmentNames: ["draft.png"] });
+        const refused = yield* api
+          .update({ ...ref, removeAttachmentNames: ["draft.png"] })
+          .pipe(Effect.flip);
+
+        expect(refused).toMatchObject({ operation: "update", reason: "not-found" });
+        expect(NodeFS.readdirSync(folder)).toEqual(["draft-2.png"]);
+        expect(NodeFS.readFileSync(NodePath.join(folder, "draft-2.png"), "utf8")).toBe("keep");
+        expect((yield* api.getIssue(ref)).updatedAt).toBe(T1);
+      }),
+    );
+
+    it.effect.each([
+      ["../outside.png", "failed"],
+      ["..\\outside.png", "failed"],
+      ["link.png", "failed"],
+      ["directory.png", "failed"],
+      [".DS_Store", "failed"],
+      ["missing.png", "not-found"],
+    ] as const)("refuses %s before removing any other file", ([name, reason]) =>
+      Effect.gen(function* () {
+        const { notes, clock, tracker } = setup();
+        const api = yield* tracker;
+        yield* api.create({ ...createInput, title: "Sketches" });
+        const folder = NodePath.join(notes, "attachments", KEY_A);
+        const outside = NodePath.join(notes, "attachments", "outside.png");
+        NodeFS.mkdirSync(NodePath.join(folder, "directory.png"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(folder, "keep.png"), "keep");
+        NodeFS.writeFileSync(NodePath.join(folder, ".DS_Store"), "system");
+        NodeFS.writeFileSync(outside, "outside");
+        NodeFS.symlinkSync(outside, NodePath.join(folder, "link.png"));
+
+        clock.current = new Date(T1);
+        const refused = yield* api
+          .update({ ...ref, title: "Changed", removeAttachmentNames: ["keep.png", name] })
+          .pipe(Effect.flip);
+
+        expect(refused).toMatchObject({ operation: "update", reason });
+        expect(NodeFS.readdirSync(folder).toSorted()).toEqual([
+          ".DS_Store",
+          "directory.png",
+          "keep.png",
+          "link.png",
+        ]);
+        expect(NodeFS.readFileSync(NodePath.join(folder, "keep.png"), "utf8")).toBe("keep");
+        expect(NodeFS.readFileSync(outside, "utf8")).toBe("outside");
+        expect(yield* api.getIssue(ref)).toMatchObject({ title: "Sketches", updatedAt: T0 });
+      }),
+    );
+
+    it.effect("refuses a removal through a linked attachment directory", () =>
+      Effect.gen(function* () {
+        const { root, notes, tracker } = setup();
+        const api = yield* tracker;
+        yield* api.create({ ...createInput, title: "Sketches" });
+        const outside = NodePath.join(root, "outside");
+        const file = NodePath.join(outside, "draft.png");
+        NodeFS.mkdirSync(outside);
+        NodeFS.writeFileSync(file, "outside");
+        const attachments = NodePath.join(notes, "attachments");
+        NodeFS.mkdirSync(attachments);
+        NodeFS.symlinkSync(outside, NodePath.join(attachments, KEY_A));
+
+        const refused = yield* api
+          .update({ ...ref, removeAttachmentNames: ["draft.png"] })
+          .pipe(Effect.flip);
+        expect(refused).toMatchObject({ operation: "update", reason: "failed" });
+        expect(NodeFS.readFileSync(file, "utf8")).toBe("outside");
+      }),
+    );
+
+    it.effect("adds and removes in the same edit without reusing the old file name", () =>
+      Effect.gen(function* () {
+        const { root, notes, tracker } = setup();
+        const api = yield* tracker;
+        yield* api.create({ ...createInput, title: "Sketches" });
+        const folder = NodePath.join(notes, "attachments", KEY_A);
+        NodeFS.mkdirSync(folder, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(folder, "sketch.png"), "old bytes");
+        const upload = NodePath.join(root, "upload");
+        NodeFS.writeFileSync(upload, "new bytes");
+
+        yield* api.update({
+          ...ref,
+          addAttachments: [{ name: "sketch.png", mimeType: "image/png", path: upload }],
+          removeAttachmentNames: ["sketch.png", "sketch.png"],
+        });
+
+        expect(NodeFS.readdirSync(folder)).toEqual(["sketch-2.png"]);
+        expect(NodeFS.readFileSync(NodePath.join(folder, "sketch-2.png"), "utf8")).toBe(
+          "new bytes",
+        );
+      }),
+    );
+
+    it.effect.each(["copying an upload", "writing the note"])(
+      "restores the original files when %s fails",
+      (stage) =>
+        Effect.gen(function* () {
+          let failWrite = false;
+          const { root, notes, tracker } = setup({
+            fileSystem: (fs) => ({
+              ...fs,
+              writeFileString: (path, data, options) =>
+                failWrite
+                  ? node("writeFileString", path, () =>
+                      NodeFS.writeFileSync(`${path}/missing`, data),
+                    )
+                  : fs.writeFileString(path, data, options),
+            }),
+          });
+          const api = yield* tracker;
+          yield* api.create({ ...createInput, title: "Sketches" });
+          const folder = NodePath.join(notes, "attachments", KEY_A);
+          NodeFS.mkdirSync(folder, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(folder, "old.png"), "original bytes");
+          const upload = NodePath.join(root, "upload");
+          NodeFS.writeFileSync(upload, "new bytes");
+          failWrite = stage === "writing the note";
+
+          const refused = yield* api
+            .update({
+              ...ref,
+              title: "Changed",
+              addAttachments: [
+                { name: "sketch.png", mimeType: "image/png", path: upload },
+                {
+                  name: "overview.png",
+                  mimeType: "image/png",
+                  path: failWrite ? upload : NodePath.join(root, "missing"),
+                },
+              ],
+              removeAttachmentNames: ["old.png"],
+            })
+            .pipe(Effect.flip);
+
+          expect(refused).toMatchObject({ operation: "update", reason: "failed" });
+          expect(NodeFS.readdirSync(folder)).toEqual(["old.png"]);
+          expect(NodeFS.readFileSync(NodePath.join(folder, "old.png"), "utf8")).toBe(
+            "original bytes",
+          );
+          expect((yield* api.getIssue(ref)).title).toBe("Sketches");
+        }),
+    );
+  });
+
+  it.effect("counts only regular attachments, using one directory read per note on the page", () =>
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const { notes, tracker } = setup({
+        random: randomSpelling(0, 1, 2),
+        fileSystem: (fs) => ({
+          ...fs,
+          readDirectory: (folder, options) =>
+            Effect.sync(() => {
+              if (NodePath.basename(NodePath.dirname(folder)) === "attachments") {
+                reads.push(NodePath.basename(folder));
+              }
+            }).pipe(Effect.andThen(fs.readDirectory(folder, options))),
+        }),
+      });
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "Off the page" });
+      yield* api.create({ ...createInput, title: "No files" });
+      yield* api.create({ ...createInput, title: "With files" });
+      const folder = NodePath.join(notes, "attachments", KEY_C);
+      NodeFS.mkdirSync(NodePath.join(folder, "directory.png"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(folder, "diagram.png"), "one");
+      NodeFS.writeFileSync(NodePath.join(folder, "sketch.png"), "two");
+      NodeFS.writeFileSync(NodePath.join(folder, ".DS_Store"), "system");
+      NodeFS.symlinkSync("diagram.png", NodePath.join(folder, "link.png"));
+
+      const page = yield* api.listIssues({ ...listInput, limit: 2 });
+      expect(page.items.map((item) => [item.key, item.attachmentCount])).toEqual([
+        [KEY_C, 2],
+        [KEY_B, 0],
+      ]);
+      expect(page.nextCursor).toBe("2");
+      expect(reads.toSorted()).toEqual([KEY_B, KEY_C]);
+      const next = yield* api.listIssues({ ...listInput, cursor: "2", limit: 2 });
+      expect(next.items.map((item) => [item.key, item.attachmentCount])).toEqual([[KEY_A, 0]]);
+      expect(next.nextCursor).toBeNull();
     }),
   );
 

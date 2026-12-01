@@ -1099,6 +1099,209 @@ const textBytes = new TextEncoder().encode("hello");
 const pngBytes = new Uint8Array([137, 80, 78, 71]);
 
 describe("IssueService notes", () => {
+  it.effect("adds both uploaded images to an existing note and keeps its existing file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+        const original = yield* stageUpload({
+          id: createPendingAttachmentId(".txt"),
+          extension: ".txt",
+          contents: textBytes,
+        });
+        const first = yield* stageUpload({
+          id: createPendingAttachmentId(".png"),
+          extension: ".png",
+          contents: pngBytes,
+        });
+        const second = yield* stageUpload({
+          id: createPendingAttachmentId(".png"),
+          extension: ".png",
+          contents: new Uint8Array([137, 80, 78, 71, 1]),
+        });
+        const scope = notesScope("p");
+        const { key } = yield* service.create({
+          ...scope,
+          ...newNote,
+          attachmentIds: [original],
+          attachmentNames: ["original.txt"],
+        });
+        const ref = { ...scope, key };
+
+        yield* service.update({
+          ...ref,
+          addAttachmentIds: [first, second],
+          addAttachmentNames: ["diagram.png", "sketch.png"],
+        });
+
+        const folder = path.join(notesDir, "attachments", key);
+        expect((yield* fs.readDirectory(folder)).sort()).toEqual([
+          "diagram.png",
+          "original.txt",
+          "sketch.png",
+        ]);
+        expect(Array.from(yield* fs.readFile(path.join(folder, "diagram.png")))).toEqual([
+          137, 80, 78, 71,
+        ]);
+        expect(Array.from(yield* fs.readFile(path.join(folder, "sketch.png")))).toEqual([
+          137, 80, 78, 71, 1,
+        ]);
+        expect(yield* fs.readFileString(path.join(folder, "original.txt"))).toBe("hello");
+        const { entries } = yield* service.list({ state: "all", host: "notes" });
+        expect(entries.map((entry) => [entry.key, entry.attachmentCount])).toEqual([[key, 3]]);
+      }),
+    ),
+  );
+
+  it.effect("adds a pending upload by id alone and accepts a removal-only update", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+        const id = yield* stageUpload({
+          id: createPendingAttachmentId(".png"),
+          extension: ".png",
+          contents: pngBytes,
+        });
+        const scope = notesScope("p");
+        const { key } = yield* service.create({ ...scope, ...newNote });
+        const ref = { ...scope, key };
+        const folder = path.join(notesDir, "attachments", key);
+
+        yield* service.update({ ...ref, addAttachmentIds: [id] });
+        expect((yield* service.detail(ref)).attachments).toEqual([
+          { name: `${id}.png`, mimeType: "image/png", sizeBytes: 4 },
+        ]);
+
+        yield* service.update({ ...ref, removeAttachmentNames: [`${id}.png`] });
+        expect(yield* fs.readDirectory(folder)).toEqual([]);
+        expect((yield* service.detail(ref)).attachments).toEqual([]);
+        const { entries } = yield* service.list({ state: "all", host: "notes" });
+        expect(entries.map((entry) => [entry.key, entry.attachmentCount])).toEqual([[key, 0]]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { uploads: 1, names: ["diagram.png", "sketch.png"] },
+    { uploads: 2, names: ["diagram.png"] },
+    { uploads: 0, names: ["diagram.png"] },
+  ])("refuses $uploads uploads with the wrong number of names", ({ uploads, names }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+        const scope = notesScope("p");
+        const { key } = yield* service.create({ ...scope, ...newNote });
+        const ids = yield* Effect.forEach(Array.from({ length: uploads }), () =>
+          stageUpload({
+            id: createPendingAttachmentId(".png"),
+            extension: ".png",
+            contents: pngBytes,
+          }),
+        );
+
+        const refused = yield* service
+          .update({
+            ...scope,
+            key,
+            title: "Changed",
+            ...(uploads === 0 ? {} : { addAttachmentIds: ids }),
+            addAttachmentNames: names,
+          })
+          .pipe(Effect.flip);
+
+        expect(refused).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "update",
+          detail: "Each attachment needs exactly one file name.",
+        });
+        expect(yield* fs.exists(path.join(notesDir, "attachments", key))).toBe(false);
+        expect((yield* service.detail({ ...scope, key })).title).toBe("Buy milk");
+      }),
+    ),
+  );
+
+  it.effect.each(["missing", "malformed", "claimed"] as const)(
+    "refuses a %s upload before applying any of the update",
+    (kind) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+          const scope = notesScope("p");
+          const { key } = yield* service.create({ ...scope, ...newNote });
+          const extension = ".png";
+          const good = yield* stageUpload({
+            id: createPendingAttachmentId(extension),
+            extension,
+            contents: pngBytes,
+          });
+          const bad =
+            kind === "claimed"
+              ? yield* stageUpload({
+                  id: createAttachmentId("thread-1", extension)!,
+                  extension,
+                  contents: pngBytes,
+                })
+              : kind === "missing"
+                ? createPendingAttachmentId(extension)
+                : "invalid-id";
+
+          const refused = yield* service
+            .update({ ...scope, key, addAttachmentIds: [good, bad] })
+            .pipe(Effect.flip);
+
+          expect(refused).toMatchObject({
+            _tag: "IssueOperationError",
+            operation: "update",
+            detail: `Attachment ${bad} is not a pending upload, or it expired.`,
+          });
+          expect(yield* fs.exists(path.join(notesDir, "attachments", key))).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "requires attachment capability for additions and removals, and allows other edits",
+    () =>
+      Effect.gen(function* () {
+        const edits: Array<string | undefined> = [];
+        const service = yield* makeService({
+          projects: [project({ id: "web", repository: "acme/web" })],
+          trackers: [
+            fakeTracker({
+              update: ({ title }) =>
+                Effect.sync(() => {
+                  edits.push(title);
+                }),
+            }),
+          ],
+        });
+        const ref = {
+          projectId: "web" as ProjectId,
+          tracker: GITHUB,
+          scope: "acme/web",
+          key: "1",
+        };
+        for (const fields of [
+          { addAttachmentIds: [createPendingAttachmentId(".png")] },
+          { removeAttachmentNames: ["sketch.png"] },
+          { addAttachmentNames: ["sketch.png"] },
+        ]) {
+          expect(yield* service.update({ ...ref, ...fields }).pipe(Effect.flip)).toMatchObject({
+            _tag: "IssueOperationError",
+            operation: "update",
+            detail: "This tracker does not support attachments.",
+          });
+        }
+
+        expect(yield* service.update(ref).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "update",
+          detail: "Nothing to change.",
+        });
+        yield* service.update({ ...ref, title: "New title" });
+        expect(edits).toEqual(["New title"]);
+      }),
+  );
+
   it.effect("lists notes for a project with no tracker connection or credential", () =>
     Effect.scoped(
       Effect.gen(function* () {
