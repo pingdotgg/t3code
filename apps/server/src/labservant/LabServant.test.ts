@@ -249,7 +249,6 @@ describe("LabServant", () => {
         const stubbed: ReadonlyArray<LabServantAction> = [
           { _tag: "environment.create", name: "haarlem", client: "ACME" },
           { _tag: "source.update" },
-          { _tag: "test", target: "source", filter: "Foo" },
           { _tag: "openOnHost", target: "source", app: "finder" },
           { _tag: "import", stateFile: "/x/state.json", dryRun: true },
         ];
@@ -310,6 +309,8 @@ describe("LabServant", () => {
             expect(asked[0]?.nonce).not.toBe(asked[1]?.nonce);
 
             // Data-discarding artisan in the source needs its name, `labservant`; others don't.
+            // Authorized calls reach the service, which fails on the unscripted `artisan list`.
+            const reached = "LabServantCommandError: artisan list failed (127)";
             const wipe = {
               _tag: "artisan",
               target: "source",
@@ -317,7 +318,7 @@ describe("LabServant", () => {
             } as const;
             expect(yield* refusalOf(labservant.act(wipe, WEB))).toBe("confirm-mismatch");
             expect(yield* refusalOf(labservant.act({ ...wipe, confirm: "labservant" }, WEB))).toBe(
-              "not-implemented",
+              reached,
             );
             expect(
               yield* refusalOf(
@@ -330,7 +331,7 @@ describe("LabServant", () => {
             const list = { _tag: "artisan", target: "source", args: "route:list" } as const;
             expect(
               yield* refusalOf(labservant.act(list, { _tag: "client", fullAccess: true })),
-            ).toBe("not-implemented");
+            ).toBe(reached);
             expect(
               yield* refusalOf(labservant.act(list, { _tag: "client", fullAccess: false })),
             ).toBe("approval-unavailable");
