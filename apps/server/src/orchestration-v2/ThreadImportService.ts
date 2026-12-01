@@ -1,6 +1,8 @@
 import {
   CommandId,
   EventId,
+  isRuntimeModeAbove,
+  linkOriginIsFenced,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   threadMoveMessageId,
@@ -14,7 +16,6 @@ import {
   type OrchestratorMcpThreadImportResult,
   type ProviderInteractionMode,
   ProjectId,
-  type RunId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -388,7 +389,7 @@ const make = Effect.gen(function* () {
     importedId: ThreadId,
     markerPath: string,
     input: ImportInput<E>,
-  ): Effect.fn.Return<ReturnOutcome, ThreadImportError | E> {
+  ): Effect.fn.Return<ReturnOutcome, ThreadImportError | E | OrchestratorMcpFailure> {
     const shell = yield* threads
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
@@ -436,23 +437,39 @@ const make = Effect.gen(function* () {
     if (landed !== null) return { _tag: "NotReturning" };
 
     const freshBranch = `${input.bundle?.branch ?? "handoff"}-${input.source.handoffId.slice(0, 8)}`;
-    const fallback = (checkout: string | null, reason: string): ReturnOutcome => ({
+    const fallback = (why: string): ReturnOutcome => ({
       _tag: "Fallback",
       branch: freshBranch,
-      reason: `${checkout === null ? "The checkout this thread left" : `The checkout at ${checkout}`} changed after this thread left (${reason}), so it continues in a new worktree on ${freshBranch}.`,
+      reason: `${why}, so it continues ${input.bundle === undefined ? "here as a new thread" : `in a new worktree on ${freshBranch}`}.`,
     });
+    const changed = (checkout: string | null, reason: string) =>
+      fallback(
+        `${checkout === null ? "The checkout this thread left" : `The checkout at ${checkout}`} changed after this thread left (${reason})`,
+      );
+    // The source ids say nothing about who calls, so below full access a link reopens only
+    // threads it started, as everywhere else; what it brings back arrives fenced to it.
+    const caller = input.linkOrigin;
+    if (
+      caller !== undefined &&
+      linkOriginIsFenced(caller) &&
+      shell.linkOrigin?.sessionId !== caller.sessionId
+    ) {
+      return fallback(
+        `This came back over ${caller.label}, a link below full access, which cannot reopen the thread it left here`,
+      );
+    }
     let inPlace: { readonly checkout: string } | undefined;
     if (input.workspace !== undefined && input.bundle !== undefined) {
       const handoffImport = yield* Effect.serviceOption(HandoffImport.HandoffImport);
       if (Option.isNone(handoffImport)) {
-        return fallback(shell.worktreePath, "this environment cannot read its departure");
+        return changed(shell.worktreePath, "this environment cannot read its departure");
       }
       const departure = yield* handoffImport.value.departure({
         worktreePath: shell.worktreePath,
         projectId: shell.projectId,
         handoffId: handoff.handoffId,
       });
-      if (departure._tag === "Missing") return fallback(departure.checkout, departure.reason);
+      if (departure._tag === "Missing") return changed(departure.checkout, departure.reason);
       inPlace = { checkout: departure.checkout };
     }
     const messages = yield* conversationAtDeparture(threadId, input.source.handoffId);
@@ -478,9 +495,10 @@ const make = Effect.gen(function* () {
           );
           if (applied._tag === "Failure") {
             if (isCheckoutChanged(applied.failure)) {
-              return fallback(inPlace.checkout, applied.failure.reason);
+              return changed(inPlace.checkout, applied.failure.reason);
             }
-            return yield* Effect.fail(applied.failure);
+            // The thread is still departed and a failed apply restores the checkout it began on.
+            return yield* Effect.fail(refusedBeforeWrite(applied.failure));
           }
           workspace = applied.success;
         }
@@ -517,13 +535,30 @@ const make = Effect.gen(function* () {
         returnThread(returning, threadId, markerPath, input),
       );
       if (outcome._tag === "Returned") {
+        yield* withinLink(returning, input);
         const runId = yield* startRun(returning, input, {
           commandId: CommandId.make(
             `command:thread-import:${returning}:return:${input.source.handoffId}`,
           ),
           messageId: returnMessageId(returning, input.source.handoffId),
           text: outcome.text,
-        });
+        }).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("thread-import.return-message-failed", {
+              threadId: returning,
+              cause,
+            }),
+          ),
+          // The thread here is live again, so the sender must not take its copy back; an unknown
+          // outcome keeps it fenced and asking, and asking again sends this same message.
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The thread came back, but the message carrying its work could not start.",
+              }),
+          ),
+        );
         return {
           threadId: returning,
           projectId: input.projectId,
@@ -660,9 +695,46 @@ const make = Effect.gen(function* () {
             commandId: CommandId.make(`command:thread-import:${threadId}:continue`),
             messageId: threadMoveMessageId(threadId),
             text: input.continuationPrompt,
-          });
+          }).pipe(
+            // The thread already exists. Confirm the import even if its run could not start.
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.continuation-failed", { threadId, cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
     return { threadId, projectId: input.projectId, created, runId };
   });
+
+  /** Lowers a returning thread's modes to the most the link allows, as a first arrival starts. */
+  const withinLink = Effect.fn("ThreadImportService.withinLink")(
+    function* <E>(threadId: ThreadId, input: ImportInput<E>) {
+      const shell = yield* threads.getThreadShell(threadId);
+      if (shell === null) return;
+      const commandId = (mode: string) =>
+        CommandId.make(
+          `command:thread-import:${threadId}:return:${input.source.handoffId}:${mode}`,
+        );
+      if (isRuntimeModeAbove(shell.runtimeMode, input.runtimeMode)) {
+        yield* threads.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: commandId("runtime-mode"),
+          threadId,
+          runtimeMode: input.runtimeMode,
+        });
+      }
+      if (shell.interactionMode !== "plan" && input.interactionMode === "plan") {
+        yield* threads.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: commandId("interaction-mode"),
+          threadId,
+          interactionMode: "plan",
+        });
+      }
+    },
+    (effect, threadId) =>
+      Effect.mapError(effect, (cause) => new ThreadImportWriteError({ threadId, cause })),
+  );
 
   /** Sends a moved thread's opening message once; a retry replays the same command. */
   const startRun = Effect.fn("ThreadImportService.startRun")(function* <E>(
@@ -673,7 +745,7 @@ const make = Effect.gen(function* () {
       readonly messageId: MessageId;
       readonly text: string;
     },
-  ): Effect.fn.Return<RunId | null> {
+  ) {
     return yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -703,12 +775,6 @@ const make = Effect.gen(function* () {
         Effect.map(
           (records) =>
             records.runs.find((run) => run.userMessageId === message.messageId)?.id ?? null,
-        ),
-        // The thread already exists. Confirm the import even if its run could not start.
-        Effect.catch((cause) =>
-          Effect.logWarning("thread-import.continuation-failed", { threadId, cause }).pipe(
-            Effect.as(null),
-          ),
         ),
       );
   });
