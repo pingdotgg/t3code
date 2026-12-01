@@ -14,6 +14,11 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
+import {
+  LABSERVANT_RPC_SCOPES,
+  LABSERVANT_WS_METHODS,
+  labServantRequiredScopes,
+} from "./labservant.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -105,6 +110,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [LABSERVANT_WS_METHODS.read]: LABSERVANT_RPC_SCOPES[LABSERVANT_WS_METHODS.read],
+  [LABSERVANT_WS_METHODS.act]: LABSERVANT_RPC_SCOPES[LABSERVANT_WS_METHODS.act],
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
@@ -134,6 +141,8 @@ export function clientRpcRequiredScopes(
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
+  const labservant = labServantRequiredScopes(method, input);
+  if (labservant !== undefined) return labservant;
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }

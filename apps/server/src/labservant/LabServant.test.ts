@@ -1,0 +1,604 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, expect, it } from "@effect/vitest";
+import {
+  isLabServantRefusal,
+  type LabServantAction,
+  LabServantRefusal,
+  type LabServantSnapshot,
+  LabServantUpdate,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as LabServant from "./LabServant.ts";
+import {
+  layerTest,
+  makeCheckouts,
+  TestSettings,
+  type TestLayerOptions,
+} from "./LabServant.testkit.ts";
+import * as LabServantEnvironments from "./LabServantEnvironments.ts";
+import * as LabServantExec from "./LabServantExec.ts";
+import * as LabServantJobs from "./LabServantJobs.ts";
+import * as LabServantObservations from "./LabServantObservations.ts";
+import * as LabServantStore from "./LabServantStore.ts";
+import { databaseName } from "./lib/names.ts";
+
+type Checkouts = Effect.Success<ReturnType<typeof makeCheckouts>>;
+
+/** A state file written before LabServant starts. */
+const writeState = Effect.fn("test.writeState")(function* (
+  stateDir: string,
+  state: LabServantStore.LabServantState,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.makeDirectory(path.join(stateDir, "labservant"), { recursive: true });
+  yield* fileSystem.writeFileString(
+    path.join(stateDir, "labservant", "state.json"),
+    JSON.stringify(state),
+  );
+});
+
+/** An environment whose checkout, marker and databases all check out. */
+const ownedEnvironment = Effect.fn("test.ownedEnvironment")(function* (
+  checkouts: Checkouts,
+  city: string,
+  extra: Partial<LabServantStore.StoredEnvironment> = {},
+  options: { readonly checkout?: boolean } = {},
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = `labservant.${city}`;
+  const id = `id-${city}`;
+  const envPath = path.join(checkouts.root, name);
+  if (options.checkout !== false) {
+    yield* fileSystem.makeDirectory(envPath, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(envPath, ".ls-manager.json"),
+      JSON.stringify({ id }),
+    );
+  }
+  const database = databaseName(name, id);
+  const testDatabase = databaseName(name, id, "_test");
+  return {
+    id,
+    name,
+    path: envPath,
+    client: "ACME",
+    database,
+    testDatabase,
+    ownedDatabases: [database, testDatabase],
+    status: "ready",
+    createdAt: "2026-11-01T00:00:00.000Z",
+    linked: true,
+    sourceDatabase: "labservant_acme",
+    ...extra,
+  } satisfies LabServantStore.StoredEnvironment;
+});
+
+const finishedJob = (index: number, target = "source"): LabServantStore.StoredJob => ({
+  id: `job-${String(index).padStart(3, "0")}`,
+  environmentId: target,
+  kind: "test",
+  title: `Tests · run ${index}`,
+  status: "done",
+  createdAt: `2026-11-01T00:${String(index % 60).padStart(2, "0")}:00.000Z`,
+  startedAt: "2026-11-01T00:00:01.000Z",
+  finishedAt: "2026-11-01T00:00:02.000Z",
+  steps: [
+    {
+      message: "Run tests",
+      time: "2026-11-01T00:00:01.000Z",
+      status: "done",
+      output: "x".repeat(2000),
+    },
+  ],
+  summary: "3 failed, 52 passed (58 assertions)",
+});
+
+/**
+ * Runs `body` with LabServant over a temp source checkout and environments folder,
+ * collecting every update the live stream sends.
+ */
+const withLabServant = <A, E>(
+  body: (input: {
+    readonly checkouts: Checkouts;
+    readonly labservant: LabServant.LabServant["Service"];
+    readonly updates: Queue.Queue<LabServantUpdate>;
+    readonly settings: TestSettings["Service"];
+    readonly enable: () => Effect.Effect<LabServantSnapshot>;
+  }) => Effect.Effect<
+    A,
+    E,
+    | LabServant.LabServant
+    | LabServantJobs.LabServantJobs
+    | LabServantStore.LabServantStore
+    | LabServantObservations.LabServantObservations
+    | FileSystem.FileSystem
+    | Path.Path
+  >,
+  options: {
+    readonly state?: (
+      checkouts: Checkouts,
+    ) => Effect.Effect<
+      LabServantStore.LabServantState,
+      PlatformError.PlatformError,
+      FileSystem.FileSystem | Path.Path
+    >;
+    readonly layer?: (checkouts: Checkouts) => Partial<TestLayerOptions>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const checkouts = yield* makeCheckouts();
+    if (options.state !== undefined)
+      yield* writeState(checkouts.stateDir, yield* options.state(checkouts));
+    return yield* Effect.gen(function* () {
+      const labservant = yield* LabServant.LabServant;
+      const settings = yield* TestSettings;
+      const updates = yield* Queue.unbounded<LabServantUpdate>();
+      yield* labservant.changes.pipe(
+        Stream.runForEach((update) => Queue.offer(updates, update)),
+        Effect.forkScoped,
+      );
+      const enable = () =>
+        settings
+          .set({
+            enabled: true,
+            sourcePath: checkouts.sourcePath,
+            environmentsRoot: checkouts.root,
+          })
+          .pipe(Effect.andThen(nextEnabledSnapshot(updates)));
+      return yield* body({ checkouts, labservant, updates, settings, enable });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          home: checkouts.home,
+          exec: LabServantExec.makeFake().layer,
+          ...options.layer?.(checkouts),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+/** The next full snapshot the stream sends, skipping deltas. */
+const nextSnapshot = Effect.fn("test.nextSnapshot")(function* (
+  updates: Queue.Queue<LabServantUpdate>,
+) {
+  while (true) {
+    const update = yield* Queue.take(updates);
+    if (update._tag === "snapshot") return update.snapshot;
+  }
+});
+
+/** The next snapshot with LabServant on, skipping the initial "off" one. */
+const nextEnabledSnapshot = Effect.fn("test.nextEnabledSnapshot")(function* (
+  updates: Queue.Queue<LabServantUpdate>,
+) {
+  while (true) {
+    const snapshot = yield* nextSnapshot(updates);
+    if (snapshot.enabled) return snapshot;
+  }
+});
+
+/** The next batch of changes, after the 250 ms update window. */
+const nextChanges = Effect.fn("test.nextChanges")(function* (
+  updates: Queue.Queue<LabServantUpdate>,
+) {
+  yield* TestClock.adjust("250 millis");
+  const update = yield* Queue.take(updates);
+  if (update._tag !== "changes") return yield* Effect.die(`expected changes, got ${update._tag}`);
+  return update;
+});
+
+const refusalOf = <A, E>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => (isLabServantRefusal(error) ? error.reason : String(error))),
+  );
+
+const WEB: LabServant.LabServantCaller = { _tag: "web" };
+const encodeUpdate = Schema.encodeSync(LabServantUpdate);
+
+describe("LabServant", () => {
+  it.effect("follows the Labs switch: off, a folder problem, ready, off again", () =>
+    withLabServant(({ checkouts, labservant, updates, settings, enable }) =>
+      Effect.gen(function* () {
+        expect(yield* nextSnapshot(updates)).toEqual({ enabled: false });
+        expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe("disabled");
+
+        yield* settings.set({ enabled: true });
+        const problem = yield* nextSnapshot(updates);
+        assert.isTrue(problem.enabled);
+        if (!problem.enabled) return;
+        expect(problem.configured).toEqual({
+          ok: false,
+          problem: "Choose the source checkout folder.",
+        });
+        expect(problem.environments).toEqual([]);
+        expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe(
+          "not-configured",
+        );
+
+        yield* settings.set({
+          sourcePath: checkouts.sourcePath,
+          environmentsRoot: `${checkouts.root}/missing`,
+        });
+        const missing = yield* nextSnapshot(updates);
+        expect(missing.enabled && missing.configured.problem).toBe(
+          "The environments folder doesn't exist.",
+        );
+
+        const ready = yield* enable();
+        assert.isTrue(ready.enabled);
+        if (!ready.enabled) return;
+        expect(ready.configured).toEqual({ ok: true });
+        expect(ready.importNeeded).toBe(true);
+        expect(ready.source).toMatchObject({ path: checkouts.sourcePath, ready: true });
+        expect(ready.capabilities.platform).not.toBe("");
+
+        // Every action reaches its service; the stubs answer not-implemented.
+        const stubbed: ReadonlyArray<LabServantAction> = [
+          { _tag: "environment.create", name: "haarlem", client: "ACME" },
+          { _tag: "source.update" },
+          { _tag: "test", target: "source", filter: "Foo" },
+          { _tag: "openOnHost", target: "source", app: "finder" },
+          { _tag: "import", stateFile: "/x/state.json", dryRun: true },
+        ];
+        for (const action of stubbed)
+          expect(yield* refusalOf(labservant.act(action, WEB))).toBe("not-implemented");
+        expect(yield* refusalOf(labservant.read({ _tag: "suggestName" }))).toBe("not-implemented");
+        expect(yield* refusalOf(labservant.act({ _tag: "job.stop", jobId: "nope" }, WEB))).toBe(
+          "not-found",
+        );
+
+        yield* settings.set({ enabled: false });
+        expect(yield* nextSnapshot(updates)).toEqual({ enabled: false });
+        expect(yield* refusalOf(labservant.read({ _tag: "clients" }))).toBe("disabled");
+      }),
+    ),
+  );
+
+  it.effect(
+    "lets the page run destructive actions, never an outside client, and agents only with approval",
+    () =>
+      withLabServant(
+        ({ labservant, enable }) =>
+          Effect.gen(function* () {
+            yield* enable();
+            const remove = {
+              _tag: "environment.remove",
+              environmentId: "id-ghent",
+              confirm: "labservant.ghent",
+            } as const;
+            expect(yield* refusalOf(labservant.act(remove, WEB))).toBe("not-implemented");
+            expect(yield* refusalOf(labservant.act({ ...remove, confirm: "ghent" }, WEB))).toBe(
+              "confirm-mismatch",
+            );
+            expect(
+              yield* refusalOf(labservant.act(remove, { _tag: "client", fullAccess: true })),
+            ).toBe("approval-unavailable");
+            expect(yield* refusalOf(labservant.act(remove, { _tag: "agent", threadId: "t" }))).toBe(
+              "approval-unavailable",
+            );
+            const asked: Array<LabServant.LabServantApprovalRequest> = [];
+            const agent = (
+              answer: LabServant.LabServantApprovalAnswer,
+            ): LabServant.LabServantCaller => ({
+              _tag: "agent",
+              threadId: "t",
+              approve: (request) => Effect.sync(() => asked.push(request)).pipe(Effect.as(answer)),
+            });
+            expect(yield* refusalOf(labservant.act(remove, agent("declined")))).toBe(
+              "approval-declined",
+            );
+            expect(yield* refusalOf(labservant.act(remove, agent("accepted")))).toBe(
+              "not-implemented",
+            );
+            expect(asked.map((request) => [request.environmentName, request.action])).toEqual([
+              ["labservant.ghent", "environment.remove"],
+              ["labservant.ghent", "environment.remove"],
+            ]);
+            expect(asked[0]?.nonce).not.toBe(asked[1]?.nonce);
+
+            // Data-discarding artisan in the source needs its name, `labservant`; others don't.
+            const wipe = {
+              _tag: "artisan",
+              target: "source",
+              args: "php artisan migrate:fresh",
+            } as const;
+            expect(yield* refusalOf(labservant.act(wipe, WEB))).toBe("confirm-mismatch");
+            expect(yield* refusalOf(labservant.act({ ...wipe, confirm: "labservant" }, WEB))).toBe(
+              "not-implemented",
+            );
+            expect(
+              yield* refusalOf(
+                labservant.act(
+                  { ...wipe, confirm: "labservant" },
+                  { _tag: "client", fullAccess: true },
+                ),
+              ),
+            ).toBe("approval-unavailable");
+            const list = { _tag: "artisan", target: "source", args: "route:list" } as const;
+            expect(
+              yield* refusalOf(labservant.act(list, { _tag: "client", fullAccess: true })),
+            ).toBe("not-implemented");
+            expect(
+              yield* refusalOf(labservant.act(list, { _tag: "client", fullAccess: false })),
+            ).toBe("approval-unavailable");
+            expect(
+              yield* refusalOf(
+                labservant.act(
+                  { _tag: "import", stateFile: "/x", dryRun: true },
+                  { _tag: "agent", threadId: "t" },
+                ),
+              ),
+            ).toBe("approval-unavailable");
+          }),
+        {
+          state: (checkouts) =>
+            ownedEnvironment(checkouts, "ghent").pipe(
+              Effect.map((env) => ({ version: 4, environments: [env], jobs: [] })),
+            ),
+        },
+      ),
+  );
+
+  it.effect(
+    "repairs only validated records, quarantines the rest, and repairs once per server",
+    () => {
+      const repaired: string[] = [];
+      return withLabServant(
+        ({ settings, enable, labservant }) =>
+          Effect.gen(function* () {
+            const ready = yield* enable();
+            expect(repaired).toEqual(["labservant.ghent"]);
+            const state = yield* (yield* LabServantStore.LabServantStore).read;
+            const quarantined = state.environments.find((env) => env.name === "labservant.oslo");
+            expect(quarantined?.quarantine?.reason).toBe("redirected-path");
+            expect(
+              state.environments.find((env) => env.name === "labservant.ghent")?.quarantine,
+            ).toBeUndefined();
+            const recoveries = ready.enabled
+              ? ready.environments.map((env) => [env.name, env.recovery?.action ?? null])
+              : [];
+            // A record quarantined earlier (as import does) is skipped and shown, whatever its reason.
+            expect(recoveries).toEqual([
+              ["labservant.ghent", null],
+              ["labservant.oslo", "inspect"],
+              ["labservant.kyoto", "inspect"],
+            ]);
+
+            yield* settings.set({ enabled: false });
+            yield* enable();
+            expect(repaired).toEqual(["labservant.ghent"]);
+            expect((yield* labservant.snapshot).enabled).toBe(true);
+          }),
+        {
+          state: (checkouts) =>
+            Effect.all([
+              ownedEnvironment(checkouts, "ghent", {
+                pendingDatabase: databaseName("labservant.ghent", "id-ghent", "_s1"),
+              }),
+              ownedEnvironment(
+                checkouts,
+                "oslo",
+                { pendingDatabase: databaseName("labservant.oslo", "id-oslo", "_s1") },
+                { checkout: false },
+              ),
+              ownedEnvironment(checkouts, "kyoto", {
+                pendingDatabase: databaseName("labservant.kyoto", "id-kyoto", "_s1"),
+                quarantine: { reason: "marker-missing-on-import", at: "2026-11-01T00:00:00.000Z" },
+              }),
+            ]).pipe(Effect.map((environments) => ({ version: 4, environments, jobs: [] }))),
+          layer: () => ({
+            environments: Layer.mock(LabServantEnvironments.LabServantEnvironments)({
+              repairPendingDatabase: (env) => Effect.sync(() => void repaired.push(env.name)),
+              recovery: () => Effect.undefined,
+            }),
+          }),
+        },
+      );
+    },
+  );
+
+  it.effect("stays off while LS Manager's lock names a live LS Manager", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const lockDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ls-manager-" });
+      yield* fileSystem.writeFileString(path.join(lockDir, "manager.lock"), String(process.ppid));
+      yield* withLabServant(
+        ({ enable, labservant }) =>
+          Effect.gen(function* () {
+            const blocked = yield* enable();
+            expect(blocked.enabled && blocked.configured).toEqual({
+              ok: false,
+              problem: new LabServantRefusal({ reason: "ls-manager-running" }).message,
+            });
+            expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe(
+              "not-configured",
+            );
+          }),
+        {
+          layer: () => ({
+            lsManagerDataDirs: [lockDir],
+            exec: LabServantExec.makeFake({
+              run: { ps: () => Effect.succeed("bun ls-manager/server/index.ts") },
+            }).layer,
+          }),
+        },
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("waits for running jobs before switching folders, refusing actions meanwhile", () =>
+    withLabServant(({ checkouts, settings, enable, updates, labservant }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* enable();
+        const jobs = yield* LabServantJobs.LabServantJobs;
+        const release = yield* Deferred.make<void>();
+        yield* jobs.enqueue("source", { kind: "x", title: "long" }, () => Deferred.await(release));
+        const otherRoot = path.join(checkouts.base, "other");
+        yield* fileSystem.makeDirectory(otherRoot);
+        yield* settings.set({ environmentsRoot: otherRoot });
+        const switching = yield* nextSnapshot(updates);
+        expect(switching.enabled && switching.configured.ok).toBe(false);
+        expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe(
+          "paths-changing",
+        );
+        yield* Deferred.succeed(release, undefined);
+        const switched = yield* nextSnapshot(updates);
+        expect(switched.enabled && switched.configured).toEqual({ ok: true });
+      }),
+    ),
+  );
+
+  it.effect("sends jobs leaving the window and importNeeded as deltas", () =>
+    withLabServant(
+      ({ updates, enable }) =>
+        Effect.gen(function* () {
+          const ready = yield* enable();
+          expect(ready.enabled && [ready.importNeeded, ready.jobs.length]).toEqual([true, 50]);
+          const store = yield* LabServantStore.LabServantStore;
+          const jobs = yield* LabServantJobs.LabServantJobs;
+
+          yield* store.update({ environments: ["id-new"] }, (state) => {
+            state.environments.push({
+              id: "id-new",
+              name: "labservant.new",
+              path: "/x/labservant.new",
+              client: "ACME",
+              database: "lsm_new",
+              testDatabase: "lsm_new_test",
+              ownedDatabases: [],
+              status: "creating",
+              createdAt: "2026-11-01T00:00:00.000Z",
+              linked: false,
+              sourceDatabase: "labservant_acme",
+            });
+          });
+          const created = yield* nextChanges(updates);
+          expect(created.importNeeded).toBe(false);
+          expect(created.environments?.map((env) => env.id)).toEqual(["id-new"]);
+
+          const job = yield* jobs.enqueue(
+            "source",
+            { kind: "x", title: "newest" },
+            () => Effect.void,
+          );
+          yield* jobs.wait(job.id, "1 minute");
+          const batch = yield* nextChanges(updates);
+          expect(batch.removedJobIds).toEqual(["job-000"]);
+          expect(batch.jobs?.map((summary) => [summary.id, summary.status])).toEqual([
+            [job.id, "done"],
+          ]);
+          expect(batch.importNeeded).toBeUndefined();
+        }),
+      {
+        state: () =>
+          Effect.succeed({
+            version: 4,
+            environments: [],
+            jobs: Array.from({ length: 50 }, (_, index) => finishedJob(index)),
+          }),
+      },
+    ),
+  );
+
+  // A busy machine: every environment checked, ten of the fifty listed jobs failed with long errors.
+  it.effect(
+    "keeps a snapshot of 20 environments and 50 jobs under 64 KB and one change under 8 KB",
+    () =>
+      withLabServant(
+        ({ enable, labservant }) =>
+          Effect.gen(function* () {
+            yield* enable();
+            const observations = yield* LabServantObservations.LabServantObservations;
+            const state = yield* (yield* LabServantStore.LabServantStore).read;
+            for (const env of state.environments)
+              yield* observations.set(env.id, {
+                git: {
+                  branch: "feature/1234-a-fairly-long-branch-name",
+                  head: "0123456789abcdef0123456789abcdef01234567",
+                  changedFiles: 12,
+                  ahead: 3,
+                  behind: 40,
+                  upstream: { ahead: 1, behind: 0 },
+                },
+                health: {
+                  checkedAt: "2026-11-01T00:00:00.000Z",
+                  pendingMigrations: 2,
+                  unknownMigrations: 3,
+                  unknownNames: Array.from(
+                    { length: 3 },
+                    (_, index) => `2026_10_${index}_000000_create_a_table_with_a_long_name`,
+                  ),
+                  errorsLastHour: 4,
+                  vite: "https://labservant.city.test:5173",
+                  envMissing: 3,
+                  anonymized: true,
+                  telescope: false,
+                  debugbar: true,
+                  databaseBytes: 123_456_789,
+                  testDatabaseBytes: 12_345_678,
+                  problems: ["2 migrations are pending", "3 keys are missing from .env"],
+                },
+                dev: { status: "running", externalProcesses: 1 },
+              });
+            const snapshot = yield* labservant.snapshot;
+            const size = (update: LabServantUpdate) => JSON.stringify(encodeUpdate(update)).length;
+            expect(
+              snapshot.enabled && [snapshot.environments.length, snapshot.jobs.length],
+            ).toEqual([20, 50]);
+            expect(size({ _tag: "snapshot", snapshot })).toBeLessThanOrEqual(64 * 1024);
+            if (!snapshot.enabled) return;
+            expect(
+              size({
+                _tag: "changes",
+                environments: [snapshot.environments[0]!],
+                jobs: [snapshot.jobs[0]!],
+              }),
+            ).toBeLessThanOrEqual(8 * 1024);
+          }),
+        {
+          state: (checkouts) =>
+            Effect.forEach(
+              Array.from({ length: 20 }, (_, index) => `city${index}`),
+              (city) =>
+                ownedEnvironment(checkouts, city, {
+                  notes: "n".repeat(120),
+                  pendingReturn: {
+                    commit: "0123456789abcdef0123456789abcdef01234567",
+                    rebuildTests: true,
+                  },
+                }),
+            ).pipe(
+              Effect.map((environments) => ({
+                version: 4,
+                environments,
+                jobs: Array.from({ length: 60 }, (_, index) =>
+                  index % 5 === 0
+                    ? {
+                        ...finishedJob(index, environments[index % 20]!.id),
+                        status: "failed" as const,
+                        error: "e".repeat(6000),
+                      }
+                    : finishedJob(index, environments[index % 20]!.id),
+                ),
+              })),
+            ),
+        },
+      ),
+  );
+});

@@ -582,6 +582,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "labservant-beta",
+    title: msg("LabServant"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta labservant environments checkout database herd ls manager")],
+  },
+  {
+    id: "labservant-source",
+    title: msg("Source checkout"),
+    to: "/settings/labs",
+    // Shown only while LabServant is on, so search lands on the switch that turns it on.
+    targetId: "labservant-beta",
+    scope: "environment",
+    searchTerms: [msg("labservant source checkout folder path clone")],
+  },
+  {
+    id: "labservant-environments",
+    title: msg("Environments folder"),
+    to: "/settings/labs",
+    targetId: "labservant-beta",
+    scope: "environment",
+    searchTerms: [msg("labservant environments folder root path")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
