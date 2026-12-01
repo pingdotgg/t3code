@@ -4,7 +4,15 @@ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -87,8 +95,11 @@ export function WorkflowsPage() {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
-  const select = (next: WorkflowsSearch) =>
+  const hiddenRun = useRef<{ environmentId: EnvironmentId; runId: string } | null>(null);
+  const select = (next: WorkflowsSearch) => {
+    hiddenRun.current = null;
     void navigate({ to: "/workflows", search: next, replace: true });
+  };
   // A level of the page, which the browser's Back should step out of again.
   const go = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
   // Opening a run or file pins the environment it is on, so the same address never means another.
@@ -168,7 +179,12 @@ export function WorkflowsPage() {
     if (runPanelOpen) {
       useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
       selectRun(null);
-    } else selectRun(panelRun.runId);
+      // The unnamed route can preview another run while the panel is hidden.
+      if (search.run !== undefined) hiddenRun.current = { environmentId, runId: search.run };
+    } else {
+      const previous = hiddenRun.current;
+      selectRun(previous?.environmentId === environmentId ? previous.runId : panelRun.runId);
+    }
   };
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || !runPanelAvailable) return;
