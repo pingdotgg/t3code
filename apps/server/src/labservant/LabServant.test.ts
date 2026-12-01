@@ -287,6 +287,14 @@ describe("LabServant", () => {
             expect(
               yield* refusalOf(labservant.act(remove, { _tag: "client", fullAccess: true })),
             ).toBe("approval-unavailable");
+            expect(
+              yield* refusalOf(
+                labservant.act(
+                  { ...remove, confirm: "ghent" },
+                  { _tag: "client", fullAccess: true },
+                ),
+              ),
+            ).toBe("approval-unavailable");
             expect(yield* refusalOf(labservant.act(remove, { _tag: "agent", threadId: "t" }))).toBe(
               "approval-unavailable",
             );

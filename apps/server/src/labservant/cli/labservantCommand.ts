@@ -815,17 +815,12 @@ const logsCommand = Command.make("logs", {
     withTools(
       flags,
       Effect.fn("cli.labservant.logs")(function* (tools) {
-        const { files, entries } = yield* tools.call("logs", {
+        const { file, files, entries } = yield* tools.call("logs", {
           environment: flags.environment,
           limit: flags.limit,
           ...(Option.isSome(flags.file) ? { file: flags.file.value } : {}),
           ...(flags.errors ? { errors: true } : {}),
         });
-        const file =
-          Option.getOrUndefined(flags.file) ??
-          files.find((candidate) => candidate.kind === "laravel")?.path ??
-          files[0]?.path ??
-          null;
         if (flags.json) return yield* printJson({ file, files, entries });
         if (file === null) return yield* Console.log("This checkout has no log files.");
         yield* Console.log(
@@ -1331,8 +1326,10 @@ const importCommand = Command.make("import", {
     withTools(
       flags,
       Effect.fn("cli.labservant.import")(function* (tools) {
-        const stateFile = Option.getOrElse(flags.from, () => "");
-        const result = yield* tools.call("import", { stateFile, dryRun: flags.dryRun });
+        const result = yield* tools.call("import", {
+          ...(Option.isSome(flags.from) ? { stateFile: flags.from.value } : {}),
+          dryRun: flags.dryRun,
+        });
         if (flags.json || result._tag !== "import") return yield* printJson(result);
         const report = result.report;
         yield* Console.log(

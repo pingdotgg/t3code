@@ -575,11 +575,13 @@ const make = Effect.gen(function* () {
       destructive.target === LABSERVANT_SOURCE_TARGET
         ? "labservant"
         : (yield* core.environment(destructive.target)).name;
+    // The server can't tell a person at the CLI from an agent's shell, so no name helps (A1).
+    if (caller._tag === "client")
+      return yield* new LabServantRefusal({ reason: "approval-unavailable", environmentName });
     if (destructive.confirm !== environmentName)
       return yield* new LabServantRefusal({ reason: "confirm-mismatch", environmentName });
     if (caller._tag === "web") return;
-    // The server can't tell a person at the CLI from an agent's shell (A1).
-    if (caller._tag === "client" || caller.approve === undefined)
+    if (caller.approve === undefined)
       return yield* new LabServantRefusal({ reason: "approval-unavailable", environmentName });
     const nonce = yield* random.uuidV4();
     const answer = yield* caller.approve({

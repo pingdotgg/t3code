@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
 
+import { advertisedJsonSchema } from "../../mcp/advertisedJsonSchema.ts";
 import { LabServantToolkit } from "./tools.ts";
 
 const tools = Object.values(LabServantToolkit.tools);
@@ -46,5 +47,9 @@ describe("LabServant MCP tools", () => {
         .map((tool) => tool.name),
     ).toEqual(["environment_remove", "test_database_reset", "client_switch"]);
     for (const tool of tools) expect(tool.description?.length ?? 0).toBeGreaterThan(20);
+  });
+
+  it("advertises every input schema as an object, as MCP clients require", () => {
+    for (const tool of tools) expect(advertisedJsonSchema(tool)).toMatchObject({ type: "object" });
   });
 });

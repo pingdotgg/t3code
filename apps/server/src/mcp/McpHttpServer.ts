@@ -1543,6 +1543,25 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+/**
+ * Another MCP server at `path`, with T3's credentials and auth. `Layer.fresh` gives it its own
+ * `McpServer`, so its tools never join /mcp's list.
+ */
+export const layerSeparateMcpTransport = <RA, RE, RR>(options: {
+  readonly name: string;
+  readonly path: HttpRouter.PathInput;
+  readonly instructions: string;
+  readonly registrations: Layer.Layer<RA, RE, RR>;
+}) =>
+  Layer.fresh(
+    McpServer.layerHttp({
+      ...options,
+      version: packageJson.version,
+      protocols: mcpProtocols,
+      allowSessionTermination: true,
+    }),
+  ).pipe(Layer.provide(layerMcpAuthMiddleware));
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,

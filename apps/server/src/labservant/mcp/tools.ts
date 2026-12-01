@@ -18,9 +18,11 @@ import {
   LabServantTask,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
-/** The `labservant` MCP server's tools. Each maps an `ls-manager` command; handlers live in T6. */
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+
+/** The `labservant` MCP server's tools. Each maps an `ls-manager` command; handlers are in ./handlers.ts. */
 
 const environment = Schema.String.annotate({
   description: "A city (`ghent`), the full name (`labservant.ghent`) or the environment id.",
@@ -38,7 +40,7 @@ const INSPECT_FIRST =
 const ASYNC =
   "Jobs run in the background: follow with `job_wait`. Only status `done` is success; read a failed job's steps with `job` and `output: true` before retrying.";
 const ONE_DATABASE =
-  "Each environment has exactly one application database and one test database. Don't create backup copies or extra schemas on the shared database server.";
+  "Each environment has exactly one application database and one test database. Don't create backup copies, snapshots or extra schemas on the shared database server; for a fallback, export only the tables you need with mysqldump to a file outside the repository and delete it when done.";
 const DESTRUCTIVE =
   "Destroys data. Use only when the user authorized replacing or deleting it. Pass `confirm` with the full environment name; the user is asked to approve every call.";
 
@@ -55,10 +57,14 @@ const tool = <const Name extends string, P extends Schema.Struct.Fields, S exten
 ) =>
   Tool.make(name, {
     description: options.description,
-    parameters: Schema.Struct(options.parameters),
+    // An empty Schema.Struct advertises no `type: "object"`, and MCP clients then reject the server.
+    parameters: (Object.keys(options.parameters).length === 0
+      ? Tool.EmptyParams
+      : Schema.Struct(options.parameters)) as Schema.Struct<P>,
     success: options.success,
     failure: LabServantError,
     failureMode: "return" as const,
+    dependencies: [McpInvocationContext.McpInvocationContext],
   })
     .annotate(Tool.Title, options.title)
     .annotate(Tool.Readonly, options.readonly === true)
@@ -66,7 +72,7 @@ const tool = <const Name extends string, P extends Schema.Struct.Fields, S exten
 
 const LabServantStatusTool = tool("status", {
   title: "LabServant status",
-  description: `Whether LabServant is on and set up, the source checkout, every environment and recent jobs. ${INSPECT_FIRST}`,
+  description: `Whether LabServant is on and set up, the source checkout, every environment and recent jobs. ${INSPECT_FIRST} Leave other checkouts and the original client databases untouched.`,
   parameters: {},
   success: LabServantSnapshot,
   readonly: true,
@@ -166,6 +172,9 @@ const LabServantLogsTool = tool("logs", {
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
   },
   success: Schema.Struct({
+    file: Schema.NullOr(Schema.String).annotate({
+      description: "The log these entries come from; null when the checkout has none.",
+    }),
     files: Schema.Array(LabServantLogFile),
     entries: Schema.Array(LabServantLogEntry),
   }),
@@ -197,14 +206,14 @@ const LabServantEnvironmentCreateTool = tool("environment_create", {
 
 const LabServantSourceUpdateTool = tool("source_update", {
   title: "Update the source checkout",
-  description: `Fast-forwards the source checkout's master and migrates its local database. ${ASYNC}`,
+  description: `Fast-forwards the source checkout's master and migrates its local database. Check the source's configured database with \`status\` first. ${ASYNC}`,
   parameters: {},
   success: jobResult,
 });
 
 const LabServantTestTool = tool("test", {
   title: "Run tests",
-  description: `Runs tests on the environment's own test database. Give a \`filter\` or a \`path\` (\`tests/…Test.php\`) that exists in that checkout. Read the summary's Tests line. ${ASYNC}`,
+  description: `Runs tests on the environment's own test database. Give a \`filter\` or a \`path\` (\`tests/…Test.php\`). A named file must exist in that environment's checkout: switch the environment to the branch that has the test (commit and push it first), or check the path. Read the summary's Tests line. ${ASYNC}`,
   parameters: {
     environment: target,
     filter: Schema.optional(Schema.String),
@@ -215,7 +224,7 @@ const LabServantTestTool = tool("test", {
 
 const LabServantTestCommitTool = tool("test_commit", {
   title: "Test a commit",
-  description: `Tests a commit made in a worktree of the environment's clone while the environment stays on master; refuses unless the checkout is clean on master. Never migrates the application database; rebuilds the test database only when the commit's migrations differ; always returns to master. The summary's last line is \`PASS <sha> …\` or \`FAIL <sha> …\`; anything else means the commit could not be tested. Name test files where you can: without files or a filter it runs the full default set. ${ASYNC}`,
+  description: `Tests a commit made in a worktree of the environment's clone (no push needed) while the environment stays on master; refuses unless the checkout is clean on master, so return it with \`git\` op \`master\` first. Never migrates the application database; rebuilds the test database only when the commit's migrations differ; always returns to master. The summary's last line is \`PASS <sha> …\` or \`FAIL <sha> …\`; anything else means the commit could not be tested. Name test files where you can: without files or a filter it runs the full default set. ${ASYNC}`,
   parameters: {
     environment,
     commit: Schema.String,
@@ -227,7 +236,7 @@ const LabServantTestCommitTool = tool("test_commit", {
 
 const LabServantTaskRunTool = tool("task_run", {
   title: "Run a task",
-  description: `Starts one of the commands \`tasks\` lists. ${ASYNC}`,
+  description: `Starts one of the commands \`tasks\` lists, such as test-tia, tests-changed, pint or stan. ${ASYNC}`,
   parameters: { environment: target, taskId: Schema.String },
   success: jobResult,
 });
@@ -258,7 +267,7 @@ const LabServantComposerTool = tool("composer", {
 
 const LabServantGitTool = tool("git", {
   title: "Git in an environment",
-  description: `fetch, pull, merge-master, switch (\`branch\`, \`create\`), checkout (\`ref\`: a branch's latest commit or a SHA, detached, for a browser check) and master (back to master). All refuse uncommitted changes, refresh dependencies and run new migrations on both databases unless \`migrate: false\`. ${ASYNC}`,
+  description: `fetch, pull, merge-master, switch (\`branch\`, \`create\`), checkout (\`ref\`: a branch's latest commit or a SHA, detached, for a browser check) and master (back to master). All refuse uncommitted changes, refresh dependencies and run new migrations on both databases unless \`migrate: false\`. Back to master keeps a branch's migrations in the application database and rebuilds the test database when migrations differ. ${ASYNC}`,
   parameters: {
     environment,
     op: LabServantGitOp,
@@ -272,7 +281,7 @@ const LabServantGitTool = tool("git", {
 
 const LabServantEnvironmentMaintainTool = tool("environment_maintain", {
   title: "Maintain an environment",
-  description: `migrate (also the test database; if the summary says the test database was NOT migrated, reset it before trusting tests), clear-config, dump-autoload, resume (finish an interrupted setup) and stable-database (rename an older suffixed database to the fixed name). ${ASYNC}`,
+  description: `migrate (also the test database; if the summary says the test database was NOT migrated, reset it with \`test_database_reset\` before trusting tests), clear-config, dump-autoload, resume (finish an interrupted setup) and stable-database (rename an older suffixed database to the fixed name). ${ASYNC}`,
   parameters: {
     environment: target,
     action: Schema.Literals([...LabServantRoutine.literals, "resume", "stable-database"]),
@@ -342,9 +351,17 @@ const LabServantImportTool = tool("import", {
   title: "Import LS Manager state",
   description:
     "Adopts LS Manager's environments and finished jobs. `dryRun` lists what would be imported and any path mismatches. Refuses while LS Manager runs or once LabServant has state.",
-  parameters: { stateFile: Schema.String, dryRun: Schema.optional(Schema.Boolean) },
+  parameters: {
+    stateFile: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "LS Manager's state.json. Defaults to the newest version 4 file LabServant finds.",
+      }),
+    ),
+    dryRun: Schema.optional(Schema.Boolean),
+  },
   success: LabServantActionResult,
-});
+}).annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 export const LabServantToolkit = Toolkit.make(
   LabServantStatusTool,

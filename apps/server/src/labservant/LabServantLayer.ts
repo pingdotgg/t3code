@@ -22,7 +22,6 @@ import * as LabServantSettings from "./LabServantSettings.ts";
 import * as LabServantSource from "./LabServantSource.ts";
 import * as LabServantStore from "./LabServantStore.ts";
 import * as LabServantSync from "./LabServantSync.ts";
-import * as LabServantMcp from "./mcp/LabServantMcp.ts";
 
 // Each tier sees every tier below it. A feature that needs another feature goes a tier above it.
 const infrastructure = Layer.mergeAll(
@@ -64,7 +63,7 @@ const features = Layer.mergeAll(
 );
 
 /** LabServant, provided once in server.ts. Cheap to build: nothing runs until it is turned on. */
-export const layer = Layer.merge(LabServant.layer, LabServantMcp.layer).pipe(
+export const layer = LabServant.layer.pipe(
   Layer.provideMerge(LabServantMonitor.layer),
   Layer.provideMerge(features),
 );

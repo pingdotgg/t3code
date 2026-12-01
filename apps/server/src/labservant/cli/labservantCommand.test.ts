@@ -174,6 +174,7 @@ const defaultReplies: Record<string, Reply> = {
   job: (input) => ({ job: input.output === true ? failed : withoutOutput(failed) }),
   job_wait: () => ({ job: summaryOf(failed) }),
   logs: () => ({
+    file: "storage/logs/laravel.log",
     files: [
       {
         path: "storage/logs/laravel.log",
