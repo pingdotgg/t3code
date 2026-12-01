@@ -327,7 +327,7 @@ describe("SlackReads.listConversations cache", () => {
     { infoUnavailable: false, name: "Ada Park", unreadCount: 1 },
     { infoUnavailable: true, name: null, unreadCount: null },
   ])(
-    "shares one search and row preparation between concurrent list requests with info unavailable: $infoUnavailable",
+    "shares one search, and one row preparation unless its lookup failed, between concurrent list requests with info unavailable: $infoUnavailable",
     ({ infoUnavailable, name, unreadCount }) =>
       Effect.gen(function* () {
         const release = yield* Deferred.make<void>();
@@ -355,8 +355,41 @@ describe("SlackReads.listConversations cache", () => {
         expect(yield* Fiber.join(first)).toStrictEqual(expected);
         expect(yield* Fiber.join(second)).toStrictEqual(expected);
         expect(argsOf("slack_search")).toHaveLength(1);
-        expect(argsOf("slack_get_channel_info")).toStrictEqual([{ channel_id: "DADA" }]);
+        expect(argsOf("slack_get_channel_info")).toStrictEqual(
+          infoUnavailable
+            ? [{ channel_id: "DADA" }, { channel_id: "DADA" }]
+            : [{ channel_id: "DADA" }],
+        );
       }),
+  );
+
+  it.effect("rebuilds a row whose conversation lookup failed on the next call", () =>
+    Effect.gen(function* () {
+      let infoAvailable = false;
+      const unavailable = new SlackError({ reason: "unavailable", message: "offline" });
+      const { reads, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_get_channel_info: (args) =>
+          infoAvailable
+            ? directoryHandlers.slack_get_channel_info!(args)
+            : Effect.fail(unavailable),
+        slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
+      });
+
+      const first = yield* reads.listConversations({ tab: "dms" });
+      expect(first.degraded).toBe(true);
+      expect(first.rows[0]?.unreadCount).toBeNull();
+
+      infoAvailable = true;
+      const retried = yield* reads.listConversations({ tab: "dms" });
+      expect(retried.rows).toStrictEqual([adaRow]);
+      expect(retried.degraded).toBe(false);
+      expect(argsOf("slack_search")).toHaveLength(1);
+
+      const infoCalls = argsOf("slack_get_channel_info").length;
+      yield* reads.listConversations({ tab: "dms" });
+      expect(argsOf("slack_get_channel_info")).toHaveLength(infoCalls);
+    }),
   );
 
   it.effect("refetches when invalidated while a fetch was in flight", () =>
@@ -1198,6 +1231,12 @@ describe("SlackReads.readConversation", () => {
       label: "a one-character inline name without a user id",
       message: { author_name: "Q", bot_id: "BBOT" },
       author: { name: "Q", isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "Slackbot with an inline name and no bot id",
+      message: { author_name: "Slackbot", user: "USLACKBOT" },
+      author: { id: "USLACKBOT", name: "Slackbot", isBot: true },
       profileCalls: [],
     },
     {

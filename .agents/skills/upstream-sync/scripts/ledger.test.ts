@@ -325,6 +325,7 @@ describe("revertSkipped", () => {
     expect(revertSkipped({ cwd: fixture.dir, ledgerPath })).toEqual({
       reverted: 2,
       alreadyDone: 0,
+      alreadyUndone: [],
     });
     expect(fixture.git("rev-list", "--count", `${merged}..HEAD`)).toBe("2");
     expect(fixture.git("log", "-1", "--format=%B", "HEAD~1")).toBe(
@@ -340,6 +341,7 @@ describe("revertSkipped", () => {
     expect(revertSkipped({ cwd: fixture.dir, ledgerPath })).toEqual({
       reverted: 0,
       alreadyDone: 2,
+      alreadyUndone: [],
     });
     expect(fixture.git("rev-parse", "HEAD")).toBe(reverted);
   });
@@ -371,7 +373,84 @@ describe("revertSkipped", () => {
     expect(revertSkipped({ cwd: fixture.dir, ledgerPath })).toEqual({
       reverted: 0,
       alreadyDone: 1,
+      alreadyUndone: [],
     });
+  });
+
+  it("records a skip whose revert is empty instead of failing and leaving a revert in progress", () => {
+    using fixture = createFixture();
+    const { upstream } = fixture;
+    const ledger = draft(fixture);
+    mergeUpstream(fixture);
+    fixture.git("rm", "server/status.txt");
+    fixture.git("commit", "-m", "chore: drop the upstream status endpoint");
+    const undone = fixture.git("rev-parse", "HEAD");
+    const ledgerPath = writeLedger(fixture, ledger, {
+      [upstream.status]: "the fork serves its own status page",
+    });
+
+    expect(revertSkipped({ cwd: fixture.dir, ledgerPath })).toEqual({
+      reverted: 0,
+      alreadyDone: 0,
+      alreadyUndone: ["#102"],
+    });
+    expect(NodeFS.existsSync(NodePath.join(fixture.dir, ".git", "REVERT_HEAD"))).toBe(false);
+    expect(fixture.git("rev-list", "--count", `${undone}..HEAD`)).toBe("1");
+    expect(fixture.git("log", "-1", "--format=%B")).toContain("Already undone, nothing to revert.");
+    expect(fixture.git("log", "-1", "--format=%B")).toContain(
+      `Upstream-Sync-Skip: ${upstream.status}`,
+    );
+    expect(fixture.git("status", "--porcelain", "--untracked-files=no")).toBe("");
+
+    const recorded = fixture.git("rev-parse", "HEAD");
+    expect(revertSkipped({ cwd: fixture.dir, ledgerPath })).toEqual({
+      reverted: 0,
+      alreadyDone: 1,
+      alreadyUndone: [],
+    });
+    expect(fixture.git("rev-parse", "HEAD")).toBe(recorded);
+  });
+
+  it("commits only the revert when the ledger is already staged", () => {
+    using fixture = createFixture();
+    const ledger = draft(fixture);
+    mergeUpstream(fixture);
+    const ledgerPath = writeLedger(fixture, ledger, { [fixture.upstream.status]: "not needed" });
+    fixture.git("add", "--", ledgerPath);
+
+    expect(revertSkipped({ cwd: fixture.dir, ledgerPath }).reverted).toBe(1);
+    expect(fixture.git("show", "--name-only", "--format=", "HEAD")).toBe("server/status.txt");
+    expect(fixture.git("status", "--porcelain", "--", ledgerPath)).toBe(
+      `?? ${LEDGER_DIR}/${DATE}.md`,
+    );
+  });
+
+  it("prints conflicted paths with non-ASCII names unquoted", () => {
+    using repo = createRepo();
+    const name = "docs/café.md";
+    const base = repo.commit("chore: initial import", { [name]: "zero\n" });
+    repo.git("switch", "-c", "fork");
+    repo.git("switch", "upstream");
+    const skipped = repo.commit("docs: reword the cafe page (#107)", { [name]: "two\n" });
+    repo.git("switch", "fork");
+    repo.git("merge", "--no-ff", "--no-edit", "upstream");
+    repo.commit("docs: fork rewrites the cafe page", { [name]: "three\n" });
+    const ledger = draftLedger({ cwd: repo.dir, into: base, upstream: "upstream", date: DATE });
+    if (ledger === null) throw new Error("expected a ledger");
+    const file = NodePath.join(repo.dir, LEDGER_DIR, `${DATE}.md`);
+    NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+    const rows = ledger.rows.map((row) => ({
+      ...row,
+      decision: "skip" as const,
+      reason: "the fork keeps its cafe page",
+    }));
+    NodeFS.writeFileSync(file, renderLedger({ ...ledger, rows }));
+    expect(rows.map((row) => row.commit)).toEqual([skipped]);
+
+    const error = thrown(() => revertSkipped({ cwd: repo.dir, ledgerPath: file }));
+    if (!(error instanceof RevertConflictError)) throw error;
+    expect(error.paths).toEqual([name]);
+    expect(error.message).toContain(`git add -- '${name}'`);
   });
 });
 

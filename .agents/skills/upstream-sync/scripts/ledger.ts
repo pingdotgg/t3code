@@ -85,7 +85,12 @@ function git(cwd: string, args: ReadonlyArray<string>, okStatuses: ReadonlyArray
   if (result.error) throw new GitCommandError(`${command}: ${result.error.message}`);
   const status = result.status ?? -1;
   if (!okStatuses.includes(status)) {
-    throw new GitCommandError(`${command} exited ${status}: ${result.stderr.trim()}`);
+    // git prints some failures ("nothing to commit") on stdout, so stderr alone can be empty.
+    const detail = [result.stderr, result.stdout]
+      .map((text) => text.trim())
+      .filter((text) => text.length > 0)
+      .join("\n");
+    throw new GitCommandError(`${command} exited ${status}: ${detail}`);
   }
   return { status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -304,13 +309,15 @@ function shellQuote(value: string): string {
   return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function revertMessage(row: LedgerRow, date: string): string {
-  return `revert: skip upstream ${rowLabel(row)} from sync ${date}\n\n${row.reason}\n\n${TRAILER_KEY}: ${row.commit}\n`;
+function revertMessage(row: LedgerRow, date: string, nothingToRevert: boolean): string {
+  const note = nothingToRevert ? "Already undone, nothing to revert.\n\n" : "";
+  return `revert: skip upstream ${rowLabel(row)} from sync ${date}\n\n${row.reason}\n\n${note}${TRAILER_KEY}: ${row.commit}\n`;
 }
 
 export function revertSkipped(input: { cwd: string; ledgerPath: string }): {
   reverted: number;
   alreadyDone: number;
+  alreadyUndone: ReadonlyArray<string>;
 } {
   const { cwd } = input;
   const ledgerPath = NodePath.resolve(cwd, input.ledgerPath);
@@ -362,19 +369,35 @@ export function revertSkipped(input: { cwd: string; ledgerPath: string }): {
 
   let reverted = 0;
   let alreadyDone = 0;
+  const alreadyUndone: Array<string> = [];
+  let ledgerUnstaged = !insideRepo;
   for (const row of skips.toReversed()) {
     if (done.has(row.commit)) {
       alreadyDone += 1;
       continue;
     }
-    NodeFS.writeFileSync(messagePath, revertMessage(row, ledger.date));
+    if (!ledgerUnstaged) {
+      // `git commit` takes the whole index, so a ledger the person already staged would land in the first revert commit.
+      const ledgerSpec = `:(top,literal)${ledgerFromTop}`;
+      if (git(cwd, ["diff", "--cached", "--quiet", "--", ledgerSpec], [0, 1]).status === 1) {
+        git(cwd, ["restore", "--staged", "--", ledgerSpec]);
+      }
+      ledgerUnstaged = true;
+    }
+    NodeFS.writeFileSync(messagePath, revertMessage(row, ledger.date, false));
     const parents = git(cwd, ["rev-list", "--parents", "-n", "1", row.commit]).stdout.trim();
     const mainline = parents.split(" ").length > 2 ? ["-m", "1"] : [];
     const revert = git(cwd, ["revert", "--no-commit", ...mainline, row.commit], [0, 1]);
     if (revert.status !== 0) {
-      const paths = lines(git(cwd, ["diff", "--name-only", "--diff-filter=U"]).stdout);
+      const paths = git(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"])
+        .stdout.split("\0")
+        .filter((path) => path.length > 0);
       if (paths.length === 0) {
-        throw new GitCommandError(`git revert ${row.commit} failed: ${revert.stderr.trim()}`);
+        const detail = [revert.stderr, revert.stdout]
+          .map((text) => text.trim())
+          .join(" ")
+          .trim();
+        throw new GitCommandError(`git revert ${row.commit} failed: ${detail}`);
       }
       const ledgerArg = insideRepo ? ledgerFromTop : ledgerPath;
       throw new RevertConflictError({
@@ -392,10 +415,18 @@ export function revertSkipped(input: { cwd: string; ledgerPath: string }): {
         messagePath,
       });
     }
+    if (git(cwd, ["diff", "--cached", "--quiet"], [0, 1]).status === 0) {
+      // An empty revert still leaves REVERT_HEAD set; the trailer commit records the row as handled.
+      git(cwd, ["revert", "--quit"]);
+      NodeFS.writeFileSync(messagePath, revertMessage(row, ledger.date, true));
+      git(cwd, ["commit", "--allow-empty", "-F", messagePath]);
+      alreadyUndone.push(rowLabel(row));
+      continue;
+    }
     git(cwd, ["commit", "-F", messagePath]);
     reverted += 1;
   }
-  return { reverted, alreadyDone };
+  return { reverted, alreadyDone, alreadyUndone };
 }
 
 const USAGE = `Usage:
@@ -412,7 +443,8 @@ draft   Write ${LEDGER_DIR}/<date>.md listing every first-parent upstream
 revert  Revert every skip row in the ledger, newest first, one commit each,
         with the row's reason and an ${TRAILER_KEY}: <sha> trailer. Rows whose
         trailer is already on HEAD are skipped, so re-run it after finishing
-        a conflicted revert by hand.
+        a conflicted revert by hand. A revert that changes nothing (already
+        undone) is recorded with an empty commit carrying the same trailer.
 
 Exit codes: 0 success, 1 a git command failed, 2 bad input or refused,
 3 a revert stopped on a conflict.`;
@@ -465,6 +497,11 @@ function runRevert(args: ReadonlyArray<string>): number {
   if (!values.ledger) throw new LedgerInputError("revert needs --ledger <path>");
   const result = revertSkipped({ cwd: process.cwd(), ledgerPath: values.ledger });
   console.log(`reverted ${result.reverted}, already done ${result.alreadyDone}`);
+  for (const label of result.alreadyUndone) {
+    console.log(
+      `upstream ${label}: already undone, nothing to revert (recorded with an empty commit)`,
+    );
+  }
   return 0;
 }
 

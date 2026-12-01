@@ -1096,6 +1096,12 @@ describe("SlackActivity catch-up", () => {
 
   it.effect.each([
     {
+      label: "Slackbot with an inline name and no bot flag",
+      hit: { author_name: "Slackbot", author_user_id: "USLACKBOT" },
+      author: { id: "USLACKBOT", name: "Slackbot", isBot: true },
+      profileCalls: [],
+    },
+    {
       label: "an inline name with a malformed user id",
       hit: { author_name: "  Guest  ", author_user_id: "invalid" },
       author: { name: "Guest", isBot: false },
