@@ -137,23 +137,25 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     setDescriptionDismissed(false);
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted item into view and keeps its tooltip closed while focus is elsewhere
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
     if (!props.activeItemId || !listRef.current) return;
-    const focused = listRef.current.ownerDocument.activeElement;
-    if (
-      focused &&
-      focused !== focused.ownerDocument.body &&
-      !isOwnFocusTarget(listRef.current, props.listId, focused)
-    ) {
-      setDescriptionDismissed(true);
-    }
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
     el?.scrollIntoView({ block: "nearest" });
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
+  }, [props.activeItemId]);
+
+  // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
+  useEffect(() => {
+    const list = listRef.current;
+    if (!props.activeItemId || !list) return;
+    if (!isOwnFocusTarget(list, props.listId, list.ownerDocument.activeElement)) {
+      setDescriptionDismissed(true);
+    }
   }, [props.activeItemId, props.listId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a modal or outside focus must close the portaled tooltip too
