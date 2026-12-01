@@ -854,71 +854,36 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
-  --color-warning-foreground: light-dark(
-    oklch(from var(--warning-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--warning-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))
-        h
-    )
-  );
+  --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
-  --color-error-foreground: light-dark(
-    oklch(from var(--error-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--error-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h
-    )
-  );
+  --color-error-foreground: var(--error-foreground);
   --color-tool-error-icon: var(--tool-error-icon);
   --color-error: var(--error);
   --color-update-foreground: var(--update-foreground);
   --color-update: var(--update);
-  --color-success-foreground: light-dark(
-    oklch(from var(--success-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--success-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))
-        h
-    )
-  );
+  --color-success-foreground: var(--success-foreground);
   --color-success: var(--success);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
-  --color-info-foreground: light-dark(
-    oklch(from var(--info-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--info-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h
-    )
-  );
+  --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
-  --color-destructive-foreground: light-dark(
-    oklch(from var(--destructive-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--destructive-foreground) max(l, var(--text-floor, 0.78))
-        min(c, var(--text-chroma, 0.4)) h
-    )
-  );
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--ring);
   --color-input: var(--contrast-input);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
-  /* Text only: the fill hue at a lightness that reads on this scope's surfaces. */
-  --text-color-destructive: light-dark(
-    oklch(from var(--destructive) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(from var(--destructive) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h)
-  );
+  /* Text only; named themes set --destructive-text and --primary-text. */
+  --text-color-destructive: var(--destructive-text, var(--destructive));
   --color-destructive-fill-foreground: var(--destructive-fill-foreground);
   --color-accent-foreground: var(--contrast-accent-foreground);
   --color-accent: var(--accent);
-  --color-muted-foreground: color-mix(
-    in oklab,
-    var(--contrast-muted-foreground),
-    var(--contrast-foreground) var(--muted-lift, 0%)
-  );
+  --color-muted-foreground: var(--contrast-muted-foreground);
   /* Text tiers around muted: strong for titles and the current item, dim for
      meta, captions, section labels and chevrons. */
   --color-strong-foreground: var(--contrast-strong-foreground);
@@ -929,13 +894,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-settings-icon-fill: var(--settings-icon-fill);
   --color-settings-inactive-dot: var(--settings-inactive-dot);
   --color-merged: var(--merged);
-  --color-merged-foreground: light-dark(
-    oklch(from var(--merged-foreground) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(
-      from var(--merged-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))
-        h
-    )
-  );
+  --color-merged-foreground: var(--merged-foreground);
   --color-muted: var(--muted);
   --color-placeholder: var(--contrast-placeholder);
   --color-secondary-label: var(--contrast-secondary-label);
@@ -943,10 +902,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
-  --text-color-primary: light-dark(
-    oklch(from var(--primary) min(l, var(--text-ceiling, 0.5)) c h),
-    oklch(from var(--primary) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h)
-  );
+  --text-color-primary: var(--primary-text, var(--primary));
   --color-popover-foreground: var(--contrast-popover-foreground);
   --color-popover: var(--popover);
   --color-card: var(--card);
@@ -1586,12 +1542,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 @utility surface-outline {
-  --muted-lift: 35%;
   border-color: var(--outline-stroke, var(--contrast-border)) !important;
   background: var(--outline-fill, transparent);
 }
 @utility surface-badge {
-  --muted-lift: 35%;
   background: var(--badge-background, var(--badge-neutral-fill, var(--badge-neutral)));
   box-shadow: var(--badge-shadow, none);
 }
@@ -2851,14 +2805,8 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --lit-shadow: 0 1px 2px #0000000b;
     --lit-hover-fill: linear-gradient(#090909, #090909);
     --lit-hover-shadow: 0 1px 3px #0000000d;
-    --destructive-fill: linear-gradient(
-      oklch(from #e5484d min(l, 0.55) c h),
-      oklch(from #e5484d min(l, 0.55) c h)
-    );
-    --destructive-hover-fill: linear-gradient(
-      oklch(from #e5484d min(l, 0.52) c h),
-      oklch(from #e5484d min(l, 0.52) c h)
-    );
+    --destructive-fill: linear-gradient(#e5484d, #e5484d);
+    --destructive-hover-fill: linear-gradient(#ec5a5e, #ec5a5e);
     --destructive-rim: linear-gradient(180deg, #ffb3ae, #e5484d00);
     --pill-fill: linear-gradient(#efefef, #efefef);
     --pill-shadow: 0 1px 3px #00000011;
@@ -3108,14 +3056,13 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
    portaled mobile sheets and the settings navigation. */
 @layer palette {
   [data-app-sidebar] {
-    --text-ceiling: 0.45;
     --sidebar-thread-title-foreground: var(--app-theme-text, #18181b);
     --sidebar-shelf-foreground: var(--app-theme-sidebar-muted-foreground, #71717a);
     --sidebar-status-input: #4f46e5;
     --background: var(--app-chrome-background);
     --foreground: #1c1c1c;
     --muted-foreground: #5f5f5f;
-    --dim-foreground: #7f7f7f;
+    --dim-foreground: #868686;
     --strong-foreground: #111111;
     --sidebar-foreground: var(--foreground);
     --sidebar-muted-foreground: var(--muted-foreground);
@@ -3244,13 +3191,10 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
       color-mix(in srgb, var(--primary) 0%, transparent)
     );
     --lit-hover-fill: linear-gradient(var(--message-action-hover), var(--message-action-hover));
-    --destructive-fill: linear-gradient(
-      oklch(from var(--destructive) min(l, 0.55) c h),
-      oklch(from var(--destructive) min(l, 0.55) c h)
-    );
+    --destructive-fill: linear-gradient(var(--destructive), var(--destructive));
     --destructive-hover-fill: linear-gradient(
-      oklch(from var(--destructive) min(l, 0.52) c h),
-      oklch(from var(--destructive) min(l, 0.52) c h)
+      color-mix(in srgb, var(--destructive) 90%, white),
+      color-mix(in srgb, var(--destructive) 90%, white)
     );
     --destructive-rim: linear-gradient(
       180deg,
@@ -3455,19 +3399,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     }
   }
 
-  /* Colored labels clamp to --text-floor in dark. A named theme lifts its overlays and
-     cards off the canvas, and its sidebar sits close to them, so labels there start lighter,
-     with the chroma sRGB holds at that lightness. */
-  html[data-theme-id]:not([data-theme-id=""]) .surface-popover,
-  html[data-theme-id]:not([data-theme-id=""]) .surface-palette,
-  html[data-theme-id]:not([data-theme-id=""]) .surface-dialog,
-  html[data-theme-id]:not([data-theme-id=""]) .surface-tooltip,
-  html[data-theme-id]:not([data-theme-id=""]) .surface-card,
-  html[data-theme-id]:not([data-theme-id=""]) [data-app-sidebar] {
-    --text-floor: 0.86;
-    --text-chroma: 0.08;
-  }
-
   /* One rule per surface: a variant under a selector list compiles to one :is() that
    every element tries. */
   html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] {
@@ -3512,6 +3443,45 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
         --contrast-placeholder: var(--overlay-placeholder);
         --contrast-secondary-label: var(--overlay-secondary-label);
         --contrast-icon-muted: var(--overlay-icon-muted);
+      }
+    }
+  }
+
+  /* --primary and --destructive are fills in named themes; their text keeps the
+   hue at a readable lightness. Re-resolved where a subtree redefines --primary.
+   One rule per subject: a variant under a selector list compiles to one :is() that
+   every element tries. The root repeats [data-theme-id] to keep the list's specificity. */
+  html[data-theme-id]:not([data-theme-id=""]) {
+    &[data-theme-id] {
+      @variant light {
+        --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
+        --destructive-text: oklch(from var(--destructive) min(l, 0.55) c h);
+      }
+      @variant dark {
+        --primary-text: oklch(from var(--primary) max(l, 0.76) c h);
+        --destructive-text: oklch(from var(--destructive) max(l, 0.76) c h);
+      }
+    }
+
+    & [data-chrome-scope] {
+      @variant light {
+        --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
+        --destructive-text: oklch(from var(--destructive) min(l, 0.55) c h);
+      }
+      @variant dark {
+        --primary-text: oklch(from var(--primary) max(l, 0.76) c h);
+        --destructive-text: oklch(from var(--destructive) max(l, 0.76) c h);
+      }
+    }
+
+    & [data-app-sidebar] {
+      @variant light {
+        --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
+        --destructive-text: oklch(from var(--destructive) min(l, 0.55) c h);
+      }
+      @variant dark {
+        --primary-text: oklch(from var(--primary) max(l, 0.76) c h);
+        --destructive-text: oklch(from var(--destructive) max(l, 0.76) c h);
       }
     }
   }
@@ -3691,10 +3661,7 @@ html[data-theme-id="t3-chat"] {
     --accent: var(--app-theme-accent-surface);
     --accent-foreground: var(--app-theme-accent-surface-foreground);
     --muted: var(--app-theme-muted);
-    --muted-foreground: light-dark(
-      oklch(from var(--app-theme-muted-foreground) min(l, 0.5) c h),
-      var(--app-theme-muted-foreground)
-    );
+    --muted-foreground: var(--app-theme-muted-foreground);
     --secondary-label: var(--app-theme-secondary-label);
     --border: var(--app-theme-border);
     --input: var(--app-theme-input);
@@ -3984,16 +3951,6 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --raised-hover-fill: linear-gradient(var(--accent), var(--accent));
     --raised-rim: linear-gradient(var(--border), var(--border));
     --raised-hover-rim: var(--raised-rim);
-    --lit-fill: linear-gradient(var(--primary), var(--primary));
-    --lit-hover-fill: linear-gradient(
-      color-mix(in srgb, var(--primary) 90%, white),
-      color-mix(in srgb, var(--primary) 90%, white)
-    );
-    --lit-rim: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--primary) 45%, white),
-      color-mix(in srgb, var(--primary) 0%, transparent)
-    );
   }
 }
 
@@ -5123,7 +5080,6 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
       color-mix(in srgb, var(--info) 12%, var(--flat-high))
     );
     --button-pill-fill: var(--raised-fill);
-    --button-pill-foreground: var(--contrast-foreground);
     --button-pill-rim: var(--ss-none);
     --button-pill-shadow: 0 0 #0000;
     --media-control-rim: transparent;
