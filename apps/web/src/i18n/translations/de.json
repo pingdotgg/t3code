@@ -13283,5 +13283,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
   "0ab16faca23d31b4": "An Chat anhängen",
   "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut.",
-  "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst"
+  "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
+  "8f1c3bf726fbd234": "Berechtigungen konnten nicht geändert werden",
+  "b7f33ae4b1f74d1d": "Dieser Thread behält seine aktuellen Berechtigungen. {detail}"
 }

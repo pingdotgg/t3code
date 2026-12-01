@@ -2169,6 +2169,57 @@ it.effect("refuses a limited caller's answer to a turn started above its limit",
   }),
 );
 
+// regression: #29632 a permission pick must not end a turn the picking client has not seen start
+it.effect("refuses a keep-running-turn mode change that would detach a running session", () =>
+  Effect.gen(function* () {
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("mode-pick-mid-turn");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const session = (yield* orchestrator.getThreadProjection(threadId)).providerSessions[0]!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("no-in-session-mode-switch"),
+            type: "provider-session.updated",
+            threadId,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...session,
+              capabilities: {
+                ...session.capabilities,
+                sessions: {
+                  ...session.capabilities.sessions,
+                  supportsRuntimeModeSwitchInSession: false,
+                },
+              },
+            },
+          },
+        ],
+      });
+
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("pick"),
+          threadId,
+          runtimeMode: "approval-required",
+          keepRunningTurn: true,
+        })
+        .pipe(Effect.flip);
+      assert.ok(refused._tag === "OrchestratorDispatchError");
+      assert.include(String(refused.cause), "would end the current turn");
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const kept = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(kept.thread.runtimeMode, "full-access");
+      assert.equal(kept.providerSessions[0]?.status, session.status);
+      assert.equal(kept.runs[0]?.status, "running");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // regression: #39404 a later agent message steers ahead of one queued behind /compact
 it.effect("delivers agent messages queued behind /compact before a later one steers", () =>
   Effect.gen(function* () {

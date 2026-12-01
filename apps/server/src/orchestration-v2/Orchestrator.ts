@@ -5058,6 +5058,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
         });
       }
+      if (
+        command.type === "thread.runtime-mode.set" &&
+        command.keepRunningTurn === true &&
+        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
+          isActiveRun,
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Changing permissions now would end the current turn. Wait for it to finish, or press Stop, then try again.",
+        });
+      }
       // The provider context holds only the active and target provider threads; a session kept
       // busy by an earlier queued hand-off owns neither, so probe every thread of this one.
       const { providerThreads } = yield* projectionStore

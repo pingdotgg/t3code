@@ -5,6 +5,7 @@ import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { useApplyThreadRuntimeModePick } from "./useApplyThreadRuntimeModePick";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -94,13 +95,20 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const applyThreadRuntimeModePick = useApplyThreadRuntimeModePick();
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
-    if (mode === runtimeMode) return;
+    if (mode === runtimeMode) {
+      // Re-picking a mode an earlier build left only in the draft saves it to the thread.
+      if (!isLocalDraftThread) void applyThreadRuntimeModePick(composerDraftTarget, mode);
+      return;
+    }
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     setComposerDraftRuntimeMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
+    } else {
+      void applyThreadRuntimeModePick(composerDraftTarget, mode);
     }
     scheduleComposerFocus();
   };

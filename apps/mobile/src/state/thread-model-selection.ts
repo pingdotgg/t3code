@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ModelSelection,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 
@@ -17,6 +18,7 @@ import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
   releaseComposerDraftModelSelection,
+  releaseComposerDraftRuntimeMode,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
 
@@ -64,6 +66,44 @@ export function selectThreadModel(
         m(msg("Could not apply model selection")),
         m(
           msg("This model pick was not saved. {detail}", {
+            detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+          }),
+        ),
+      );
+    }
+  });
+}
+
+/** Sets an existing thread's permission pick on the thread, so any next turn runs with it. */
+export function selectThreadRuntimeMode(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  runtimeMode: RuntimeMode,
+): void {
+  const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  updateComposerDraftSettings(threadKey, { runtimeMode });
+  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (!thread) return;
+  if (thread.runtimeMode === runtimeMode) {
+    releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
+    return;
+  }
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setRuntimeMode,
+    {
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, runtimeMode, keepRunningTurn: true },
+    },
+    { label: "change permissions", reportFailure: true, reportDefect: true },
+  ).then((result) => {
+    // Released on the reply either way: the picker shows the mode the thread really has.
+    releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
+    if (result._tag !== "Success") {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        m(msg("Could not change permissions")),
+        m(
+          msg("This thread keeps its current permissions. {detail}", {
             detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           }),
         ),

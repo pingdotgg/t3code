@@ -3699,6 +3699,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
+    /** Refuses the change when applying it would end a running turn. */
+    keepRunningTurn: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
