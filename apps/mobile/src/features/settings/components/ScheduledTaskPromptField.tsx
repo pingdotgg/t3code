@@ -36,7 +36,7 @@ export function ScheduledTaskPromptField(props: {
       </Text>
       <View className="flex-row items-end">
         <TextInput
-          accessibilityLabel={gt("Prompt")}
+          accessibilityLabel={gt`Prompt`}
           value={props.value}
           onChangeText={props.onChange}
           selection={props.selection}
@@ -45,7 +45,7 @@ export function ScheduledTaskPromptField(props: {
           multiline
           scrollEnabled
           textAlignVertical="top"
-          placeholder={gt("What should the agent do each time?")}
+          placeholder={gt`What should the agent do each time?`}
           placeholderTextColorClassName="accent-foreground-muted"
           className="max-h-40 min-h-24 min-w-0 flex-1 font-sans text-base text-foreground"
         />
