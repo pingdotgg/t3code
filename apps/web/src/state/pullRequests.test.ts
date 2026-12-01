@@ -211,51 +211,6 @@ describe("pull request summary cache", () => {
   });
 });
 
-effectIt.effect(
-  "shares observed status across host aliases and keeps distinct hosts separate",
-  () =>
-    Effect.gen(function* () {
-      const environmentId = EnvironmentId.make("multi-host-status");
-      const github = {
-        ...summary({ state: "merged" }),
-        host: "github.com",
-        projectTitle: "demo",
-        author: null,
-        isDraft: false,
-        mergeability: "mergeable",
-        additions: 0,
-        deletions: 0,
-        createdAt: "2026-09-01T00:00:00Z",
-        viewerReviewRequested: false,
-        labels: [],
-      } satisfies PullRequestListEntry;
-      const bitbucket = {
-        ...github,
-        provider: SourceControlProviderKind.make("bitbucket"),
-        host: "bitbucket.org",
-        url: "https://bitbucket.org/acme/widget/pull-requests/7",
-        state: "open",
-      } satisfies PullRequestListEntry;
-      yield* listObservation.onAnswer!(
-        { environmentId, input: { state: "all", involvement: "all" } },
-        {
-          viewers: {},
-          providers: [],
-          entries: [github, bitbucket],
-          errors: [],
-          truncated: false,
-          nextCursors: {},
-        },
-        registry,
-      );
-      expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
-      expect(
-        useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
-          ?.state,
-      ).toBe("open");
-    }),
-);
-
 describe("pull request observations", () => {
   const fromSummary = (value: PullRequestSummary, observedAt: number) =>
     observePullRequestMetadata({ metadata: null, checks: null }, observed(value, observedAt));
@@ -394,6 +349,39 @@ describe("pull request list answers across a reload", () => {
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
+
+  effectIt.effect(
+    "shares observed status across host aliases and keeps distinct hosts separate",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("multi-host-status");
+        const github = { ...listEntry(7), state: "merged" } satisfies PullRequestListEntry;
+        const bitbucket = {
+          ...github,
+          provider: SourceControlProviderKind.make("bitbucket"),
+          host: "bitbucket.org",
+          url: "https://bitbucket.org/pingdotgg/t3code/pull-requests/7",
+          state: "open",
+        } satisfies PullRequestListEntry;
+        yield* listObservation.onAnswer!(
+          { environmentId, input: { state: "all", involvement: "all" } },
+          {
+            viewers: {},
+            providers: [],
+            entries: [github, bitbucket],
+            errors: [],
+            truncated: false,
+            nextCursors: {},
+          },
+          registry,
+        );
+        expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
+            ?.state,
+        ).toBe("open");
+      }),
+  );
 
   it("restores every environment's first page as one merged list without stale failures or cursors", () => {
     const storage = makeStorage();
