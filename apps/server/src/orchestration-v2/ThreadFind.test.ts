@@ -1083,6 +1083,52 @@ describe("V2 history materialization", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([false, true])(
+    "bounds detached payload reads even if the page anchor rolled back (%s)",
+    (rollback) =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const cutoffRun = RunId.make("run:detached-cutoffs");
+        const text = "漢".repeat(200_000);
+        const items = Array.from({ length: 1_500 }, (_, ordinal) => {
+          const entry = item(`jump:${ordinal}`, ordinal, ordinal < 4 ? text : `Answer ${ordinal}`);
+          return ordinal === 35 || ordinal === 355 ? { ...entry, runId: cutoffRun } : entry;
+        });
+        yield* commit([run(threadId, cutoffRun, 2)]);
+        yield* putItems(items);
+        if (rollback)
+          yield* commit([{ ...run(threadId, cutoffRun, 2, "rolled_back"), type: "run.updated" }]);
+
+        const cursor = encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: "jump:1499",
+          position: 1499,
+        });
+        const payloadIds = new Set<string>();
+        const page = yield* projection
+          .getThreadHistoryPage(threadId, cursor, "jump:4", false, "detached")
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              const [query, params] = statement.compile();
+              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+                for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
+                  payloadIds.add(source.id);
+              }
+              return Effect.succeed(statement);
+            }),
+          );
+        assert.isTrue(page.detached);
+        assert.isTrue(page.items.some((row) => row.sourceItemId === "jump:4"));
+        assert.isTrue(payloadIds.has("jump:3"));
+        assert.isFalse(payloadIds.has("jump:0"));
+        assert.isAtMost(
+          Buffer.byteLength(JSON.stringify(page.items)),
+          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("pages long turns without duplicating or skipping messages", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

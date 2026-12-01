@@ -91,7 +91,9 @@ describe("threadHistoryMerge", () => {
     expect(applyHistoryRangeMeta(history, [request, row(4000)], page, "before-4000")).toMatchObject(
       {
         historyCursor: "before-1000",
-        gaps: [{ seamItemId: "item-4000", cursor: "before-4000", ordinal: 4001 }],
+        gaps: [
+          { seamItemId: "item-4000", cursor: "before-4000", ordinal: 4001, afterOrdinal: 1500 },
+        ],
       },
     );
   });
@@ -101,7 +103,7 @@ describe("threadHistoryMerge", () => {
       ...EMPTY_THREAD_HISTORY_META,
       historyCursor: "before-10",
       hasMoreHistory: true,
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91 }],
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91, afterOrdinal: 11 }],
     };
     const page = { items: [row(10)], nextCursor: null, hasMoreHistory: false };
     expect(applyHistoryRangeMeta(history, [row(10), row(90)], page, "before-90")).toMatchObject({
@@ -113,7 +115,7 @@ describe("threadHistoryMerge", () => {
   it("continues filling a gap after its seam row disappears", () => {
     const history = {
       ...EMPTY_THREAD_HISTORY_META,
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91 }],
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91, afterOrdinal: 11 }],
     };
     const visible = [row(10), row(100)];
     const rows = visible.map((row) => ({ id: row.sourceItemId, ordinal: row.item.ordinal }));
@@ -122,7 +124,7 @@ describe("threadHistoryMerge", () => {
     ]);
     const page = { items: [row(70)], nextCursor: "before-70", hasMoreHistory: true };
     expect(applyHistoryRangeMeta(history, visible, page, "before-90").gaps).toEqual([
-      { cursor: "before-70", seamItemId: "item-70", ordinal: 71 },
+      { cursor: "before-70", seamItemId: "item-70", ordinal: 71, afterOrdinal: 11 },
     ]);
   });
 
@@ -131,12 +133,14 @@ describe("threadHistoryMerge", () => {
       ...EMPTY_THREAD_HISTORY_META,
       historyCursor: "before-10",
       hasMoreHistory: true,
-      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900 }],
+      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 }],
     };
     const visible = [row(9), row(19), row(1725), row(1799)];
     const overlap = { items: visible.slice(2), nextCursor: "before-1726", hasMoreHistory: true };
     const next = applyHistoryRangeMeta(history, visible, overlap, "before-900");
-    expect(next.gaps).toEqual([{ cursor: "before-1726", seamItemId: "item-899", ordinal: 900 }]);
+    expect(next.gaps).toEqual([
+      { cursor: "before-1726", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 },
+    ]);
 
     const fill = {
       items: [row(19), row(20), row(298)],
@@ -147,6 +151,54 @@ describe("threadHistoryMerge", () => {
       historyCursor: "before-10",
     });
     expect(applyHistoryRangeMeta(next, visible, fill, "before-1726").gaps).toBeUndefined();
+  });
+
+  it("advances only the part of a gap covered by a page, even when it overlaps live rows", () => {
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 20 }],
+    };
+    const visible = [row(19), row(824), row(849), row(899)];
+    const fetched = {
+      items: Array.from({ length: 75 }, (_, offset) => row(824 + offset)),
+      nextCursor: "before-825",
+      hasMoreHistory: true,
+    };
+    const partial = applyHistoryRangeMeta(history, visible, fetched, "before-900");
+    expect(partial.gaps).toEqual([
+      { cursor: "before-825", seamItemId: "item-824", ordinal: 825, afterOrdinal: 20 },
+    ]);
+
+    const fill = {
+      items: Array.from({ length: 805 }, (_, offset) => row(19 + offset)),
+      nextCursor: "before-20",
+      hasMoreHistory: true,
+    };
+    expect(
+      applyHistoryRangeMeta(partial, [row(19), ...fetched.items, row(899)], fill, "before-825")
+        .gaps,
+    ).toBeUndefined();
+  });
+
+  it("splits at the top cursor even when a live row appears before it", () => {
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-900",
+      hasMoreHistory: true,
+      topSeam: { seamItemId: "item-899", ordinal: 900 },
+    };
+    const visible = [row(849), row(899)];
+    const detached = {
+      items: [row(579), row(849)],
+      nextCursor: "before-580",
+      hasMoreHistory: true,
+      detached: true as const,
+    };
+    expect(applyHistoryRangeMeta(history, visible, detached, "before-900")).toMatchObject({
+      historyCursor: "before-580",
+      topSeam: { seamItemId: "item-579", ordinal: 580 },
+      gaps: [{ cursor: "before-900", seamItemId: "item-899", ordinal: 900, afterOrdinal: 850 }],
+    });
   });
 
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
@@ -250,24 +302,26 @@ describe("threadHistoryMerge", () => {
     expect(history).toMatchObject({
       historyCursor: "before-10",
       hasMoreHistory: true,
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91 }],
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 20, ordinal: 91 }],
     });
 
     // A second jump inside that gap splits it in two.
     land(page(50, 59, true), "before-90");
     expect(history.gaps).toEqual([
-      { cursor: "before-50", seamItemId: "item-50", ordinal: 51 },
-      { cursor: "before-90", seamItemId: "item-90", ordinal: 91 },
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-90", seamItemId: "item-90", afterOrdinal: 60, ordinal: 91 },
     ]);
 
     // Filling the lower gap moves its seam up, then closes it once a page reaches held rows.
     land(page(70, 89), "before-90");
     expect(history.gaps).toEqual([
-      { cursor: "before-50", seamItemId: "item-50", ordinal: 51 },
-      { cursor: "before-70", seamItemId: "item-70", ordinal: 71 },
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-70", seamItemId: "item-70", ordinal: 71, afterOrdinal: 60 },
     ]);
     land(page(58, 69), "before-70");
-    expect(history.gaps).toEqual([{ cursor: "before-50", seamItemId: "item-50", ordinal: 51 }]);
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+    ]);
 
     // A fill that runs past the stretch above it closes that gap and loads on above it.
     const filled = land(page(5, 49), "before-50");
@@ -282,7 +336,7 @@ describe("threadHistoryMerge", () => {
     land({ ...page(40, 49, true), items: [request as never, ...rows(40, 49)] }, "before-90");
     expect(history).toMatchObject({
       historyCursor: "before-40",
-      gaps: [{ cursor: "before-90", seamItemId: "item-90", ordinal: 91 }],
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
     });
   });
 

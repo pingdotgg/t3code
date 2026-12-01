@@ -61,6 +61,7 @@ import {
   holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  oldestHistorySeam,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -122,13 +123,14 @@ function startsTurn(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
-function historyMetaFromCachedSnapshot(
-  snapshot: OrchestrationV2ThreadDetailSnapshot,
-): ThreadHistoryMeta {
+function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
+  const topSeam =
+    historyCursor === null ? undefined : oldestHistorySeam(snapshot.projection.visibleTurnItems);
   return {
     historyCursor,
+    ...(topSeam === undefined ? {} : { topSeam }),
     hasMoreHistory,
     loading: false,
     error: null,
@@ -312,7 +314,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: Option.none(),
         history: Option.match(cached, {
           onNone: () => EMPTY_THREAD_HISTORY_META,
-          onSome: historyMetaFromCachedSnapshot,
+          onSome: historyMetaFromSnapshot,
         }),
         sequence: initialSequence,
       };
@@ -372,7 +374,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         committed,
         snapshot.projection,
         snapshot.snapshotSequence,
-        historyMetaFromCachedSnapshot(snapshot),
+        historyMetaFromSnapshot(snapshot),
       )
     )
       return;
@@ -385,7 +387,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committed,
               snapshot.projection,
               snapshot.snapshotSequence,
-              historyMetaFromCachedSnapshot(snapshot),
+              historyMetaFromSnapshot(snapshot),
             )
           )
             return;
@@ -623,10 +625,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return [{ _tag: "delete" }, current];
       }
 
-      // Incomplete progressive windows only (hasMore or open cursor). Do not
-      // use expanded: it remains true after the last page as a cache marker.
+      // Expanded can remain true after the last page. Only unloaded history needs partial updates.
       const partial =
-        current.history.hasMoreHistory || current.history.historyCursor !== null
+        current.history.hasMoreHistory ||
+        current.history.historyCursor !== null ||
+        (current.history.gaps?.length ?? 0) > 0
           ? {
               partialTimeline: true as const,
               latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
@@ -712,19 +715,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         item.historyCursor !== undefined ||
         item.hasMoreHistory !== undefined ||
         item.latestLocalTurnOrdinal !== undefined;
+      const projection = boundedSnapshotProjection(item);
       yield* setThread(
-        boundedSnapshotProjection(item),
+        projection,
         hasProgressiveHistory
-          ? {
-              history: {
-                historyCursor: item.historyCursor ?? null,
-                hasMoreHistory: item.hasMoreHistory ?? false,
-                loading: false,
-                error: null,
-                expanded: false,
-                latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null,
-              },
-            }
+          ? { history: historyMetaFromSnapshot({ ...item, projection }) }
           : { resetHistory: true },
       );
       return;
@@ -1186,14 +1181,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
-                      ? {
-                          historyCursor: httpResult.history.historyCursor,
-                          hasMoreHistory: httpResult.history.hasMoreHistory,
-                          loading: false,
-                          error: null,
-                          expanded: false,
-                          latestLocalTurnOrdinal: httpResult.history.latestLocalTurnOrdinal ?? null,
-                        }
+                      ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
                   yield* setThread(httpResult.snapshot.projection, { history });
                   yield* remember;

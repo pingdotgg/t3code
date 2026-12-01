@@ -10,11 +10,15 @@ export type ThreadHistoryGapSeam = {
   readonly ordinal: number;
 };
 
-/** The skipped rows before a seam, which `cursor` loads from the newest back. */
-export type ThreadHistoryGap = ThreadHistoryGapSeam & { readonly cursor: string };
+/** The skipped rows strictly between `afterOrdinal` and the seam, loaded from the newest back. */
+export type ThreadHistoryGap = ThreadHistoryGapSeam & {
+  readonly afterOrdinal: number;
+  readonly cursor: string;
+};
 
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
+  readonly topSeam?: ThreadHistoryGapSeam;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
@@ -23,6 +27,13 @@ export type ThreadHistoryMeta = {
   /** In timeline order. Only a thread of its own rows has any: their ordinals place a page. */
   readonly gaps?: ReadonlyArray<ThreadHistoryGap>;
 };
+
+export function oldestHistorySeam(
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): ThreadHistoryGapSeam | undefined {
+  const first = items.find((row) => row.item.type !== "run_interrupt_request");
+  return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+}
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
 export function holdsHistoryCursor(history: ThreadHistoryMeta, cursor: string): boolean {
@@ -248,12 +259,16 @@ export function mergeOlderSubagentsIntoProjection(
 export function applyHistoryPageMeta(
   current: ThreadHistoryMeta,
   page: {
+    readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
     readonly nextCursor: string | null;
     readonly hasMoreHistory: boolean;
   },
 ): ThreadHistoryMeta {
+  const topSeam =
+    page.nextCursor === null ? undefined : (oldestHistorySeam(page.items) ?? current.topSeam);
   return {
     historyCursor: page.nextCursor,
+    ...(topSeam === undefined ? {} : { topSeam }),
     hasMoreHistory: page.hasMoreHistory,
     loading: false,
     error: null,
@@ -282,73 +297,73 @@ export function applyHistoryRangeMeta(
   // A page carries the stop requests its results need from outside its range. They are
   // rows to show, and say nothing of where the page starts.
   const range = page.items.filter((row) => row.item.type !== "run_interrupt_request");
-  const loaded = visible.filter((row) => row.item.type !== "run_interrupt_request");
-  const loadedIds = new Set(loaded.map((row) => row.sourceItemId));
-  const fresh = range.filter((row) => !loadedIds.has(row.sourceItemId));
   const reachesStart = !page.hasMoreHistory || page.nextCursor === null;
   let historyCursor = current.historyCursor;
+  let topSeam = current.topSeam;
   let hasMoreHistory = current.hasMoreHistory;
   const gaps: ThreadHistoryGap[] = [];
-  const first = loaded[0];
+  const first = topSeam ?? oldestHistorySeam(visible);
   const stretches = [
     ...(current.hasMoreHistory && current.historyCursor !== null && first !== undefined
       ? [
           {
             top: true,
             cursor: current.historyCursor,
-            seamItemId: first.sourceItemId,
-            ordinal: first.item.ordinal,
-            above: -1,
+            ...first,
+            afterOrdinal: -1,
           },
         ]
       : []),
-    ...(current.gaps ?? []).map((gap, index, all) => ({
-      ...gap,
-      top: false,
-      above: Math.max(
-        all[index - 1]?.ordinal ?? -1,
-        loaded.findLast((row) => row.item.ordinal < gap.ordinal)?.item.ordinal ?? -1,
-      ),
-    })),
+    ...(current.gaps ?? []).map((gap) => ({ ...gap, top: false })),
   ];
-  for (const { top, cursor, seamItemId, ordinal: below, above } of stretches) {
-    const landed = fresh.filter((row) => row.item.ordinal > above && row.item.ordinal < below);
+  for (const { top, cursor, seamItemId, ordinal, afterOrdinal } of stretches) {
+    const inside = (row: OrchestrationV2ProjectedTurnItem) =>
+      row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
+    const firstCovered = range.find(inside);
+    const lastCovered = range.findLast(inside);
     const requested = cursor === requestCursor && page.detached !== true;
-    const coversStart = reachesStart || range.some((row) => row.item.ordinal <= above);
-    if (landed.length === 0) {
-      if (top && reachesStart) {
-        historyCursor = null;
-        hasMoreHistory = false;
-      } else if (top && requested) {
-        historyCursor = page.nextCursor;
-        hasMoreHistory = page.hasMoreHistory;
-      } else if (!top && (!requested || !coversStart)) {
-        // A cursor issued before the server kept seam ordinals can land on newer held rows.
+    const coversStart = reachesStart || range.some((row) => row.item.ordinal <= afterOrdinal);
+    const coversEnd = requested || range.some((row) => row.item.ordinal >= ordinal);
+
+    if (top) {
+      if (reachesStart || requested || firstCovered !== undefined) {
+        historyCursor = reachesStart ? null : page.nextCursor;
+        hasMoreHistory = !reachesStart;
+        if (reachesStart) topSeam = undefined;
+        else if (firstCovered !== undefined) {
+          topSeam = { seamItemId: firstCovered.sourceItemId, ordinal: firstCovered.item.ordinal };
+        }
+      }
+    } else if (firstCovered !== undefined) {
+      if (!coversStart && page.nextCursor !== null) {
         gaps.push({
-          cursor: requested ? (page.nextCursor ?? cursor) : cursor,
-          seamItemId,
-          ordinal: below,
+          cursor: page.nextCursor,
+          seamItemId: firstCovered.sourceItemId,
+          ordinal: firstCovered.item.ordinal,
+          afterOrdinal,
         });
       }
-      continue;
-    }
-    const openAbove = !coversStart;
-    const openBelow = !requested && !range.some((row) => row.item.ordinal >= below);
-    if (top) {
-      historyCursor = openAbove ? page.nextCursor : null;
-      hasMoreHistory = openAbove;
-    } else if (openAbove && page.nextCursor !== null) {
-      const seam = landed[0]!;
+    } else if (!coversStart || !coversEnd) {
+      // An older positional cursor can land above its seam after new activity.
       gaps.push({
-        cursor: page.nextCursor,
-        seamItemId: seam.sourceItemId,
-        ordinal: seam.item.ordinal,
+        cursor: requested ? (page.nextCursor ?? cursor) : cursor,
+        seamItemId,
+        ordinal,
+        afterOrdinal,
       });
     }
-    if (openBelow) gaps.push({ cursor, seamItemId, ordinal: below });
+    if (!coversEnd && lastCovered !== undefined) {
+      gaps.push({
+        cursor,
+        seamItemId,
+        ordinal,
+        afterOrdinal: lastCovered.item.ordinal,
+      });
+    }
   }
   return {
     historyCursor,
+    ...(topSeam === undefined ? {} : { topSeam }),
     hasMoreHistory,
     loading: false,
     error: null,

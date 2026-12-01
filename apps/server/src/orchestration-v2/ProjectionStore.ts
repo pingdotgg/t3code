@@ -8172,7 +8172,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               return loaded.reverse();
             });
-            const jumping = throughEntryId !== undefined && workMode !== "work";
+            const jumping = retainEntryId !== undefined && workMode !== "work";
             const items = yield* jumping ? materializeJump : materialize(candidates);
             const bounded = selectRecentTimelineWindow({
               items,
@@ -8247,11 +8247,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread_id = ${threadId} AND json_extract(payload_json, '$.forkedFrom.type') IS 'run'`;
         if (forked.length > 0) return null;
         const ordinalOf = (rows: ReadonlyArray<{ ordinal: number }>) => rows[0]?.ordinal;
-        const from = ordinalOf(
-          yield* sql<{ ordinal: number }>`
+        const from =
+          ordinalOf(
+            yield* sql<{ ordinal: number }>`
             SELECT ordinal FROM orchestration_v2_projection_turn_items
             WHERE turn_item_id = ${decoded.success.si} AND thread_id = ${threadId}`,
-        );
+          ) ?? decoded.success.o;
         const target =
           ordinalOf(
             yield* sql<{ ordinal: number }>`
@@ -8304,23 +8305,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : yield* sql<{ rows: number }>`
                 SELECT COUNT(*) AS rows FROM orchestration_v2_projection_turn_items
                 WHERE thread_id = ${threadId} AND ordinal > ${target} AND ordinal < ${turn.ordinal}`;
-        const ends = [
+        const primary =
           turn !== undefined &&
           (reach === undefined || reach.rows * 2 >= THREAD_HISTORY_DETACHED_LEAD_ROWS)
-            ? turn.id
-            : lead?.id,
-          // A page also stops at its size bound, which can come before it reaches the match.
-          near?.id,
-        ];
-        for (const end of new Set(ends)) {
+            ? turn
+            : lead;
+        // A page can hit its byte bound before reaching the match. Retry with a closer boundary.
+        for (const end of [primary, near?.id === primary?.id ? undefined : near]) {
           if (end === undefined) continue;
           const page = yield* readThreadHistoryPage(
             threadId,
             encodeThreadHistoryCursor({
               snapshotSequence: 0,
               sourceThreadId: threadId,
-              sourceItemId: TurnItemId.make(end),
+              sourceItemId: TurnItemId.make(end.id),
               position: 0,
+              ordinal: end.ordinal,
             }),
             undefined,
             conversationOnly,

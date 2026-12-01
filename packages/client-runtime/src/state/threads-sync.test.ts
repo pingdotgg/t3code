@@ -2189,7 +2189,7 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect("leaves a gap below a page far back, and fills it from the rows it held", () =>
+  it.effect.each([false, true])("fills gaps with history start reached: %s", (reachesStart) =>
     Effect.gen(function* () {
       const command = (id: string, ordinal: number) => ({
         id,
@@ -2241,13 +2241,17 @@ describe("EnvironmentThreads", () => {
                 : { items: [projected(late)], nextCursor: "before-late" }
               : {
                   items: [projected(target)],
-                  nextCursor: "before-target",
+                  nextCursor: reachesStart ? null : "before-target",
                   ...(through === null ? {} : { detached: true }),
                 };
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
-              Response.json({ ...page, snapshotSequence: 14, hasMoreHistory: true }),
+              Response.json({
+                ...page,
+                snapshotSequence: 14,
+                hasMoreHistory: page.nextCursor !== null,
+              }),
             ),
           );
         }),
@@ -2280,16 +2284,36 @@ describe("EnvironmentThreads", () => {
         rows: [target.id, recent.id],
         history: {
           loading: false,
-          historyCursor: "before-target",
-          hasMoreHistory: true,
-          gaps: [{ cursor: "top-cursor", seamItemId: recent.id }],
+          historyCursor: reachesStart ? null : "before-target",
+          hasMoreHistory: !reachesStart,
+          gaps: [{ cursor: "top-cursor", seamItemId: recent.id, afterOrdinal: 1 }],
         },
       });
 
-      expect(yield* harness.loadEarlier(between.id, { detach: true })).toEqual({ _tag: "loaded" });
+      const lateUpdate = yield* decodeProjectedTurnItem(projected(late)).pipe(Effect.orDie);
+      yield* Queue.offer(harness.inputs, {
+        kind: "event",
+        sequence: 15,
+        event: {
+          id: EventId.make("late-gap-update"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: v2Now,
+          payload: lateUpdate.item,
+        },
+      });
+      yield* Queue.offer(harness.inputs, titleUpdated("After the late update", 16));
+      yield* awaitThreadState(harness.observed, (value) => value.sequence === 16);
+      expect((yield* shown).rows).toEqual([target.id, recent.id]);
+
+      expect(yield* harness.loadEarlier(between.id, { detach: true })).toEqual({
+        _tag: "loaded",
+      });
       expect(yield* shown).toMatchObject({
         rows: [target.id, between.id, late.id, recent.id],
-        history: { gaps: [{ cursor: "before-between", seamItemId: between.id }] },
+        history: {
+          gaps: [{ cursor: "before-between", seamItemId: between.id, afterOrdinal: 1 }],
+        },
       });
 
       expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: between.id })).toEqual({
@@ -2299,8 +2323,8 @@ describe("EnvironmentThreads", () => {
       expect(filled.rows).toEqual([target.id, between.id, late.id, recent.id]);
       expect(filled.history.gaps).toBeUndefined();
       expect(filled.history).toMatchObject({
-        historyCursor: "before-target",
-        hasMoreHistory: true,
+        historyCursor: reachesStart ? null : "before-target",
+        hasMoreHistory: !reachesStart,
       });
       expect(requests).toEqual([
         { cursor: "top-cursor", through: target.id, detach: "1" },
