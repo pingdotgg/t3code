@@ -224,12 +224,16 @@ export function issueTrackerTypedScope(
   return { key, addable: bound.length <= MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES };
 }
 
-export function hasIssueTrackerTeams(
-  tracker: IssueTrackerConnection,
-  bindings: IssueTrackerConnectionList["bindings"],
-): boolean {
-  return (
-    tracker.scopes.length > 0 ||
-    Object.values(bindings).some((binding) => issueTrackerBindingIsFor(binding, tracker))
-  );
+/** A project's picks in one line: the first scope's name, then how many more. */
+export function issueTrackerBindingLabel(
+  tracker: Pick<IssueTrackerConnection, "scopes">,
+  bound: ReadonlyArray<string>,
+  resolve: MFunctionType = mFallback,
+): string {
+  const [first] = bound;
+  if (first === undefined) return resolve(msg("Not bound"));
+  const name = tracker.scopes.find((scope) => scope.key === first)?.name ?? first;
+  return bound.length === 1
+    ? name
+    : resolve(msg("{name} +{count}", { name, count: bound.length - 1 }));
 }

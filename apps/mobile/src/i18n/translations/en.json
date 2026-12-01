@@ -5887,5 +5887,6 @@
   "be51891e6589402e": "Enter a {scope} key",
   "fd10a6cedc151e06": "Enter a {scope} key…",
   "c786d935105e042a": "For a {tracker} {scope} that is not listed. Its key starts its issue keys, like ENG in ENG-123.",
-  "f03f24ad60753854": "Add"
+  "f03f24ad60753854": "Add",
+  "333912b654161239": "{name} +{count}"
 }

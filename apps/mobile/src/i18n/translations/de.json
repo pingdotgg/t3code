@@ -5885,5 +5885,6 @@
   "be51891e6589402e": "{scope}-Schlüssel eingeben",
   "fd10a6cedc151e06": "{scope}-Schlüssel eingeben…",
   "c786d935105e042a": "Für {tracker} {scope}, das nicht aufgeführt ist. Der Schlüssel steht am Anfang der Vorgangsschlüssel, etwa ENG in ENG-123.",
-  "f03f24ad60753854": "Hinzufügen"
+  "f03f24ad60753854": "Hinzufügen",
+  "333912b654161239": "{name} +{count}"
 }

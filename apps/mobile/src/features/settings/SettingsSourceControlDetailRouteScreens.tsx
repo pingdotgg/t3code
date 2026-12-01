@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
-  hasIssueTrackerTeams,
   issueTrackerBindings,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -205,7 +204,7 @@ export function SettingsIssueTrackerRouteScreen({
               disabled={disabled}
             />
           </SettingsSection>
-          {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
+          {usable ? (
             <SettingsSection
               title={gt("Projects")}
               footer={gt(

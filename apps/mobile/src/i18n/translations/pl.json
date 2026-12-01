@@ -5887,5 +5887,6 @@
   "be51891e6589402e": "Wpisz klucz ({scope})",
   "fd10a6cedc151e06": "Wpisz klucz ({scope})…",
   "c786d935105e042a": "Dla elementu {scope} w {tracker}, którego nie ma na liście. Klucz to początek kluczy zgłoszeń, np. ENG w ENG-123.",
-  "f03f24ad60753854": "Dodaj"
+  "f03f24ad60753854": "Dodaj",
+  "333912b654161239": "{name} +{count}"
 }

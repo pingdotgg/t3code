@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   boundIssueTrackerScopes,
-  hasIssueTrackerTeams,
+  issueTrackerBindingLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
@@ -348,7 +348,7 @@ function ProjectBindings({
   const busy = saving || (held && refreshing);
   const bound = (projectId: ProjectId) =>
     picks[projectId] ?? boundIssueTrackerScopes(tracker, bindings[projectId]);
-  if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
+  if (projects.length === 0) return null;
 
   const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
     if (busy) return;
@@ -414,6 +414,7 @@ export function ScopePicker({
   readonly onChange: (scopes: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [query, setQuery] = useState("");
   const options = issueTrackerScopeOptions(tracker, value);
   const typed = issueTrackerTypedScope(options, value, query);
@@ -446,11 +447,12 @@ export function ScopePicker({
           scope: tracker.scopeNoun,
           project,
         })}
+        title={value.length > 1 ? value.map(nameOf).join(", ") : undefined}
         render={<Button variant="outline" size="sm" />}
         className="w-full justify-between @min-[32rem]/settings-row:w-56"
       >
         <span className="min-w-0 flex-1 truncate text-left">
-          {value.length === 0 ? gt("Not bound") : value.map(nameOf).join(", ")}
+          {issueTrackerBindingLabel(tracker, value, messages)}
         </span>
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </ComboboxTrigger>

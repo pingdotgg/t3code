@@ -5879,5 +5879,6 @@
   "be51891e6589402e": "Escribe una clave de {scope}",
   "fd10a6cedc151e06": "Escribir una clave de {scope}…",
   "c786d935105e042a": "Para un {scope} de {tracker} que no aparece en la lista. Su clave es el inicio de las claves de sus incidencias, como ENG en ENG-123.",
-  "f03f24ad60753854": "Añadir"
+  "f03f24ad60753854": "Añadir",
+  "333912b654161239": "{name} +{count}"
 }

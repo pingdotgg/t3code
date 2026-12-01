@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   boundIssueTrackerScopes,
+  issueTrackerBindingLabel,
   issueTrackerBindingFor,
   issueTrackerScopeOptions,
   issueTrackerTypedScope,
@@ -74,5 +75,16 @@ describe("boundIssueTrackerScopes", () => {
     expect(binding).toEqual({ ...second, scope: "ENG", additionalScopes: ["OPS"] });
     expect(boundIssueTrackerScopes(second, binding)).toEqual(["ENG", "OPS"]);
     expect(boundIssueTrackerScopes({ tracker }, binding)).toEqual([]);
+  });
+});
+
+describe("issueTrackerBindingLabel", () => {
+  const tracker = { scopes: [{ key: "ENG", name: "Engineering" }] };
+
+  it("names the first pick and counts the rest", () => {
+    expect(issueTrackerBindingLabel(tracker, [])).toBe("Not bound");
+    expect(issueTrackerBindingLabel(tracker, ["ENG"])).toBe("Engineering");
+    expect(issueTrackerBindingLabel(tracker, ["ENG", "YUZU", "OPS"])).toBe("Engineering +2");
+    expect(issueTrackerBindingLabel(tracker, ["YUZU", "ENG"])).toBe("YUZU +1");
   });
 });

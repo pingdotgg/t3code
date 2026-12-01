@@ -5885,5 +5885,6 @@
   "be51891e6589402e": "Ange en {scope}-nyckel",
   "fd10a6cedc151e06": "Ange en {scope}-nyckel…",
   "c786d935105e042a": "För ett {scope} i {tracker} som inte finns i listan. Nyckeln inleder ärendenycklarna, som ENG i ENG-123.",
-  "f03f24ad60753854": "Lägg till"
+  "f03f24ad60753854": "Lägg till",
+  "333912b654161239": "{name} +{count}"
 }

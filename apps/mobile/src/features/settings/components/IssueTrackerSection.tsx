@@ -1,5 +1,6 @@
 import {
   boundIssueTrackerScopes,
+  issueTrackerBindingLabel,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
@@ -278,6 +279,7 @@ export function IssueTrackerProjectRows(props: {
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, tracker } = props;
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
@@ -374,13 +376,7 @@ export function IssueTrackerProjectRows(props: {
           icon="folder"
           label={project.title}
           valuePosition="trailing"
-          value={
-            value.length === 0
-              ? gt("Not bound")
-              : value
-                  .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                  .join(", ")
-          }
+          value={issueTrackerBindingLabel(tracker, value, messages)}
           disabled={locked}
         />
       </Menu>

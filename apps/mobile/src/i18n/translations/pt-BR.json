@@ -5879,5 +5879,6 @@
   "be51891e6589402e": "Digite uma chave de {scope}",
   "fd10a6cedc151e06": "Digitar uma chave de {scope}…",
   "c786d935105e042a": "Para um {scope} do {tracker} que não está na lista. A chave é o início das chaves das issues, como ENG em ENG-123.",
-  "f03f24ad60753854": "Adicionar"
+  "f03f24ad60753854": "Adicionar",
+  "333912b654161239": "{name} +{count}"
 }

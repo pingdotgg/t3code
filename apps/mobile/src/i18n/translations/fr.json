@@ -5879,5 +5879,6 @@
   "be51891e6589402e": "Saisir une clé de {scope}",
   "fd10a6cedc151e06": "Saisir une clé de {scope}…",
   "c786d935105e042a": "Pour un {scope} {tracker} absent de la liste. Sa clé commence les clés de ses tickets, comme ENG dans ENG-123.",
-  "f03f24ad60753854": "Ajouter"
+  "f03f24ad60753854": "Ajouter",
+  "333912b654161239": "{name} +{count}"
 }
