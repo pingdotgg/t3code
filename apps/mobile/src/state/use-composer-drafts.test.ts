@@ -914,6 +914,82 @@ describe("mobile composer drafts", () => {
     expect(captureComposerDraftInsertion(key)).toMatchObject({ start: caret, end: caret });
   });
 
+  describe("image chips without prompt text", () => {
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      fileUri: "file:///photo.png",
+      previewUri: "file:///photo.png",
+    };
+    const pickedImage = {
+      id: "picked-image",
+      type: "file" as const,
+      name: "scan.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 4,
+      fileUri: "file:///scan.jpg",
+    };
+    const video = {
+      id: "clip",
+      type: "file" as const,
+      name: "clip.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 4,
+      fileUri: "file:///clip.mp4",
+    };
+    const notes = {
+      id: "notes",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
+
+    it("attaches images to an empty prompt without chips and keeps chips for other files", () => {
+      const key = "environment-1:image-only-draft";
+      expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
+        0,
+      );
+      const draft = getComposerDraftSnapshot(key);
+      expect(draft.text).toBe(
+        "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+      );
+      expect(draft.context?.records).toEqual([
+        expect.objectContaining({ kind: "file", attachmentId: "clip" }),
+        expect.objectContaining({ kind: "file", attachmentId: "notes" }),
+      ]);
+      expect(draft.attachments).toEqual([image, pickedImage, video, notes]);
+    });
+
+    it("treats a prompt holding only chips as empty and leaves its selected chip in place", () => {
+      const key = "environment-1:chip-only-draft";
+      appendComposerDraftAttachments(key, [notes], options);
+      const { text } = getComposerDraftSnapshot(key);
+      const insertion = captureComposerDraftInsertion(key, { start: 0, end: text.length });
+      expect(appendComposerDraftAttachments(key, [image], { ...options, insertion })).toBe(0);
+      const draft = getComposerDraftSnapshot(key);
+      expect(draft.text).toBe(text);
+      expect(draft.attachments).toEqual([notes, image]);
+    });
+
+    it("inserts an image chip once the prompt has text", () => {
+      const key = "environment-1:image-with-text-draft";
+      setComposerDraftText(key, "Look at ");
+      const insertion = captureComposerDraftInsertion(key, { start: 8, end: 8 });
+      expect(appendComposerDraftAttachments(key, [image], { ...options, insertion })).toBe(0);
+      const draft = getComposerDraftSnapshot(key);
+      expect(draft.text).toBe("Look at ![photo.png](t3-context://v1/image/photo) ");
+      expect(draft.context?.records).toEqual([
+        expect.objectContaining({ kind: "image", attachmentId: "photo" }),
+      ]);
+    });
+  });
+
   it.each(["attachment", "context", "imported context"])(
     "releases a selected file when replaced by %s",
     async (kind) => {
