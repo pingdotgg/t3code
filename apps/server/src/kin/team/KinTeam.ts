@@ -41,6 +41,7 @@ import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { finishPersonJoin, onPersonJoined } from "../lead/ChatSharing.ts";
 import { KinStop } from "../lead/KinStop.ts";
 import { outsideStamp, stampEvent } from "../lead/OutsideContent.ts";
+import { privateTo } from "../connections/privateTurn.ts";
 import { teamAgent } from "../lead/LeadAccess.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
 import { CHIEF_OF_STAFF_DOMAIN } from "../lead/orgLeads.ts";
@@ -1046,6 +1047,11 @@ const make = Effect.gen(function* () {
         if (refusal !== null) return yield* refuse(refusal);
         if (end !== null && input.outcome === undefined)
           return yield* refuse("Say the outcome: the one line the owner reads.");
+        // A private turn asks only its own person, in their chat: its card to the owner can't be.
+        if (end === "bring" && (yield* privateTo(ctx).pipe(access)) !== null)
+          return yield* refuse(
+            "This turn is private to one person, so it can't bring a question to the owner from the Team room. Nothing was posted.",
+          );
         if (
           end === "bring" &&
           (input.positions === undefined || input.lean === undefined || input.options === undefined)

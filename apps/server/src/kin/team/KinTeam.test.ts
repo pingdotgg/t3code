@@ -1,3 +1,4 @@
+import { markPrivate, startedBy } from "../connections/privateTurn.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
 import { assert, it } from "@effect/vitest";
@@ -1032,6 +1033,78 @@ it.effect("team: a card brought from a turn that read outside text wakes its ans
         clientActionId: "rhea-net-30",
       });
       assert.strictEqual(yield* storedStamp(orgId, `${orgId}:ask:${askId}:answered`), stamp);
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
+// A turn private to one person (it read a co-owner's own mailbox) asks only that person, in their
+// chat. Its Team escalation would put what it read on a card to the owner: it is refused, and
+// nothing is posted, held or asked.
+it.effect("team: a private turn's escalation to the owner is refused, and nothing is posted", () =>
+  Effect.andThen(
+    TestClock.setTime(Date.UTC(2026, 10, 16, 6)),
+    Effect.gen(function* () {
+      const { sql, chats, orgId, person, chatOf, wake } = yield* ambermill;
+      yield* sql`INSERT INTO kin_trigger_settings VALUES (${orgId}, 'Asia/Kolkata', '08:00', '18:00',
+          '02:00', 0, 1, '09:00', '{}')
+        ON CONFLICT (org_id) DO UPDATE SET time_zone = 'Asia/Kolkata'`;
+      yield* wake("growth");
+      const terms = yield* callAs("growth", "team_open", {
+        topic: "Tidewater Freight terms",
+        question: "Net 30 or net 60 for Tidewater Freight?",
+        decider: "Finance",
+        text: "Tidewater asks for net 60; I'd give it to win the lane.",
+      });
+      assert.isTrue(terms.ok, JSON.stringify(terms.value));
+      yield* sql`UPDATE kin_events SET state = 'done' WHERE org_id = ${orgId} AND agent_id = 'finance'`;
+      // Meera, a co-owner, asks Finance in her own chat; that turn reads her own mailbox.
+      const meeraChat = (yield* chats.createDirect(person("meera"), {
+        orgId,
+        agentId: KinAgentId.make("finance"),
+      })).chatId;
+      const asked = yield* chats.send(person("meera"), {
+        chatId: meeraChat,
+        body: "What did Tidewater say to me about terms?",
+        clientMessageId: "meera-asks",
+      });
+      const turn = yield* wake("finance", asked);
+      yield* markOutside({ orgId, wakeupId: turn }, "mail:tidewater");
+      yield* markPrivate({ orgId, wakeupId: turn }, "meera");
+      assert.isTrue(
+        yield* startedBy({ orgId, agentId: KinAgentId.make("finance"), wakeupId: turn }, "meera"),
+      );
+      const room = yield* roomRows(sql, orgId);
+      const said = yield* callAs("finance", "team_say", {
+        discussion: terms.value.discussion,
+        text: "Payment terms are Rhea's to set.",
+        intent: "decision",
+        end: "bring",
+        outcome: "Tidewater told Meera privately they'd walk at net 30.",
+        positions: [
+          { agent: "Growth", position: "Net 60 wins the lane." },
+          { agent: "Finance", position: "Meera's mail says they walk at net 30." },
+        ],
+        lean: "Net 60.",
+        options: ["Net 30", "Net 60"],
+      });
+      assert.isFalse(said.ok);
+      assert.include(
+        JSON.stringify(said.value),
+        "This turn is private to one person, so it can't bring a question to the owner from the Team room. Nothing was posted.",
+      );
+      const team = yield* Team.KinTeam;
+      yield* team.sweep();
+      assert.deepStrictEqual(
+        yield* sql`SELECT card_json AS card FROM kin_discussions
+          WHERE org_id = ${orgId} AND discussion_id = ${terms.value.discussion}`,
+        [{ card: null }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT widget_id FROM kin_widgets WHERE org_id = ${orgId}
+          AND chat_id = ${chatOf("finance")} AND type = 'choice'`,
+        [],
+      );
+      assert.deepStrictEqual(yield* roomRows(sql, orgId), room);
     }).pipe(Effect.provide(layer)),
   ),
 );
