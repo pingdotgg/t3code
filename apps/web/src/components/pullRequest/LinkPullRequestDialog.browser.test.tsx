@@ -183,7 +183,8 @@ it("closes when leaving its thread, drops unsaved input, and ignores a left thre
   await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadB)));
   await expect.element(dialogPopup).not.toBeInTheDocument();
 
-  await act(() => openLinkPullRequestDialog(threadB));
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadA)));
+  await act(() => openLinkPullRequestDialog(threadA));
   await expect.element(dialogPopup).toBeVisible();
 
   await act(async () => {
