@@ -1,0 +1,86 @@
+import * as NodeNet from "node:net";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+export class ReverseForwardGateError extends Schema.TaggedError<ReverseForwardGateError>()(
+  "ReverseForwardGateError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export interface ReverseForwardGate {
+  readonly port: number;
+  readonly open: Effect.Effect<void>;
+}
+
+/**
+ * A loopback listener for ssh's -R target that refuses every connection until opened, then
+ * relays to the backend. Closing its scope stops listening and drops live connections.
+ */
+export const make = Effect.fn("ReverseForwardGate.make")(function* (backendPort: number) {
+  let opened = false;
+  const sockets = new Set<NodeNet.Socket>();
+  const track = (socket: NodeNet.Socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  };
+  const relay = (client: NodeNet.Socket) => {
+    if (!opened) {
+      client.destroy();
+      return;
+    }
+    const upstream = NodeNet.connect({ host: "127.0.0.1", port: backendPort });
+    const closeBoth = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    for (const socket of [client, upstream]) {
+      track(socket);
+      socket.on("error", closeBoth);
+      socket.on("close", closeBoth);
+    }
+    client.pipe(upstream);
+    upstream.pipe(client);
+  };
+  const server = yield* Effect.acquireRelease(
+    Effect.callback<NodeNet.Server, ReverseForwardGateError>((resume) => {
+      const server = NodeNet.createServer(relay);
+      const failed = (cause: Error) =>
+        resume(Effect.fail(new ReverseForwardGateError({ reason: cause.message })));
+      server.once("error", failed);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", failed);
+        // An unhandled server error, such as EMFILE on accept, would crash the main process.
+        server.on("error", () => undefined);
+        resume(Effect.succeed(server));
+      });
+    }),
+    (server) =>
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
+        for (const socket of sockets) socket.destroy();
+      }),
+  );
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    return yield* new ReverseForwardGateError({ reason: "gate listener has no TCP port" });
+  }
+  const gate: ReverseForwardGate = {
+    port: address.port,
+    open: Effect.sync(() => {
+      opened = true;
+    }),
+  };
+  return gate;
+});
+
+export const ReverseForwardGates = Context.Reference<{
+  readonly make: (
+    backendPort: number,
+  ) => Effect.Effect<ReverseForwardGate, ReverseForwardGateError, Scope.Scope>;
+}>("@t3tools/desktop/sshLinkRoutes/ReverseForwardGates", { defaultValue: () => ({ make }) });

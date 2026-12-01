@@ -1,0 +1,117 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as NodeNet from "node:net";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+
+import * as ReverseForwardGate from "./reverseForwardGate.ts";
+
+const listening = (server: NodeNet.Server) =>
+  Effect.callback<number>((resume) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resume(Effect.succeed(typeof address === "object" && address !== null ? address.port : 0));
+    });
+  });
+
+const fakeBackend = Effect.acquireRelease(
+  Effect.gen(function* () {
+    const received: Buffer[] = [];
+    const connections: NodeNet.Socket[] = [];
+    const server = NodeNet.createServer((socket) => {
+      connections.push(socket);
+      socket.on("error", () => undefined);
+      socket.on("data", (chunk) => {
+        received.push(chunk);
+        socket.write(Buffer.concat([Buffer.from("echo:"), chunk]));
+      });
+    });
+    const port = yield* listening(server);
+    return { server, port, received, connections };
+  }),
+  ({ server, connections }) =>
+    Effect.callback<void>((resume) => {
+      for (const socket of connections) socket.destroy();
+      server.close(() => resume(Effect.void));
+    }),
+);
+
+const connect = (port: number) =>
+  Effect.callback<NodeNet.Socket>((resume) => {
+    const socket = NodeNet.connect({ host: "127.0.0.1", port }, () =>
+      resume(Effect.succeed(socket)),
+    );
+    socket.on("error", () => undefined);
+  });
+
+const closed = (socket: NodeNet.Socket) =>
+  Effect.callback<string>((resume) => {
+    let data = "";
+    socket.on("data", (chunk) => {
+      data += chunk.toString();
+    });
+    if (socket.destroyed) return resume(Effect.succeed(data));
+    socket.once("close", () => resume(Effect.succeed(data)));
+  });
+
+const firstReply = (socket: NodeNet.Socket) =>
+  Effect.callback<string>((resume) => {
+    socket.once("data", (chunk) => resume(Effect.succeed(chunk.toString())));
+  });
+
+const refusesConnection = (port: number) =>
+  Effect.callback<boolean>((resume) => {
+    const socket = NodeNet.connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resume(Effect.succeed(false));
+    });
+    socket.once("error", () => resume(Effect.succeed(true)));
+  });
+
+describe("ReverseForwardGate", () => {
+  it.live("drops a connection before open without reaching the backend", () =>
+    Effect.gen(function* () {
+      const backend = yield* fakeBackend;
+      const gate = yield* ReverseForwardGate.make(backend.port);
+      const client = yield* connect(gate.port);
+      client.write("secret");
+      const received = yield* closed(client);
+      assert.equal(received, "");
+      assert.lengthOf(backend.connections, 0);
+      assert.lengthOf(backend.received, 0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("relays both ways once opened", () =>
+    Effect.gen(function* () {
+      const backend = yield* fakeBackend;
+      const gate = yield* ReverseForwardGate.make(backend.port);
+      yield* gate.open;
+      const client = yield* connect(gate.port);
+      const reply = firstReply(client);
+      client.write("ping");
+      assert.equal(yield* reply, "echo:ping");
+      assert.equal(Buffer.concat(backend.received).toString(), "ping");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("closing its scope drops open relays and stops listening", () =>
+    Effect.gen(function* () {
+      const backend = yield* fakeBackend;
+      const gateScope = yield* Scope.make();
+      const gate = yield* ReverseForwardGate.make(backend.port).pipe(Scope.provide(gateScope));
+      yield* gate.open;
+      const client = yield* connect(gate.port);
+      const reply = firstReply(client);
+      client.write("ping");
+      assert.equal(yield* reply, "echo:ping");
+
+      const clientClosed = closed(client);
+      yield* Scope.close(gateScope, Exit.void);
+      yield* clientClosed;
+      assert.isTrue(client.destroyed);
+      assert.isTrue(yield* refusesConnection(gate.port));
+    }).pipe(Effect.scoped),
+  );
+});

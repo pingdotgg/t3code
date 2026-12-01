@@ -37,6 +37,7 @@ import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import { REMOTE_LISTENERS_COMMAND, remoteListenerBinds } from "./remoteListenerBinds.ts";
+import * as ReverseForwardGate from "./reverseForwardGate.ts";
 import { makeSshLinkRoutePortsStore } from "./sshLinkRoutePorts.ts";
 
 const STDERR_TAIL_CHARS = 16_384;
@@ -197,6 +198,7 @@ const make = Effect.gen(function* () {
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
+  const reverseForwardGates = yield* ReverseForwardGate.ReverseForwardGates;
   const serviceScope = yield* Scope.Scope;
   const toggleLock = yield* Semaphore.make(1);
   const childEnvironmentContext = yield* Effect.context<
@@ -372,8 +374,13 @@ const make = Effect.gen(function* () {
   });
 
   const logSetupFailure =
-    (key: string, category: "resolve-command" | "environment" | "spawn") =>
-    (error: SshInvalidTargetError | PlatformError.PlatformError) =>
+    (key: string, category: "resolve-command" | "environment" | "gate" | "spawn") =>
+    (
+      error:
+        | SshInvalidTargetError
+        | PlatformError.PlatformError
+        | ReverseForwardGate.ReverseForwardGateError,
+    ) =>
       Effect.logWarning("ssh.linkRoute.setupFailed", {
         routeKey: key,
         category,
@@ -400,6 +407,11 @@ const make = Effect.gen(function* () {
         Effect.tapError(logSetupFailure(input.key, "environment")),
       );
       const sshCommand = yield* resolveSshCommand;
+      // The -R forward lands on this gate, which reaches the backend only once the remote
+      // listener has been checked private; until then a GatewayPorts host could expose it.
+      const gate = yield* reverseForwardGates
+        .make(input.backendPort)
+        .pipe(Effect.tapError(logSetupFailure(input.key, "gate")));
       const args = [
         ...baseSshArgs(input.target, { batchMode: "yes", forwardsPorts: true }),
         ...NO_CONTROL_MASTER,
@@ -412,7 +424,7 @@ const make = Effect.gen(function* () {
         "-L",
         `127.0.0.1:${ports.localPort}:127.0.0.1:${input.remoteServerPort}`,
         "-R",
-        `127.0.0.1:${ports.remotePort}:127.0.0.1:${input.backendPort}`,
+        `127.0.0.1:${ports.remotePort}:127.0.0.1:${gate.port}`,
         "--",
         hostSpec,
       ];
@@ -497,6 +509,7 @@ const make = Effect.gen(function* () {
       });
       const startupFailure = yield* Effect.raceFirst(settled, Fiber.join(exited));
       if (startupFailure !== null) return startupFailure;
+      yield* gate.open;
       yield* input.onReady;
       yield* Effect.sleep(HEALTHY_AFTER).pipe(Effect.andThen(input.onHealthy), Effect.forkScoped);
       return yield* Fiber.join(exited);

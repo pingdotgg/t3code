@@ -33,6 +33,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as ReverseForwardGate from "./reverseForwardGate.ts";
 import * as SshLinkRoutes from "./SshLinkRoutes.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
@@ -52,6 +53,7 @@ const OTHER_ROUTE_KEY = targetConnectionKey(OTHER_TARGET);
 const MAIN_TUNNEL_PORT = 41_773;
 const REMOTE_SERVER_PORT = 3773;
 const BACKEND_PORT = 13_773;
+const GATE_PORT = 52_001;
 const LOCAL_PORT = 45_001;
 const REMOTE_PORT = 46_001;
 const ENVIRONMENT_ID = "environment-devbox";
@@ -124,6 +126,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly spawnGate?: Deferred.Deferred<void>;
     readonly remoteListeners?: (remotePort: number) => string | null;
     readonly beforeWrite?: (data: string) => Effect.Effect<void, PlatformError.PlatformError>;
+    readonly holdGateOpen?: Deferred.Deferred<void>;
   } = {},
 ) {
   const spawned: FakeChild[] = [];
@@ -133,6 +136,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const kills = yield* Queue.unbounded<number>();
   const localProbes = yield* Queue.unbounded<number>();
   const listenerChecks = yield* Queue.unbounded<number>();
+  const gateOpens = yield* Queue.unbounded<number>();
+  const gateBackendPorts: number[] = [];
+  const gateEvents: string[] = [];
   const checkArgs: Array<ReadonlyArray<string>> = [];
   const answers = new Map<number, string>();
   const logs: Array<{ readonly level: string; readonly message: unknown }> = [];
@@ -275,6 +281,27 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     NodeCrypto.layer,
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Layer.succeed(HttpClient.HttpClient, httpClient),
+    Layer.succeed(ReverseForwardGate.ReverseForwardGates, {
+      make: (backendPort) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            gateBackendPorts.push(backendPort);
+            gateEvents.push("make");
+            return {
+              port: GATE_PORT,
+              open: Effect.sync(() => gateEvents.push(`open:checks=${checkArgs.length}`)).pipe(
+                Effect.andThen(Queue.offer(gateOpens, gateBackendPorts.length - 1)),
+                Effect.andThen(
+                  options.holdGateOpen === undefined
+                    ? Effect.void
+                    : Deferred.await(options.holdGateOpen),
+                ),
+              ),
+            };
+          }),
+          () => Effect.sync(() => gateEvents.push("close")),
+        ),
+    }),
     Layer.succeed(
       NetService.NetService,
       NetService.NetService.of({
@@ -319,6 +346,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     kills,
     localProbes,
     listenerChecks,
+    gateOpens,
+    gateBackendPorts,
+    gateEvents,
     checkArgs,
     answers,
     logs,
@@ -385,9 +415,10 @@ describe("SshLinkRoutes", () => {
           );
           assert.equal(
             valueAfter(child.args, "-R"),
-            `127.0.0.1:${REMOTE_PORT}:127.0.0.1:${BACKEND_PORT}`,
+            `127.0.0.1:${REMOTE_PORT}:127.0.0.1:${GATE_PORT}`,
           );
           assert.deepEqual(child.args.slice(-2), ["--", "julius@devbox"]);
+          assert.deepEqual(harness.gateBackendPorts, [BACKEND_PORT]);
           assert.notInclude(child.envKeys, "SSH_ASKPASS");
           assert.notInclude(child.envKeys, "T3_SSH_AUTH_SECRET");
         }),
@@ -457,7 +488,7 @@ describe("SshLinkRoutes", () => {
           assert.notInclude(statuses, "ready");
           assert.equal(
             valueAfter(second.args, "-R"),
-            `127.0.0.1:${REMOTE_PORT + 1}:127.0.0.1:${BACKEND_PORT}`,
+            `127.0.0.1:${REMOTE_PORT + 1}:127.0.0.1:${GATE_PORT}`,
           );
           assert.equal(valueAfter(second.args, "-L"), valueAfter(first.args, "-L"));
           assert.deepEqual(persistedRoute(harness.files), {
@@ -581,8 +612,10 @@ describe("SshLinkRoutes", () => {
             assert.equal(yield* Queue.take(harness.listenerChecks), REMOTE_PORT);
             if (reason === null) {
               assert.isFalse(yield* Deferred.isDone(child.killed));
+              assert.deepEqual(harness.gateEvents, ["make", "open:checks=1"]);
               return;
             }
+            assert.deepEqual(harness.gateEvents, ["make", "close"]);
             assert.equal(route?.status === "unavailable" ? route.reason : null, reason);
             assert.isTrue(yield* Deferred.isDone(child.killed));
             assert.notInclude(statuses, "ready");
@@ -608,6 +641,46 @@ describe("SshLinkRoutes", () => {
           }),
         );
       }),
+  );
+
+  it.effect("opens the reverse-forward gate once, after the listener check and before ready", () =>
+    Effect.gen(function* () {
+      const holdGateOpen = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({ holdGateOpen });
+      harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
+      yield* withRoutes(harness, (routes) =>
+        Effect.gen(function* () {
+          yield* routes.ensure(bootstrapFor());
+          yield* Queue.take(harness.spawns);
+          yield* whileTimePasses(Queue.take(harness.gateOpens));
+          assert.deepEqual(harness.gateEvents, ["make", "open:checks=1"]);
+          assert.equal(routeIn(yield* routes.state)?.status, "starting");
+
+          yield* Deferred.succeed(holdGateOpen, undefined);
+          yield* awaitRoute(routes, (route) => route?.status === "ready");
+          yield* TestClock.adjust(Duration.minutes(2));
+          yield* routes.revalidate;
+          assert.deepEqual(harness.gateEvents, ["make", "open:checks=1"]);
+          assert.equal(routeIn(yield* routes.state)?.status, "ready");
+        }),
+      );
+    }),
+  );
+
+  it.effect("never opens the gate of an attempt whose local forward never comes up", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* withRoutes(harness, (routes) =>
+        Effect.gen(function* () {
+          yield* routes.ensure(bootstrapFor());
+          const first = yield* Queue.take(harness.spawns);
+          yield* whileTimePasses(Queue.take(harness.spawns));
+          assert.isTrue(yield* Deferred.isDone(first.killed));
+          assert.deepEqual(harness.gateEvents, ["make", "close", "make"]);
+          assert.lengthOf(harness.checkArgs, 0);
+        }),
+      );
+    }),
   );
 
   it.effect(
@@ -1152,7 +1225,7 @@ describe("SshLinkRoutes", () => {
           const child = yield* Queue.take(harness.spawns);
           assert.equal(
             valueAfter(child.args, "-R"),
-            `127.0.0.1:${REMOTE_PORT}:127.0.0.1:${BACKEND_PORT}`,
+            `127.0.0.1:${REMOTE_PORT}:127.0.0.1:${GATE_PORT}`,
           );
         }),
       );
