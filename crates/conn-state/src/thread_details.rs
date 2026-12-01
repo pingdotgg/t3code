@@ -2,7 +2,7 @@
 //! working folder, the linked pull requests, and the child agents (`ThreadDetailsPanel.tsx`,
 //! `ThreadRelationshipsControl.tsx`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use conn_contract::{
     OrchestrationV2AppThread as AppThread, OrchestrationV2AppThreadLineage as Lineage,
@@ -358,6 +358,72 @@ fn agent_elapsed(
     u64::try_from(end - start).ok().map(format_duration)
 }
 
+/// When `child`'s current run started.
+fn shell_run_started(child: &ThreadShell) -> Option<&str> {
+    child
+        .activity_run_started_at
+        .as_ref()
+        .and_then(Option::as_deref)
+        .or_else(|| {
+            child
+                .latest_run_started_at
+                .as_ref()
+                .and_then(Option::as_deref)
+        })
+}
+
+/// The child rows, one per child. A child can have several tasks: a follow-up to a finished
+/// remote child starts a new task on the same thread, and the merged environment's shell lists
+/// the thread too. A live row beats a settled one; of two alike, the later start wins.
+#[derive(Default)]
+struct Agents {
+    rows: Vec<(ThreadAgent, Option<i64>)>,
+    at: HashMap<String, usize>,
+}
+
+impl Agents {
+    fn push(&mut self, mut row: ThreadAgent, started_at: Option<&str>) {
+        let started = started_at.and_then(parse_iso8601_epoch_ms);
+        let Some(&index) = self.at.get(&row.key) else {
+            self.at.insert(row.key.clone(), self.rows.len());
+            self.rows.push((row, started));
+            return;
+        };
+        let Some((kept, kept_started)) = self.rows.get_mut(index) else {
+            return;
+        };
+        let newer = match (row.state.is_live(), kept.state.is_live()) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => started >= *kept_started,
+        };
+        if newer {
+            // A shell row or projection record may omit environment, label, or entry; keep them
+            // from the earlier task row when they refer to the same environment.
+            let same_env =
+                row.environment_id.is_none() || row.environment_id == kept.environment_id;
+            if row.environment_id.is_none() {
+                row.environment_id = kept.environment_id.take();
+            }
+            if row.environment_label.is_none() && same_env {
+                row.environment_label = kept.environment_label.take();
+            }
+            if row.entry_id.is_none() {
+                row.entry_id = kept.entry_id.take();
+            }
+            *kept = row;
+            *kept_started = started;
+        }
+    }
+
+    fn push_shell(&mut self, child: &ThreadShell, timeline: Option<&ThreadState>, now_secs: i64) {
+        self.push(
+            shell_agent(child, timeline, now_secs),
+            shell_run_started(child),
+        );
+    }
+}
+
 /// A child that has a thread in the shell.
 fn shell_agent(child: &ThreadShell, timeline: Option<&ThreadState>, now_secs: i64) -> ThreadAgent {
     let entry = timeline.and_then(|t| {
@@ -379,16 +445,7 @@ fn shell_agent(child: &ThreadShell, timeline: Option<&ThreadState>, now_secs: i6
         s if shell_thread_live(child) && !s.is_live() => ThreadAgentState::Running,
         s => s,
     };
-    let run_started = child
-        .activity_run_started_at
-        .as_ref()
-        .and_then(Option::as_deref)
-        .or_else(|| {
-            child
-                .latest_run_started_at
-                .as_ref()
-                .and_then(Option::as_deref)
-        });
+    let run_started = shell_run_started(child);
     let run_completed = child
         .latest_run_completed_at
         .as_ref()
@@ -426,9 +483,8 @@ fn timeline_agents(
     shell: &ShellState,
     timeline: Option<&ThreadState>,
     now_secs: i64,
-    seen: &mut HashSet<String>,
-) -> Vec<ThreadAgent> {
-    let mut rows = Vec::new();
+    agents: &mut Agents,
+) {
     for entry in timeline.into_iter().flat_map(|t| &t.entries) {
         let TimelineEntry::Subagent {
             id,
@@ -437,6 +493,7 @@ fn timeline_agents(
             role,
             status,
             remote_child,
+            created_at,
             started_at,
             completed_at,
             ..
@@ -459,11 +516,8 @@ fn timeline_agents(
                 let thread_id = child_thread_id.clone().unwrap_or_default();
                 // A child the shell lists is a shell row, unless the panel hides it on purpose.
                 if let Some(child) = shell.find_thread(&thread_id) {
-                    if child.deleted_at.is_none()
-                        && child.lineage.side_chat != Some(true)
-                        && seen.insert(child.id.clone())
-                    {
-                        rows.push(shell_agent(child, timeline, now_secs));
+                    if child.deleted_at.is_none() && child.lineage.side_chat != Some(true) {
+                        agents.push_shell(child, timeline, now_secs);
                     }
                     continue;
                 }
@@ -475,10 +529,7 @@ fn timeline_agents(
         } else {
             thread_id.clone()
         };
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        rows.push(ThreadAgent {
+        let row = ThreadAgent {
             key,
             thread_id,
             environment_id,
@@ -494,9 +545,9 @@ fn timeline_agents(
                 completed_at.as_deref(),
                 now_secs,
             ),
-        });
+        };
+        agents.push(row, started_at.as_deref().or(created_at.as_deref()));
     }
-    rows
 }
 
 /// The subagents the open thread's projection lists without a timeline row (a bounded snapshot
@@ -506,10 +557,10 @@ fn record_agents(
     shell: &ShellState,
     timeline: Option<&ThreadState>,
     now_secs: i64,
-    seen: &mut HashSet<String>,
-) -> Vec<ThreadAgent> {
+    agents: &mut Agents,
+) {
     let Some(timeline) = timeline else {
-        return Vec::new();
+        return;
     };
     let listed: HashSet<&str> = timeline
         .entries
@@ -537,7 +588,6 @@ fn record_agents(
         })
         .collect();
     records.sort_by(|a, b| (&a.started_at, &a.id).cmp(&(&b.started_at, &b.id)));
-    let mut rows = Vec::new();
     for record in records {
         let (thread_id, environment_id) = match &record.remote_child {
             Some((environment, thread)) => (thread.clone(), Some(environment.clone())),
@@ -546,11 +596,8 @@ fn record_agents(
         if environment_id.is_none()
             && let Some(child) = shell.find_thread(&thread_id)
         {
-            if child.deleted_at.is_none()
-                && child.lineage.side_chat != Some(true)
-                && seen.insert(child.id.clone())
-            {
-                rows.push(shell_agent(child, Some(timeline), now_secs));
+            if child.deleted_at.is_none() && child.lineage.side_chat != Some(true) {
+                agents.push_shell(child, Some(timeline), now_secs);
             }
             continue;
         }
@@ -559,10 +606,7 @@ fn record_agents(
         } else {
             thread_id.clone()
         };
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        rows.push(ThreadAgent {
+        let row = ThreadAgent {
             key,
             thread_id,
             environment_id,
@@ -578,9 +622,15 @@ fn record_agents(
                 record.completed_at.as_deref(),
                 now_secs,
             ),
-        });
+        };
+        agents.push(
+            row,
+            record
+                .started_at
+                .as_deref()
+                .or(Some(record.updated_at.as_str())),
+        );
     }
-    rows
 }
 
 /// The parent (or fork source) and child agents of `thread`: the shell's children, then the
@@ -607,20 +657,18 @@ pub fn thread_lineage<'a, 'b>(
         is_fork,
         ..ThreadLineage::default()
     };
-    let mut seen = HashSet::new();
-    let mut rows = Vec::new();
+    let mut agents = Agents::default();
     for child in shell.threads.iter().chain(shell.archived_threads.iter()) {
         if child.deleted_at.is_some()
             || child.lineage.parent_thread_id.as_deref() != Some(thread.id())
             || child.lineage.side_chat == Some(true)
-            || !seen.insert(child.id.clone())
         {
             continue;
         }
-        rows.push(shell_agent(child, timeline, now_secs));
+        agents.push_shell(child, timeline, now_secs);
     }
-    rows.extend(timeline_agents(shell, timeline, now_secs, &mut seen));
-    rows.extend(record_agents(shell, timeline, now_secs, &mut seen));
+    timeline_agents(shell, timeline, now_secs, &mut agents);
+    record_agents(shell, timeline, now_secs, &mut agents);
     // Tasks delegated to any merged environment, older settled pages included: the parent's
     // timeline is a recent slice, so older ones are found here.
     let parent_env = shell
@@ -635,13 +683,12 @@ pub fn thread_lineage<'a, 'b>(
             || !crate::shell::is_listed_lineage(&child.lineage)
             || from.thread_id != thread.id()
             || !shell.delegated_by(from, parent_env)
-            || !seen.insert(child.id.clone())
         {
             continue;
         }
-        rows.push(shell_agent(child, timeline, now_secs));
+        agents.push_shell(child, timeline, now_secs);
     }
-    for row in rows {
+    for (row, _) in agents.rows {
         if row.state.is_live() {
             lineage.running.push(row);
         } else {
@@ -754,6 +801,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::SubagentRecord;
     use crate::test_threads::thread;
 
     /// A parent lists the delegated tasks the shell holds, beyond the recent slice of its
@@ -787,6 +835,197 @@ mod tests {
             .map(|agent| agent.key.as_str())
             .collect();
         assert_eq!(keys, ["sub"]);
+    }
+
+    /// A remote child that took a follow-up has two tasks on one thread. The follow-up decides
+    /// its row: running while it runs, then its own end. An older task from beyond the
+    /// timeline's slice never replaces it.
+    #[test]
+    fn a_follow_up_decides_a_remote_childs_row() {
+        let parent = thread("parent", "p", |_| {});
+        let shell = ShellState::from_parts(Vec::new(), vec![parent.clone()], Vec::new(), Some(1));
+        let remote = |task: &str| -> conn_contract::OrchestrationV2RemoteTaskChild {
+            conn_contract::from_json(json!({
+                "environmentId": "env-b", "threadId": "child-b", "label": "panel-dev",
+                "title": task,
+            }))
+            .expect("remote child")
+        };
+        let entry = |id: &str, status, started: &str| TimelineEntry::Subagent {
+            id: id.to_owned(),
+            child_thread_id: None,
+            title: id.to_owned(),
+            role: "claudeAgent".to_owned(),
+            status,
+            summary: None,
+            remote_child: Some(remote(id)),
+            created_at: Some(started.to_owned()),
+            started_at: Some(started.to_owned()),
+            completed_at: None,
+        };
+        let mut timeline = ThreadState::new("parent");
+        timeline.entries = vec![
+            entry("first", TurnItemStatus::Completed, "2026-12-01T11:00:00Z"),
+            entry("follow-up", TurnItemStatus::Running, "2026-12-01T13:00:00Z"),
+        ];
+        // The first task of all, only in the projection.
+        timeline.subagents.insert(
+            "oldest".to_owned(),
+            SubagentRecord {
+                id: "oldest".to_owned(),
+                run_id: None,
+                title: "oldest".to_owned(),
+                status: TurnItemStatus::Completed,
+                provider_instance_id: "claudeAgent".to_owned(),
+                child_thread_id: None,
+                remote_child: Some(("env-b".to_owned(), "child-b".to_owned())),
+                workflow: false,
+                started_at: Some("2026-12-01T10:00:00Z".to_owned()),
+                updated_at: "2026-12-01T10:30:00Z".to_owned(),
+                completed_at: Some("2026-12-01T10:30:00Z".to_owned()),
+            },
+        );
+        let rows = |timeline: &ThreadState| {
+            let lineage = thread_lineage(&shell, &parent, Some(timeline), 0);
+            let row = |agent: &ThreadAgent| {
+                (
+                    agent.title.clone(),
+                    agent.state,
+                    agent.environment_id.clone(),
+                )
+            };
+            (
+                lineage.running.iter().map(row).collect::<Vec<_>>(),
+                lineage.previous.iter().map(row).collect::<Vec<_>>(),
+            )
+        };
+        let env = Some("env-b".to_owned());
+        assert_eq!(
+            rows(&timeline),
+            (
+                vec![(
+                    "follow-up".to_owned(),
+                    ThreadAgentState::Running,
+                    env.clone()
+                )],
+                vec![]
+            )
+        );
+        // Stopped: its own end, not the first task's.
+        timeline.entries[1] = entry(
+            "follow-up",
+            TurnItemStatus::Interrupted,
+            "2026-12-01T13:00:00Z",
+        );
+        assert_eq!(
+            rows(&timeline),
+            (
+                vec![],
+                vec![("follow-up".to_owned(), ThreadAgentState::Stopped, env)]
+            )
+        );
+    }
+
+    #[test]
+    fn remote_follow_up_preserves_label_handles_missing_started_at_and_shell_replacement() {
+        let parent = thread("parent", "p", |_| {});
+        let remote = |task: &str| -> conn_contract::OrchestrationV2RemoteTaskChild {
+            conn_contract::from_json(json!({
+                "environmentId": "env-b", "threadId": "child-b", "label": "panel-dev",
+                "title": task,
+            }))
+            .expect("remote child")
+        };
+        let entry =
+            |id: &str, status, created: &str, started: Option<&str>| TimelineEntry::Subagent {
+                id: id.to_owned(),
+                child_thread_id: None,
+                title: id.to_owned(),
+                role: "claudeAgent".to_owned(),
+                status,
+                summary: None,
+                remote_child: Some(remote(id)),
+                created_at: Some(created.to_owned()),
+                started_at: started.map(str::to_owned),
+                completed_at: None,
+            };
+
+        // 1. Live record_agents follow-up replacing a settled timeline_agents row preserves
+        //    environment_label and entry_id.
+        let shell_only_parent =
+            ShellState::from_parts(Vec::new(), vec![parent.clone()], Vec::new(), Some(1));
+        let mut timeline = ThreadState::new("parent");
+        timeline.entries = vec![entry(
+            "first",
+            TurnItemStatus::Completed,
+            "2026-12-01T11:00:00Z",
+            Some("2026-12-01T11:00:00Z"),
+        )];
+        timeline.subagents.insert(
+            "follow-up-rec".to_owned(),
+            SubagentRecord {
+                id: "follow-up-rec".to_owned(),
+                run_id: None,
+                title: "follow-up-rec".to_owned(),
+                status: TurnItemStatus::Running,
+                provider_instance_id: "claudeAgent".to_owned(),
+                child_thread_id: None,
+                remote_child: Some(("env-b".to_owned(), "child-b".to_owned())),
+                workflow: false,
+                started_at: None,
+                updated_at: "2026-12-01T13:00:00Z".to_owned(),
+                completed_at: None,
+            },
+        );
+        let lineage = thread_lineage(&shell_only_parent, &parent, Some(&timeline), 0);
+        assert_eq!(lineage.running.len(), 1);
+        assert_eq!(lineage.running[0].title, "follow-up-rec");
+        assert_eq!(lineage.running[0].environment_id.as_deref(), Some("env-b"));
+        assert_eq!(
+            lineage.running[0].environment_label.as_deref(),
+            Some("panel-dev")
+        );
+        assert_eq!(lineage.running[0].entry_id.as_deref(), Some("first"));
+
+        // 2. Settled follow-up with started_at: None falls back to updated_at/created_at and
+        //    beats the earlier completed first task.
+        timeline.subagents.get_mut("follow-up-rec").unwrap().status = TurnItemStatus::Failed;
+        let lineage = thread_lineage(&shell_only_parent, &parent, Some(&timeline), 0);
+        assert!(lineage.running.is_empty());
+        assert_eq!(lineage.previous.len(), 1);
+        assert_eq!(lineage.previous[0].title, "follow-up-rec");
+        assert_eq!(lineage.previous[0].state, ThreadAgentState::Failed);
+        assert_eq!(
+            lineage.previous[0].environment_label.as_deref(),
+            Some("panel-dev")
+        );
+
+        // 3. Live delegated_from shell row replacing a settled remote task row preserves
+        //    environment_id, environment_label, and entry_id.
+        let child = thread("child-b", "p", |t| {
+            t["title"] = json!("shell-child");
+            t["status"] = json!("running");
+            t["delegatedFrom"] =
+                json!({"environmentId": "env-a", "threadId": "parent", "title": "P"});
+        });
+        let shell_with_child =
+            ShellState::from_parts(Vec::new(), vec![parent.clone(), child], Vec::new(), Some(1));
+        let mut settled_timeline = ThreadState::new("parent");
+        settled_timeline.entries = vec![entry(
+            "first",
+            TurnItemStatus::Completed,
+            "2026-12-01T11:00:00Z",
+            Some("2026-12-01T11:00:00Z"),
+        )];
+        let lineage = thread_lineage(&shell_with_child, &parent, Some(&settled_timeline), 0);
+        assert_eq!(lineage.running.len(), 1);
+        assert_eq!(lineage.running[0].title, "shell-child");
+        assert_eq!(lineage.running[0].environment_id.as_deref(), Some("env-b"));
+        assert_eq!(
+            lineage.running[0].environment_label.as_deref(),
+            Some("panel-dev")
+        );
+        assert_eq!(lineage.running[0].entry_id.as_deref(), Some("first"));
     }
 
     fn link(number: i64, state: &str, draft: bool) -> Value {

@@ -296,6 +296,51 @@ fn a_linked_delegated_task_beyond_the_timeline_is_a_subagent_not_a_row(cx: &mut 
     );
 }
 
+/// A follow-up to a finished remote child is a new task on the same thread: the card lists the
+/// child once, running, rather than its finished first task.
+#[gpui_kit::test]
+fn a_follow_up_shows_a_finished_remote_child_running_again(cx: &mut TestAppContext) {
+    let (window, app) = mount(cx, true, false);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            let now = now_secs();
+            let mut thread = parent_thread(true, false);
+            thread.entries.insert(
+                0,
+                TimelineEntry::Subagent {
+                    id: "sub-remote-first".to_owned(),
+                    child_thread_id: None,
+                    title: "First pass".to_owned(),
+                    role: "claudeAgent".to_owned(),
+                    status: TurnItemStatus::Completed,
+                    summary: None,
+                    remote_child: Some(
+                        from_json(json!({
+                            "threadId": "thread-mini", "environmentId": "mini", "label": "nick"
+                        }))
+                        .expect("remote child"),
+                    ),
+                    created_at: Some(iso(now - 4_000)),
+                    started_at: Some(iso(now - 4_000)),
+                    completed_at: Some(iso(now - 3_000)),
+                },
+            );
+            app.set_thread_for_test(PARENT.to_owned(), thread, cx);
+        });
+    });
+    click_row(cx, window, "Toggle thread details panel", MouseButton::Left);
+    let all = labels(cx, window);
+    assert!(
+        all.contains(&format!("Open thread {REMOTE_TITLE}")),
+        "the follow-up is listed running: {all:?}"
+    );
+    assert!(
+        !all.iter()
+            .any(|l| l == "Previous agents" || l == "Open thread First pass"),
+        "the finished first task does not stand in for it: {all:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn the_section_is_hidden_when_the_thread_has_no_children(cx: &mut TestAppContext) {
     let (window, _app) = mount(cx, false, false);
