@@ -1,3 +1,6 @@
+import * as RedmineDriver from "@t3tools/issue-tracker-redmine/server/driver";
+import * as TrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { HttpClient } from "effect/http";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -155,6 +158,16 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
   };
 }
 
+const realRedmine = RedmineDriver.make.pipe(
+  Effect.provideService(
+    HttpClient.HttpClient,
+    HttpClient.make(() => Effect.never),
+  ),
+  Effect.provideService(TrackerHost.IssueTrackerHost, {
+    credentials: { get: () => Effect.succeedNone },
+  }),
+);
+
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
@@ -200,6 +213,30 @@ function makeService(input: {
     ),
   );
 }
+
+describe("configured git hosts with Redmine registered", () => {
+  it.effect.each(["github", "forgejo"] as const)(
+    "keeps %s enterprise issues on their configured tracker",
+    (provider) =>
+      Effect.gen(function* () {
+        const redmine = yield* realRedmine;
+        const service = yield* makeService({
+          projects: [
+            project({ id: "enterprise", repository: "acme/web", host: "code.acme.test", provider }),
+          ],
+          trackers: [fakeTracker({ kind: IssueTrackerKind.make(provider) }), redmine],
+        });
+        expect(
+          yield* service.resolveUrl("https://code.acme.test/acme/web/issues/42"),
+        ).toMatchObject({
+          tracker: provider,
+          projectId: "enterprise",
+          scope: "acme/web",
+          key: "42",
+        });
+      }),
+  );
+});
 
 describe("IssueService", () => {
   it.effect("places a project where its host keeps its issues", () =>

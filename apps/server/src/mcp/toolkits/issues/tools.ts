@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import * as IssueWatchService from "../../../issue/IssueWatchService.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -30,6 +31,7 @@ const dependencies = [
   Orchestrator.OrchestratorV2,
   ProjectService.ProjectService,
   IssueService.IssueService,
+  IssueWatchService.IssueWatchService,
   ThreadIssueService.ThreadIssueService,
 ];
 
@@ -217,6 +219,7 @@ export const ThreadIssueEntry = Schema.Struct({
   /** As the tracker named the issue when it was linked; `read_issue` has its current state. */
   displayKey: Schema.String,
   title: Schema.String,
+  watching: Schema.Boolean,
 });
 export type ThreadIssueEntry = typeof ThreadIssueEntry.Type;
 
@@ -362,6 +365,38 @@ const LinkIssueTool = Tool.make("link_issue", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const WatchIssueResult = Schema.Struct({
+  ...IssueIdentity,
+  watching: Schema.Boolean,
+  wasWatching: Schema.Boolean,
+});
+const WatchIssueTool = Tool.make("watch_issue", {
+  description:
+    "Watch an issue for this thread, linking it if needed. Wake the thread when the issue or comments change. Stops after ten updates; archived or explicitly settled threads pause watches.",
+  parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
+  success: WatchIssueResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Watch issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+const UnwatchIssueTool = Tool.make("unwatch_issue", {
+  description:
+    "Stop watching an issue for this thread. The issue stays linked. Does not need the tracker to be reachable.",
+  parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
+  success: WatchIssueResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Stop watching issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 const UnlinkIssueTool = Tool.make("unlink_issue", {
   description: "Remove an issue link from a thread. The issue itself is not changed.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
@@ -395,6 +430,8 @@ export const IssuesToolkit = Toolkit.make(
   CommentOnIssueTool,
   SetIssueStateTool,
   LinkIssueTool,
+  WatchIssueTool,
+  UnwatchIssueTool,
   UnlinkIssueTool,
   ListThreadIssuesTool,
 );

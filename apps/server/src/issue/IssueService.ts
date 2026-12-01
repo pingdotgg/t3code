@@ -893,9 +893,8 @@ const make = Effect.gen(function* () {
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
-      const standalone =
-        recognized === null ? findStandaloneIssueUrl(registry.standalone, url) : null;
-      const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
+      const gitHost = recognized ?? (yield* parseOnProjectHost(url));
+      const standalone = gitHost === null ? findStandaloneIssueUrl(registry.standalone, url) : null;
       const parsed =
         gitHost === null
           ? standalone

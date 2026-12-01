@@ -564,6 +564,13 @@ export const ThreadIssueKey = Schema.Struct({
 });
 export type ThreadIssueKey = typeof ThreadIssueKey.Type;
 
+export const ThreadIssueWatch = Schema.Struct({
+  startedAt: IsoDateTime,
+  fingerprint: TrimmedNonEmptyString,
+  wakes: NonNegativeInt,
+});
+export type ThreadIssueWatch = typeof ThreadIssueWatch.Type;
+
 /**
  * An issue linked to a thread. `projectId` is the project the issue is read through, which the
  * detail panel needs; `url` is what the agent or user handed over.
@@ -577,6 +584,7 @@ export const ThreadIssueLink = Schema.Struct({
   /** As the tracker named the issue when it was linked; opening it reads the live state. */
   displayKey: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
+  watch: Schema.optional(ThreadIssueWatch),
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
