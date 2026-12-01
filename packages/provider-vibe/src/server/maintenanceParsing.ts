@@ -18,13 +18,19 @@ export function isUnconstrainedVibeUvReceipt(receipt: string): boolean {
 }
 
 export function pipxOwnsCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
-  const home = env.HOME ?? "";
-  const dataHome = env.XDG_DATA_HOME ?? (home ? `${home}/.local/share` : "");
+  const normalizeDirectory = (directory: string) =>
+    normalizeCommandPath(directory).replace(/\/+$/, "");
+  const home = env.HOME ? normalizeDirectory(env.HOME) : undefined;
+  const dataHome = env.XDG_DATA_HOME
+    ? normalizeDirectory(env.XDG_DATA_HOME)
+    : home === undefined
+      ? undefined
+      : `${home}/.local/share`;
   const venvRoots = [
-    env.PIPX_HOME ? `${env.PIPX_HOME}/venvs/${VIBE_PYPI_PACKAGE_NAME}` : null,
-    dataHome ? `${dataHome}/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}` : null,
-    home ? `${home}/.local/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}` : null,
+    env.PIPX_HOME ? `${normalizeDirectory(env.PIPX_HOME)}/venvs/${VIBE_PYPI_PACKAGE_NAME}` : null,
+    dataHome === undefined ? null : `${dataHome}/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}`,
+    home === undefined ? null : `${home}/.local/pipx/venvs/${VIBE_PYPI_PACKAGE_NAME}`,
   ].filter((root): root is string => root !== null);
   const binary = normalizeCommandPath(commandPath);
-  return venvRoots.some((root) => binary.startsWith(`${normalizeCommandPath(root)}/`));
+  return venvRoots.some((root) => binary.startsWith(`${root}/`));
 }

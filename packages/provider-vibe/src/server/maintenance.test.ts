@@ -115,22 +115,22 @@ describe("uv receipt parsing", () => {
 describe("pipxOwnsCommandPath", () => {
   it("recognizes pipx venvs under PIPX_HOME, the XDG layout, and the legacy home", () => {
     expect(
-      pipxOwnsCommandPath("/px/venvs/mistral-vibe/bin/vibe-app-server", { PIPX_HOME: "/px" }),
+      pipxOwnsCommandPath("/px/venvs/mistral-vibe/bin/vibe-app-server", { PIPX_HOME: "/px/" }),
     ).toBe(true);
     expect(
       pipxOwnsCommandPath("/home/u/.local/share/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
-        HOME: "/home/u",
+        HOME: "/home/u/",
       }),
     ).toBe(true);
     expect(
       pipxOwnsCommandPath("/xdg/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
         HOME: "/home/u",
-        XDG_DATA_HOME: "/xdg",
+        XDG_DATA_HOME: "/xdg//",
       }),
     ).toBe(true);
     expect(
       pipxOwnsCommandPath("/home/u/.local/pipx/venvs/mistral-vibe/bin/vibe-app-server", {
-        HOME: "/home/u",
+        HOME: "/home/u/",
       }),
     ).toBe(true);
     expect(pipxOwnsCommandPath("/px/venvs/mistral-vibe-extra/bin/vibe", { PIPX_HOME: "/px" })).toBe(
@@ -201,6 +201,7 @@ const uvAnswers = (toolDir: string) => (_command: string, args: ReadonlyArray<st
 };
 
 const PYPI_STUB = Effect.succeed("9.9.9" as string | null);
+const canManageUvOnHost = HostProcess.Platform.defaultValue() !== "win32";
 
 it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environment, { PATH: "" })))(
   "vibeMaintenance",
@@ -239,7 +240,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
             }).status,
           ).toBe(latestVersion === null ? "unknown" : "behind_latest");
         }),
-      { skip: !symlinksSupported },
+      { skip: !canManageUvOnHost || !symlinksSupported },
     );
 
     it.effect("keeps an unrelated executable manual even when uv reports a Vibe tool", () =>
@@ -265,22 +266,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
     it.effect.each([
       { name: "pinned", receipt: receipt(pinnedRequirement), env: {} },
       { name: "a custom index", receipt: receipt(), env: { UV_INDEX_URL: "https://example.test" } },
-    ])("keeps uv installs with $name on manual updates", (input) =>
-      Effect.gen(function* () {
-        const fixture = uvFixture(makeTempDir("vibe-uv-manual"), input.receipt);
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          makeVibeMaintenanceResolver(PYPI_STUB),
-          { binaryPath: fixture.toolEnvBinary, env: { PATH: fixture.uvBinDir, ...input.env } },
-        ).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            stubSpawner(uvAnswers(fixture.toolDir)),
-          ),
-        );
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.manualCommand).toBe(`uv tool upgrade ${VIBE_PYPI_PACKAGE_NAME}`);
-        expect(capabilities.lookupLatestVersion).toBeUndefined();
-      }),
+    ])(
+      "keeps uv installs with $name on manual updates on Unix",
+      (input) =>
+        Effect.gen(function* () {
+          const fixture = uvFixture(makeTempDir("vibe-uv-manual"), input.receipt);
+          const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+            makeVibeMaintenanceResolver(PYPI_STUB),
+            { binaryPath: fixture.toolEnvBinary, env: { PATH: fixture.uvBinDir, ...input.env } },
+          ).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stubSpawner(uvAnswers(fixture.toolDir)),
+            ),
+          );
+          expect(capabilities.update).toBeNull();
+          expect(capabilities.manualCommand).toBe(`uv tool upgrade ${VIBE_PYPI_PACKAGE_NAME}`);
+          expect(capabilities.lookupLatestVersion).toBeUndefined();
+        }),
+      { skip: !canManageUvOnHost },
     );
 
     it.effect("keeps Windows manual without probing uv", () =>
