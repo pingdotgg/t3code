@@ -1046,9 +1046,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (state === undefined) return undefined;
       const background = callsAbove(sessionId).findLast((call) => call.background);
       if (background !== undefined) {
-        return isOrchestrationV2WorkActive(background.status)
-          ? { state, turn: background.turn }
-          : undefined;
+        if (isOrchestrationV2WorkActive(background.status)) {
+          return { state, turn: background.turn };
+        }
+        // A finished background child can start turns of its own (a shell's end note); they hold its requests.
+        const child = background.child;
+        return child?.active === undefined ? undefined : { state: child, turn: child.active };
       }
       return state.active === undefined ? undefined : { state, turn: state.active };
     };
