@@ -16,6 +16,8 @@ export type MediaVideoPreviewSource = {
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
+  /** A web page that can still show the video when this device cannot decode it. */
+  readonly openUrl?: string;
 } & (
   | { readonly uri: string }
   | {

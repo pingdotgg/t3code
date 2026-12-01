@@ -132,6 +132,7 @@ export function PullRequestMedia(props: {
               type: "media",
               ...media.source,
               name,
+              openUrl: props.url,
               mimeType:
                 videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ??
                 "video/mp4",

@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
+import { fetch } from "expo/fetch";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
@@ -11,6 +12,8 @@ import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
+import { isMatroskaVideo } from "../../lib/videoFormat";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import {
@@ -62,6 +65,26 @@ function NativeVideoPreview(props: {
         : m(msg("Could not load this video. Check the connection and try again.")),
     );
   });
+  // AVKit reports no reason, so a failed WebM would otherwise read like a connection problem.
+  const isUnsupportedFormat = useEffectEvent((uri: string, signal: AbortSignal) =>
+    isMatroskaVideo({ uri, name }, fetch, signal),
+  );
+  const alertUnsupportedFormat = useEffectEvent(() => {
+    const openUrl = source.type === "media" ? source.openUrl : undefined;
+    Dialog.alert(
+      m(msg("Could not open video")),
+      m(msg("This video format can't be played on this device.")),
+      openUrl
+        ? [
+            { text: m(msg("Cancel")), style: "cancel" },
+            {
+              text: m(msg("Open in Safari")),
+              onPress: () => void tryOpenWebLink(openUrl, "pull-request"),
+            },
+          ]
+        : undefined,
+    );
+  });
   const reauthorize = useEffectEvent(() => {
     if (source.type === "media" && "resource" in source) {
       void refreshAssetUrl(source.environmentId, source.resource).catch(() => {});
@@ -95,6 +118,7 @@ function NativeVideoPreview(props: {
       } else release();
     });
     let ready = false;
+    let playedUri: string | null = null;
     fullscreenVideoOpened();
     void (async () => {
       const file =
@@ -119,6 +143,7 @@ function NativeVideoPreview(props: {
         return;
       }
       ready = true;
+      playedUri = uri;
       const presented = await settlePromise(() =>
         NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
       );
@@ -127,9 +152,17 @@ function NativeVideoPreview(props: {
       release();
       if (AsyncResult.isFailure(presented)) throw squashAtomCommandFailure(presented);
       if (!controller.signal.aborted) onRequestClose();
-    })().catch((error: unknown) => {
+    })().catch(async (error: unknown) => {
       release();
       if (controller.signal.aborted) return;
+      const unsupported =
+        ready && playedUri !== null && (await isUnsupportedFormat(playedUri, controller.signal));
+      if (controller.signal.aborted) return;
+      if (unsupported) {
+        alertUnsupportedFormat();
+        onRequestClose();
+        return;
+      }
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
       if (ready) reauthorize();
       Dialog.alert(
