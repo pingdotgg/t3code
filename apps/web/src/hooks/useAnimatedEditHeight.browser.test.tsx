@@ -105,7 +105,10 @@ describe("useAnimatedEditHeight", () => {
     typeInEditor();
     await grow(screen);
     await vi.waitFor(() => expect(container().getAnimations()).toHaveLength(1));
+    // Held mid-easing, so it cannot finish by itself and announce the end from onfinish.
+    container().getAnimations()[0]!.pause();
     await press(screen, "disable");
+    expect(settled).not.toHaveBeenCalled();
     await grow(screen);
     await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
     expect(container().getAnimations()).toHaveLength(0);
