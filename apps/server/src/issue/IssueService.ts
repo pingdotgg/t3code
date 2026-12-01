@@ -55,6 +55,7 @@ import {
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -247,6 +248,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const jiraDescriptionWrites = yield* KeyedLock.make<string>();
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -823,7 +825,7 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "labels"));
         if (input.assignees !== undefined && !capabilities.assignees)
           return Effect.fail(unsupported("update", "assignees"));
-        return project.api
+        const write = project.api
           .update({
             cwd: project.project.workspaceRoot,
             host: project.host,
@@ -840,6 +842,9 @@ const make = Effect.gen(function* () {
             Effect.mapError(toIssueError("update")),
             Effect.ensuring(invalidateDetail(project, input.key)),
           );
+        return project.tracker === "jira" && input.body !== undefined
+          ? jiraDescriptionWrites.withLock(`${project.host}/${input.key.toUpperCase()}`, write)
+          : write;
       }),
     );
 

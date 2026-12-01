@@ -43,6 +43,7 @@ const EDITOR_SCRIPT = String.raw`
   let keyboardAudience = configuration.audience;
   field.innerHTML = configuration.html;
   const initialHtml = field.innerHTML;
+  if (configuration.draftHtml !== undefined) field.innerHTML = configuration.draftHtml;
   const send = (event) => window.ReactNativeWebView.postMessage(JSON.stringify(event));
   const tooLong = (html, text) =>
     html.length > configuration.maxHtmlLength || text.length > configuration.maxTextLength;
@@ -52,7 +53,7 @@ const EDITOR_SCRIPT = String.raw`
     const changed = html !== initialHtml;
     if (kind === "submit" && !changed) return;
     send(tooLong(html, text)
-      ? { kind: "tooLong" }
+      ? { kind: "tooLong", html: html.length <= configuration.maxHtmlLength ? html : undefined }
       : { kind, html, empty: !text.trim(), changed, ...submission });
   };
   let selection = null;
@@ -187,7 +188,7 @@ const EDITOR_SCRIPT = String.raw`
   t3IssueEditor.setColors(configuration.colors);
   t3IssueEditor.setLabels(configuration);
   if (configuration.autofocus) field.focus();
-  if (tooLong(field.innerHTML, field.textContent)) report();
+  report();
   new ResizeObserver(() => send({ kind: "height", height: document.body.offsetHeight }))
     .observe(document.body);
 `;
@@ -258,8 +259,16 @@ export function IssueRichTextEditor({
     card: themeVariables["--color-grouped-card"],
   };
   const webView = useRef<WebView<object>>(null);
+  const editor = useRef({
+    generation: 0,
+    ready: false,
+    html: undefined as string | undefined,
+    clearHtml: undefined as string | undefined,
+    exceededBackup: false,
+  });
   const [height, setHeight] = useState(96);
   const [tooLong, setTooLong] = useState(false);
+  const [partialDraft, setPartialDraft] = useState(false);
   const editingState = { disabled, readOnly, audience };
   const labels = {
     label,
@@ -280,20 +289,23 @@ export function IssueRichTextEditor({
       },
     ],
   };
-  const [{ source, seedRevision }] = useState(() => {
+  const [{ seedHtml, seedRevision }] = useState(() => ({
+    seedHtml: sanitizeIssueEditorHtml(initialHtml),
+    seedRevision: revision,
+  }));
+  const editorSource = (draftHtml: string | undefined, focus: boolean) => {
     const configuration = {
-      html: sanitizeIssueEditorHtml(initialHtml),
+      html: seedHtml,
+      draftHtml,
       maxHtmlLength: ISSUE_HTML_BODY_MAX_LENGTH,
       maxTextLength: ISSUE_BODY_MAX_LENGTH,
       ...editingState,
-      autofocus,
+      autofocus: focus,
       colors,
       ...labels,
     };
     return {
-      seedRevision: revision,
-      source: {
-        html: `<!doctype html><html><head>
+      html: `<!doctype html><html><head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-t3-editor'; base-uri 'none'; form-action 'none'">
         <style>${EDITOR_STYLE}</style>
@@ -301,9 +313,12 @@ export function IssueRichTextEditor({
         <div id="editor" role="textbox" aria-multiline="true"></div>
         <script nonce="t3-editor">const configuration = ${literal(configuration)};${EDITOR_SCRIPT}</script>
         </body></html>`,
-      },
     };
-  });
+  };
+  const [{ source, generation }, setPage] = useState(() => ({
+    source: editorSource(undefined, autofocus),
+    generation: 0,
+  }));
   const updateSettings = `window.t3IssueEditor?.setColors(${literal(colors)});
     window.t3IssueEditor?.setEditingState(${literal(editingState)});
     window.t3IssueEditor?.setLabels(${literal(labels)}); true;`;
@@ -312,29 +327,62 @@ export function IssueRichTextEditor({
     webView.current?.injectJavaScript(updateSettings);
   }, [updateSettings]);
 
+  const restart = () => {
+    const current = editor.current;
+    if (generation !== current.generation) return;
+    current.ready = false;
+    current.generation += 1;
+    if (current.exceededBackup) setPartialDraft(true);
+    onChange(null);
+    onFocusChange?.(false);
+    setPage({ source: editorSource(current.html, false), generation: current.generation });
+  };
+
+  const clearDraft = (html: string) =>
+    webView.current?.injectJavaScript(
+      `window.t3IssueEditor?.clearIfUnchanged(${literal(html)}); true;`,
+    );
+
   useImperativeHandle(editorRef, () => ({
-    clearIfUnchanged: (html) =>
-      webView.current?.injectJavaScript(
-        `window.t3IssueEditor?.clearIfUnchanged(${literal(html)}); true;`,
-      ),
+    clearIfUnchanged: (html) => {
+      const current = editor.current;
+      if (current.html === html) {
+        current.html = "";
+        current.clearHtml = html;
+        setPartialDraft(false);
+        onChange(null);
+      }
+      if (current.ready) clearDraft(html);
+    },
     insert: (text) =>
       webView.current?.injectJavaScript(`window.t3IssueEditor?.insert(${literal(text)}); true;`),
-    submit: (audience) =>
+    submit: (audience) => {
+      if (!editor.current.ready || editor.current.clearHtml !== undefined) return;
       webView.current?.injectJavaScript(
         `window.t3IssueEditor?.submit(${literal(audience ?? null)}, true); true;`,
-      ),
+      );
+    },
   }));
 
   return (
     <View>
       <View style={{ height }}>
         <WebView
+          key={generation}
           ref={webView}
           source={source}
           originWhitelist={["*"]}
           onShouldStartLoadWithRequest={({ url }) => url === "about:blank"}
-          onLoad={() => webView.current?.injectJavaScript(updateSettings)}
+          onLoad={() => {
+            if (generation === editor.current.generation) {
+              webView.current?.injectJavaScript(updateSettings);
+            }
+          }}
+          onContentProcessDidTerminate={restart}
+          onRenderProcessGone={restart}
           onMessage={({ nativeEvent }) => {
+            const current = editor.current;
+            if (generation !== current.generation) return;
             const message: unknown = JSON.parse(nativeEvent.data);
             if (typeof message !== "object" || message === null || !("kind" in message)) return;
             if (
@@ -348,6 +396,15 @@ export function IssueRichTextEditor({
               "html" in message &&
               typeof message.html === "string"
             ) {
+              const firstReport = !current.ready;
+              current.ready = true;
+              if (message.html === current.clearHtml) {
+                if (firstReport) clearDraft(message.html);
+                return;
+              }
+              current.clearHtml = undefined;
+              current.html = message.html;
+              current.exceededBackup = false;
               const draft = {
                 html: message.html,
                 empty: "empty" in message && message.empty === true,
@@ -355,7 +412,7 @@ export function IssueRichTextEditor({
               };
               setTooLong(false);
               onChange(draft);
-              if (message.kind === "submit") {
+              if (message.kind === "submit" && !firstReport) {
                 onSubmit(draft, seedRevision, {
                   audience:
                     "audience" in message &&
@@ -366,6 +423,12 @@ export function IssueRichTextEditor({
                 });
               }
             } else if (message.kind === "tooLong") {
+              current.ready = true;
+              current.clearHtml = undefined;
+              current.exceededBackup = !("html" in message && typeof message.html === "string");
+              if ("html" in message && typeof message.html === "string") {
+                current.html = message.html;
+              }
               setTooLong(true);
               onChange(null);
             } else if (message.kind === "focus" && "focused" in message) {
@@ -380,6 +443,11 @@ export function IssueRichTextEditor({
           style={{ flex: 1, backgroundColor: "transparent" }}
         />
       </View>
+      {partialDraft ? (
+        <Text accessibilityRole="alert" className="px-2 pt-1 text-sm text-danger-foreground">
+          {gt("The editor recovered an earlier draft. Some of your changes may be missing.")}
+        </Text>
+      ) : null}
       {tooLong ? (
         <Text accessibilityRole="alert" className="px-2 pt-1 text-sm text-danger-foreground">
           {gt("This text is too long. Shorten it to continue.")}

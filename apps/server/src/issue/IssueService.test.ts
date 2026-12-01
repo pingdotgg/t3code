@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
@@ -619,6 +621,54 @@ describe("IssueService with a standalone tracker", () => {
           "ops" as ProjectId,
         ),
       ).toMatchObject({ projectId: "eng", writable: true });
+    }),
+  );
+
+  it.effect("serializes Jira description saves across projects bound to the same issue", () =>
+    Effect.gen(function* () {
+      const jira = IssueTrackerKind.make("jira");
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const writes: string[] = [];
+      const standalone = fakeStandaloneTracker({
+        update: ({ body }) =>
+          Effect.gen(function* () {
+            if (body === "first") {
+              yield* Deferred.succeed(firstStarted, undefined);
+              yield* Deferred.await(releaseFirst);
+            }
+            if (body !== undefined) writes.push(body);
+          }),
+      });
+      const tracker: StandaloneIssueTrackerApi = {
+        ...standalone,
+        kind: jira,
+        standalone: { ...standalone.standalone, tracker: jira, host: "atlassian.net" },
+      };
+      const service = yield* makeService({
+        projects: [project({ id: "first" }), project({ id: "second" })],
+        trackers: [tracker],
+        bindings: {
+          first: { tracker: jira, scope: "ENG" },
+          second: { tracker: jira, scope: "ENG" },
+        },
+      });
+      const reference = {
+        tracker: jira,
+        scope: "ENG",
+        key: "ENG-1",
+        projectId: "first" as ProjectId,
+      };
+      const first = yield* service.update({ ...reference, body: "first" }).pipe(Effect.forkChild);
+      yield* Deferred.await(firstStarted);
+      const second = yield* service
+        .update({ ...reference, projectId: "second" as ProjectId, body: "second" })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* service.update({ ...reference, key: "ENG-2", body: "other issue" });
+      yield* Deferred.succeed(releaseFirst, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      expect(writes).toEqual(["other issue", "first", "second"]);
     }),
   );
 
