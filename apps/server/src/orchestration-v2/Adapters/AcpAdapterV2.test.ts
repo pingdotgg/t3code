@@ -468,7 +468,7 @@ describe("acpToolCallDiffPatch", () => {
     );
     assert.equal(
       acpToolCallDiffPatch([
-        { type: "diff", path: "/repo/odd\u0007\tname.txt", oldText: null, newText: "hello\n" },
+        { type: "diff", path: "/repo/odd\u0007\tname.txt", oldText: "x\n", newText: "X\n" },
         {
           type: "diff",
           changes: [{ operation: "modify", path: "/repo/bell\u0007.ts" }],
@@ -477,10 +477,11 @@ describe("acpToolCallDiffPatch", () => {
       ]),
       [
         'diff --git "a//repo/odd\\a\\tname.txt" "b//repo/odd\\a\\tname.txt"',
-        "--- /dev/null",
+        '--- "/repo/odd\\a\\tname.txt"',
         '+++ "/repo/odd\\a\\tname.txt"',
-        "@@ -0,0 +1,1 @@",
-        "+hello",
+        "@@ -1,1 +1,1 @@",
+        "-x",
+        "+X",
         "",
         'diff --git "a//repo/bell\\a.ts" "b//repo/bell\\a.ts"',
         '--- "a//repo/bell\\a.ts"',
