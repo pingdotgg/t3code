@@ -2979,85 +2979,93 @@ const make = Effect.gen(function* () {
       return { status, secretRef: secretRef.value };
     }),
 
-    requestMcpSignIn: Effect.fn("OrchestratorMcpService.requestMcpSignIn")(function* (scope, input) {
-      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "t3_mcp_sign_in");
-      const threadId = threadScope.thread.threadId;
-      const run = ThreadManagementService.latestActiveRun(parent);
-      if (run === undefined || run.rootNodeId === null) {
-        return yield* failure("parent_not_active", "Signing in requires an active run.");
-      }
-      if (Option.isNone(mcpSignIn)) {
-        return yield* failure("orchestration_error", "This server can't sign MCP servers in.");
-      }
-      const signIn = mcpSignIn.value;
-      const server = input.server;
-      const state = yield* signIn.state({ threadId, server });
-      if (state?.status === "signedIn") return { status: "signed_in" as const };
-      if (state?.status === "unavailable") {
-        const note = state.detail ?? `This model can't sign in to ${server}.`;
+    requestMcpSignIn: Effect.fn("OrchestratorMcpService.requestMcpSignIn")(
+      function* (scope, input) {
+        const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "t3_mcp_sign_in");
+        const threadId = threadScope.thread.threadId;
+        const run = ThreadManagementService.latestActiveRun(parent);
+        if (run === undefined || run.rootNodeId === null) {
+          return yield* failure("parent_not_active", "Signing in requires an active run.");
+        }
+        if (Option.isNone(mcpSignIn)) {
+          return yield* failure("orchestration_error", "This server can't sign MCP servers in.");
+        }
+        const signIn = mcpSignIn.value;
+        const server = input.server;
+        const state =
+          (yield* signIn.supported(threadId)) === false
+            ? {
+                status: "unavailable" as const,
+                detail: `This agent can't sign in to MCP servers from T3 Code. A Codex or Claude model can sign in to ${server}.`,
+              }
+            : yield* signIn.state({ threadId, server });
+        if (state?.status === "signedIn") return { status: "signed_in" as const };
+        if (state?.status === "unavailable") {
+          const note = state.detail ?? `This model can't sign in to ${server}.`;
+          yield* signIn.notify({
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            server,
+            message: note,
+            signIn: false,
+          });
+          return { status: "unavailable" as const, note };
+        }
+        const askedAt = yield* DateTime.now;
         yield* signIn.notify({
           threadId,
           runId: run.id,
           nodeId: run.rootNodeId,
           server,
-          message: note,
-          signIn: false,
+          message: input.reason,
+          signIn: true,
         });
-        return { status: "unavailable" as const, note };
-      }
-      const askedAt = yield* DateTime.now;
-      yield* signIn.notify({
-        threadId,
-        runId: run.id,
-        nodeId: run.rootNodeId,
-        server,
-        message: input.reason,
-        signIn: true,
-      });
-      const nodeId = run.rootNodeId;
-      const outcome = yield* Effect.gen(function* () {
-        while (true) {
-          const at = yield* signIn.signedInAt({ threadId, server });
-          if (Option.isSome(at) && DateTime.isGreaterThanOrEqualTo(at.value, askedAt)) {
-            return "signed_in" as const;
+        const nodeId = run.rootNodeId;
+        const outcome = yield* Effect.gen(function* () {
+          while (true) {
+            const at = yield* signIn.signedInAt({ threadId, server });
+            if (Option.isSome(at) && DateTime.isGreaterThanOrEqualTo(at.value, askedAt)) {
+              return "signed_in" as const;
+            }
+            const projection = yield* threadManagement
+              .getThreadRecords(threadId, ["runs", "messages"], {
+                messageRoles: ["user"],
+                recentMessageLimit: 3,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (projection === undefined) return "cancelled" as const;
+            // The agent reads what the user typed only once this call returns.
+            if (
+              projection.messages.some(
+                (message) =>
+                  message.createdBy === "user" &&
+                  message.scheduledTaskId === undefined &&
+                  DateTime.isGreaterThan(message.createdAt, askedAt),
+              )
+            ) {
+              return "user_replied" as const;
+            }
+            const current = projection.runs.find((candidate) => candidate.id === run.id);
+            if (
+              current === undefined ||
+              ThreadManagementService.isTerminalRunStatus(current.status) ||
+              current.rootNodeId !== nodeId
+            ) {
+              return "cancelled" as const;
+            }
+            yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
           }
-          const projection = yield* threadManagement
-            .getThreadRecords(threadId, ["runs", "messages"], {
-              messageRoles: ["user"],
-              recentMessageLimit: 3,
-            })
-            .pipe(Effect.orElseSucceed(() => undefined));
-          if (projection === undefined) return "cancelled" as const;
-          // The agent reads what the user typed only once this call returns.
-          if (
-            projection.messages.some(
-              (message) =>
-                message.createdBy === "user" &&
-                message.scheduledTaskId === undefined &&
-                DateTime.isGreaterThan(message.createdAt, askedAt),
-            )
-          ) {
-            return "user_replied" as const;
-          }
-          const current = projection.runs.find((candidate) => candidate.id === run.id);
-          if (
-            current === undefined ||
-            ThreadManagementService.isTerminalRunStatus(current.status) ||
-            current.rootNodeId !== nodeId
-          ) {
-            return "cancelled" as const;
-          }
-          yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
+        }).pipe(
+          Effect.timeoutOption(Duration.millis(DEFAULT_SECRET_REQUEST_TIMEOUT_MS)),
+          Effect.map(Option.getOrElse(() => "timed_out" as const)),
+        );
+        if (outcome === "user_replied") {
+          return { status: "cancelled" as const, note: SECRET_REQUEST_USER_REPLIED_NOTE };
         }
-      }).pipe(
-        Effect.timeoutOption(Duration.millis(DEFAULT_SECRET_REQUEST_TIMEOUT_MS)),
-        Effect.map(Option.getOrElse(() => "timed_out" as const)),
-      );
-      if (outcome === "user_replied") {
-        return { status: "cancelled" as const, note: SECRET_REQUEST_USER_REPLIED_NOTE };
-      }
-      return { status: outcome };
-    }),
+        return { status: outcome };
+      },
+    ),
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
