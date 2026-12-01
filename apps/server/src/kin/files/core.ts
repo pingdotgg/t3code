@@ -48,8 +48,8 @@ import {
   fileNameOf,
   MAX_CHAIN,
   nameKey,
-  numbered,
   splitPath,
+  suffixed,
   TEMP_PREFIX,
 } from "./names.ts";
 import * as V from "./visibility.ts";
@@ -824,16 +824,17 @@ export function build(
      * tap, keep each such item to the owners, or require the person's own tap.
      */
     readonly whenWider: "ask" | "widen" | "keepNarrow" | "require";
-    /** The people the person's confirm named: a widening goes ahead for exactly them, or asks. */
-    readonly confirmed?: ReadonlyArray<KinPersonId>;
-    /** For a change of many checks (Undo): collect who would gain, to bind once at the end. */
-    readonly gather?: { wider: boolean; readonly gains: Gains };
+    /** What the person asked, and the plan their tap confirms, for a widening to run under. */
+    readonly ask?: Ask;
+    /** For a change of many checks (Undo): collect what a widening touches, to bind once. */
+    readonly gather?: Gather;
   };
   type Verdict =
     | { readonly _tag: "go"; readonly narrow: ReadonlySet<number> }
     | {
         readonly _tag: "wider";
         readonly gains: ReadonlyArray<{ personId: KinPersonId; name: string }>;
+        readonly planId: string;
       };
   /**
    * The one check every change passes before anything moves: has anything the asker sees changed
@@ -892,30 +893,75 @@ export function build(
       for (const person of gains(outcome.beforeChain ?? [], outcome.after))
         named.set(person.personId, person);
     }
-    // Every route that widens (move, copy, Who can see, Undo) widens only for the people the
-    // person's confirm named; if that changed, it asks again. Undo binds once, for all its steps.
+    // Every route that widens (move, copy, Who can see, Undo) runs only from a plan this host
+    // made for it; Undo binds once, for all its steps together.
+    const touched = proposal.outcomes.flatMap((outcome) => outcome.beforeChain ?? []);
     if (proposal.gather !== undefined) {
       proposal.gather.wider = true;
       for (const [personId, person] of named) proposal.gather.gains.set(personId, person);
+      for (const row of touched) proposal.gather.rows.set(row.fileId, row);
       return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
     }
-    if (proposal.whenWider !== "ask" && confirms(named, proposal.confirmed))
-      return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
-    return widerFor(named);
+    if (proposal.ask === undefined) return yield* refused(ASK_OWNER);
+    const bound = yield* bindPlan(
+      orgId,
+      actor,
+      proposal.whenWider === "ask" ? { key: proposal.ask.key } : proposal.ask,
+      touched,
+      named,
+    );
+    return bound ?? ({ _tag: "go", narrow: new Set<number>() } satisfies Verdict);
   });
   type Gains = Map<KinPersonId, { personId: KinPersonId; name: string }>;
-  /** A confirm holds only for exactly the people who would gain sight now. */
-  const confirms = (named: Gains, confirmed: ReadonlyArray<KinPersonId> | undefined) =>
-    confirmed !== undefined &&
-    new Set(confirmed).size === named.size &&
-    confirmed.every((personId) => named.has(personId));
-  const widerFor = (named: Gains) =>
-    ({
+  /** What a person asked, as one key: the change and every item and target it names. */
+  const askKey = (...parts: ReadonlyArray<string>) => parts.join("\u0000");
+  type Ask = { readonly key: string; readonly plan?: string | undefined };
+  type Gather = { wider: boolean; readonly gains: Gains; readonly rows: Map<string, Row> };
+  /** A plan the person may tap is good this long; past it, they are asked again. An assumption. */
+  const PLAN_MS = 10 * 60 * 1000;
+  /**
+   * Binds a widening to a plan this host made: what was asked, by whom, and a seal over every
+   * row it touches as stored now and exactly who would gain sight. A tap's plan runs once, for
+   * the same person and ask, before it expires, and only while the seal holds; otherwise nothing
+   * runs and a new plan is made and shown. Nothing the client sends is compared but the id.
+   */
+  const bindPlan = Effect.fn("KinFiles.bindPlan")(function* (
+    orgId: KinOrgId,
+    actor: FilesActor,
+    ask: Ask,
+    rows: Iterable<Row>,
+    named: Gains,
+  ) {
+    const personId = actor._tag === "person" ? actor.personId : "";
+    const stored = new Map([...rows].map((row) => [row.fileId, row]));
+    const hash = NodeCrypto.createHash("sha256").update(`${ask.key}\0${personId}\0`);
+    for (const row of [...stored.values()].toSorted((a, b) => a.fileId.localeCompare(b.fileId)))
+      for (const [field, value] of Object.entries(row).toSorted(([a], [b]) => a.localeCompare(b)))
+        hash.update(`${field}=${String(value)}\0`);
+    for (const personId of [...named.keys()].toSorted()) hash.update(`gains=${personId}\0`);
+    const seal = hash.digest("hex");
+    const now = yield* Clock.currentTimeMillis;
+    if (ask.plan !== undefined) {
+      const taken = yield* sql`UPDATE kin_file_plans SET used_at = ${now}
+        WHERE org_id = ${orgId} AND plan_id = ${ask.plan} AND person_id = ${personId}
+          AND ask = ${ask.key} AND seal = ${seal} AND used_at IS NULL AND expires_at > ${now}
+        RETURNING plan_id`;
+      if (taken.length > 0) return undefined;
+    }
+    yield* sql`DELETE FROM kin_file_plans WHERE org_id = ${orgId}
+      AND (expires_at <= ${now} OR used_at IS NOT NULL)`;
+    const planId = `fp-${NodeCrypto.randomUUID()}`;
+    yield* sql`INSERT INTO kin_file_plans (org_id, plan_id, person_id, ask, seal, made_at,
+        expires_at)
+      VALUES (${orgId}, ${planId}, ${personId}, ${ask.key}, ${seal}, ${now}, ${now + PLAN_MS})`;
+    return {
       _tag: "wider",
       gains: [...named.values()].toSorted(
         (a, b) => a.name.localeCompare(b.name) || a.personId.localeCompare(b.personId),
       ),
-    }) satisfies Verdict;
+      planId,
+    } satisfies Verdict;
+  });
   const stale = invalid("That has changed since, so it can't be undone as it was.");
   const STARTING: ReadonlyArray<{
     readonly role: string;
@@ -1004,28 +1050,34 @@ export function build(
     return false;
   });
   /**
-   * The name on disk for `name` in a folder: the name itself, or numbered when another item there
-   * has it on disk or the plan has given it out. People always see the name they gave.
+   * The name on disk for item `fileId` called `name` in a folder: the name itself, or, when that
+   * is taken, the name with the item's own id. That never depends on how many other items,
+   * seen or hidden, share the name, so a visible change never fails for one it can't see.
    */
   const freeDiskName = Effect.fn("KinFiles.freeDiskName")(function* (
     draft: Draft,
     parentId: string,
     name: string,
-    except?: string,
+    fileId: string,
   ) {
-    for (let n = 1; n < 1000; n += 1) {
-      const candidate = n === 1 ? name : numbered(name, n);
+    // Only a name chosen to match this item's own id takes the random piece.
+    const candidates = [
+      name,
+      suffixed(name, fileId),
+      suffixed(name, `${fileId} ${NodeCrypto.randomBytes(4).toString("hex")}`),
+    ];
+    for (const candidate of candidates) {
       const claim = `${parentId}/${nameKey(candidate)}`;
       if (draft.taken.has(claim)) continue;
       const [taken] = yield* sql`SELECT 1 FROM kin_files WHERE org_id = ${draft.orgId}
         AND parent_id = ${parentId} AND disk_key = ${nameKey(candidate)} AND trashed_at IS NULL
-        AND file_id <> ${except ?? ""}`;
+        AND file_id <> ${fileId}`;
       if (taken === undefined) {
         draft.taken.add(claim);
         return candidate;
       }
     }
-    return yield* invalid("Too many files of that name in this folder.");
+    return yield* invalid(diskMessage({ _tag: "DiskFailure", code: "EEXIST" }));
   });
   /** A row as a change would leave it, for the check before it is written. */
   const sketch = (fields: Partial<Row> & Pick<Row, "kind" | "parentId" | "name">): Row => ({
@@ -1107,7 +1159,7 @@ export function build(
     const fileId = yield* freshId(draft);
     if (fields.role !== undefined && fields.role !== null)
       yield* planRelease(draft, actor, fields.role, fileId);
-    const diskName = yield* freeDiskName(draft, parentId, fields.name);
+    const diskName = yield* freeDiskName(draft, parentId, fields.name, fileId);
     const target = NodePath.join(yield* placeOf(orgId, parent), diskName);
     const untrusted = fields.untrusted === true || (yield* readOutside(orgId, actor));
     const row = sketch({
@@ -1366,19 +1418,19 @@ export function build(
         : yield* resolvePath(orgId, viewer, input.path);
     const row = chain.at(-1)!;
     const now = yield* Clock.currentTimeMillis;
-    const live = row.kind === "file" && !trashedIn(chain);
-    const copy = live ? yield* copyOf(orgId, row.sha256) : undefined;
+    const copy =
+      row.kind === "file" && !trashedIn(chain) ? yield* copyOf(orgId, row.sha256) : undefined;
     return {
       item: itemOf(chain, now),
       path: stepsOf(chain),
-      ...(!live
+      ...(copy === undefined
         ? {}
         : {
             open: {
               url: `${KIN_FILES_ROUTE}/${encodeURIComponent(orgId)}/${row.fileId}`,
               name: row.name,
               mimeType: row.mimeType ?? "application/octet-stream",
-              bytes: copy?.bytes ?? row.bytes ?? 0,
+              bytes: copy.bytes,
             },
           }),
     };
@@ -1386,9 +1438,8 @@ export function build(
 
   /**
    * A file's bytes for the bytes route, for this requester as they are now: a live file they may
-   * open, by its restore copy, or, for one too big to keep a copy of, the tree's own file when it
-   * is a plain file reached through no link and still the size the index says. Anything else is
-   * none, the same as a file that isn't there.
+   * open, by its restore copy. One too big to keep a copy of isn't served yet (that needs a pinned,
+   * checked handle): its reader is told so. Anything else is none, as a file that isn't there.
    */
   const bytesFor = Effect.fn("KinFiles.bytesFor")(function* (
     orgId: KinOrgId,
@@ -1401,13 +1452,8 @@ export function build(
     if (chain === undefined || row === undefined || row.kind !== "file" || trashedIn(chain))
       return undefined;
     const copy = yield* copyOf(orgId, row.sha256);
-    if (copy !== undefined) return { path: copy.path, name: row.name };
-    const path = yield* placeOf(orgId, chain).pipe(Effect.option);
-    if (path._tag === "None") return undefined;
-    const info = yield* statOf(path.value).pipe(Effect.orElseSucceed(() => undefined));
-    return info?.isFile() === true && info.size === row.bytes
-      ? { path: path.value, name: row.name }
-      : undefined;
+    if (copy !== undefined) return { _tag: "bytes" as const, path: copy.path, name: row.name };
+    return (row.bytes ?? 0) > COPY_MAX_BYTES ? { _tag: "tooLarge" as const } : undefined;
   });
   const search = Effect.fn("KinFiles.search")(function* (
     orgId: KinOrgId,
@@ -1745,7 +1791,7 @@ export function build(
       ids: ReadonlyArray<string>,
       toId: string,
       whenWider?: KinFilesWhenWider,
-      confirmed?: ReadonlyArray<KinPersonId>,
+      plan?: string,
     ) {
       yield* guardChange(orgId, actor);
       const viewer = yield* viewerOf(orgId, actor);
@@ -1786,7 +1832,10 @@ export function build(
             viewer,
             outcomes,
             whenWider: whenWider ?? "ask",
-            ...(confirmed === undefined ? {} : { confirmed }),
+            ask: {
+              key: askKey(op, toId, ...[...new Set(ids)].toSorted()),
+              plan: whenWider === "widen" ? plan : undefined,
+            },
           });
           if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
           // Kept narrow: a copied node to the owners; a moved item at its top, which covers all below.
@@ -2015,6 +2064,8 @@ export function build(
     const homeChain = home === 0 ? [yield* rootOf(orgId)] : above.slice(0, home);
     const folder = homeChain.at(-1)!;
     const elsewhere = folder.fileId !== row.parentId;
+    // Never under a wider gate than it had in Trash (owners, team, a client's or project's people);
+    // who belongs to that gate is today's, as for any file never trashed.
     // A role a live folder holds now stays with it: this one comes back giving it up, gate kept.
     const role =
       row.role !== null && (yield* roleTaken(draft, row.role, row.fileId))
@@ -2048,7 +2099,7 @@ export function build(
       row.audience !== "owners" &&
       (elsewhere || (verdict._tag === "go" && verdict.narrow.size > 0));
     const audience = narrow ? "owners" : row.audience;
-    const name = yield* freeDiskName(draft, folder.fileId, row.name);
+    const name = yield* freeDiskName(draft, folder.fileId, row.name, row.fileId);
     const from = yield* placeOf(orgId, chain);
     const target = NodePath.join(yield* placeOf(orgId, homeChain), name);
     draft.rows.set(row.fileId, { ...landed, diskName: name, audience });
@@ -2151,20 +2202,37 @@ export function build(
     );
   });
 
-  /** Deletes for good what is in Trash: the subtree, its rows, and copies nothing else names. */
+  /**
+   * Deletes for good what is in Trash: the subtree, its rows, and copies nothing else names. All
+   * or none: every slot is first moved aside into a private hold, the rows and their history
+   * then go in one transaction, and only after it commits are the bytes reclaimed. On any
+   * failure every slot goes back and every row stays.
+   */
   const purge = Effect.fn("KinFiles.purge")(function* (
     orgId: KinOrgId,
     actor: FilesActor,
     rows: ReadonlyArray<Row>,
   ) {
     const batchId = newBatch();
-    for (const row of rows) {
-      yield* removeInTrash(orgId, row.fileId).pipe(
-        Effect.mapError((failure) => invalid(diskMessage(failure, "Trash wasn't emptied"))),
-      );
-      const at = yield* Clock.currentTimeMillis;
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
+    const hold = `${TEMP_PREFIX}purge-${NodeCrypto.randomUUID()}`;
+    const notEmptied = (failure: DiskFailure) =>
+      invalid(diskMessage(failure, "Trash wasn't emptied"));
+    const steps = rows.map((row): Step => {
+      let held: { readonly slot: string; readonly aside: string } | undefined;
+      return {
+        onDisk: disk("holdAside", async () => {
+          const slot = await anchor({ kind: "trash", orgId, parts: [row.fileId] });
+          const aside = await anchor({ kind: "trash", orgId, parts: [hold, row.fileId] });
+          if ((await lstatOrNone(slot)) === undefined) return;
+          await NodeFS.promises.mkdir(NodePath.dirname(aside), { recursive: true });
+          await NodeFS.promises.rename(slot, aside);
+          held = { slot, aside };
+        }).pipe(Effect.mapError(notEmptied)),
+        putBack: disk("putBackAside", async () => {
+          if (held !== undefined) await NodeFS.promises.rename(held.aside, held.slot);
+        }),
+        index: Effect.gen(function* () {
+          const at = yield* Clock.currentTimeMillis;
           yield* record(
             orgId,
             actor,
@@ -2185,8 +2253,24 @@ export function build(
             )
             DELETE FROM kin_files WHERE org_id = ${orgId} AND file_id IN (SELECT file_id FROM down)`;
         }),
-      );
-    }
+      };
+    });
+    const aside = disk("hold", () => anchor({ kind: "trash", orgId, parts: [hold] }));
+    yield* run(steps).pipe(
+      // Put back, the hold is empty: remove it only if so, never what failed to go back.
+      Effect.tapError(() =>
+        aside.pipe(
+          Effect.flatMap((path) => disk("dropHold", () => NodeFS.promises.rmdir(path))),
+          Effect.ignore,
+        ),
+      ),
+    );
+    yield* aside.pipe(
+      Effect.flatMap((path) =>
+        disk("reclaim", () => NodeFS.promises.rm(path, { recursive: true, force: true })),
+      ),
+      Effect.catchCause((cause) => Effect.logWarning("Kin couldn't reclaim emptied Trash.", cause)),
+    );
     yield* dropUnusedCopies(orgId);
     return rows.length;
   });
@@ -2267,7 +2351,7 @@ export function build(
     id: string,
     audience: Audience,
     kind: Kind,
-    confirmed?: ReadonlyArray<KinPersonId>,
+    plan?: string,
   ) {
     const viewer = yield* viewerOf(orgId, actor);
     yield* rootOf(orgId);
@@ -2279,20 +2363,20 @@ export function build(
         if (row.kind !== kind)
           return yield* invalid(kind === "folder" ? "That isn't a folder." : "That isn't a file.");
         if (row.ownersOnly === 1 && audience !== "owners") return yield* refused(OWNERS_ALWAYS);
+        // The item and everything in it, so the plan is void once anything is added or changed.
+        const outcomes = outcomesOf(
+          yield* movePlan(draftOf(orgId), chain),
+          chain.slice(0, -1),
+          (one, top) => (top ? { ...one, audience } : one),
+        );
         const verdict = yield* checkChange({
           orgId,
           actor,
           viewer,
-          outcomes: [
-            {
-              before: reachOf(chain),
-              after: [...chain.slice(0, -1), { ...row, audience }],
-              beforeChain: chain,
-            },
-          ],
+          outcomes,
           label: { before: row.audience, after: audience },
           whenWider: "require",
-          ...(confirmed === undefined ? {} : { confirmed }),
+          ask: { key: askKey(kind, id, audience ?? "inherit"), plan },
         });
         if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
         const batchId = newBatch();
@@ -2362,7 +2446,7 @@ export function build(
     orgId: KinOrgId,
     actor: FilesActor,
     batchId: string,
-    confirmed?: ReadonlyArray<KinPersonId>,
+    plan?: string,
   ) {
     yield* guardChange(orgId, actor);
     const viewer = yield* viewerOf(orgId, actor);
@@ -2390,7 +2474,7 @@ export function build(
         });
         const draft = draftOf(orgId);
         const undoId = newBatch();
-        const gather = { wider: false, gains: new Map() as Gains };
+        const gather: Gather = { wider: false, gains: new Map(), rows: new Map() };
         // Trash's own narrowing of what it kept out goes back with the move that made it needed.
         const keptLabel = new Map(
           steps.flatMap((step) =>
@@ -2456,14 +2540,16 @@ export function build(
               if (row.audience !== step.afterAudience) return yield* stale;
               if (row.ownersOnly === 1 && step.beforeAudience !== "owners")
                 return yield* refused(OWNERS_ALWAYS);
-              const after = [...chain.slice(0, -1), { ...row, audience: step.beforeAudience }];
+              const outcomes = outcomesOf(
+                yield* movePlan(draft, chain),
+                chain.slice(0, -1),
+                (one, top) => (top ? { ...one, audience: step.beforeAudience } : one),
+              ).map((outcome) => ({ ...outcome, inTrash: trashedIn(chain) }));
               yield* checkChange({
                 orgId,
                 actor,
                 viewer,
-                outcomes: [
-                  { before: reachOf(chain), after, beforeChain: chain, inTrash: trashedIn(after) },
-                ],
+                outcomes,
                 label: { before: row.audience, after: step.beforeAudience },
                 whenWider: "require",
                 gather,
@@ -2483,8 +2569,16 @@ export function build(
             }
           }
         }
-        if (gather.wider && !confirms(gather.gains, confirmed))
-          return widerFor(gather.gains) satisfies KinFilesChangeResult;
+        if (gather.wider) {
+          const asked = yield* bindPlan(
+            orgId,
+            actor,
+            { key: askKey("undo", batchId), plan },
+            gather.rows.values(),
+            gather.gains,
+          );
+          if (asked !== undefined) return asked satisfies KinFilesChangeResult;
+        }
         draft.steps.push(
           indexOnly(
             sql`UPDATE kin_file_changes SET undone_in = ${undoId}
@@ -2862,15 +2956,15 @@ export function build(
       actor: FilesActor,
       id: string,
       audience: KinFileAudience,
-      confirmed?: ReadonlyArray<KinPersonId>,
-    ) => setOwnAudience(orgId, actor, id, audience, "folder", confirmed),
+      plan?: string,
+    ) => setOwnAudience(orgId, actor, id, audience, "folder", plan),
     label: (
       orgId: KinOrgId,
       actor: FilesActor,
       id: string,
       label: "owners" | null,
-      confirmed?: ReadonlyArray<KinPersonId>,
-    ) => setOwnAudience(orgId, actor, id, label, "file", confirmed),
+      plan?: string,
+    ) => setOwnAudience(orgId, actor, id, label, "file", plan),
     undo,
     activity,
     changes,

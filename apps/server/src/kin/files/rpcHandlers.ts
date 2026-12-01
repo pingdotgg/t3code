@@ -103,11 +103,11 @@ export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* 
       ),
     "kin.files.move": (input) =>
       call(input.orgId, (files, actor) =>
-        files.move(input.orgId, actor, input.ids, input.toId, input.whenWider, input.confirmed),
+        files.move(input.orgId, actor, input.ids, input.toId, input.whenWider, input.plan),
       ),
     "kin.files.copy": (input) =>
       call(input.orgId, (files, actor) =>
-        files.copy(input.orgId, actor, input.ids, input.toId, input.whenWider, input.confirmed),
+        files.copy(input.orgId, actor, input.ids, input.toId, input.whenWider, input.plan),
       ),
     "kin.files.rename": (input) =>
       call(input.orgId, (files, actor) => files.rename(input.orgId, actor, input.id, input.name)),
@@ -119,15 +119,15 @@ export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* 
       call(input.orgId, (files, actor) => files.emptyTrash(input.orgId, actor, input.count)),
     "kin.files.setAudience": (input) =>
       call(input.orgId, (files, actor) =>
-        files.setAudience(input.orgId, actor, input.id, input.audience, input.confirmed),
+        files.setAudience(input.orgId, actor, input.id, input.audience, input.plan),
       ),
     "kin.files.label": (input) =>
       call(input.orgId, (files, actor) =>
-        files.label(input.orgId, actor, input.id, input.label, input.confirmed),
+        files.label(input.orgId, actor, input.id, input.label, input.plan),
       ),
     "kin.files.undo": (input) =>
       call(input.orgId, (files, actor) =>
-        files.undo(input.orgId, actor, input.batchId, input.confirmed),
+        files.undo(input.orgId, actor, input.batchId, input.plan),
       ),
     "kin.files.activity": (input) =>
       call(input.orgId, (files, actor) => files.activity(input.orgId, actor, input)),

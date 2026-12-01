@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -18,9 +19,17 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinServer } from "../KinServer.ts";
 import { ownTapOf } from "./rpcHandlers.ts";
 import { KinFiles } from "./KinFiles.ts";
+import { filesSwitch } from "./switch.ts";
 
 const missing = () =>
   HttpServerResponse.empty({ status: 404, headers: { "cache-control": "no-store" } });
+/** Said only to someone who may read the file; anyone else gets `missing`. */
+export const TOO_LARGE = "This file is too large to open here yet.";
+export const tooLarge = () =>
+  HttpServerResponse.text(TOO_LARGE, {
+    status: 413,
+    headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+  });
 
 /**
  * How a file's bytes go out: always a download, of a type no browser runs or sniffs, never
@@ -59,7 +68,7 @@ export const fileForRequester = Effect.fn("KinFiles.http.fileFor")(function* (
   );
 });
 
-export const layer = HttpRouter.add(
+const route = HttpRouter.add(
   "GET",
   `${KIN_FILES_ROUTE}/*`,
   Effect.gen(function* () {
@@ -88,6 +97,7 @@ export const layer = HttpRouter.add(
       );
     }).pipe(Effect.provideContext(services), Effect.option);
     if (Option.isNone(file) || file.value === undefined) return missing();
+    if (file.value._tag === "tooLarge") return tooLarge();
     return yield* HttpServerResponse.file(file.value.path, {
       headers: fileHeaders(file.value.name),
     });
@@ -97,3 +107,6 @@ export const layer = HttpRouter.add(
     ),
   ),
 );
+
+/** Registered only with Files on: dark, the path is one the host doesn't have. */
+export const layer = Layer.unwrap(Effect.map(filesSwitch, (on) => (on ? route : Layer.empty)));

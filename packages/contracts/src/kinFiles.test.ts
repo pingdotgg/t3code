@@ -79,14 +79,22 @@ describe("Files contracts", () => {
       expect(move({ ...base, whenWider })).toEqual({ ...base, whenWider });
     expect(() => move({ ...base, whenWider: "share" })).toThrow();
     expect(() => move({ ...base, ids: [] })).toThrow();
-    // A widening tap carries the people its confirm named, and only people.
-    const confirmed = { ...base, whenWider: "widen", confirmed: ["meera"] };
-    expect(move(confirmed)).toEqual(confirmed);
-    expect(() => move({ ...base, whenWider: "widen", confirmed: "meera" })).toThrow();
+    // A widening tap carries only the id of the plan the host made, never a list of people.
+    const planned = {
+      ...base,
+      whenWider: "widen",
+      plan: `fp-${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}`,
+    };
+    expect(move(planned)).toEqual(planned);
+    expect(() => move({ ...base, whenWider: "widen", plan: "meera" })).toThrow();
+    expect(move({ ...base, whenWider: "widen", confirmed: ["meera"] })).toEqual({
+      ...base,
+      whenWider: "widen",
+    });
     // So does every other way to widen: Who can see, a file's label, and Undo.
-    const audience = { orgId: "org", id: "F-2", audience: "team", confirmed: ["meera"] };
+    const audience = { orgId: "org", id: "F-2", audience: "team", plan: planned.plan };
     expect(decode(KinFilesSetAudienceInput)(audience)).toEqual(audience);
-    const undo = { orgId: "org", batchId: "fb-1", confirmed: [] };
+    const undo = { orgId: "org", batchId: "fb-1", plan: planned.plan };
     expect(decode(KinFilesUndoInput)(undo)).toEqual(undo);
     // A label is the owners' only, or none: there is no list of named people.
     const label = decode(KinFilesLabelInput);

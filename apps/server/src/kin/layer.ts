@@ -136,9 +136,9 @@ const enabled = Layer.effect(
     const scope = yield* Effect.scope;
     // Files' backfill, Docs mirror catch-up, Trash expiry and disk check: in the background, so
     // a slow or full disk never holds up the host's start.
-    yield* (yield* KinFiles.KinFiles)
-      .keepSwept(owner.orgId)
-      .pipe(Effect.provide(services), Effect.forkIn(scope));
+    const kinFiles = yield* KinFiles.KinFiles;
+    if (kinFiles.on)
+      yield* kinFiles.keepSwept(owner.orgId).pipe(Effect.provide(services), Effect.forkIn(scope));
     // What pushes told of a task is withdrawn once it is done, dropped or handed on.
     yield* KinPushDispatch.settleTasks(
       owner.orgId,

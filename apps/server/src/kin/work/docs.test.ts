@@ -38,6 +38,10 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { keyHidden } from "./codingAgent.ts";
 import { KinDocMirror } from "../files/docMirror.ts";
+import * as KinFiles from "../files/KinFiles.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as ServerConfig from "../../config.ts";
 import { KinDocsToolkit } from "./mcp/docTools.ts";
 import { sectionsOf } from "./docBody.ts";
 import * as Docs from "./docs.ts";
@@ -240,6 +244,61 @@ it.effect("tells Files of each new version and each move, so a doc's file follow
       created.row.recordId,
     ]);
   }).pipe(Effect.provide(layer)),
+);
+// Files lands dark (`KIN_FILES_ENABLED` unset): a host with it writes and reads Docs as one without.
+const writeAndRead = Effect.gen(function* () {
+  yield* seed;
+  const created = yield* newDoc();
+  const edited = yield* Docs.rewrite(
+    orgId,
+    agentWriter(lead),
+    {},
+    { key: created.row.key },
+    { baseVersion: 1, body: `${plan}\nMore.`, summary: "More", originKey: "test:dark" },
+  );
+  const read = yield* OwnerDocs.get([owner], { orgId, key: created.row.key });
+  const sql = yield* SqlClient.SqlClient;
+  // Every table but the ones stamped with the wall clock when the test database was made.
+  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name NOT LIKE '%sql_migrations'
+      AND name <> 'orchestration_v2_projection_metadata' ORDER BY name`;
+  const rows: Record<string, unknown> = {};
+  const line = (row: object) => Object.values(row).map(String).join("\u0000");
+  for (const { name } of tables)
+    rows[name] = (yield* sql<object>`SELECT * FROM ${sql(name)}`).toSorted((a, b) =>
+      line(a).localeCompare(line(b)),
+    );
+  return { created, edited, read, rows };
+});
+it.effect(
+  "a host with Files dark writes and reads Docs byte for byte as a host without Files",
+  () =>
+    Effect.gen(function* () {
+      const base = yield* writeAndRead.pipe(Effect.provide(layer));
+      const home = yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* fs.makeTempDirectory({ prefix: "kin-files-dark-" });
+      }).pipe(Effect.provide(NodeServices.layer));
+      const config = yield* Effect.provide(
+        ServerConfig.ServerConfig,
+        ServerConfig.layerTest(process.cwd(), home).pipe(Layer.provide(NodeServices.layer)),
+      );
+      const dark = yield* writeAndRead.pipe(
+        Effect.provide(
+          KinFiles.layer.pipe(
+            Layer.provide(Layer.succeed(ServerConfig.ServerConfig, config)),
+            Layer.provideMerge(layer),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(dark, base);
+      // Nothing was made on disk either.
+      const made = yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* fs.exists(`${config.stateDir}/kin`);
+      }).pipe(Effect.provide(NodeServices.layer));
+      assert.isFalse(made);
+    }),
 );
 const section = (body: string, id: string) => sectionsOf(body).find((part) => part.id === id)!;
 

@@ -70,10 +70,12 @@ const bytesOf = (text: string) => new TextEncoder().encode(text).length;
  * `Brief.md` taken: `Brief (2).md`, then `(3)`, keeping the extension. Stem, number and extension
  * share the 255 bytes: the stem gives way first, then an over-long extension. Always a valid name.
  */
-export const numbered = (name: string, n: number) => {
+export const numbered = (name: string, n: number) => suffixed(name, String(n));
+/** `name` with `(label)` before its extension, within 255 bytes and still a valid name. */
+export const suffixed = (name: string, label: string) => {
   const dot = name.lastIndexOf(".");
   let [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  const mark = ` (${n})`;
+  const mark = ` (${label})`;
   const trimmed = (text: string) => text.replace(/[ .]+$/u, "");
   while (stem.length > 0 && bytesOf(`${trimmed(stem)}${mark}${extension}`) > NAME_BYTES)
     stem = [...stem].slice(0, -1).join("");

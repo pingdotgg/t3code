@@ -84,15 +84,20 @@ export const batchOf = (result: KinFilesChangeResult) => {
   if (result._tag !== "changed") throw new Error(`expected a change, got ${result._tag}`);
   return result.batchId;
 };
-/** A widening as a client makes it: asked first, then the tap naming who the sheet showed. */
-export const confirm = <E, R>(
-  tap: (confirmed?: ReadonlyArray<KinPersonId>) => Effect.Effect<KinFilesChangeResult, E, R>,
-) =>
+/** A widening as a client makes it: asked first, then the tap naming only the plan it was shown. */
+export const confirm = <E, R>(tap: (plan?: string) => Effect.Effect<KinFilesChangeResult, E, R>) =>
   Effect.gen(function* () {
     const asked = yield* tap();
     if (asked._tag === "changed") return asked;
-    return yield* tap(asked.gains.map((person) => person.personId));
+    return yield* tap(asked.planId);
   });
+/** A `wider` answer as a sheet shows it: who would gain, without the plan's id. */
+export const shown = (result: KinFilesChangeResult) =>
+  result._tag === "wider" ? { _tag: result._tag, gains: result.gains } : result;
+export const planOf = (result: KinFilesChangeResult) => {
+  if (result._tag !== "wider") throw new Error(`expected a plan, got ${result._tag}`);
+  return result.planId;
+};
 export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flip(effect).pipe(Effect.map((error) => error as unknown as KinChatError));
 
@@ -131,10 +136,10 @@ export const setup = Effect.gen(function* () {
   });
   const onDisk = (...parts: Array<string>) => NodePath.join(files.rootDir(orgId), ...parts);
   const widen = (actor: FilesActor, ids: ReadonlyArray<string>, toId: string) =>
-    confirm((confirmed) =>
-      confirmed === undefined
+    confirm((plan) =>
+      plan === undefined
         ? files.move(orgId, actor, ids, toId)
-        : files.move(orgId, actor, ids, toId, "widen", confirmed),
+        : files.move(orgId, actor, ids, toId, "widen", plan),
     );
   return { sql, files, stateDir, upload, roleOf, onDisk, widen };
 });

@@ -167,17 +167,20 @@ export type KinFilesWhenWider = typeof KinFilesWhenWider.Type;
 
 const ids = Schema.Array(KinFileId).check(Schema.isMinLength(1), Schema.isMaxLength(200));
 /**
- * The people a widening's confirm named, sent back with the tap. If anyone else would gain sight
- * now, or someone named no longer would, nothing changes and the host answers `wider` again.
+ * A widening plan the host made when it answered `wider`. The tap sends only its id: the host runs
+ * the plan it stored, for the person it showed it to, once, before it expires, and only if nothing
+ * in it changed; otherwise nothing changes and it answers `wider` with a new plan.
  */
-const confirmed = Schema.optional(Schema.Array(KinPersonId).check(Schema.isMaxLength(1000)));
+export const KinFilePlanId = Schema.String.check(Schema.isPattern(/^fp-[0-9a-f-]{36}$/));
+export type KinFilePlanId = typeof KinFilePlanId.Type;
+const plan = Schema.optional(KinFilePlanId);
 export const KinFilesMoveInput = Schema.Struct({
   orgId: KinOrgId,
   ids,
   toId: KinFileId,
   whenWider: Schema.optional(KinFilesWhenWider),
   /** With `widen`. */
-  confirmed,
+  plan,
 });
 export type KinFilesMoveInput = typeof KinFilesMoveInput.Type;
 export const KinFilesRenameInput = Schema.Struct({
@@ -210,6 +213,8 @@ export type KinFilesChanged = typeof KinFilesChanged.Type;
 /** Nothing changed yet: these people would gain sight of the items, so the person chooses. */
 export const KinFilesWider = Schema.TaggedStruct("wider", {
   gains: Schema.Array(Schema.Struct({ personId: KinPersonId, name: KinText })),
+  /** The plan the person's tap confirms, by this id alone. */
+  planId: KinFilePlanId,
 });
 export type KinFilesWider = typeof KinFilesWider.Type;
 export const KinFilesChangeResult = Schema.Union([KinFilesChanged, KinFilesWider]);
@@ -225,7 +230,7 @@ export const KinFilesSetAudienceInput = Schema.Struct({
   orgId: KinOrgId,
   id: KinFileId,
   audience: KinFileAudience,
-  confirmed,
+  plan,
 });
 export type KinFilesSetAudienceInput = typeof KinFilesSetAudienceInput.Type;
 /** A file's own label: `owners` keeps it to the owners whatever its folder; `null` clears it. */
@@ -233,14 +238,14 @@ export const KinFilesLabelInput = Schema.Struct({
   orgId: KinOrgId,
   id: KinFileId,
   label: Schema.NullOr(Schema.Literal("owners")),
-  confirmed,
+  plan,
 });
 export type KinFilesLabelInput = typeof KinFilesLabelInput.Type;
 
 export const KinFilesUndoInput = Schema.Struct({
   orgId: KinOrgId,
   batchId: KinTrimmedText,
-  confirmed,
+  plan,
 });
 export type KinFilesUndoInput = typeof KinFilesUndoInput.Type;
 

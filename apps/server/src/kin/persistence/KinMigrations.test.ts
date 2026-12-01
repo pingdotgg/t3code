@@ -3080,7 +3080,12 @@ describe("Kin migrations", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const dropFiles = Effect.gen(function* () {
-          for (const table of ["kin_files", "kin_file_changes", "kin_file_copies"])
+          for (const table of [
+            "kin_files",
+            "kin_file_changes",
+            "kin_file_copies",
+            "kin_file_plans",
+          ])
             yield* sql`DROP TABLE ${sql(table)}`;
           yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
           yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
@@ -3111,7 +3116,7 @@ describe("Kin migrations", () => {
           columns["kin_messages"],
         );
         assert.deepStrictEqual(yield* docs, before);
-        for (const table of ["kin_files", "kin_file_changes", "kin_file_copies"])
+        for (const table of ["kin_files", "kin_file_changes", "kin_file_copies", "kin_file_plans"])
           assert.isEmpty(yield* sql`SELECT 1 FROM ${sql(table)}`, table);
         // Run twice, it changes nothing more.
         yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 251`;

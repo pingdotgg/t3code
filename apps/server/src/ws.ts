@@ -1,4 +1,5 @@
-import { decodeKinAfterAccess, makeKinHandlers } from "./kin/rpcHandlers.ts";
+import { decodeKinAfterAccess, makeKinHandlers, servedGroup } from "./kin/rpcHandlers.ts";
+import { filesSwitch } from "./kin/files/switch.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
 import {
   gateKinFile,
@@ -3826,6 +3827,7 @@ export const layer = Layer.unwrap(
     const sql = yield* SqlClient.SqlClient;
     // Release configuration: changing it takes a restart, which reconnects every socket.
     const kinAppRequirement = yield* loadAppRequirement();
+    const servedWsRpcGroup = servedGroup(ServerWsRpcGroup, yield* filesSwitch);
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -3872,7 +3874,7 @@ export const layer = Layer.unwrap(
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-          yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+          yield* RpcServer.make(servedWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
             Effect.provide(
               Layer.merge(

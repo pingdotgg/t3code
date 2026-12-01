@@ -143,6 +143,7 @@ import { KinRefreshHub, KinRefreshObserver, KinWorkRefresh } from "./KinRefreshH
 import { replaceSystemNotice } from "./systemNotice.ts";
 import { docsForViewer } from "./privateDocs.ts";
 import { previewRow } from "./chatRowPreview.ts";
+import { filesSwitch } from "../files/switch.ts";
 import { chips as fileChips } from "../files/visibility.ts";
 import { withLinks } from "./messageLinks.ts";
 import * as Hub from "./KinChatHub.ts";
@@ -856,6 +857,7 @@ const waitingGone = (
 });
 
 const make = Effect.gen(function* () {
+  const filesOn = yield* filesSwitch;
   const floor = yield* Floor.KinFloor;
   const cards = yield* TaskCard.TaskCardIndex;
   const repo = yield* Repository.KinChatRepository;
@@ -2772,9 +2774,12 @@ const make = Effect.gen(function* () {
   // The message itself, once any files are claimed: one transaction, no file work inside it.
   const sendClaimed = Effect.fn("KinChatService.sendClaimed")(function* (
     caller: Caller,
-    input: SendInput,
+    asked: SendInput,
     attachments: ReadonlyArray<KinAttachment>,
   ) {
+    // With Files dark, a mention of a file is a field this host doesn't have: dropped, as unread.
+    const { fileRefs: _dark, ...unmentioned } = asked;
+    const input: SendInput = filesOn ? asked : unmentioned;
     const identity = yield* identityFor(caller, input);
     const request = yield* decodeSend(input).pipe(Effect.mapError(() => invalidState));
     const member = yield* memberFor(identity, request.chatId);

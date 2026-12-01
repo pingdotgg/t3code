@@ -4,6 +4,7 @@ import {
   AuthKinChatScope,
   EnvironmentAuthorizationError,
   KinChatError,
+  KinFilesRpcs,
   KinRpcs,
   kinOwnerLevel,
   authScopeRequiredResponse,
@@ -36,6 +37,7 @@ import { makeKinSocialHandlers } from "./social/rpcHandlers.ts";
 import { makeKinPicturesHandlers } from "./pictures/rpcHandlers.ts";
 import { makeKinMemoryHandlers } from "./memory/rpcHandlers.ts";
 import { KinServer, type Services } from "./KinServer.ts";
+import { KinFiles } from "./files/KinFiles.ts";
 import { accessOf } from "./people/KinAccess.ts";
 import { makeKinPushHandlers } from "./push/rpcHandlers.ts";
 import { KIN_READ_RPCS, readOnlyStream } from "./readRpcs.ts";
@@ -137,6 +139,19 @@ export const forPerson =
         )
       : Effect.fail(error);
 
+const FILES_METHODS: ReadonlySet<string> = new Set(KinFilesRpcs.map((rpc) => rpc._tag));
+/**
+ * The socket's group as the host serves it: with Files dark, its methods are not in it at all, so
+ * the server answers each exactly as any method it doesn't have, before any middleware runs.
+ */
+export const servedGroup = <R extends Rpc.Any>(
+  wire: RpcGroup.RpcGroup<R>,
+  filesOn: boolean,
+): RpcGroup.RpcGroup<R> =>
+  filesOn
+    ? wire
+    : (wire.omit(...(FILES_METHODS as ReadonlySet<never>)) as unknown as RpcGroup.RpcGroup<R>);
+
 export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
   session: AuthenticatedSession,
   usage?: UsageService["Service"],
@@ -170,10 +185,20 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
   // Read once per connection: a host restart, which reconnects every socket, applies a new minimum.
   const gated = gateFor(app) === "tooOld";
   const personSees = forPerson(session, services);
+  // Files lands dark: off, each of its methods answers exactly as a method the host doesn't have,
+  // before any check or decode, so no answer tells that it is there.
+  const filesOn = Option.exists(services, (context) => Context.get(context, KinFiles).on);
   const guarded: Record<string, unknown> = {};
   for (const [tag, handler] of Object.entries(handlers)) {
     const rpc = group.requests.get(tag) as Rpc.AnyWithProps | undefined;
     if (!rpc) throw new Error(`no Kin rpc ${tag}`);
+    if (!filesOn && FILES_METHODS.has(tag)) {
+      const unknown = `Unknown request tag: ${tag}`;
+      guarded[tag] = RpcSchema.isStreamSchema(rpc.successSchema)
+        ? () => Stream.die(unknown)
+        : () => Effect.die(unknown);
+      continue;
+    }
     const check =
       gated && !NEVER_GATED.has(tag)
         ? Effect.fail(tooOld)

@@ -30,6 +30,7 @@ import {
   confirm,
   failure,
   setup,
+  shown,
   filesTest,
 } from "./files.testkit.ts";
 
@@ -71,7 +72,7 @@ describe("KinFiles", () => {
         (yield* failure(files.get(orgId, member, { id: bands.id }))).reason,
         "not_found",
       );
-      itemOf(yield* confirm((named) => files.label(orgId, owner, bands.id, null, named)));
+      itemOf(yield* confirm((plan) => files.label(orgId, owner, bands.id, null, plan)));
       assert.strictEqual(
         (yield* files.get(orgId, member, { id: bands.id })).item.name,
         "Pay bands.txt",
@@ -211,7 +212,10 @@ describe("KinFiles", () => {
       }
       // The person is asked first, with who would gain sight; nothing moves until they choose.
       const asked = yield* files.move(orgId, owner, [quote.id], company);
-      assert.deepStrictEqual(asked, { _tag: "wider", gains: [{ personId: meera, name: "Meera" }] });
+      assert.deepStrictEqual(shown(asked), {
+        _tag: "wider",
+        gains: [{ personId: meera, name: "Meera" }],
+      });
       assert.strictEqual((yield* files.get(orgId, owner, { id: quote.id })).item.parentId, quotes);
       // An agent may move it while keeping it to the owners: that widens nothing.
       const kept = itemOf(yield* files.move(orgId, agent, [quote.id], company, "keepNarrow"));
@@ -228,11 +232,11 @@ describe("KinFiles", () => {
         (yield* failure(files.label(orgId, agent, quote.id, null))).message,
         ASK_OWNER,
       );
-      itemOf(yield* confirm((named) => files.label(orgId, owner, quote.id, null, named)));
+      itemOf(yield* confirm((plan) => files.label(orgId, owner, quote.id, null, plan)));
       assert.strictEqual((yield* files.get(orgId, member, { id: quote.id })).item.audience, "team");
       itemOf(yield* files.label(orgId, agent, quote.id, "owners"));
       // The owner's own tap, as the person they are: the move goes through when they choose to widen.
-      itemOf(yield* confirm((named) => files.label(orgId, owner, quote.id, null, named)));
+      itemOf(yield* confirm((plan) => files.label(orgId, owner, quote.id, null, plan)));
       const back = itemOf(yield* files.move(orgId, owner, [quote.id], quotes));
       assert.strictEqual(back.audience, "owners");
       const widened = itemOf(yield* widen(coOwner, [quote.id], company));
@@ -395,10 +399,13 @@ describe("KinFiles", () => {
       const twin = yield* upload(owner, company, "Notes.txt", "one");
       itemOf(yield* files.trash(orgId, owner, [twin.id]));
       yield* upload(owner, company, "Notes.txt", "two");
-      // Its name stays the one it had; only its name on disk is numbered beside the other.
+      // Its name stays the one it had; only its name on disk carries its own id beside the other.
       const named = itemOf(yield* files.restore(orgId, owner, [twin.id]));
       assert.strictEqual(named.name, "Notes.txt");
-      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "Notes (2).txt"), "utf8"), "one");
+      assert.strictEqual(
+        NodeFS.readFileSync(onDisk("Company", `Notes (${twin.id}).txt`), "utf8"),
+        "one",
+      );
     }));
 
   test("no call reaches outside the files root: no .., no absolute path, no link out, no name that folds into another", () =>

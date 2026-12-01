@@ -20,6 +20,7 @@ import {
   owner,
   rhea,
   setup,
+  shown,
 } from "./files.testkit.ts";
 
 // The first review's probes, each one a test: invented company, people and files only.
@@ -74,7 +75,7 @@ describe("Files, the first review's fix round", () => {
           (yield* failure(files.copy(orgId, agent, ids, company))).message,
           ASK_OWNER,
         );
-        assert.deepStrictEqual(yield* files.copy(orgId, owner, ids, company), {
+        assert.deepStrictEqual(shown(yield* files.copy(orgId, owner, ids, company)), {
           _tag: "wider",
           gains: [{ personId: meera, name: "Meera" }],
         });
@@ -84,7 +85,7 @@ describe("Files, the first review's fix round", () => {
         (yield* failure(files.move(orgId, agent, [brief.id], company))).message,
         ASK_OWNER,
       );
-      assert.deepStrictEqual(yield* files.move(orgId, owner, [brief.id], company), {
+      assert.deepStrictEqual(shown(yield* files.move(orgId, owner, [brief.id], company)), {
         _tag: "wider",
         gains: [{ personId: meera, name: "Meera" }],
       });

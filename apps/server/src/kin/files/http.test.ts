@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { filesTest, itemOf, meera, orgId, owner, rhea, setup } from "./files.testkit.ts";
-import { fileForRequester, fileHeaders } from "./http.ts";
+import { fileForRequester, fileHeaders, TOO_LARGE, tooLarge } from "./http.ts";
 
 const test = filesTest();
 
@@ -29,7 +29,9 @@ describe("Files bytes", () => {
       const invoice = yield* upload(owner, invoices, "INV-7.txt", "120");
       const chat = session([AuthKinChatScope]);
       const got = (person: typeof rhea, id: string, who = chat) =>
-        fileForRequester(files, who, as(person), orgId, id).pipe(Effect.map((file) => file?.name));
+        fileForRequester(files, who, as(person), orgId, id).pipe(
+          Effect.map((file) => (file?._tag === "bytes" ? file.name : file?._tag)),
+        );
       assert.deepStrictEqual(
         [
           yield* got(meera, brief.id),
@@ -58,5 +60,17 @@ describe("Files bytes", () => {
       assert.strictEqual(headers["x-content-type-options"], "nosniff");
       assert.match(headers["content-security-policy"], /sandbox/);
       assert.strictEqual(headers["cache-control"], "private, no-store");
+    }));
+
+  test("R4. a file too large to keep a copy of tells its reader so in plain text, never its bytes", () =>
+    Effect.sync(() => {
+      const response = tooLarge();
+      assert.strictEqual(response.status, 413);
+      assert.strictEqual(response.headers["cache-control"], "no-store");
+      assert.strictEqual(response.headers["x-content-type-options"], "nosniff");
+      assert.strictEqual(
+        response.body._tag === "Uint8Array" ? new TextDecoder().decode(response.body.body) : "",
+        TOO_LARGE,
+      );
     }));
 });

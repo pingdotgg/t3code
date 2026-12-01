@@ -29,6 +29,7 @@ import {
   KinChatId,
   KinMessageId,
   KinChatAndBudgetRpcs,
+  KinFilesRpcs,
   KinOrgId,
   ProviderInstanceId,
   ThreadId,
@@ -50,6 +51,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -65,7 +67,7 @@ import { KinIdentity } from "./KinIdentity.ts";
 import { KinChatService } from "./KinChatService.ts";
 import * as Repository from "./KinChatRepository.ts";
 import * as Presence from "../reply/KinPresence.ts";
-import { decodeKinAfterAccess, makeKinHandlers } from "../rpcHandlers.ts";
+import { decodeKinAfterAccess, makeKinHandlers, servedGroup } from "../rpcHandlers.ts";
 
 const decodeTaskState = Schema.decodeEffect(KinTaskCardState);
 
@@ -151,6 +153,70 @@ const serveRaw = (
     );
     return yield* RpcClient.make(rawGroup).pipe(Effect.provide(transport));
   });
+
+// Files lands dark: off, its methods are not in the socket's group, so each answers as a method
+// no host has, with or without the chat grant, and whatever its payload.
+const nowhere = Rpc.make("kin.nowhere.here", { payload: Schema.Unknown });
+const withFiles = RpcGroup.make(
+  ...KinChatAndBudgetRpcs,
+  ...KinFilesRpcs,
+  ...probe.requests.values(),
+).middleware(RpcScopeAuthorization);
+it.effect(
+  "with Files dark, each Files method answers exactly as a method the host doesn't have",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const handlers = yield* makeKinHandlers(session);
+      const wire = servedGroup(decodeKinAfterAccess(withFiles), false);
+      const answers: Array<string> = [];
+      for (const scopes of [AuthStandardClientScopes, []]) {
+        const route = Layer.effectDiscard(
+          Effect.gen(function* () {
+            const router = yield* HttpRouter.HttpRouter;
+            yield* router.add("GET", "/ws", yield* RpcServer.toHttpEffectWebsocket(wire));
+          }),
+        ).pipe(
+          Layer.provide(wire.toLayer({ ...handlers, "server.probe": () => Effect.succeed({}) })),
+          Layer.provide(RpcSerialization.layerJson),
+          Layer.provide(RpcAuthorization.layer(scopes)),
+        );
+        const server = yield* Layer.build(
+          HttpRouter.serve(route, { disableListenLog: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag === "UnixPathAddress") return assert.fail("Expected an internet socket");
+        const transport = yield* Layer.build(
+          RpcClient.layerProtocolSocket({ retryTransientErrors: false }).pipe(
+            Layer.provide(NodeSocket.layerWebSocket(`ws://127.0.0.1:${address.port}/ws`)),
+            Layer.provide(RpcSerialization.layerJson),
+          ),
+        );
+        const client = yield* RpcClient.make(
+          RpcGroup.make(
+            ...Array.from(withFiles.requests.values(), (rpc) => rpc.setPayload(Schema.Unknown)),
+            nowhere,
+          ),
+        ).pipe(Effect.provide(transport));
+        const said = (tag: string, exit: Exit.Exit<unknown, unknown>) =>
+          Exit.isFailure(exit) && Exit.hasDies(exit)
+            ? String(Cause.squash(exit.cause)).replace(tag, "<tag>")
+            : `answered: ${tag}`;
+        answers.push(
+          said("kin.nowhere.here", yield* Effect.exit(client["kin.nowhere.here"]({}))),
+          said("kin.files.list", yield* Effect.exit(client["kin.files.list"]({ orgId: "org" }))),
+          said("kin.files.undo", yield* Effect.exit(client["kin.files.undo"](42))),
+          said(
+            "kin.files.subscribe",
+            yield* Effect.exit(Stream.runHead(client["kin.files.subscribe"]({ orgId: "org" }))),
+          ),
+        );
+      }
+      assert.deepStrictEqual(answers, Array(8).fill("Unknown request tag: <tag>"));
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
 
 it.effect("refuses bad input plainly over the wire, and only after the access check", () =>
   Effect.gen(function* () {

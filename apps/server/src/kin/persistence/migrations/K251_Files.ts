@@ -107,6 +107,20 @@ export default Effect.gen(function* () {
     made_at INTEGER NOT NULL,
     PRIMARY KEY (org_id, sha256)
   )`;
+  // A widening the host asked about: what was asked, by whom, and a seal over every item it
+  // touches and who would gain sight. The tap names only `plan_id`; it runs once, before
+  // `expires_at`, and only while the seal still matches.
+  yield* sql`CREATE TABLE IF NOT EXISTS kin_file_plans (
+    org_id TEXT NOT NULL REFERENCES kin_orgs(org_id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    seal TEXT NOT NULL,
+    made_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    PRIMARY KEY (org_id, plan_id)
+  )`;
   const [column] =
     yield* sql`SELECT 1 FROM pragma_table_info('kin_messages') WHERE name = 'file_refs_json'`;
   if (column === undefined) yield* sql`ALTER TABLE kin_messages ADD COLUMN file_refs_json TEXT`;

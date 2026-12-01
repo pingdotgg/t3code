@@ -114,8 +114,9 @@ export const withUpkeep = (core: FilesCore) => {
           WHERE lv.org_id = r.org_id AND lv.record_id = r.record_id)
       WHERE r.org_id = ${orgId} AND r.record_id = ${recordId} AND r.register_id = 'docs'`;
   /**
-   * The mirror files what Docs already holds, on Kin's own authority: Docs accepted the version,
-   * and who may read it stays Docs' to say. It is recorded as the change of whoever wrote it.
+   * The mirror files what Docs accepted, on Kin's authority, recorded as its writer's change.
+   * "An outside-read turn is read only" is Files' rule for its own changes: Docs' tool policy
+   * governs Docs, so a version Docs took from such a turn is mirrored, marked untrusted.
    */
   const versionActor = (doc: DocRow): FilesActor => ({
     _tag: "system",

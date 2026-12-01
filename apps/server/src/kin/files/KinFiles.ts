@@ -9,28 +9,39 @@ import * as ServerConfig from "../../config.ts";
 import { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
 import { build, diskSettled, type FilesRoots } from "./core.ts";
 import { KinDocMirror } from "./docMirror.ts";
+import { filesSwitch } from "./switch.ts";
 import { withUpkeep } from "./upkeep.ts";
 
 export { ASK_OWNER, diskMessage, OUTSIDE_FILES, OWNERS_ALWAYS } from "./core.ts";
 export type { FilesActor } from "./visibility.ts";
 
-/** Lists, opens and changes the company's files, deciding every item from stored rows. */
-export class KinFiles extends Context.Service<KinFiles, ReturnType<typeof withUpkeep>>()(
-  "t3/kin/files/KinFiles",
-) {}
+/**
+ * Lists, opens and changes the company's files, deciding every item from stored rows. `on` is
+ * the host's switch: off, nothing reaches the rest.
+ */
+export class KinFiles extends Context.Service<
+  KinFiles,
+  ReturnType<typeof withUpkeep> & { readonly on: boolean }
+>()("t3/kin/files/KinFiles") {}
 
-export const make = Effect.fn("KinFiles.make")(function* (roots: FilesRoots) {
+export const make = Effect.fn("KinFiles.make")(function* (roots: FilesRoots, on = true) {
   const sql = yield* SqlClient.SqlClient;
   const store = yield* Effect.serviceOption(KinAttachmentStore);
   const lock = yield* Semaphore.make(1);
-  return withUpkeep(build(roots, sql, store, lock));
+  return { ...withUpkeep(build(roots, sql, store, lock)), on };
 });
 
 /** The service, and the Docs mirror it gives every doc write on this host. */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    const files = yield* make({ stateDir: config.stateDir, attachmentsDir: config.attachmentsDir });
+    const on = yield* filesSwitch;
+    const files = yield* make(
+      { stateDir: config.stateDir, attachmentsDir: config.attachmentsDir },
+      on,
+    );
+    // Dark: Docs keeps its own no-op mirror, and nothing here ever runs.
+    if (!on) return Context.make(KinFiles, files);
     const sql = yield* SqlClient.SqlClient;
     // Stopped steps still finish on disk: wait for them before the folders can go.
     yield* Effect.addFinalizer(() => diskSettled);

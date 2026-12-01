@@ -57,6 +57,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
@@ -168,6 +169,10 @@ const pendingStatsMeet = Layer.effect(
           : fileSystem.stat(path),
     };
   }),
+);
+// Files lands dark; a host that turned it on takes a person's file mentions.
+const filesOnLayer = attachmentLayer.pipe(
+  Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_FILES_ENABLED: true }))),
 );
 const racingAttachmentLayer = Layer.provideMerge(
   Service.layer,
@@ -1078,7 +1083,7 @@ describe("KinChatService", () => {
             ),
           ["KinChatError", "not_found", "Kin couldn't find one of those files."],
         );
-    }).pipe(Effect.provide(attachmentLayer)),
+    }).pipe(Effect.provide(filesOnLayer)),
   );
 
   it.effect("a lead reads another person's direct chat only on a turn that person woke", () =>
