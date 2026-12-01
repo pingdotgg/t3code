@@ -155,6 +155,18 @@ const classifyError = (cause: unknown, message: string, operation: string) => {
   return classifySqliteError(cause, { message, operation });
 };
 
+// Older supported node:sqlite versions only bind the integer representation of booleans.
+const sqliteBindings = (params: ReadonlyArray<unknown>): ReadonlyArray<unknown> => {
+  let bindings: Array<unknown> | undefined;
+  for (let index = 0; index < params.length; index++) {
+    const value = params[index];
+    if (typeof value !== "boolean") continue;
+    bindings ??= [...params];
+    bindings[index] = value ? 1 : 0;
+  }
+  return bindings ?? params;
+};
+
 // SQLite retains text/blob bindings until rebind or finalization; node:sqlite cannot clear them.
 const LARGE_BINDING_SIZE = 64 * 1024;
 
@@ -477,6 +489,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             id,
             safeIntegers,
             ...input,
+            params: sqliteBindings(input.params),
             cached,
             received,
             savepoints: [...pendingSavepoints],
@@ -850,17 +863,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
         let arrays = false;
         let result: Exit.Exit<ReadonlyArray<unknown>, SqlError>;
         try {
+          const bindings = sqliteBindings(params);
           statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
           if (hasRows(statement)) {
             arrays = mode === "values";
             if (arrays) statement.setReturnArrays(true);
-            result = Exit.succeed(statement.all(...(params as any)));
+            result = Exit.succeed(statement.all(...(bindings as any)));
           } else {
             // `run` reports the connection's last insert rowid even for BEGIN. One above 2^53
             // throws on conversion after the statement already took effect, so a discarded
             // result is read as BigInt.
             if (mode !== "raw") statement.setReadBigInts(true);
-            const value = statement.run(...(params as any));
+            const value = statement.run(...(bindings as any));
             result = Exit.succeed(
               mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
