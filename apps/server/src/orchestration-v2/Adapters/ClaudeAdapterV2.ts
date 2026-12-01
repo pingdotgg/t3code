@@ -11502,7 +11502,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             toolUseId === undefined
               ? undefined
               : (activeContext?.toolCalls.get(toolUseId) ?? subagentToolCalls.get(toolUseId));
-          const runId = launch?.runId ?? activeContext?.input.runId;
+          // A native subagent's calls have no run; its shell's owner stays unknown.
+          const runId = launch === undefined ? activeContext?.input.runId : launch.runId;
           const owner = runId == null ? {} : { runId };
           const command =
             launch?.classification.itemType === "command_execution" ||

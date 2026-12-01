@@ -10607,14 +10607,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A wake continues the follow-up whose run started the held work, else the latest, while it
     // is open, as it continues the original task.
     const notification = command.notification;
-    const completionRunIds = command.backgroundCompletionRunIds;
+    // Completions whose owner is unknown fall back to the heuristic below.
+    const runIds = [
+      ...new Set((command.backgroundCompletionRunIds ?? []).filter((id) => id !== null)),
+    ];
     const wakeOwner =
       notification === undefined
         ? undefined
         : yield* Effect.gen(function* () {
-            if (completionRunIds !== undefined) {
-              const runIds = [...new Set(completionRunIds.filter((id) => id !== null))];
-              if (runIds.length === 0) return undefined;
+            if (runIds.length > 0) {
               const { runs } = yield* projectionStore
                 .getThreadRecords(command.threadId, ["runs"], { runIds })
                 .pipe(mapDispatchError(command));
