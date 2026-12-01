@@ -392,13 +392,10 @@ export function BotGroupHeader(props: {
           <BotGroupChevron open={group.open} />
           <ForkBotIcon bot={bot} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{group.name}</span>
-        {group.open ? null : (
-          <span className="inline-flex items-center gap-1.5 text-xs text-sidebar-muted-foreground">
-            <BotGroupSignal group={group} />
-            <BotAsksBadge count={group.asks} due={group.due} />
-          </span>
-        )}
+        <span className="min-w-0 truncate text-sm font-medium">{group.name}</span>
+        {group.open ? null : <BotAsksBadge count={group.asks} due={group.due} />}
+        <span className="flex-1" />
+        {group.open ? null : <BotGroupSignal group={group} />}
       </button>
     </SortableSidebarMarker>
   );
@@ -486,7 +483,7 @@ export function sidebarBotRow(
   return {
     label:
       group === undefined ? undefined : (
-        <span className="min-w-0 flex-1 truncate text-start text-sm font-medium text-foreground">
+        <span className="min-w-0 truncate text-start text-sm font-medium text-foreground">
           {group.label}
         </span>
       ),
