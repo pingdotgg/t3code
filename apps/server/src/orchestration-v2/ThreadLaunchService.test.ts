@@ -4390,6 +4390,7 @@ it.effect(
         anchor: project.workspaceRoot,
         repositories: repositories.map((path) => ({ name: path, path })),
         trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
       });
       const harness = makeHarness({
         taskFolders: Layer.mock(TaskFolders.TaskFolders)({
