@@ -132,7 +132,12 @@ export function toJobSummary(job: LabServantStore.StoredJob): LabServantJobSumma
     ...(job.summary === undefined ? {} : { summary: job.summary }),
     ...(job.error === undefined
       ? {}
-      : { error: shorten(job.error, LABSERVANT_SUMMARY_ERROR_LIMIT) }),
+      : {
+          error:
+            job.error.length <= LABSERVANT_SUMMARY_ERROR_LIMIT
+              ? job.error
+              : `${job.error.slice(0, LABSERVANT_SUMMARY_ERROR_LIMIT - 1)}…`,
+        }),
     ...(current === undefined
       ? {}
       : {

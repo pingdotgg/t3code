@@ -74,36 +74,68 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 
 const parseJson = (text: string) => Option.liftThrowable(() => asRecord(JSON.parse(text)))();
 
-/** The diagnostic problems in `herd status --json`, or undefined when it can't be read. */
-function herdStatusProblems(text: string): Array<string> | undefined {
+type HerdRuntime = NonNullable<LabServantHerdDiagnostics["runtime"]>;
+
+/** `herd status --json`, or undefined when it can't be read. */
+function herdRuntime(text: string): HerdRuntime | undefined {
   const data = Option.getOrUndefined(parseJson(text));
   if (data === undefined || typeof data.version !== "string" || !Array.isArray(data.services))
     return undefined;
-  const problems: Array<string> = [];
   const fpm = asRecord(data.fpm);
-  if (fpm?.repairing === true) problems.push("Herd is repairing PHP-FPM.");
-  else if (fpm?.healthy === false)
-    problems.push("Herd's PHP-FPM is unhealthy. Restart Herd or repair PHP-FPM from Herd.");
   const services = [
     ...data.services,
     ...(Array.isArray(data.extraServices) ? data.extraServices : []),
-  ];
-  for (const service of services) {
+  ].flatMap((service) => {
     const entry = asRecord(service);
-    if (typeof entry?.name !== "string" || typeof entry.status !== "string") continue;
-    if (entry.status !== "running") problems.push(`Herd service ${entry.name} is ${entry.status}.`);
-  }
-  return problems;
+    return typeof entry?.name === "string" && typeof entry.status === "string"
+      ? [{ name: entry.name, status: entry.status }]
+      : [];
+  });
+  return {
+    version: data.version,
+    fpm:
+      fpm?.repairing === true
+        ? "repairing"
+        : fpm?.healthy === true
+          ? "healthy"
+          : fpm?.healthy === false
+            ? "unhealthy"
+            : "unknown",
+    services,
+  };
+}
+
+/**
+ * Only PHP-FPM is a problem: services span the whole Mac, and a stopped PHP version
+ * or extra service may belong to another site or be off on purpose.
+ */
+function herdRuntimeProblems(runtime: HerdRuntime): Array<string> {
+  if (runtime.fpm === "repairing") return ["Herd is repairing PHP-FPM."];
+  if (runtime.fpm === "unhealthy")
+    return ["Herd's PHP-FPM is unhealthy. Restart Herd or repair PHP-FPM from Herd."];
+  return [];
 }
 
 /** Only the diagnostic fields of `herd site:info --json`; it also returns the whole .env. */
-function herdSite(
-  text: string,
-): { readonly url: string; readonly php: string; readonly secured: boolean } | undefined {
+function herdSite(text: string):
+  | {
+      readonly url: string;
+      readonly php: string;
+      readonly secured: boolean;
+      readonly node: string;
+      readonly artisanDev: boolean;
+    }
+  | undefined {
   const data = Option.getOrUndefined(parseJson(text));
   if (data === undefined || typeof data.phpVersion !== "string" || typeof data.url !== "string")
     return undefined;
-  return { url: data.url, php: data.phpVersion, secured: data.secured === true };
+  return {
+    url: data.url,
+    php: data.phpVersion,
+    secured: data.secured === true,
+    node: typeof data.nodeVersion === "string" ? data.nodeVersion : "Unknown",
+    artisanDev: data.hasDevCommand === true,
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -237,7 +269,9 @@ const make = Effect.gen(function* () {
     const [statusText, siteText] = yield* Effect.all([ask("status"), ask("site:info")], {
       concurrency: "unbounded",
     });
-    const problems = herdStatusProblems(statusText) ?? [HERD_STATUS_UNAVAILABLE];
+    const runtime = herdRuntime(statusText);
+    const problems =
+      runtime === undefined ? [HERD_STATUS_UNAVAILABLE] : herdRuntimeProblems(runtime);
     const site = herdSite(siteText);
     if (site === undefined) problems.push(HERD_SITE_UNAVAILABLE);
     return {
@@ -246,6 +280,8 @@ const make = Effect.gen(function* () {
       secured: site?.secured ?? false,
       isolatedPhp: site?.php ?? null,
       url: site?.url ?? null,
+      ...(runtime === undefined ? {} : { runtime }),
+      ...(site === undefined ? {} : { site: { node: site.node, artisanDev: site.artisanDev } }),
       problems,
     } satisfies LabServantHerdDiagnostics;
   });

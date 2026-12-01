@@ -1,4 +1,5 @@
 import {
+  LABSERVANT_SNAPSHOT_MIGRATION_NAMES,
   LABSERVANT_SOURCE_TARGET,
   type LabServantAction,
   type LabServantActionResult,
@@ -7,6 +8,7 @@ import {
   type LabServantEnabledSnapshot,
   type LabServantEnvironment,
   type LabServantError,
+  type LabServantHealthSummary,
   type LabServantJobSummary,
   type LabServantOutputEvent,
   type LabServantOutputTarget,
@@ -132,6 +134,15 @@ function jobWindow(
 const importNeededFor = (state: LabServantStore.LabServantState) =>
   state.environments.length === 0 && state.importedFrom === undefined;
 
+/** Keeps snapshots within budget; `environment_health` and the CLI show every name. */
+const snapshotHealth = (health: LabServantHealthSummary): LabServantHealthSummary =>
+  health.unknownNames.length <= LABSERVANT_SNAPSHOT_MIGRATION_NAMES
+    ? health
+    : {
+        ...health,
+        unknownNames: health.unknownNames.slice(0, LABSERVANT_SNAPSHOT_MIGRATION_NAMES),
+      };
+
 // ── Service ──────────────────────────────────────────────────────────────────
 
 export class LabServant extends Context.Service<
@@ -211,6 +222,8 @@ const make = Effect.gen(function* () {
   let phase: Phase = { _tag: "disabled" };
   let monitorFiber: Fiber.Fiber<never> | undefined;
   let repaired = false;
+  /** The folders Core is activated for; jobs running there drain before they change. */
+  let activeFolders: EnabledResolved | undefined;
 
   const setPhase = (next: Phase) =>
     Effect.suspend(() => {
@@ -273,19 +286,20 @@ const make = Effect.gen(function* () {
 
   const enable = Effect.fn("LabServant.enable")(function* (resolved: EnabledResolved) {
     const previous = phase;
+    // Accepted jobs keep the folders they started with, also across an off and on in between.
     if (
-      previous._tag === "ready" &&
-      !LabServantSettings.samePaths(previous.resolved, resolved) &&
+      activeFolders !== undefined &&
+      !LabServantSettings.samePaths(activeFolders, resolved) &&
       (yield* jobs.hasActive)
     ) {
-      yield* setPhase({ ...previous, switching: true });
+      if (previous._tag === "ready") yield* setPhase({ ...previous, switching: true });
       yield* jobs.awaitIdle;
     }
-    if (
-      previous._tag !== "disabled" &&
-      !LabServantSettings.samePaths(previous.resolved, resolved)
-    ) {
+    // Decided by the folders Core still runs for, not the phase: a turn-off interrupted by
+    // this change may have left part of the old folders' stacks running.
+    if (activeFolders !== undefined && !LabServantSettings.samePaths(activeFolders, resolved)) {
       yield* stopMonitor;
+      yield* devStacks.close;
       yield* observations.clear;
     }
     const capabilities = yield* settings.capabilities;
@@ -295,22 +309,26 @@ const make = Effect.gen(function* () {
       yield* stopMonitor;
       return yield* problem(new LabServantRefusal({ reason: "ls-manager-running" }).message);
     }
-    const activated = yield* core.activate(resolved).pipe(Effect.exit);
-    if (Exit.isFailure(activated)) {
-      yield* stopMonitor;
-      const failure = Option.getOrUndefined(Exit.findErrorOption(activated));
-      return yield* problem(failure?.message ?? "LabServant couldn't start.");
-    }
+    // The state folder doesn't depend on the checkout folders: holding it first lets the
+    // page offer the LS Manager import, which fills those folders in, before they are set.
     const acquired = yield* store.acquire.pipe(Effect.exit);
     if (Exit.isFailure(acquired)) {
       yield* stopMonitor;
       const failure = Option.getOrUndefined(Exit.findErrorOption(acquired));
       return yield* problem(failure?.message ?? "LabServant couldn't read its state.");
     }
+    const activated = yield* core.activate(resolved).pipe(Effect.exit);
+    if (Exit.isFailure(activated)) {
+      yield* stopMonitor;
+      const failure = Option.getOrUndefined(Exit.findErrorOption(activated));
+      return yield* problem(failure?.message ?? "LabServant couldn't start.");
+    }
     if (!repaired) {
       repaired = true;
       yield* runRepairs;
     }
+    activeFolders = resolved;
+    yield* devStacks.open;
     yield* setPhase({
       _tag: "ready",
       resolved,
@@ -322,10 +340,16 @@ const make = Effect.gen(function* () {
   });
 
   const disable = Effect.gen(function* () {
-    yield* stopMonitor;
-    yield* core.deactivate;
-    yield* observations.clear;
+    // New work is refused at once; accepted jobs finish with the checkout context they had.
     yield* setPhase({ _tag: "disabled" });
+    yield* stopMonitor;
+    // A stack left running would show as stopped after turning on again, out of reach. Closing
+    // also refuses the starts finishing jobs schedule while they drain.
+    yield* devStacks.close;
+    yield* observations.clear;
+    yield* jobs.awaitIdle;
+    yield* core.deactivate;
+    activeFolders = undefined;
   });
 
   const apply = (resolved: LabServantSettings.ResolvedLabServant): Effect.Effect<void> =>
@@ -405,7 +429,7 @@ const make = Effect.gen(function* () {
           }),
       ...(recovery === undefined ? {} : { recovery }),
       ...(seen.git === undefined ? {} : { git: seen.git }),
-      ...(seen.health === undefined ? {} : { health: seen.health }),
+      ...(seen.health === undefined ? {} : { health: snapshotHealth(seen.health) }),
       ...(seen.dev === undefined ? {} : { dev: seen.dev }),
       ...(activeJob === undefined ? {} : { activeJobId: activeJob.id }),
     } satisfies LabServantEnvironment;
@@ -421,7 +445,7 @@ const make = Effect.gen(function* () {
       path: resolved.sourcePath,
       ready: state !== undefined && state.sourceReady !== false,
       ...(seen.git === undefined ? {} : { git: seen.git }),
-      ...(seen.health === undefined ? {} : { health: seen.health }),
+      ...(seen.health === undefined ? {} : { health: snapshotHealth(seen.health) }),
     };
   };
 
@@ -434,7 +458,10 @@ const make = Effect.gen(function* () {
         enabled: true as const,
         configured: { ok: false, problem: current.problem },
         capabilities: current.capabilities,
-        importNeeded: false,
+        importNeeded: yield* store.read.pipe(
+          Effect.map(importNeededFor),
+          Effect.orElseSucceed(() => false),
+        ),
         source: sourceState(current.resolved, undefined, observed),
         environments: [],
         jobs: [],
@@ -727,6 +754,8 @@ const make = Effect.gen(function* () {
               ? Effect.fail(new LabServantRefusal({ reason: "ls-manager-running" }))
               : imports.run(action),
           ),
+          // Adopted records may carry an unfinished swap, rename or return to master.
+          Effect.tap((report) => (report.imported ? runRepairs : Effect.void)),
           Effect.map((report): LabServantActionResult => ({ _tag: "import", report })),
         );
     }

@@ -222,11 +222,17 @@ const ComposerJson = Schema.fromJsonString(
 const decodeArtisanList = Schema.decodeUnknownOption(ArtisanList);
 const decodeComposerJson = Schema.decodeUnknownOption(ComposerJson);
 
-const invalid = (environmentName?: string) =>
+const refuse = (
+  reason: LabServantRefusal["reason"],
+  options: { readonly environmentName?: string | undefined; readonly detail?: string } = {},
+) =>
   new LabServantRefusal({
-    reason: "invalid-input",
-    ...(environmentName === undefined ? {} : { environmentName }),
+    reason,
+    ...(options.environmentName === undefined ? {} : { environmentName: options.environmentName }),
+    ...(options.detail === undefined ? {} : { detail: options.detail }),
   });
+const invalid = (environmentName?: string, detail?: string) =>
+  refuse("invalid-input", { environmentName, ...(detail === undefined ? {} : { detail }) });
 
 /** A command that ran but whose result can't be used; the text goes to the job. */
 const unusable = (command: string, exitCode: number | null, output: string) =>
@@ -277,7 +283,7 @@ const make = Effect.gen(function* () {
       const testing = parseEnv(yield* readText(path.join(checkout, ".env.testing")));
       yield* core.assertDatabaseConfig(testing);
       if (!testing.DB_DATABASE || testing.DB_DATABASE === local.DB_DATABASE)
-        return yield* new LabServantRefusal({ reason: "database-config-changed" });
+        return yield* refuse("separate-test-database", { environmentName: "labservant" });
     },
   );
 
@@ -293,7 +299,11 @@ const make = Effect.gen(function* () {
     const exists = yield* fileSystem
       .exists(path.join(ready.path, file))
       .pipe(Effect.orElseSucceed(() => false));
-    if (!exists) return yield* invalid(ready.env?.name);
+    if (!exists)
+      return yield* refuse("test-file-missing", {
+        environmentName: ready.confirmName,
+        detail: `${file} doesn't exist in ${ready.confirmName}. Switch to the branch that has this test, or check the path.`,
+      });
   });
 
   const artisanCommands = Effect.fn("LabServantMaintenance.artisanCommands")(function* (
@@ -387,9 +397,11 @@ const make = Effect.gen(function* () {
   ) {
     const filter = input.filter?.trim() ?? "";
     const file = input.path?.trim() ?? "";
-    if (filter === "" && file === "") return yield* invalid();
-    if (filter.length > 200 || /[\r\n]/.test(filter)) return yield* invalid();
-    if (file !== "" && (!TEST_FILE.test(file) || file.includes(".."))) return yield* invalid();
+    if (filter === "" && file === "") return yield* refuse("test-filter-required");
+    if (filter.length > 200 || /[\r\n]/.test(filter))
+      return yield* invalid(undefined, "Provide a test name filter of at most 200 characters.");
+    if (file !== "" && (!TEST_FILE.test(file) || file.includes("..")))
+      return yield* refuse("test-filter-required");
     const checkout = yield* ready(target);
     yield* assertSeparateTestDatabase(checkout.path, checkout.env);
     if (file !== "") yield* assertTestFile(checkout, file);
@@ -441,7 +453,8 @@ const make = Effect.gen(function* () {
     taskId: string,
   ) {
     const task = TASKS.find((candidate) => candidate.id === taskId);
-    if (task === undefined) return yield* invalid();
+    if (task === undefined)
+      return yield* refuse("not-found", { detail: `There is no LabServant task named ${taskId}.` });
     const checkout = yield* ready(target);
     if (task.group === "tests") yield* assertSeparateTestDatabase(checkout.path, checkout.env);
     const appEnv = task.testing === true ? "testing" : "local";
@@ -487,7 +500,7 @@ const make = Effect.gen(function* () {
     // Exact names only: Symfony abbreviations such as migrate:fr would bypass the checks below.
     const name = artisanCommandName(args);
     if (name === undefined || !(yield* artisanCommands(checkout.path)).has(name))
-      return yield* invalid(checkout.env?.name);
+      return yield* refuse("unknown-artisan-command", { environmentName: checkout.env?.name });
     if (destructiveArtisan(args) && input.confirm !== checkout.confirmName)
       return yield* new LabServantRefusal({
         reason: "confirm-mismatch",
@@ -529,7 +542,7 @@ const make = Effect.gen(function* () {
       !scripts.includes(name) ||
       composerArgs.some((arg) => WORKING_DIR.test(arg))
     )
-      return yield* invalid(checkout.env?.name);
+      return yield* refuse("project-scripts-only", { environmentName: checkout.env?.name });
     if (destructiveComposer(args) && input.confirm !== checkout.confirmName)
       return yield* new LabServantRefusal({
         reason: "confirm-mismatch",
@@ -569,7 +582,11 @@ const make = Effect.gen(function* () {
   /** An owned environment's .env, ready to change; the source's .env is the developer's own. */
   const ownedDotEnv = Effect.fn("LabServantMaintenance.ownedDotEnv")(function* (target: string) {
     const { path: checkout, env } = yield* core.workingPath(target);
-    if (env === undefined) return yield* invalid("labservant");
+    if (env === undefined)
+      return yield* invalid(
+        "labservant",
+        "LabServant changes an environment's .env only; the source's .env is yours to edit.",
+      );
     yield* core.assertApplicationDatabase(env);
     const file = path.join(checkout, ".env");
     return { checkout, env, file, text: yield* readText(file) };

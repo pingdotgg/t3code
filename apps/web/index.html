@@ -122,6 +122,20 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          labservant: {
+            light: {
+              background: "#f7fbfc",
+              foreground: "#1e2f3a",
+              accent: "#287592",
+              chrome: "#f7fbfc",
+            },
+            dark: {
+              background: "#10242f",
+              foreground: "#eef7f9",
+              accent: "#56b6cf",
+              chrome: "#10242f",
+            },
+          },
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +152,7 @@
           "ocean",
           "ember",
           "iris",
+          "labservant",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",

@@ -6,8 +6,9 @@ import type {
 } from "@t3tools/contracts";
 import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "../../../confirmDialog";
 import { formatBytes } from "../../../lib/formatBytes";
 import { cn } from "../../../lib/utils";
 import { Badge } from "../../ui/badge";
@@ -22,7 +23,7 @@ import {
   type LabServantLogLevel,
   labservantLogTone,
 } from "./labservantEnvironment.logic";
-import { useLabServantRead } from "./useLabServantCommands";
+import { useLabServantAct, useLabServantRead } from "./useLabServantCommands";
 
 const FOLLOW_INTERVAL_MS = 3000;
 
@@ -103,6 +104,7 @@ export function LabServantLogsSection(props: {
   const gt = useGT();
   const resolve = useMessages();
   const { canRead, read } = useLabServantRead(props.environmentId, true);
+  const { canAct, act } = useLabServantAct(props.environmentId);
   const [files, setFiles] = useState<ReadonlyArray<LabServantLogFile> | null>(null);
   const [file, setFile] = useState("");
   const [entries, setEntries] = useState<ReadonlyArray<LabServantLogEntry> | null>(null);
@@ -111,15 +113,27 @@ export function LabServantLogsSection(props: {
   const [level, setLevel] = useState<LabServantLogLevel>("all");
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
+  // Reads started for an earlier file, or before a clear, are dropped when they land.
+  const generation = useRef(0);
+  const following = useRef(false);
 
   const fetchFiles = useEffectEvent((target: string) => read({ _tag: "logs.list", target }));
   const fetchTail = useEffectEvent((target: string, path: string) =>
     read({ _tag: "logs.read", target, file: path }),
   );
   const readForward = useEffectEvent(async () => {
-    if (cursor === null || document.hidden) return;
-    const result = await read({ _tag: "logs.read", target: props.target, file, after: cursor });
-    if (result === null) return;
+    if (cursor === null || document.hidden || following.current) return;
+    const started = generation.current;
+    following.current = true;
+    const result = await read({
+      _tag: "logs.read",
+      target: props.target,
+      file,
+      after: cursor,
+    }).finally(() => {
+      following.current = false;
+    });
+    if (result === null || started !== generation.current) return;
     setEntries((shown) => followLabServantLog(shown ?? [], result));
     setCursor(result.cursor);
     if (result.rotated) setOlderFrom(result.truncated ? result.from : null);
@@ -147,6 +161,7 @@ export function LabServantLogsSection(props: {
   useEffect(() => {
     if (!canRead || file === "") return;
     let active = true;
+    generation.current += 1;
     void fetchTail(props.target, file).then((result) => {
       if (!active) return;
       setEntries(result?.entries ?? []);
@@ -164,10 +179,32 @@ export function LabServantLogsSection(props: {
     return () => window.clearInterval(timer);
   }, [follow, props.visible, canRead, file]);
 
+  const clearLog = async () => {
+    const confirmed = await (requestConfirmDialog(
+      gt("Clear {file}? It empties the log file; Laravel keeps writing to it.", {
+        file: shortPath(file),
+      }),
+      { variant: "destructive" },
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    // Another file picked while the clear runs keeps its own entries.
+    const selected = generation.current;
+    if ((await act({ _tag: "logs.clear", target: props.target, file })) === null) return;
+    if (selected !== generation.current) return;
+    generation.current += 1;
+    const started = generation.current;
+    const result = await read({ _tag: "logs.read", target: props.target, file });
+    if (started !== generation.current) return;
+    setEntries(result?.entries ?? []);
+    setCursor(result?.cursor ?? null);
+    setOlderFrom(result?.truncated === true ? result.from : null);
+  };
+
   const loadOlder = async () => {
     if (olderFrom === null) return;
+    const started = generation.current;
     const result = await read({ _tag: "logs.read", target: props.target, file, before: olderFrom });
-    if (result === null) return;
+    if (result === null || started !== generation.current) return;
     setEntries((shown) => [...(shown ?? []), ...result.entries]);
     setOlderFrom(result.truncated && result.from > 0 ? result.from : null);
   };
@@ -200,6 +237,7 @@ export function LabServantLogsSection(props: {
         <Select
           value={file}
           onValueChange={(value) => {
+            generation.current += 1;
             setFile(String(value ?? ""));
             setEntries(null);
             setCursor(null);
@@ -267,11 +305,23 @@ export function LabServantLogsSection(props: {
           ))}
         </ul>
       )}
-      {olderFrom !== null ? (
-        <Button size="xs" variant="ghost" className="self-center" onClick={() => void loadOlder()}>
-          <T>Load older entries</T>
+      <footer className="flex items-center justify-between gap-2 px-2 pt-1">
+        {olderFrom !== null ? (
+          <Button size="xs" variant="ghost" onClick={() => void loadOlder()}>
+            <T>Load older entries</T>
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={!canAct || file === "" || current?.size === 0}
+          onClick={() => void clearLog()}
+        >
+          <T context="verb, button, empty the log file">Clear log</T>
         </Button>
-      ) : null}
+      </footer>
     </div>
   );
 }

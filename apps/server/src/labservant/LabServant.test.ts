@@ -24,6 +24,9 @@ import {
   TestSettings,
   type TestLayerOptions,
 } from "./LabServant.testkit.ts";
+import * as LabServantCommitTests from "./LabServantCommitTests.ts";
+import * as LabServantCore from "./LabServantCore.ts";
+import * as LabServantDevStacks from "./LabServantDevStacks.ts";
 import * as LabServantEnvironments from "./LabServantEnvironments.ts";
 import * as LabServantExec from "./LabServantExec.ts";
 import * as LabServantJobs from "./LabServantJobs.ts";
@@ -119,6 +122,7 @@ const withLabServant = <A, E>(
     A,
     E,
     | LabServant.LabServant
+    | LabServantCore.LabServantCore
     | LabServantJobs.LabServantJobs
     | LabServantStore.LabServantStore
     | LabServantObservations.LabServantObservations
@@ -223,6 +227,8 @@ describe("LabServant", () => {
           problem: "Choose the source checkout folder.",
         });
         expect(problem.environments).toEqual([]);
+        // Nothing imported yet: the page offers the LS Manager import, which fills the folders in.
+        expect(problem.importNeeded).toBe(true);
         expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe(
           "not-configured",
         );
@@ -478,6 +484,128 @@ describe("LabServant", () => {
     ),
   );
 
+  it.effect(
+    "turning off refuses new work at once and lets accepted jobs finish with their folders, also across off and on",
+    () =>
+      withLabServant(({ checkouts, settings, enable, updates, labservant }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* enable();
+          const jobs = yield* LabServantJobs.LabServantJobs;
+          const core = yield* LabServantCore.LabServantCore;
+          const release = yield* Deferred.make<void>();
+          const sawSource = yield* Deferred.make<string>();
+          const job = yield* jobs.enqueue("source", { kind: "x", title: "long" }, () =>
+            Deferred.await(release).pipe(
+              Effect.andThen(core.context),
+              Effect.flatMap((context) => Deferred.succeed(sawSource, context.root)),
+              Effect.asVoid,
+            ),
+          );
+          yield* settings.set({ enabled: false });
+          const off = yield* nextSnapshot(updates);
+          expect(off.enabled).toBe(false);
+          expect(yield* refusalOf(labservant.act({ _tag: "source.update" }, WEB))).toBe("disabled");
+          // On again with other folders while the job still runs: it keeps the old ones.
+          const otherRoot = path.join(checkouts.base, "other");
+          yield* fileSystem.makeDirectory(otherRoot);
+          yield* settings.set({ enabled: true, environmentsRoot: otherRoot });
+          yield* Deferred.succeed(release, undefined);
+          expect(yield* Deferred.await(sawSource)).toBe(checkouts.root);
+          expect((yield* jobs.wait(job.id, "1 minute")).status).toBe("done");
+          const back = yield* nextSnapshot(updates);
+          expect(back.enabled && back.configured).toEqual({ ok: true });
+        }),
+      ),
+  );
+
+  it.effect("finishes an imported record's unfinished return to master after the import", () => {
+    const recovered: string[] = [];
+    return withLabServant(
+      ({ checkouts, enable, labservant }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* enable();
+          const stateFile = path.join(checkouts.base, "ls-manager-state.json");
+          const ghent = yield* ownedEnvironment(checkouts, "ghent", {
+            pendingReturn: { commit: "abc1234", rebuildTests: false },
+          });
+          yield* fileSystem.writeFileString(
+            stateFile,
+            JSON.stringify({ version: 4, environments: [ghent], jobs: [] }),
+          );
+          const result = yield* labservant.act({ _tag: "import", stateFile, dryRun: false }, WEB);
+          expect(result._tag === "import" && result.report.imported).toBe(true);
+          expect(recovered).toEqual(["id-ghent"]);
+        }),
+      {
+        layer: () => ({
+          commitTests: Layer.mock(LabServantCommitTests.LabServantCommitTests)({
+            recover: (env) =>
+              Effect.sync(() => {
+                recovered.push(env.id);
+                return { ...finishedJob(0, env.id), kind: "back-to-master" };
+              }).pipe(Effect.map(LabServantJobs.toJobSummary)),
+          }),
+        }),
+      },
+    );
+  });
+
+  it.effect(
+    "a folder change that interrupts turning off still finishes stopping the old folders' stacks",
+    () => {
+      const events: string[] = [];
+      let blockFirstClose: Deferred.Deferred<void> | undefined;
+      let closeEntered: Deferred.Deferred<void> | undefined;
+      return withLabServant(
+        ({ checkouts, settings, enable, updates }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            yield* enable();
+            const otherRoot = path.join(checkouts.base, "other");
+            yield* fileSystem.makeDirectory(otherRoot);
+            blockFirstClose = yield* Deferred.make<void>();
+            const entered = yield* Deferred.make<void>();
+            closeEntered = entered;
+            // Turning off stalls in its stack sweep, as a slow stack shutdown would.
+            yield* settings.set({ enabled: false });
+            yield* Deferred.await(entered);
+            yield* settings.set({ enabled: true, environmentsRoot: otherRoot });
+            const back = yield* nextEnabledSnapshot(updates);
+            expect(back.enabled && back.configured).toEqual({ ok: true });
+            expect(events).toEqual(["open", "close", "close", "open"]);
+          }),
+        {
+          layer: () => ({
+            devStacks: Layer.mock(LabServantDevStacks.LabServantDevStacks)({
+              close: Effect.suspend(() => {
+                events.push("close");
+                const block = blockFirstClose;
+                const entered = closeEntered;
+                blockFirstClose = undefined;
+                closeEntered = undefined;
+                return block === undefined
+                  ? Effect.void
+                  : Deferred.succeed(entered!, undefined).pipe(
+                      Effect.andThen(Deferred.await(block)),
+                    );
+              }),
+              open: Effect.sync(() => {
+                events.push("open");
+              }),
+              running: () => Effect.succeed(false),
+              external: Effect.succeed({}),
+            }),
+          }),
+        },
+      );
+    },
+  );
+
   it.effect("sends jobs leaving the window and importNeeded as deltas", () =>
     withLabServant(
       ({ updates, enable }) =>
@@ -530,7 +658,7 @@ describe("LabServant", () => {
     ),
   );
 
-  // A busy machine: every environment checked, ten of the fifty listed jobs failed with long errors.
+  // The worst case: every environment checked with 20 unknown migrations, every listed job failed.
   it.effect(
     "keeps a snapshot of 20 environments and 50 jobs under 64 KB and one change under 8 KB",
     () =>
@@ -553,9 +681,9 @@ describe("LabServant", () => {
                 health: {
                   checkedAt: "2026-11-01T00:00:00.000Z",
                   pendingMigrations: 2,
-                  unknownMigrations: 3,
+                  unknownMigrations: 20,
                   unknownNames: Array.from(
-                    { length: 3 },
+                    { length: 20 },
                     (_, index) => `2026_10_${index}_000000_create_a_table_with_a_long_name`,
                   ),
                   errorsLastHour: 4,
@@ -577,6 +705,8 @@ describe("LabServant", () => {
             ).toEqual([20, 50]);
             expect(size({ _tag: "snapshot", snapshot })).toBeLessThanOrEqual(64 * 1024);
             if (!snapshot.enabled) return;
+            expect(snapshot.environments[0]?.health?.unknownNames).toHaveLength(5);
+            expect(snapshot.jobs[0]?.error?.length).toBeLessThanOrEqual(300);
             expect(
               size({
                 _tag: "changes",
@@ -601,15 +731,11 @@ describe("LabServant", () => {
               Effect.map((environments) => ({
                 version: 4,
                 environments,
-                jobs: Array.from({ length: 60 }, (_, index) =>
-                  index % 5 === 0
-                    ? {
-                        ...finishedJob(index, environments[index % 20]!.id),
-                        status: "failed" as const,
-                        error: "e".repeat(6000),
-                      }
-                    : finishedJob(index, environments[index % 20]!.id),
-                ),
+                jobs: Array.from({ length: 60 }, (_, index) => ({
+                  ...finishedJob(index, environments[index % 20]!.id),
+                  status: "failed" as const,
+                  error: "e".repeat(6000),
+                })),
               })),
             ),
         },

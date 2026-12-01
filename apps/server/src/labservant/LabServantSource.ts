@@ -1,6 +1,5 @@
 import {
   LABSERVANT_SOURCE_TARGET,
-  LabServantCommandError,
   type LabServantError,
   type LabServantJobSummary,
   LabServantRefusal,
@@ -14,6 +13,7 @@ import * as Path from "effect/Path";
 
 import * as LabServantCore from "./LabServantCore.ts";
 import * as LabServantExec from "./LabServantExec.ts";
+import { SOURCE_ARTIFACTS, SOURCE_CHECKOUT_LOCK } from "./LabServantGit.ts";
 import * as LabServantJobs from "./LabServantJobs.ts";
 import * as LabServantStore from "./LabServantStore.ts";
 import { parseEnv } from "./lib/envfile.ts";
@@ -28,21 +28,6 @@ export class LabServantSource extends Context.Service<
   { readonly update: Effect.Effect<LabServantJobSummary, LabServantError> }
 >()("t3/labservant/LabServantSource") {}
 
-/** Files under vendor/ that composer rewrites although they are committed. */
-const SOURCE_ARTIFACTS = [
-  "vendor/composer/autoload_classmap.php",
-  "vendor/composer/autoload_files.php",
-  "vendor/composer/autoload_static.php",
-  "vendor/composer/installed.php",
-  "vendor/pest-plugins.json",
-];
-
-/**
- * Serializes work that reads or moves the source checkout: source updates, clones
- * for new environments and fetches of master.
- */
-const SOURCE_CHECKOUT_LOCK = "source-checkout";
-
 /** Environment jobs that read the source checkout while they run. */
 const SETUP_KINDS = new Set(["create", "finish-setup"]);
 
@@ -51,13 +36,8 @@ const FETCH_TIMEOUT: Duration.Input = "15 minutes";
 const GIT_TIMEOUT: Duration.Input = "2 minutes";
 
 /** A check that stopped the update before it changed anything it shouldn't. */
-const refused = (explanation: string) =>
-  new LabServantCommandError({
-    command: "source update",
-    exitCode: null,
-    signal: "refused",
-    output: explanation,
-  });
+const refused = (reason: LabServantRefusal["reason"], detail: string) =>
+  new LabServantRefusal({ reason, detail });
 
 const restoredText = (restored: ReadonlyArray<string>) =>
   restored.length > 0 ? `Restored ${restored.join(", ")}` : "No generated files needed restoring.";
@@ -72,7 +52,9 @@ export function makeSourceGit(exec: LabServantExec.LabServantExec["Service"], so
   const onMaster = (explanation: string) =>
     git(["branch", "--show-current"]).pipe(
       Effect.flatMap((branch) =>
-        branch.trim() === "master" ? Effect.void : Effect.fail(refused(explanation)),
+        branch.trim() === "master"
+          ? Effect.void
+          : Effect.fail(refused("source-not-master", explanation)),
       ),
     );
 
@@ -116,6 +98,7 @@ export function makeSourceGit(exec: LabServantExec.LabServantExec["Service"], so
     const ahead = Number(yield* git(["rev-list", "--count", `${master}..${before}`]));
     if (!Number.isFinite(ahead) || ahead > 0)
       return yield* refused(
+        "source-ahead",
         "Source master has local commits. Resolve them before updating; no reset or rebase was performed.",
       );
     yield* beforeMerge;
@@ -156,7 +139,10 @@ const make = Effect.gen(function* () {
       !["127.0.0.1", "localhost"].includes(config.DB_HOST || "") ||
       !config.DB_DATABASE
     )
-      return yield* refused("Source migrations require a configured local MySQL database.");
+      return yield* refused(
+        "source-db-not-local",
+        "Source migrations require a configured local MySQL database.",
+      );
     return yield* exec.artisan(source, ["migrate", "--force"], { onOutput: output });
   });
 
@@ -197,6 +183,7 @@ const make = Effect.gen(function* () {
               ? Effect.void
               : Effect.fail(
                   refused(
+                    "frontend-build-missing",
                     "Master has no committed frontend build (public/build/manifest.json). Nothing was migrated.",
                   ),
                 ),
@@ -224,7 +211,12 @@ const make = Effect.gen(function* () {
     const state = yield* store.read;
     // Creation reads the source checkout, its node_modules and client databases.
     if (state.jobs.some((job) => isActive(job) && SETUP_KINDS.has(job.kind ?? "")))
-      return yield* new LabServantRefusal({ reason: "busy" });
+      return yield* new LabServantRefusal({
+        reason: "busy",
+        environmentName: "source",
+        detail:
+          "An environment is being created from the source. Update the source when it's done.",
+      });
     return yield* jobs.enqueue(
       LABSERVANT_SOURCE_TARGET,
       { kind: "source-update", title: "Update source master" },

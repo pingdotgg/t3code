@@ -55,6 +55,8 @@ export interface LabServantEnvironmentSectionsProps {
   /** The thread's right panel, or the LabServant page's environment pane. */
   readonly surface: "panel" | "page";
   readonly tab?: LabServantTab;
+  /** The page's Logs tab; the panel expands its own Logs section instead. */
+  readonly onViewLogs?: () => void;
 }
 
 const STATUS_LABELS: Record<LabServantEnvironmentStatus, string> = {
@@ -123,6 +125,7 @@ export function LabServantEnvironmentSections(props: LabServantEnvironmentSectio
       view={view}
       surface={props.surface}
       tab={props.tab}
+      onViewLogs={props.onViewLogs}
     />
   );
 }
@@ -133,6 +136,7 @@ function EnvironmentSections(props: {
   readonly view: LabServantTargetView;
   readonly surface: "panel" | "page";
   readonly tab: LabServantTab | undefined;
+  readonly onViewLogs: (() => void) | undefined;
 }) {
   const { environmentId, snapshot, view, surface } = props;
   const gt = useGT();
@@ -200,7 +204,8 @@ function EnvironmentSections(props: {
         fire({ _tag: "environment.routine", target: view.target, routine: "migrate" });
         return;
       case "viewLogs":
-        setExpanded((current) => ({ ...current, logs: true }));
+        if (surface === "page") props.onViewLogs?.();
+        else setExpanded((current) => ({ ...current, logs: true }));
         return;
       case "startDev":
         if (environment === null) return;
@@ -227,14 +232,14 @@ function EnvironmentSections(props: {
       case "health":
         return (
           <LabServantHealthSection
+            environmentId={environmentId}
             context={context}
             devRunning={
               view.environment?.dev !== undefined &&
               view.environment.dev.status !== "stopped" &&
               view.environment.dev.status !== "failed"
             }
-            // The page's pane has its own Logs tab one click away.
-            canViewLogs={surface === "panel"}
+            canViewLogs={surface === "panel" || props.onViewLogs !== undefined}
             onFix={(fix) => void onHealthFix(fix)}
           />
         );

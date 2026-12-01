@@ -1,25 +1,17 @@
-import { subscribe } from "@t3tools/client-runtime/rpc";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
 } from "@t3tools/client-runtime/state/projects";
-import {
-  createEnvironmentSubscriptionAtomFamily,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
-  LABSERVANT_WS_METHODS,
   type LabServantJobSummary,
-  type LabServantSnapshot,
 } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import * as Stream from "effect/Stream";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
-import { connectionAtomRuntime } from "../../connection/runtime";
 import { getClientSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import { newProjectId } from "../../lib/utils";
@@ -34,34 +26,8 @@ import {
 } from "../../threadNotifications";
 import { toastManager } from "../ui/toast";
 import { settleLabServantFollowUps, type LabServantFollowUp } from "./labservantPage.logic";
-import { applyLabServantUpdate } from "./labservantState.logic";
+import { labservantFeed, type LabServantFeed } from "./labservantState";
 import { reportLabServantFailure } from "./labservantUi";
-
-interface LabServantFeed {
-  readonly snapshot: LabServantSnapshot | undefined;
-  /** Set on the update that says a job just finished. */
-  readonly finished: LabServantJobSummary | null;
-}
-
-// Its own stream: the page's snapshot atom drops `jobFinished`, and this one has to run while no
-// page or panel is open.
-const labservantFeed = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "environment-data:labservant:notifications",
-  subscribe: (_input: Record<string, never>) =>
-    subscribe(LABSERVANT_WS_METHODS.subscribe, {}).pipe(
-      Stream.mapAccum(
-        (): LabServantSnapshot | undefined => undefined,
-        (snapshot, update) => {
-          const next = applyLabServantUpdate(snapshot, update);
-          const feed: LabServantFeed = {
-            snapshot: next,
-            finished: update._tag === "jobFinished" ? update.job : null,
-          };
-          return [next, [feed]] as const;
-        },
-      ),
-    ),
-});
 
 const followUps = new Map<EnvironmentId, Map<string, LabServantFollowUp>>();
 
@@ -139,7 +105,7 @@ function settleFollowUps(
   { snapshot, finished }: LabServantFeed,
 ): void {
   const pending = followUps.get(environmentId);
-  if (pending === undefined || snapshot?.enabled !== true) return;
+  if (pending === undefined || !snapshot.enabled) return;
   const jobs = finished === null ? snapshot.jobs : [finished, ...snapshot.jobs];
   for (const { jobId, followUp, job } of settleLabServantFollowUps(pending, jobs)) {
     pending.delete(jobId);

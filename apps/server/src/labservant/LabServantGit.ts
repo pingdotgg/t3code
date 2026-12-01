@@ -24,7 +24,7 @@ import { shorten, stripAnsi } from "./lib/redaction.ts";
 type GitError = LabServantCommandError | LabServantRefusal;
 
 /** Files under vendor/ that composer rewrites although they are committed. */
-const SOURCE_ARTIFACTS: ReadonlyArray<string> = [
+export const SOURCE_ARTIFACTS: ReadonlyArray<string> = [
   "vendor/composer/autoload_classmap.php",
   "vendor/composer/autoload_files.php",
   "vendor/composer/autoload_static.php",
@@ -32,30 +32,11 @@ const SOURCE_ARTIFACTS: ReadonlyArray<string> = [
   "vendor/pest-plugins.json",
 ];
 
-/** Shared with source updates: work that reads or moves the source checkout waits for them. */
-const SOURCE_LOCK = "source-checkout";
-
 /**
- * A refusal that keeps LS Manager's specific wording, which job errors and the CLI
- * show. Over the wire only `reason` survives, so the client shows the fixed message.
+ * Serializes work that reads or moves the source checkout: source updates, clones
+ * for new environments and fetches of master. Not re-entrant.
  */
-export class LabServantDetailedRefusal extends LabServantRefusal {
-  declare readonly detail: string;
-  static withDetail(
-    reason: LabServantRefusalReason,
-    detail: string,
-    environmentName?: string,
-  ): LabServantDetailedRefusal {
-    const refusal = new LabServantDetailedRefusal({
-      reason,
-      ...(environmentName === undefined ? {} : { environmentName }),
-    });
-    return Object.assign(refusal, { detail });
-  }
-  override get message(): string {
-    return this.detail;
-  }
-}
+export const SOURCE_CHECKOUT_LOCK = "source-checkout";
 
 /** A command's message plus its redacted output, for errors that quote Git. */
 const describeError = (error: GitError): string =>
@@ -196,7 +177,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.map((output) => output.trimEnd()));
 
   const refuse = (reason: LabServantRefusalReason, detail: string) =>
-    Effect.fail(LabServantDetailedRefusal.withDetail(reason, detail));
+    Effect.fail(new LabServantRefusal({ reason, detail }));
 
   const sourcePath = core.context.pipe(Effect.map((context) => context.sourcePath));
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -279,7 +260,7 @@ const make = Effect.gen(function* () {
   const fetchMaster = Effect.fn("LabServantGit.fetchMaster")(function* () {
     const source = yield* sourcePath;
     yield* jobs.lock(
-      SOURCE_LOCK,
+      SOURCE_CHECKOUT_LOCK,
       1,
       git(
         ["fetch", "--no-tags", "origin", "+refs/heads/master:refs/remotes/origin/master"],
@@ -402,7 +383,11 @@ const make = Effect.gen(function* () {
   }) {
     if (options.refresh === true) {
       const source = yield* sourcePath;
-      yield* jobs.lock(SOURCE_LOCK, 1, git(["fetch", "--no-tags", "--prune", "origin"], source));
+      yield* jobs.lock(
+        SOURCE_CHECKOUT_LOCK,
+        1,
+        git(["fetch", "--no-tags", "--prune", "origin"], source),
+      );
       branchCache = null;
       branchesFetchedAt = yield* nowIso;
     }
@@ -450,7 +435,7 @@ const make = Effect.gen(function* () {
       }),
     );
     if ((yield* currentBranch(source)) !== "master")
-      return yield* refuse("dirty-checkout", "The source must stay on master before cloning.");
+      return yield* refuse("source-not-master", "The source must stay on master before cloning.");
     if ((yield* git(["status", "--porcelain", "--untracked-files=normal"], source)).trim() !== "")
       return yield* refuse(
         "dirty-checkout",
@@ -497,7 +482,11 @@ const make = Effect.gen(function* () {
     readonly log: (line: string) => Effect.Effect<void>;
   }) {
     const { source, target, branch, log } = input;
-    const remote = yield* jobs.lock(SOURCE_LOCK, 1, cloneFromSource(source, target, branch, log));
+    const remote = yield* jobs.lock(
+      SOURCE_CHECKOUT_LOCK,
+      1,
+      cloneFromSource(source, target, branch, log),
+    );
     yield* git(["remote", "set-url", "origin", remote], target);
     yield* git(
       ["config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
@@ -522,7 +511,7 @@ const make = Effect.gen(function* () {
     );
     if (!Number.isInteger(ahead) || ahead !== 0)
       return yield* refuse(
-        "dirty-checkout",
+        "source-ahead",
         "Source master has unpublished commits. Resolve them before cloning; no reset or push was performed.",
       );
     yield* git(["merge", "--ff-only", "--no-edit", "origin/master"], target);

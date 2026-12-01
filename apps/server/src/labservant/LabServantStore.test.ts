@@ -184,12 +184,13 @@ describe("LabServantStore", () => {
         expect(interrupted.status).toBe("failed");
         expect(interrupted.error).toBe(LabServantStore.INTERRUPTED_JOB_ERROR);
         expect(interrupted.steps[0].status).toBe("failed");
-        // A ready environment whose test run was interrupted stays ready; statuses are kept.
+        // A ready environment whose test run was interrupted stays ready; a setup with no
+        // job left to finish it fails, so it can be resumed or removed.
         expect(after.environments.map((env: { status: string }) => env.status)).toEqual([
           "removed",
           "ready",
           "ready",
-          "creating",
+          "failed",
         ]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -309,6 +310,37 @@ describe("LabServantStore", () => {
     expect(state.jobs.map((job) => job.status)).toEqual(["failed", "failed", "failed"]);
     expect(state.environments[0]?.status).toBe("failed");
     expect(state.sourceReady).toBe(false);
+  });
+
+  it("fails a record left creating without a saved job, and keeps one whose job still runs", () => {
+    const env = (id: string, status: LabServantStore.StoredEnvironmentStatus) =>
+      ({ id, name: `labservant.${id}`, status }) as LabServantStore.StoredEnvironment;
+    const state: LabServantStore.LabServantState = {
+      version: 4,
+      environments: [env("orphan", "creating"), env("busy", "creating"), env("done", "ready")],
+      jobs: [
+        {
+          id: "j",
+          environmentId: "busy",
+          kind: "create",
+          title: "Create",
+          status: "running",
+          createdAt: "t",
+          steps: [],
+        },
+      ],
+    };
+    const keepRunning = (job: LabServantStore.StoredJob) => job.id === "none";
+    expect(LabServantStore.recoverInterruptedJobs(state, "now", keepRunning).environments).toEqual(
+      [],
+    );
+    expect(state.environments.map((value) => value.status)).toEqual([
+      "creating",
+      "creating",
+      "ready",
+    ]);
+    LabServantStore.recoverInterruptedJobs(state, "now");
+    expect(state.environments.map((value) => value.status)).toEqual(["failed", "failed", "ready"]);
   });
 
   it.effect("holds writes for 200 ms, writes atomically and keeps the file private", () =>

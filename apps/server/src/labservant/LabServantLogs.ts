@@ -141,16 +141,10 @@ const forwardLength = (binary: string, atEnd: boolean) => {
   return cut > 0 ? cut : lines > 0 ? lines : binary.length;
 };
 
-// Remembers which file each issued cursor was taken from, so a follow read notices a
-// replaced file even when the new one has grown past the old size. Bounded; a cursor
-// that is no longer remembered falls back to the size and line-boundary checks.
-const IDENTITY_LIMIT = 512;
-
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const core = yield* LabServantCore.LabServantCore;
-  const identities = new Map<string, string>();
 
   const refuse = (reason: LabServantRefusal["reason"]) => new LabServantRefusal({ reason });
   const missingAsNotFound = (error: PlatformError.PlatformError) =>
@@ -215,13 +209,6 @@ const make = Effect.gen(function* () {
           Effect.mapError(() => refuse("not-found")),
         );
 
-  const cursorKey = (full: string, cursor: LabServantLogCursor) =>
-    `${full}\0${cursor.offset}\0${cursor.size}`;
-  const rememberCursor = (full: string, cursor: LabServantLogCursor, identity: string) => {
-    identities.set(cursorKey(full, cursor), identity);
-    if (identities.size > IDENTITY_LIMIT) identities.delete(identities.keys().next().value!);
-  };
-
   const readLog = Effect.fn("LabServantLogs.readLog")(function* (
     root: string,
     input: {
@@ -242,23 +229,25 @@ const make = Effect.gen(function* () {
           input.errorsOnly === true
             ? entries.filter((entry) => ERROR_LEVEL.test(entry.level))
             : entries;
-        const result = (from: number, entries: Array<LabServantLogEntry>, offset: number) => {
-          const cursor = { file: input.file, offset, size };
-          rememberCursor(full, cursor, identity);
-          return { file: input.file, size, from, entries: entries.reverse(), cursor };
-        };
+        // The identity lets a follow read notice a replaced file that has grown past the old size.
+        const result = (from: number, entries: Array<LabServantLogEntry>, offset: number) => ({
+          file: input.file,
+          size,
+          from,
+          entries: entries.reverse(),
+          cursor: { file: input.file, offset, size, identity },
+        });
 
         const after = input.after?.file === input.file ? input.after : undefined;
         let rotated = false;
         if (after !== undefined) {
-          const seen = identities.get(cursorKey(full, after));
           // A cursor always ends after a newline; anything else is a different file.
           const boundary =
             after.offset === 0 || (yield* readBytes(handle, after.offset - 1, 1))[0] === 0x0a;
           rotated =
             size < after.size ||
             size < after.offset ||
-            (seen !== undefined && seen !== identity) ||
+            (after.identity !== undefined && after.identity !== identity) ||
             !boundary;
         }
 

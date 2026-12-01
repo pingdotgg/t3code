@@ -172,6 +172,35 @@ describe("LabServantDevStacks", () => {
     );
   });
 
+  it.effect(
+    "close ends every stack and refuses starts until open, as turning LabServant off does",
+    () => {
+      const fake = LabServantExec.makeFake({
+        run: { ps: () => Effect.succeed("") },
+        spawn: { "artisan dev": longRunning },
+      });
+      return withStacks(fake, ({ stacks, observations }) =>
+        Effect.gen(function* () {
+          const changes = yield* observations.subscribeChanges;
+          yield* stacks.start(ID);
+          yield* TestClock.adjust("1500 millis");
+          yield* statusReached(observations, changes, "running");
+          yield* stacks.close;
+          expect(fake.stopped).toEqual([4000]);
+          expect(yield* stacks.running(ID)).toBe(false);
+          expect((yield* observations.get(ID)).dev?.status).toBe("stopped");
+          // A start a finishing job scheduled meanwhile is refused, and nothing is spawned.
+          const refused = yield* stacks.start(ID).pipe(Effect.flip);
+          expect(refused._tag === "LabServantRefusal" && refused.reason).toBe("disabled");
+          expect(yield* stacks.running(ID)).toBe(false);
+          yield* stacks.open;
+          yield* stacks.start(ID);
+          expect(yield* stacks.running(ID)).toBe(true);
+        }),
+      );
+    },
+  );
+
   it.effect("a stack that exits on its own is failed and keeps its output", () => {
     const fake = LabServantExec.makeFake({
       run: { ps: () => Effect.succeed("") },
@@ -268,7 +297,7 @@ describe("LabServantDevStacks", () => {
 
           const refused = yield* Effect.flip(stacks.start(ID));
           assert(refused._tag === "LabServantRefusal");
-          expect(refused.reason).toBe("busy");
+          expect(refused.reason).toBe("dev-running-elsewhere");
           expect(devCall(fake)).toBeUndefined();
 
           const elsewhere = yield* Effect.flip(stacks.stopExternal(ID, 104));

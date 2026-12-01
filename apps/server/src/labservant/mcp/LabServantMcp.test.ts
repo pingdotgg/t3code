@@ -344,14 +344,12 @@ describe("labservant MCP tools", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const elsewhere = threadScope("elsewhere");
-      expect(harness.refusal(yield* harness.call("status", {}, elsewhere))).toBe(
-        "approval-unavailable",
-      );
+      expect(harness.refusal(yield* harness.call("status", {}, elsewhere))).toBe("outside-project");
       expect(
         harness.refusal(
           yield* harness.call("test", { environment: "ghent", filter: "Login" }, elsewhere),
         ),
-      ).toBe("approval-unavailable");
+      ).toBe("outside-project");
 
       const ghent = threadScope("ghent");
       expect(
@@ -364,7 +362,7 @@ describe("labservant MCP tools", () => {
         ["job_stop", { jobId: "job-id-kyoto" }],
       ] as const)
         expect(harness.refusal(yield* harness.call(name, params as never, ghent))).toBe(
-          "approval-unavailable",
+          "outside-project",
         );
       expect(yield* harness.call("jobs", {}, ghent)).toMatchObject({
         result: { jobs: [{ target: "id-ghent" }] },

@@ -169,6 +169,7 @@ describe("source checkout Git", () => {
       );
       const explain = (error: LabServantRefusal | LabServantCommandError) =>
         error._tag === "LabServantRefusal" ? error.reason : error.output;
+      const message = (error: LabServantRefusal | LabServantCommandError) => error.message;
 
       yield* fileSystem.writeFileString(path.join(repos.source, "file.txt"), "keep me");
       expect(explain(yield* Effect.flip(fastForward))).toBe("dirty-checkout");
@@ -176,10 +177,14 @@ describe("source checkout Git", () => {
 
       yield* repos.git(["add", "."], repos.source);
       yield* repos.git(["commit", "-m", "local source change"], repos.source);
-      expect(explain(yield* Effect.flip(fastForward))).toContain("local commits");
+      const ahead = yield* Effect.flip(fastForward);
+      expect(explain(ahead)).toBe("source-ahead");
+      expect(message(ahead)).toContain("local commits");
 
       yield* repos.git(["switch", "-c", "feature/no"], repos.source);
-      expect(explain(yield* Effect.flip(fastForward))).toContain("stay on master");
+      const offMaster = yield* Effect.flip(fastForward);
+      expect(explain(offMaster)).toBe("source-not-master");
+      expect(message(offMaster)).toContain("stay on master");
       // Nothing was about to move, so no intent was recorded.
       expect(merges).toBe(0);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

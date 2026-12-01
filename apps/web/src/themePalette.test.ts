@@ -77,6 +77,14 @@ describe("theme files", () => {
     expect(parseThemeFile({ ...file, name: " 夜 " }).id).toBe(night.id);
   });
 
+  it("keeps the white label on filled destructive buttons readable in every built-in palette", () => {
+    for (const theme of BUILT_IN_THEMES) {
+      for (const colors of [theme.colors, ...Object.values(theme.variants ?? {})]) {
+        expect(contrastRatio("#ffffff", colors.error), theme.id).toBeGreaterThanOrEqual(3.5);
+      }
+    }
+  });
+
   it("keeps built-in and standard search pairs readable and distinct from inline code", () => {
     const toOklab = converter("oklab");
     const distance = (first: string, second: string) => {

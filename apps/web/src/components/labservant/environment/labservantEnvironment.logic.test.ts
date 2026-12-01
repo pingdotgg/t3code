@@ -17,6 +17,7 @@ import {
   type LabServantMenuContext,
   labservantSections,
   labservantTargetView,
+  labservantPlainOutput,
 } from "./labservantEnvironment.logic";
 
 const environment = (overrides: Partial<LabServantEnvironment> = {}): LabServantEnvironment => ({
@@ -347,5 +348,15 @@ describe("labservantArtisanIsDestructive", () => {
     ["route:list --path=api", false],
   ] as const)("%s → %s", (line, destructive) => {
     expect(labservantArtisanIsDestructive(line)).toBe(destructive);
+  });
+});
+
+describe("labservantPlainOutput", () => {
+  it("drops color and title escapes from command output", () => {
+    expect(
+      labservantPlainOutput(
+        "\u001b[2m$ php artisan dev\u001b[0m\n\u001b[32m  VITE ready\u001b[39m\u001b]0;title\u0007\n",
+      ),
+    ).toBe("$ php artisan dev\n  VITE ready\n");
   });
 });

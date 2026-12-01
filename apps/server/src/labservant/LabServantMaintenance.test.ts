@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
@@ -52,8 +53,20 @@ interface Controls {
 
 const ok = Effect.succeed("");
 
+/** Git runs for real where a test needs it (dump autoload restores committed vendor files). */
+const realGit: LabServantExec.FakeRun = (call) =>
+  Effect.service(LabServantExec.LabServantExec).pipe(
+    Effect.flatMap((exec) => exec.run(call.argv, { cwd: call.cwd })),
+    Effect.catchTags({
+      LabServantCommandError: (error) =>
+        Effect.succeed({ exitCode: error.exitCode ?? 1, output: error.output }),
+    }),
+    Effect.provide(LabServantExec.layer.pipe(Layer.provide(NodeServices.layer))),
+    Effect.orDie,
+  );
+
 /** Scripted answers for every command maintenance runs; `controls` changes them mid-test. */
-const makeExec = (controls: Controls) =>
+const makeExec = (controls: Controls, extra: LabServantExec.FakeScript["run"] = {}) =>
   LabServantExec.makeFake({
     run: {
       "artisan list": () =>
@@ -71,6 +84,7 @@ const makeExec = (controls: Controls) =>
       "artisan tests:changed": () => ok,
       "artisan labservant:login:signed": () => Effect.succeed(controls.loginOutput),
       composer: () => ok,
+      ...extra,
     },
   });
 
@@ -131,6 +145,7 @@ const withMaintenance = <A, E>(
     PlatformError.PlatformError,
     FileSystem.FileSystem | Path.Path
   > = () => Effect.succeed([]),
+  commands: LabServantExec.FakeScript["run"] = {},
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -155,7 +170,7 @@ const withMaintenance = <A, E>(
       testOutput: "  Tests:    1 passed (1 assertions)\n",
       loginOutput: "Login link: https://amsterdam.test/login/signed?signature=abc\n",
     };
-    const fake = makeExec(controls);
+    const fake = makeExec(controls, commands);
     return yield* Effect.gen(function* () {
       const labservant = yield* LabServant.LabServant;
       const jobs = yield* LabServantJobs.LabServantJobs;
@@ -204,16 +219,18 @@ describe("LabServantMaintenance", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        expect(yield* refusalOf(act({ _tag: "test", target: env.id }))).toBe("invalid-input");
+        expect(yield* refusalOf(act({ _tag: "test", target: env.id }))).toBe(
+          "test-filter-required",
+        );
         expect(yield* refusalOf(act({ _tag: "test", target: env.id, filter: "  " }))).toBe(
-          "invalid-input",
+          "test-filter-required",
         );
         expect(
           yield* refusalOf(act({ _tag: "test", target: env.id, path: "tests/../.env.php" })),
-        ).toBe("invalid-input");
+        ).toBe("test-filter-required");
         yield* fileSystem.writeFileString(path.join(sourcePath, ".env.testing"), SOURCE_ENV);
         expect(yield* refusalOf(act({ _tag: "test", target: "source", filter: "UserTest" }))).toBe(
-          "database-config-changed",
+          "separate-test-database",
         );
         yield* fileSystem.writeFileString(
           path.join(env.path, ".env.testing"),
@@ -236,7 +253,7 @@ describe("LabServantMaintenance", () => {
           const path = yield* Path.Path;
           const file = "tests/Unit/NewTest.php";
           expect(yield* refusalOf(act({ _tag: "test", target: env.id, path: file }))).toBe(
-            "invalid-input",
+            "test-file-missing",
           );
           expect(calls("artisan test")).toEqual([]);
 
@@ -363,7 +380,7 @@ describe("LabServantMaintenance", () => {
             "confirm-mismatch",
           );
           // Symfony abbreviations would slip past the data-discarding check.
-          expect(yield* refusalOf(act(artisan("migrate:fr")))).toBe("invalid-input");
+          expect(yield* refusalOf(act(artisan("migrate:fr")))).toBe("unknown-artisan-command");
           expect(yield* refusalOf(act(artisan('bad "quote')))).toBe("invalid-command");
 
           yield* fileSystem.writeFileString(
@@ -373,8 +390,10 @@ describe("LabServantMaintenance", () => {
             }),
           );
           expect(yield* maintenance.composerScripts(env.id)).toEqual(["pint", "fresh-db"]);
-          expect(yield* refusalOf(act(composer("install")))).toBe("invalid-input");
-          expect(yield* refusalOf(act(composer("post-autoload-dump")))).toBe("invalid-input");
+          expect(yield* refusalOf(act(composer("install")))).toBe("project-scripts-only");
+          expect(yield* refusalOf(act(composer("post-autoload-dump")))).toBe(
+            "project-scripts-only",
+          );
           expect(yield* refusalOf(act(composer("fresh-db")))).toBe("confirm-mismatch");
           expect(yield* refusalOf(maintenance.composer(env.id, { script: "fresh-db" }))).toBe(
             "confirm-mismatch",
@@ -422,7 +441,7 @@ describe("LabServantMaintenance", () => {
             "pint --working-dir /tmp",
           ])
             expect(yield* refusalOf(act({ _tag: "composer", target: env.id, script }))).toBe(
-              "invalid-input",
+              "project-scripts-only",
             );
 
           const listed = yield* finished(
@@ -534,6 +553,65 @@ describe("LabServantMaintenance", () => {
     ),
   );
 
+  it.effect(
+    "dump autoload regenerates the autoloader and puts composer's rewrites of committed vendor files back",
+    () => {
+      const vendorFile = "vendor/composer/autoload_static.php";
+      return withMaintenance(
+        ({ env, act, finished }) =>
+          Effect.gen(function* () {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const git = (...args: ReadonlyArray<string>) =>
+              realGit({ argv: ["git", ...args], cwd: env.path, env: {} }, () => Effect.void);
+            yield* fileSystem.makeDirectory(path.join(env.path, "vendor/composer"), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(path.join(env.path, vendorFile), "committed\n");
+            yield* git("init", "--quiet", "--initial-branch=master");
+            yield* git("add", vendorFile);
+            yield* git(
+              "-c",
+              "user.name=LabServant Test",
+              "-c",
+              "user.email=test@example.invalid",
+              "commit",
+              "--quiet",
+              "-m",
+              "vendor",
+            );
+
+            const job = yield* finished(
+              yield* act({ _tag: "environment.routine", target: env.id, routine: "dump-autoload" }),
+            );
+            expect(job.error).toBeUndefined();
+            expect(job.status).toBe("done");
+            expect(job.summary).toBe("Autoload regenerated; committed vendor files kept clean");
+            expect(yield* fileSystem.readFileString(path.join(env.path, vendorFile))).toBe(
+              "committed\n",
+            );
+          }),
+        () => Effect.succeed([]),
+        {
+          git: realGit,
+          composer: (call) =>
+            call.argv[1] === "dump-autoload"
+              ? Effect.gen(function* () {
+                  const fileSystem = yield* FileSystem.FileSystem;
+                  const path = yield* Path.Path;
+                  yield* fileSystem.writeFileString(
+                    path.join(call.cwd, vendorFile),
+                    "regenerated with absolute paths\n",
+                  );
+                  return "Generated optimized autoload files";
+                }).pipe(Effect.provide(NodeServices.layer), Effect.orDie)
+              : ok,
+          "artisan package:discover": () => ok,
+        },
+      );
+    },
+  );
+
   it.effect("tasks run with their environment, and the login link comes from artisan", () =>
     withMaintenance(({ env, act, calls, finished, maintenance, controls }) =>
       Effect.gen(function* () {
@@ -545,7 +623,7 @@ describe("LabServantMaintenance", () => {
           "label",
         ]);
         expect(yield* refusalOf(act({ _tag: "task", target: env.id, taskId: "nope" }))).toBe(
-          "invalid-input",
+          "not-found",
         );
         yield* finished(yield* act({ _tag: "task", target: env.id, taskId: "test-tia" }));
         expect(calls("composer").at(-1)).toMatchObject({

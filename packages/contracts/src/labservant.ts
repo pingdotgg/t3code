@@ -91,7 +91,7 @@ export const LabServantHealthSummary = Schema.Struct({
   checkedAt: IsoDateTime,
   pendingMigrations: NonNegativeInt,
   unknownMigrations: NonNegativeInt,
-  /** At most 20 names. */
+  /** At most 20 names from a health check; snapshots carry the first 5. */
   unknownNames: Schema.Array(Schema.String),
   errorsLastHour: NonNegativeInt,
   vite: Schema.NullOr(Schema.String),
@@ -167,8 +167,10 @@ export type LabServantJobStatus = typeof LabServantJobStatus.Type;
 export const LabServantStepStatus = Schema.Literals(["running", "done", "failed", "skipped"]);
 export type LabServantStepStatus = typeof LabServantStepStatus.Type;
 
-/** At most this many characters of a job's error go out with a summary. */
-export const LABSERVANT_SUMMARY_ERROR_LIMIT = 600;
+/** At most this many characters of a job's error go out with a summary; `read job` has it all. */
+export const LABSERVANT_SUMMARY_ERROR_LIMIT = 300;
+/** Unknown migration names a snapshot carries per checkout; a health check returns more. */
+export const LABSERVANT_SNAPSHOT_MIGRATION_NAMES = 5;
 
 export const LabServantJobSummary = Schema.Struct({
   id: Schema.String,
@@ -442,6 +444,8 @@ export const LabServantLogCursor = Schema.Struct({
   file: Schema.String,
   offset: NonNegativeInt,
   size: NonNegativeInt,
+  /** Opaque id of the file read; a replaced file has another one. */
+  identity: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
 });
 export type LabServantLogCursor = typeof LabServantLogCursor.Type;
 
@@ -525,6 +529,16 @@ export const LabServantHerdDiagnostics = Schema.Struct({
   secured: Schema.Boolean,
   isolatedPhp: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
+  /** Herd itself, across the whole Mac; absent when `herd status` can't be read. */
+  runtime: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.String,
+      fpm: Schema.Literals(["healthy", "repairing", "unhealthy", "unknown"]),
+      services: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String })),
+    }),
+  ),
+  /** What Herd knows about this site; absent when `herd site:info` can't be read. */
+  site: Schema.optionalKey(Schema.Struct({ node: Schema.String, artisanDev: Schema.Boolean })),
   problems: Schema.Array(Schema.String),
 });
 export type LabServantHerdDiagnostics = typeof LabServantHerdDiagnostics.Type;
@@ -617,6 +631,24 @@ export const LabServantRefusalReason = Schema.Literals([
   "state-not-saved",
   "state-too-new",
   "held-test-slot",
+  "test-filter-required",
+  "test-file-missing",
+  "separate-test-database",
+  "unknown-artisan-command",
+  "project-scripts-only",
+  "source-not-master",
+  "source-ahead",
+  "frontend-build-missing",
+  "source-db-not-local",
+  "dev-running",
+  "dev-running-elsewhere",
+  "outside-project",
+  "client-unavailable",
+  "not-enough-space",
+  "name-taken",
+  "rename-unfinished",
+  "already-current",
+  "database-not-movable",
 ]);
 export type LabServantRefusalReason = typeof LabServantRefusalReason.Type;
 
@@ -657,17 +689,47 @@ const LABSERVANT_REFUSAL_MESSAGES: Record<LabServantRefusalReason, string> = {
   "state-too-new": "This state file was written by a newer version and can't be read here.",
   "held-test-slot":
     "Still holds a test slot from an older LS Manager. Release it with that version first; nothing was changed.",
+  "test-filter-required": "Provide a test name filter or a test file inside tests/.",
+  "test-file-missing":
+    "That test file doesn't exist in this checkout. Switch to the branch that has this test, or check the path.",
+  "separate-test-database": "Tests need a separate test database in .env.testing.",
+  "unknown-artisan-command": "Unknown artisan command. Use the full command name.",
+  "project-scripts-only": "Composer runs this project's own scripts only.",
+  "source-not-master": "The source checkout must stay on master. Switch it back first.",
+  "source-ahead":
+    "The source's master has local commits. Resolve them first; nothing was reset or rebased.",
+  "frontend-build-missing":
+    "The source checkout is missing its committed frontend build (public/build/manifest.json).",
+  "source-db-not-local": "Migrations need a local MySQL database in the source .env.",
+  "dev-running": "Stop the dev stack and any processes started from a terminal first.",
+  "dev-running-elsewhere":
+    "A dev stack for this checkout is already running from a terminal. Stop it there or from Health first.",
+  "outside-project":
+    "This thread's project isn't that LabServant checkout. Use the LabServant page or a thread in that checkout.",
+  "client-unavailable": "Choose a client with an existing local database.",
+  "not-enough-space": "Not enough free disk space for the database copy and checkout.",
+  "name-taken":
+    "That name is already used by an environment, a folder or a Herd site. Choose another name.",
+  "rename-unfinished":
+    "A database rename didn't finish. Finish it with t3 labservant env <name> stable-database first.",
+  "already-current": "Nothing to change: the environment already uses that.",
+  "database-not-movable": "The database can't be moved safely. Inspect it before retrying.",
 };
 
-/** A request LabServant refuses on purpose; the message is fixed per reason. */
+/**
+ * A request LabServant refuses on purpose. The message is fixed per reason unless
+ * `detail` carries LS Manager's specific wording, which then replaces it whole.
+ */
 export class LabServantRefusal extends Schema.TaggedError<LabServantRefusal>()(
   "LabServantRefusal",
   {
     reason: LabServantRefusalReason,
     environmentName: Schema.optionalKey(Schema.String),
+    detail: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
+    if (this.detail !== undefined) return this.detail;
     const base = LABSERVANT_REFUSAL_MESSAGES[this.reason];
     return this.environmentName === undefined ? base : `${this.environmentName}: ${base}`;
   }

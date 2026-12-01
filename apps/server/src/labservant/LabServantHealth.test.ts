@@ -232,6 +232,7 @@ describe("LabServantHealth", () => {
   });
 
   it.effect("reads PHP-FPM, services and the site from Herd, keeping only diagnostics", () => {
+    // Herd's real service states are words such as active, stopped and error.
     const fake = LabServantExec.makeFake({
       run: {
         herd: (call) =>
@@ -240,13 +241,15 @@ describe("LabServantHealth", () => {
               ? JSON.stringify({
                   version: "1.20.0",
                   fpm: { healthy: false },
-                  services: [{ name: "nginx", status: "running" }],
+                  services: [{ name: "nginx", status: "active" }],
                   extraServices: [{ name: "mysql", status: "stopped" }],
                 })
               : JSON.stringify({
                   url: "https://amsterdam.test",
                   phpVersion: "8.3",
                   secured: true,
+                  nodeVersion: "22.4.0",
+                  hasDevCommand: true,
                   env: "DB_PASSWORD=hunter22-secret",
                 }),
           ),
@@ -262,10 +265,17 @@ describe("LabServantHealth", () => {
             secured: true,
             isolatedPhp: "8.3",
             url: "https://amsterdam.test",
-            problems: [
-              "Herd's PHP-FPM is unhealthy. Restart Herd or repair PHP-FPM from Herd.",
-              "Herd service mysql is stopped.",
-            ],
+            runtime: {
+              version: "1.20.0",
+              fpm: "unhealthy",
+              services: [
+                { name: "nginx", status: "active" },
+                { name: "mysql", status: "stopped" },
+              ],
+            },
+            site: { node: "22.4.0", artisanDev: true },
+            // A stopped service may be off on purpose or belong to another site.
+            problems: ["Herd's PHP-FPM is unhealthy. Restart Herd or repair PHP-FPM from Herd."],
           });
           expect(JSON.stringify(diagnostics)).not.toContain("hunter22");
           expect(fake.calls.map((call) => [call.argv.join(" "), call.cwd]).toSorted()).toEqual([

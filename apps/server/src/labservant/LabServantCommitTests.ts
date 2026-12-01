@@ -2,6 +2,7 @@ import {
   isLabServantRefusal,
   type LabServantError,
   type LabServantJobSummary,
+  LabServantRefusal,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,7 +14,7 @@ import * as Path from "effect/Path";
 
 import * as LabServantCore from "./LabServantCore.ts";
 import * as LabServantExec from "./LabServantExec.ts";
-import { LabServantDetailedRefusal, LabServantGit } from "./LabServantGit.ts";
+import { LabServantGit } from "./LabServantGit.ts";
 import * as LabServantJobs from "./LabServantJobs.ts";
 import { summarizeOutput } from "./LabServantMaintenance.ts";
 import * as LabServantStore from "./LabServantStore.ts";
@@ -62,10 +63,10 @@ function commitReference(value: unknown): string {
     value.includes("..") ||
     value.includes("@{")
   )
-    throw LabServantDetailedRefusal.withDetail(
-      "invalid-input",
-      "Pass a commit SHA, for example t3 labservant test ghent --commit 1a2b3c4d.",
-    );
+    throw new LabServantRefusal({
+      reason: "invalid-input",
+      detail: "Pass a commit SHA, for example t3 labservant test ghent --commit 1a2b3c4d.",
+    });
   return value;
 }
 
@@ -73,13 +74,13 @@ function commitReference(value: unknown): string {
 function testFiles(value: unknown): ReadonlyArray<string> {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > 50)
-    throw LabServantDetailedRefusal.withDetail("invalid-input", "Pass up to 50 test files.");
+    throw new LabServantRefusal({ reason: "invalid-input", detail: "Pass up to 50 test files." });
   return value.map((file: unknown) => {
     if (typeof file !== "string" || !/^tests\/[\w./-]+\.php$/.test(file) || file.includes(".."))
-      throw LabServantDetailedRefusal.withDetail(
-        "invalid-input",
-        `Choose test files inside tests/, not ${String(file)}.`,
-      );
+      throw new LabServantRefusal({
+        reason: "invalid-input",
+        detail: `Choose test files inside tests/, not ${String(file)}.`,
+      });
     return file;
   });
 }
@@ -90,7 +91,7 @@ const validated = <A>(parse: () => A) =>
     catch: (error) =>
       isLabServantRefusal(error)
         ? error
-        : LabServantDetailedRefusal.withDetail("invalid-input", String(error)),
+        : new LabServantRefusal({ reason: "invalid-input", detail: String(error) }),
   });
 
 const make = Effect.gen(function* () {
@@ -136,18 +137,18 @@ const make = Effect.gen(function* () {
   ) {
     const branch = yield* git.currentBranch(path);
     if (branch !== "master")
-      return yield* LabServantDetailedRefusal.withDetail(
-        "dirty-checkout",
-        `${env.name} is ${branch === null ? "on a detached commit" : `on ${branch}`}, not master. Switch it to master first (t3 labservant git ${shortName(env.name)} switch master); nothing was changed.`,
-        env.name,
-      );
+      return yield* new LabServantRefusal({
+        reason: "dirty-checkout",
+        detail: `${env.name} is ${branch === null ? "on a detached commit" : `on ${branch}`}, not master. Switch it to master first (t3 labservant git ${shortName(env.name)} switch master); nothing was changed.`,
+        environmentName: env.name,
+      });
     const dirty = yield* dirtyFiles(path);
     if (dirty.length > 0)
-      return yield* LabServantDetailedRefusal.withDetail(
-        "dirty-checkout",
-        `${env.name} has uncommitted or untracked files: ${list(dirty)}. Commit, move or discard them in ${path} first; nothing was changed.`,
-        env.name,
-      );
+      return yield* new LabServantRefusal({
+        reason: "dirty-checkout",
+        detail: `${env.name} has uncommitted or untracked files: ${list(dirty)}. Commit, move or discard them in ${path} first; nothing was changed.`,
+        environmentName: env.name,
+      });
   });
 
   /**
@@ -165,11 +166,11 @@ const make = Effect.gen(function* () {
     if ((yield* git.currentBranch(path)) !== "master") {
       const changed = yield* git.trackedChanges(path);
       if (changed.length > 0)
-        return yield* LabServantDetailedRefusal.withDetail(
-          "dirty-checkout",
-          `uncommitted changes in ${list(changed)} would be carried to master. Discard them in ${path} first.`,
-          env.name,
-        );
+        return yield* new LabServantRefusal({
+          reason: "dirty-checkout",
+          detail: `uncommitted changes in ${list(changed)} would be carried to master. Discard them in ${path} first.`,
+          environmentName: env.name,
+        });
       yield* ctx.step("Return the checkout to master", () => git.checkoutMaster(path), always);
     }
     yield* sync.syncAfterChange(env, ctx, testing.commit, {
@@ -200,11 +201,11 @@ const make = Effect.gen(function* () {
           .exists(pathService.join(path, file))
           .pipe(Effect.orElseSucceed(() => false)))
       )
-        return yield* LabServantDetailedRefusal.withDetail(
-          "invalid-input",
-          `${file} does not exist at ${short(sha)}.`,
-          env.name,
-        );
+        return yield* new LabServantRefusal({
+          reason: "invalid-input",
+          detail: `${file} does not exist at ${short(sha)}.`,
+          environmentName: env.name,
+        });
     const named = files.length > 0 || filter !== "";
     const filterArgs = filter === "" ? [] : [`--filter=${filter}`];
     // Errors here mean the commit could not be tested, not that its tests failed.
@@ -237,10 +238,10 @@ const make = Effect.gen(function* () {
             Effect.suspend(() =>
               NO_TESTS.test(stripAnsi(output))
                 ? Effect.fail(
-                    LabServantDetailedRefusal.withDetail(
-                      "invalid-input",
-                      "No tests matched the files or filter.",
-                    ),
+                    new LabServantRefusal({
+                      reason: "invalid-input",
+                      detail: "No tests matched the files or filter.",
+                    }),
                   )
                 : Effect.sync(() => {
                     passed = true;
@@ -273,10 +274,10 @@ const make = Effect.gen(function* () {
     const files = yield* validated(() => testFiles(input.files));
     const filter = input.filter?.trim() ?? "";
     if (filter.length > 200 || /[\r\n]/.test(filter))
-      return yield* LabServantDetailedRefusal.withDetail(
-        "invalid-input",
-        "Provide a test name filter of at most 200 characters.",
-      );
+      return yield* new LabServantRefusal({
+        reason: "invalid-input",
+        detail: "Provide a test name filter of at most 200 characters.",
+      });
     const env = yield* core.environment(environmentId);
     const { path } = yield* core.workingPath(env.id, { allowBusy: true });
     yield* core.assertApplicationDatabase(env);
@@ -286,11 +287,11 @@ const make = Effect.gen(function* () {
       yield* assertOnCleanMaster(env, path);
     const sha = yield* git.resolveCommit(path, reference);
     if (sha === null)
-      return yield* LabServantDetailedRefusal.withDetail(
-        "not-found",
-        `Commit ${reference} does not exist in the repository of ${env.name}. Commit it in a worktree of ${path} (worktrees share its repository) or fetch it there.`,
-        env.name,
-      );
+      return yield* new LabServantRefusal({
+        reason: "not-found",
+        detail: `Commit ${reference} does not exist in the repository of ${env.name}. Commit it in a worktree of ${path} (worktrees share its repository) or fetch it there.`,
+        environmentName: env.name,
+      });
 
     const program = (ctx: LabServantJobs.JobContext) =>
       // Only the test part can be stopped; the return to master always runs to the end.
@@ -330,11 +331,11 @@ const make = Effect.gen(function* () {
           if (Exit.isFailure(returned)) {
             const error = Exit.findErrorOption(returned);
             const reason = Option.isSome(error) ? messageOf(error.value) : "it was interrupted.";
-            return yield* LabServantDetailedRefusal.withDetail(
-              "pending-return",
-              `${result === "" ? "" : `${result} · `}${env.name} is left on ${short(sha)}: returning to master failed: ${reason} Run the test command again to finish the return, or switch to master in the Git tab and reset the test database.`,
-              env.name,
-            );
+            return yield* new LabServantRefusal({
+              reason: "pending-return",
+              detail: `${result === "" ? "" : `${result} · `}${env.name} is left on ${short(sha)}: returning to master failed: ${reason} Run the test command again to finish the return, or switch to master in the Git tab and reset the test database.`,
+              environmentName: env.name,
+            });
           }
           if (Exit.isFailure(tested)) {
             const error = Exit.findErrorOption(tested);
@@ -344,18 +345,18 @@ const make = Effect.gen(function* () {
             )
               return yield* Effect.interrupt;
             const reason = Option.isSome(error) ? messageOf(error.value) : "unexpected error.";
-            return yield* LabServantDetailedRefusal.withDetail(
-              "invalid-input",
-              `Could not test ${short(sha)}: ${reason} ${env.name} is back on master.`,
-              env.name,
-            );
+            return yield* new LabServantRefusal({
+              reason: "invalid-input",
+              detail: `Could not test ${short(sha)}: ${reason} ${env.name} is back on master.`,
+              environmentName: env.name,
+            });
           }
           if (outcome !== undefined && !outcome.passed)
-            return yield* LabServantDetailedRefusal.withDetail(
-              "invalid-input",
-              `${result} · back on master`,
-              env.name,
-            );
+            return yield* new LabServantRefusal({
+              reason: "invalid-input",
+              detail: `${result} · back on master`,
+              environmentName: env.name,
+            });
           yield* ctx.summary(`${result} · back on master`);
         }),
       );
@@ -384,11 +385,11 @@ const make = Effect.gen(function* () {
     const { path } = yield* core.workingPath(env.id);
     yield* core.assertApplicationDatabase(env);
     if (env.pendingReturn === undefined && (yield* git.currentBranch(path)) === "master")
-      return yield* LabServantDetailedRefusal.withDetail(
-        "invalid-input",
-        `${env.name} is already on master.`,
-        env.name,
-      );
+      return yield* new LabServantRefusal({
+        reason: "invalid-input",
+        detail: `${env.name} is already on master.`,
+        environmentName: env.name,
+      });
     return yield* jobs.enqueue(
       env.id,
       { kind: "git:master", title: `Back to master · ${shortName(env.name)}` },
@@ -398,11 +399,11 @@ const make = Effect.gen(function* () {
           if (pending === undefined) {
             const changed = yield* git.trackedChanges(path);
             if (changed.length > 0)
-              return yield* LabServantDetailedRefusal.withDetail(
-                "dirty-checkout",
-                `${env.name} has uncommitted changes in ${list(changed)}. Commit or discard them first; nothing was changed.`,
-                env.name,
-              );
+              return yield* new LabServantRefusal({
+                reason: "dirty-checkout",
+                detail: `${env.name} has uncommitted changes in ${list(changed)}. Commit or discard them first; nothing was changed.`,
+                environmentName: env.name,
+              });
             const commit = yield* git.headOf(path);
             pending = {
               commit,

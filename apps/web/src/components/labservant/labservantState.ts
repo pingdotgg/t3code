@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   LABSERVANT_WS_METHODS,
+  type LabServantJobSummary,
   type LabServantOutputTarget,
   type LabServantSnapshot,
 } from "@t3tools/contracts";
@@ -22,8 +23,17 @@ import { applyLabServantUpdate, labservantTargetAtom } from "./labservantState.l
 
 const OUTPUT_LIMIT = 64 * 1024;
 
-/** One live LabServant snapshot per environment. Subscribe only where LabServant is on. */
-const labservantLive = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
+export interface LabServantFeed {
+  readonly snapshot: LabServantSnapshot;
+  /** Set on the update that says a job just finished; null on every other. */
+  readonly finished: LabServantJobSummary | null;
+}
+
+/**
+ * @public Notifications (T8) read it. The one LabServant subscription per environment: the live
+ * snapshot plus each `jobFinished`. Subscribe only where LabServant is on.
+ */
+export const labservantFeed = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:labservant:live",
   subscribe: (input: Record<string, never>) =>
     subscribe(LABSERVANT_WS_METHODS.subscribe, input).pipe(
@@ -31,11 +41,19 @@ const labservantLive = createEnvironmentSubscriptionAtomFamily(connectionAtomRun
         (): LabServantSnapshot | undefined => undefined,
         (snapshot, update) => {
           const next = applyLabServantUpdate(snapshot, update);
-          return [next, next === undefined ? [] : [next]] as const;
+          const feed: LabServantFeed | undefined =
+            next === undefined
+              ? undefined
+              : { snapshot: next, finished: update._tag === "jobFinished" ? update.job : null };
+          return [next, feed === undefined ? [] : [feed]] as const;
         },
       ),
     ),
 });
+
+const labservantLive = Atom.family((environmentId: EnvironmentId) =>
+  Atom.mapResult(labservantFeed({ environmentId, input: {} }), (feed) => feed.snapshot),
+);
 
 /** @public The page and panel (T8, T9) build on it. A job step's or dev stack's output as text (the last 64 KB); subscribe only while shown. */
 export const labservantOutput = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -79,13 +97,13 @@ export function useLabServantSnapshot(environmentId: EnvironmentId | null) {
   const enabled =
     environmentId !== null && configs.get(environmentId)?.settings.labservant.enabled === true;
   return useEnvironmentQuery(
-    enabled && environmentId !== null ? labservantLive({ environmentId, input: {} }) : null,
+    enabled && environmentId !== null ? labservantLive(environmentId) : null,
   );
 }
 
 const labservantTargets = Atom.family((key: string) => {
   const [environmentId, workspaceRoot] = JSON.parse(key) as [EnvironmentId, string];
-  return labservantTargetAtom(labservantLive({ environmentId, input: {} }), workspaceRoot);
+  return labservantTargetAtom(labservantLive(environmentId), workspaceRoot);
 });
 const NO_TARGET = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 

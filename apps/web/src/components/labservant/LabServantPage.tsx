@@ -7,7 +7,6 @@ import {
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon, SlidersHorizontalIcon } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "../../lib/utils";
@@ -61,12 +60,6 @@ const LISTS = [
 ] as const;
 
 const NO_ENVIRONMENT = "" as EnvironmentId;
-
-const labsLink = (children: ReactNode) => (
-  <Link to="/settings/labs" className="underline underline-offset-2">
-    {children}
-  </Link>
-);
 
 export function LabServantPage() {
   const search = useSearch({ from: "/_chat/labservant" });
@@ -212,7 +205,15 @@ export function LabServantPage() {
         ) : turnedOff || (live.data !== null && !live.data.enabled) ? (
           <LabServantEmpty
             title={gt("LabServant is off")}
-            description={<T>Turn it on for this server in {labsLink(<T>Settings → Labs</T>)}.</T>}
+            description={
+              <T>
+                Turn it on for this server in{" "}
+                <Link to="/settings/labs" className="underline underline-offset-2">
+                  Settings → Labs
+                </Link>
+                .
+              </T>
+            }
           />
         ) : environmentId === null ? (
           <LabServantEmpty
@@ -235,7 +236,13 @@ export function LabServantPage() {
             description={
               <>
                 {snapshot.configured.problem ?? null}{" "}
-                <T>Check its folders in {labsLink(<T>Settings → Labs</T>)}.</T>
+                <T>
+                  Check its folders in{" "}
+                  <Link to="/settings/labs" className="underline underline-offset-2">
+                    Settings → Labs
+                  </Link>
+                  .
+                </T>
               </>
             }
           />

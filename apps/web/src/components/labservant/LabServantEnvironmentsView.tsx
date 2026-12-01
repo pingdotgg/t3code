@@ -238,6 +238,7 @@ export function LabServantTargetPane({
           target={target}
           surface="page"
           {...(shown === undefined ? {} : { tab: shown })}
+          {...(tabs.includes("logs") ? { onViewLogs: () => onTab("logs") } : {})}
         />
       </div>
     </section>

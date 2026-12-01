@@ -33,6 +33,26 @@ export class LabServantMonitor extends Context.Service<
   }
 >()("t3/labservant/LabServantMonitor") {}
 
+/**
+ * Outside process counts to publish: every target found, plus zero for targets that had
+ * some last time, so a count goes away when its processes end.
+ */
+export function outsideProcessCounts(
+  found: Readonly<Record<string, ReadonlyArray<unknown>>>,
+  previous: ReadonlySet<string>,
+): {
+  readonly counts: Readonly<Record<string, number>>;
+  readonly withOutside: ReadonlySet<string>;
+} {
+  const counts: Record<string, number> = {};
+  for (const id of previous) counts[id] = 0;
+  for (const [id, processes] of Object.entries(found)) counts[id] = processes.length;
+  return {
+    counts,
+    withOutside: new Set(Object.keys(counts).filter((id) => (counts[id] ?? 0) > 0)),
+  };
+}
+
 const make = Effect.gen(function* () {
   const store = yield* LabServantStore.LabServantStore;
   const observations = yield* LabServantObservations.LabServantObservations;
@@ -86,24 +106,24 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  let withOutside: ReadonlySet<string> = new Set();
   const refreshExternal = devStacks.external.pipe(
-    Effect.flatMap((byEnvironment) =>
-      Effect.forEach(
-        Object.entries(byEnvironment),
-        ([id, processes]) =>
+    Effect.flatMap((found) => {
+      const next = outsideProcessCounts(found, withOutside);
+      withOutside = next.withOutside;
+      return Effect.forEach(
+        Object.entries(next.counts),
+        ([id, count]) =>
           observations.get(id).pipe(
             Effect.flatMap((current) =>
               observations.set(id, {
-                dev: {
-                  status: current.dev?.status ?? "stopped",
-                  externalProcesses: processes.length,
-                },
+                dev: { status: current.dev?.status ?? "stopped", externalProcesses: count },
               }),
             ),
           ),
         { discard: true },
-      ),
-    ),
+      );
+    }),
   );
 
   const loop = <A, E>(name: keyof typeof LOOPS, effect: Effect.Effect<A, E>): Effect.Effect<void> =>

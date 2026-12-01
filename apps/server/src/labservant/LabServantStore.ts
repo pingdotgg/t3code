@@ -210,6 +210,17 @@ export function recoverInterruptedJobs(
       source = true;
     }
   }
+  // A full recovery also catches records whose job was never saved: a stop between
+  // committing a new environment and enqueuing its job leaves it "creating" forever.
+  if (which === isActive)
+    for (const env of state.environments)
+      if (
+        (env.status === "creating" || env.status === "removing") &&
+        !state.jobs.some((job) => job.environmentId === env.id && isActive(job))
+      ) {
+        env.status = "failed";
+        environments.add(env.id);
+      }
   return { jobs, environments: [...environments], ...(source ? { source } : {}) };
 }
 

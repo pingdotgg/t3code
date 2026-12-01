@@ -173,7 +173,8 @@ describe("LabServantLogs", () => {
       Effect.gen(function* () {
         yield* write(LOG, entry(0) + entry(1));
         const first = yield* logs.read("source", { file: LOG });
-        expect(first.cursor).toEqual({ file: LOG, offset: first.size, size: first.size });
+        expect(first.cursor).toMatchObject({ file: LOG, offset: first.size, size: first.size });
+        expect(first.cursor.identity).toEqual(expect.any(String));
 
         yield* append(LOG, entry(2, "ERROR"));
         const next = yield* logs.read("source", { file: LOG, after: first.cursor });

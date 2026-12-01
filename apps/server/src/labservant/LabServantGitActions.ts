@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as LabServantCore from "./LabServantCore.ts";
-import { LabServantDetailedRefusal, LabServantGit } from "./LabServantGit.ts";
+import { LabServantGit } from "./LabServantGit.ts";
 import * as LabServantJobs from "./LabServantJobs.ts";
 import * as LabServantStore from "./LabServantStore.ts";
 import * as LabServantSync from "./LabServantSync.ts";
@@ -47,10 +47,10 @@ function checkoutReference(value: unknown): string {
     !/^[A-Za-z0-9][\w./-]{0,199}$/.test(value.trim()) ||
     value.includes("..")
   )
-    throw LabServantDetailedRefusal.withDetail(
-      "invalid-input",
-      "Enter a branch name or a commit SHA.",
-    );
+    throw new LabServantRefusal({
+      reason: "invalid-input",
+      detail: "Enter a branch name or a commit SHA.",
+    });
   return value.trim();
 }
 
@@ -87,11 +87,11 @@ const make = Effect.gen(function* () {
     if (MOVES_CHECKOUT.has(input.op)) {
       // Moving the checkout now would make the recorded return describe the wrong commit.
       if (env.pendingReturn !== undefined)
-        return yield* LabServantDetailedRefusal.withDetail(
-          "pending-return",
-          `A return to master in ${env.name} did not finish. Finish it with Back to master (t3 labservant git ${city} master) first.`,
-          env.name,
-        );
+        return yield* new LabServantRefusal({
+          reason: "pending-return",
+          detail: `A return to master in ${env.name} did not finish. Finish it with Back to master (t3 labservant git ${city} master) first.`,
+          environmentName: env.name,
+        });
       yield* core.assertApplicationDatabase(env);
     }
     const migrate = input.migrate !== false;
@@ -161,11 +161,11 @@ const make = Effect.gen(function* () {
             const before = yield* git.headOf(path);
             const changed = yield* git.trackedChanges(path);
             if (changed.length > 0)
-              return yield* LabServantDetailedRefusal.withDetail(
-                "dirty-checkout",
-                `${env.name} has uncommitted changes in ${changed.slice(0, 5).join(", ")}. Commit or discard them first; nothing was changed.`,
-                env.name,
-              );
+              return yield* new LabServantRefusal({
+                reason: "dirty-checkout",
+                detail: `${env.name} has uncommitted changes in ${changed.slice(0, 5).join(", ")}. Commit or discard them first; nothing was changed.`,
+                environmentName: env.name,
+              });
             yield* ctx.step("Fetch branches from GitHub", () =>
               git
                 .fetch(path)

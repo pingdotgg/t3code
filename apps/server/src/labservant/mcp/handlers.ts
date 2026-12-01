@@ -59,6 +59,7 @@ interface ApprovalRecord {
 const encodeOperation = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const noAccess = new LabServantRefusal({ reason: "approval-unavailable" });
+const outsideProject = new LabServantRefusal({ reason: "outside-project" });
 
 const findEnvironment = (snapshot: LabServantEnabledSnapshot, value: string) =>
   snapshot.environments.find(
@@ -118,15 +119,15 @@ export const layer = McpToolAccess.toLayer(
       const project = yield* projects
         .getById(shell.projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(project)) return yield* noAccess;
+      if (Option.isNone(project)) return yield* outsideProject;
       const target = yield* labservant.matchProject(project.value.workspaceRoot);
-      if (Option.isNone(target)) return yield* noAccess;
+      if (Option.isNone(target)) return yield* outsideProject;
       return { _tag: "thread", snapshot, thread, target: target.value } satisfies Access;
     });
 
     const allow = (caller: Access, target: string) =>
       caller._tag === "thread" && caller.target !== target
-        ? Effect.fail(noAccess)
+        ? Effect.fail(outsideProject)
         : Effect.succeed(target);
 
     /** The environment or `source` a tool names, resolved and checked against the caller. */

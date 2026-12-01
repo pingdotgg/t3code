@@ -97,6 +97,7 @@ export interface TestLayerOptions {
   readonly lsManagerDataDirs?: ReadonlyArray<string>;
   readonly environments?: Layer.Layer<LabServantEnvironments.LabServantEnvironments>;
   readonly commitTests?: Layer.Layer<LabServantCommitTests.LabServantCommitTests>;
+  readonly devStacks?: Layer.Layer<LabServantDevStacks.LabServantDevStacks>;
 }
 
 const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -128,7 +129,7 @@ export const layerTest = (options: TestLayerOptions) => {
     LabServantInventory.layer,
     LabServantLogs.layer,
     LabServantHost.layer,
-    LabServantDevStacks.layer,
+    options.devStacks ?? LabServantDevStacks.layer,
   );
   const features = Layer.mergeAll(
     LabServantGitActions.layer,

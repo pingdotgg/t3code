@@ -428,3 +428,12 @@ export const labservantClientName = (env: LabServantEnvironment) =>
 /** The name a destructive action must be confirmed with. */
 export const labservantConfirmName = (view: LabServantTargetView) =>
   view.environment?.name ?? "labservant";
+
+// Escape sequences: colors, cursor moves and terminal titles.
+const ANSI =
+  /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
+
+/** Command output as plain text: dev stacks and artisan print with colors. */
+export function labservantPlainOutput(text: string): string {
+  return text.replace(ANSI, "");
+}

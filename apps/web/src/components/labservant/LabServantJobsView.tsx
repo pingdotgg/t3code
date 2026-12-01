@@ -23,6 +23,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { labservantPlainOutput } from "./environment/labservantEnvironment.logic";
 import { isLabServantJobActive } from "./labservantPage.logic";
 import { labservantAct, labservantOutput, labservantRead } from "./labservantState";
 import {
@@ -332,7 +333,7 @@ function StepOutput({
           <T>No output yet.</T>
         </span>
       ) : (
-        output.data
+        labservantPlainOutput(output.data)
       )}
     </pre>
   );

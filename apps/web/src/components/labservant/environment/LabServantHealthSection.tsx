@@ -1,4 +1,4 @@
-import type { LabServantHealthSummary } from "@t3tools/contracts";
+import type { EnvironmentId, LabServantHealthSummary } from "@t3tools/contracts";
 import {
   BugIcon,
   CircleDotIcon,
@@ -11,7 +11,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { ComponentType, ReactNode } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 
 import { formatBytes } from "../../../lib/formatBytes";
 import { cn } from "../../../lib/utils";
@@ -28,6 +28,7 @@ import {
   type LabServantHealthTone,
   type LabServantMenuContext,
 } from "./labservantEnvironment.logic";
+import { LabServantHerdRow } from "./LabServantHerdRow";
 
 const TONE_CLASS: Record<LabServantHealthTone, string> = {
   ok: "text-success-foreground",
@@ -75,7 +76,10 @@ function checkPresentation(
         ),
         detail: (
           <>
-            <span className="block break-all font-mono">{health.unknownNames.join(", ")}</span>
+            <span className="block break-all font-mono">
+              {health.unknownNames.join(", ")}
+              {health.unknownMigrations > health.unknownNames.length ? ", …" : ""}
+            </span>
             <T>
               They usually come from a branch checked out for a browser check; Back to master
               doesn't roll migrations back. If master breaks, Change client gives a fresh copy.
@@ -191,6 +195,7 @@ function HealthFixMenu(props: {
 
 /** Health checks with each check's fix in its row menu, then the database sizes. */
 export function LabServantHealthSection(props: {
+  readonly environmentId: EnvironmentId;
   readonly context: LabServantMenuContext;
   readonly devRunning: boolean;
   readonly canViewLogs: boolean;
@@ -199,6 +204,7 @@ export function LabServantHealthSection(props: {
   const gt = useGT();
   const { view } = props.context;
   const health = view.health;
+  const [herdRevision, setHerdRevision] = useState(0);
   if (health === undefined) {
     return (
       <p className="px-2 py-1.5 text-muted-foreground text-xs">
@@ -242,6 +248,15 @@ export function LabServantHealthSection(props: {
             </li>
           );
         })}
+        {view.environment?.status === "ready" ? (
+          // Check now asks Herd again by mounting a fresh row.
+          <LabServantHerdRow
+            key={herdRevision}
+            environmentId={props.environmentId}
+            target={view.environment.id}
+            available={props.context.capabilities.herd}
+          />
+        ) : null}
         {view.environment !== null ? (
           <li className="flex items-start gap-2 px-2 py-1.5">
             <DatabaseIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
@@ -267,7 +282,10 @@ export function LabServantHealthSection(props: {
           size="xs"
           variant="ghost"
           disabled={!props.context.canAct}
-          onClick={() => props.onFix("refresh")}
+          onClick={() => {
+            setHerdRevision((revision) => revision + 1);
+            props.onFix("refresh");
+          }}
         >
           <T context="verb, button">Check now</T>
         </Button>

@@ -3,6 +3,7 @@ import { T } from "gt-react";
 
 import { useEnvironmentQuery } from "../../../state/query";
 import { labservantOutput } from "../labservantState";
+import { labservantPlainOutput } from "./labservantEnvironment.logic";
 
 /** Command output, streamed only while this is mounted (an expanded step or dev stack). */
 export function LabServantOutput(props: {
@@ -22,7 +23,7 @@ export function LabServantOutput(props: {
       ) : output.data === "" ? (
         <T>No output yet.</T>
       ) : (
-        output.data
+        labservantPlainOutput(output.data)
       )}
     </pre>
   );
