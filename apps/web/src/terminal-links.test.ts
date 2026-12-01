@@ -326,6 +326,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["**https://example.com/docs**", "https://example.com/docs", 2],
+    ["*https://example.com/docs*", "https://example.com/docs", 1],
+    ["see **https://example.com/docs**.", "https://example.com/docs", 6],
+  ])("ends a URL before the Markdown emphasis marks around it in %s", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text, start, end: start + text.length },
+    ]);
+  });
+
   it("keeps a trailing colon on URLs", () => {
     expect(extractTerminalLinks("GET https://example.test/items/foo:")).toEqual([
       { kind: "url", text: "https://example.test/items/foo:", start: 4, end: 35 },
