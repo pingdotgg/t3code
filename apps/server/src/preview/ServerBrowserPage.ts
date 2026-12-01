@@ -1024,12 +1024,16 @@ type FrameStyle = {
   readonly transform: string;
   readonly rotate: string;
   readonly scale: string;
+  readonly translate: string;
+  readonly perspective: string;
   readonly zoom: string;
 };
 type FrameBox = {
   readonly clientLeft: number;
   readonly clientTop: number;
   readonly parentElement: FrameBox | null;
+  readonly assignedSlot: FrameBox | null;
+  getRootNode(): { readonly host?: FrameBox };
   getBoundingClientRect(): { readonly left: number; readonly top: number };
   readonly ownerDocument: {
     readonly defaultView: { getComputedStyle(element: FrameBox): FrameStyle };
@@ -1054,16 +1058,23 @@ export const editableAtPoint = async (page: Page, x: number, y: number) => {
       const child = await element.contentFrame();
       if (!child) return true;
       // The frame's content box, in its parent's viewport, is the child's viewport origin. Scale,
-      // rotation and zoom are not undone by an offset, so those frames keep the keyboard reachable.
+      // rotation, perspective and zoom are not undone by an offset, so those frames keep the
+      // keyboard reachable. The walk follows slots and shadow hosts into the flat tree.
       const origin = await element.evaluate((node) => {
         const box = node as FrameBox;
         const view = box.ownerDocument.defaultView;
-        for (let el: FrameBox | null = box; el; el = el.parentElement) {
+        for (
+          let el: FrameBox | null = box;
+          el;
+          el = el.assignedSlot ?? el.parentElement ?? el.getRootNode().host ?? null
+        ) {
           const style = view.getComputedStyle(el);
           if (
             style.transform !== "none" ||
             style.rotate !== "none" ||
             style.scale !== "none" ||
+            style.translate !== "none" ||
+            style.perspective !== "none" ||
             style.zoom !== "1"
           )
             return null;
