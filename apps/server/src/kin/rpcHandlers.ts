@@ -139,6 +139,11 @@ export const forPerson =
         )
       : Effect.fail(error);
 
+const withoutFileRefs = (payload: unknown) => {
+  if (typeof payload !== "object" || payload === null || !("fileRefs" in payload)) return payload;
+  const { fileRefs: _dark, ...rest } = payload;
+  return rest;
+};
 const FILES_METHODS: ReadonlySet<string> = new Set(KinFilesRpcs.map((rpc) => rpc._tag));
 /**
  * The socket's group as the host serves it: with Files dark, its methods are not in it at all, so
@@ -204,7 +209,13 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
         ? Effect.fail(tooOld)
         : admits(session, services, kinRpcAccess(tag));
     const reads = KIN_READ_RPCS.has(tag);
-    const decode = payloadDecoder(rpc);
+    const decoder = payloadDecoder(rpc);
+    // Dark, a send's file mentions are a field this host doesn't have: gone before the decode,
+    // so the send is read, and refused, exactly as on a host without Files.
+    const decode =
+      !filesOn && tag === "kin.messages.send"
+        ? (payload: unknown, options: unknown) => decoder(withoutFileRefs(payload), options)
+        : decoder;
     const handle = (payload: unknown, options: unknown): unknown =>
       Reflect.apply(handler, undefined, [payload, options]);
     guarded[tag] = RpcSchema.isStreamSchema(rpc.successSchema)

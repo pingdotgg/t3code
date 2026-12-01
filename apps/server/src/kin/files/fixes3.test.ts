@@ -4,7 +4,11 @@ import * as NodePath from "node:path";
 
 import { assert, describe } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+import { diskSettled } from "./core.ts";
 
 import {
   agent,
@@ -286,5 +290,112 @@ describe("Files, fix 3", () => {
       assert.strictEqual(again._tag, "wider");
       itemOf(yield* files.undo(orgId, owner, back, planOf(again)));
       assert.strictEqual((yield* files.get(orgId, member, { id: pay.id })).item.parentId, company);
+    }));
+});
+
+// The one review pass on fix 3 (pass 4), each finding a test.
+/** Holds the staging of the second Trash slot an Empty Trash touches until it is released. */
+const holdSecondSlot = (trashBase: string) => {
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const lstat = NodeFS.promises.lstat.bind(NodeFS.promises);
+  let first: string | undefined;
+  let held = false;
+  const spy = vi
+    .spyOn(NodeFS.promises, "lstat")
+    .mockImplementation(async (...args: Parameters<typeof lstat>) => {
+      const path = String(args[0]);
+      if (NodePath.dirname(path) === trashBase && !NodePath.basename(path).startsWith(".kin-")) {
+        first ??= path;
+        if (path !== first && !held) {
+          held = true;
+          reached.resolve();
+          await release.promise;
+        }
+      }
+      return lstat(...args);
+    });
+  return { reached, release, spy };
+};
+const trashedTwo = Effect.gen(function* () {
+  const { files, roleOf, upload, onDisk } = yield* setup;
+  const company = yield* roleOf("company");
+  const a = yield* upload(owner, company, "A.txt", "alpha");
+  const b = yield* upload(owner, company, "B.txt", "bravo");
+  itemOf(yield* files.trash(orgId, owner, [a.id, b.id]));
+  const base = NodeFS.realpathSync(files.trashDir(orgId));
+  return { files, a, b, base, onDisk };
+});
+/** After a failed Empty Trash: nothing set aside (P4-F1c), both in Trash, both come back whole. */
+const bothComeBack = Effect.fn("fixes3.bothComeBack")(function* (
+  t: Effect.Success<typeof trashedTwo>,
+) {
+  const { files, a, b, base, onDisk } = t;
+  assert.deepStrictEqual(
+    NodeFS.readdirSync(base).filter((name) => name.startsWith(".kin-")),
+    [],
+  );
+  assert.strictEqual((yield* files.list(orgId, owner, { view: "trash" })).items.length, 2);
+  itemOf(yield* files.restore(orgId, owner, [a.id, b.id]));
+  assert.deepStrictEqual(
+    ["A.txt", "B.txt"].map((name) => NodeFS.readFileSync(onDisk("Company", name), "utf8")),
+    ["alpha", "bravo"],
+  );
+});
+
+describe("Files, fix 3's review pass", () => {
+  test("P4-F1a. an Empty Trash whose staging times out leaves every item whole and restorable", () =>
+    Effect.gen(function* () {
+      const t = yield* trashedTwo;
+      const hold = holdSecondSlot(t.base);
+      try {
+        const run = yield* t.files.emptyTrash(orgId, owner, 2).pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => hold.reached.promise);
+        yield* TestClock.adjust("31 seconds");
+        assert.strictEqual((yield* Fiber.join(run))._tag, "Failure");
+      } finally {
+        hold.release.resolve();
+      }
+      yield* diskSettled;
+      hold.spy.mockRestore();
+      yield* bothComeBack(t);
+    }));
+
+  test("P4-F1b. an Empty Trash interrupted while staging (the tap's socket drops) leaves every item whole", () =>
+    Effect.gen(function* () {
+      const t = yield* trashedTwo;
+      const hold = holdSecondSlot(t.base);
+      try {
+        const run = yield* t.files.emptyTrash(orgId, owner, 2).pipe(Effect.forkChild);
+        yield* Effect.promise(() => hold.reached.promise);
+        yield* Fiber.interrupt(run);
+      } finally {
+        hold.release.resolve();
+      }
+      yield* diskSettled;
+      hold.spy.mockRestore();
+      yield* bothComeBack(t);
+    }));
+
+  test("P4-F1d. bytes an Empty Trash failed to reclaim are reclaimed by the next purge or sweep", () =>
+    Effect.gen(function* () {
+      const t = yield* trashedTwo;
+      const rm = NodeFS.promises.rm.bind(NodeFS.promises);
+      let failed = false;
+      const spy = vi
+        .spyOn(NodeFS.promises, "rm")
+        .mockImplementation(async (...args: Parameters<typeof rm>) => {
+          if (!failed && NodePath.basename(String(args[0])).startsWith(".kin-purge-")) {
+            failed = true;
+            throw Object.assign(new Error("invented busy disk"), { code: "EBUSY" });
+          }
+          return rm(...args);
+        });
+      assert.deepStrictEqual(yield* t.files.emptyTrash(orgId, owner, 2), { removed: 2 });
+      spy.mockRestore();
+      assert.notDeepEqual(NodeFS.readdirSync(t.base), []);
+      // The sweep's expiry pass reclaims it; so would the next Empty Trash.
+      yield* t.files.purgeExpired(orgId);
+      assert.deepStrictEqual(NodeFS.readdirSync(t.base, { recursive: true }).map(String), []);
     }));
 });

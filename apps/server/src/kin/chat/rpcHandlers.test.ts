@@ -218,6 +218,58 @@ it.effect(
     }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
 );
 
+// With Files dark, a send reads exactly as on a host without Files, file mentions included.
+it.effect(
+  "P4-R1a. with Files dark, a send's file mentions are answered as on a host without Files",
+  () =>
+    Effect.gen(function* () {
+      const { direct } = yield* seed;
+      const owner = yield* serveRaw(yield* makeKinHandlers(session));
+      const sent = yield* Effect.exit(
+        owner["kin.messages.send"]({
+          chatId: direct.chatId,
+          clientMessageId: "dark-mention",
+          body: "Hello",
+          fileRefs: [{ id: "not-a-file" }],
+        }),
+      );
+      assert.strictEqual(
+        Exit.isSuccess(sent) ? sent.value.body : Cause.pretty(sent.cause),
+        "Hello",
+      );
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+it.effect(
+  "P4-R1b. with Files dark, a blank send is refused alike with or without a file mention",
+  () =>
+    Effect.gen(function* () {
+      const { direct } = yield* seed;
+      const owner = yield* serveRaw(yield* makeKinHandlers(session));
+      const refusalOf = (exit: Exit.Exit<unknown, unknown>) =>
+        Exit.isSuccess(exit) ? "sent" : Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+      const blank = refusalOf(
+        yield* Effect.exit(
+          owner["kin.messages.send"]({
+            chatId: direct.chatId,
+            clientMessageId: "dark-a",
+            body: " ",
+          }),
+        ),
+      );
+      const blankWithFile = refusalOf(
+        yield* Effect.exit(
+          owner["kin.messages.send"]({
+            chatId: direct.chatId,
+            clientMessageId: "dark-b",
+            body: " ",
+            fileRefs: [{ id: "F-1234567890" }],
+          }),
+        ),
+      );
+      assert.deepStrictEqual(blankWithFile, blank);
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+
 it.effect("refuses bad input plainly over the wire, and only after the access check", () =>
   Effect.gen(function* () {
     const { direct, person } = yield* seed;

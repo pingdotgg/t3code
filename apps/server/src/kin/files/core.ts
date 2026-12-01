@@ -709,13 +709,15 @@ export function build(
         { discard: true },
       ),
     );
-    for (const step of steps) {
-      yield* step.onDisk.pipe(Effect.onError(() => putBack));
-      done.push(step);
-    }
-    yield* sql
-      .withTransaction(Effect.forEach(steps, (step) => step.index, { discard: true }))
-      .pipe(Effect.onError(() => putBack));
+    // One put-back for the whole run, on failure or interruption alike; a step is counted done
+    // the moment it finishes, with no gap an interruption could fall into.
+    yield* Effect.gen(function* () {
+      for (const step of steps)
+        yield* Effect.uninterruptibleMask((restore) =>
+          restore(step.onDisk).pipe(Effect.tap(() => Effect.sync(() => void done.push(step)))),
+        );
+      yield* sql.withTransaction(Effect.forEach(steps, (step) => step.index, { discard: true }));
+    }).pipe(Effect.onError(() => putBack));
     for (const step of steps) if (step.settle !== undefined) yield* step.settle;
   });
   /** Whether the turn behind this change read text from outside the company. */
@@ -2202,6 +2204,51 @@ export function build(
     );
   });
 
+  const HOLD_PREFIX = `${TEMP_PREFIX}purge-`;
+  /**
+   * What an earlier purge left set aside (it stopped, or the host did): a slot whose row is
+   * still in Trash goes back to it; one whose row was deleted for good is reclaimed now. Runs
+   * under the change lock, at every purge and every sweep, so no purge is ever in progress.
+   */
+  const recoverHolds = Effect.fn("KinFiles.recoverHolds")(function* (orgId: KinOrgId) {
+    const found = yield* disk("findHolds", async () => {
+      const base = await anchor({ kind: "trash", orgId, parts: [] });
+      const holds = (await NodeFS.promises.readdir(base)).filter((name) =>
+        name.startsWith(HOLD_PREFIX),
+      );
+      return Promise.all(
+        holds.map(async (hold) => ({
+          hold,
+          ids: await NodeFS.promises.readdir(await anchor({ kind: "trash", orgId, parts: [hold] })),
+        })),
+      );
+    }).pipe(Effect.orElseSucceed(() => []));
+    if (found.length === 0) return;
+    const ids = found.flatMap(({ ids }) => ids);
+    const kept = new Set(
+      ids.length === 0
+        ? []
+        : (yield* sql<{ fileId: string }>`SELECT file_id AS "fileId" FROM kin_files
+            WHERE org_id = ${orgId} AND file_id IN ${sql.in(ids)}`).map((row) => row.fileId),
+    );
+    yield* disk("recoverHolds", async () => {
+      for (const { hold, ids } of found) {
+        for (const id of ids) {
+          const aside = await anchor({ kind: "trash", orgId, parts: [hold, id] });
+          const slot = await anchor({ kind: "trash", orgId, parts: [id] });
+          if (!kept.has(id)) await NodeFS.promises.rm(aside, { recursive: true, force: true });
+          else if ((await lstatOrNone(slot)) === undefined)
+            await NodeFS.promises.rename(aside, slot);
+        }
+        const place = await anchor({ kind: "trash", orgId, parts: [hold] });
+        await NodeFS.promises.rmdir(place).catch(() => undefined);
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Kin couldn't tidy Trash's set-aside.", cause),
+      ),
+    );
+  });
   /**
    * Deletes for good what is in Trash: the subtree, its rows, and copies nothing else names. All
    * or none: every slot is first moved aside into a private hold, the rows and their history
@@ -2213,21 +2260,33 @@ export function build(
     actor: FilesActor,
     rows: ReadonlyArray<Row>,
   ) {
+    yield* recoverHolds(orgId);
     const batchId = newBatch();
-    const hold = `${TEMP_PREFIX}purge-${NodeCrypto.randomUUID()}`;
+    const hold = `${HOLD_PREFIX}${NodeCrypto.randomUUID()}`;
     const notEmptied = (failure: DiskFailure) =>
       invalid(diskMessage(failure, "Trash wasn't emptied"));
+    // A staging step given up on (a slow disk, a dropped tap) still finishes on disk: once the
+    // purge has given up, whatever lands late moves itself straight back.
+    let givenUp = false;
     const steps = rows.map((row): Step => {
       let held: { readonly slot: string; readonly aside: string } | undefined;
       return {
         onDisk: disk("holdAside", async () => {
           const slot = await anchor({ kind: "trash", orgId, parts: [row.fileId] });
           const aside = await anchor({ kind: "trash", orgId, parts: [hold, row.fileId] });
-          if ((await lstatOrNone(slot)) === undefined) return;
+          if (givenUp || (await lstatOrNone(slot)) === undefined) return;
           await NodeFS.promises.mkdir(NodePath.dirname(aside), { recursive: true });
           await NodeFS.promises.rename(slot, aside);
-          held = { slot, aside };
-        }).pipe(Effect.mapError(notEmptied)),
+          if (!givenUp) {
+            held = { slot, aside };
+            return;
+          }
+          await NodeFS.promises.rename(aside, slot);
+          await NodeFS.promises.rmdir(NodePath.dirname(aside)).catch(() => undefined);
+        }).pipe(
+          Effect.onError(() => Effect.sync(() => void (givenUp = true))),
+          Effect.mapError(notEmptied),
+        ),
         putBack: disk("putBackAside", async () => {
           if (held !== undefined) await NodeFS.promises.rename(held.aside, held.slot);
         }),
@@ -2258,13 +2317,15 @@ export function build(
     const aside = disk("hold", () => anchor({ kind: "trash", orgId, parts: [hold] }));
     yield* run(steps).pipe(
       // Put back, the hold is empty: remove it only if so, never what failed to go back.
-      Effect.tapError(() =>
-        aside.pipe(
+      Effect.onError(() =>
+        Effect.sync(() => void (givenUp = true)).pipe(
+          Effect.andThen(aside),
           Effect.flatMap((path) => disk("dropHold", () => NodeFS.promises.rmdir(path))),
           Effect.ignore,
         ),
       ),
     );
+    // Not reclaimed now (a busy disk), the next purge or sweep reclaims it: its rows are gone.
     yield* aside.pipe(
       Effect.flatMap((path) =>
         disk("reclaim", () => NodeFS.promises.rm(path, { recursive: true, force: true })),
@@ -2297,6 +2358,7 @@ export function build(
   const purgeExpired = Effect.fn("KinFiles.purgeExpired")(function* (orgId: KinOrgId) {
     return yield* lockedChange(
       Effect.gen(function* () {
+        yield* recoverHolds(orgId);
         const now = yield* Clock.currentTimeMillis;
         const rows = yield* rowsBy(
           sql`f.org_id = ${orgId} AND f.trashed_at IS NOT NULL AND f.trashed_at <= ${now - TRASH_MS}`,
