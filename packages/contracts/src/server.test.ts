@@ -11,6 +11,8 @@ import {
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
+  expandModelCapabilities,
+  shareModelCapabilities,
 } from "./server.ts";
 import { ServerSettings } from "./settings.ts";
 
@@ -74,6 +76,66 @@ describe("provider status deltas", () => {
     expect(applyServerProviderDeltas(previous, received)).toEqual(next);
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
+  });
+});
+
+describe("model capability tables", () => {
+  const effort = {
+    id: "effort",
+    label: "Effort",
+    type: "select",
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High", isDefault: true },
+    ],
+  };
+  const model = (slug: string, capabilities: unknown) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities,
+  });
+  const provider = decodeServerProvider({
+    ...baseProviderSnapshot,
+    models: [
+      model("a", { optionDescriptors: [effort] }),
+      model("b", null),
+      model("c", { optionDescriptors: [effort] }),
+      model("d", { optionDescriptors: [] }),
+    ],
+  });
+
+  it("send each distinct set once and expand to the original models", () => {
+    const shared = shareModelCapabilities(provider);
+    expect(shared.capabilityTable).toHaveLength(2);
+    expect(shared.models.map((entry) => entry.capabilitiesIndex)).toEqual([0, undefined, 0, 1]);
+    expect(JSON.stringify(shared).length).toBeLessThan(JSON.stringify(provider).length);
+    expect(expandModelCapabilities(shared)).toEqual(provider);
+    // Nothing to share leaves the provider as an older client reads it.
+    const bare = decodeServerProvider(baseProviderSnapshot);
+    expect(shareModelCapabilities(bare)).toBe(bare);
+  });
+
+  it("travel with a delta's models and only then", () => {
+    const shared = shareModelCapabilities(provider);
+    const [same] = serverProviderDeltas([shared], [{ ...shared, message: "Checked" }]);
+    expect(same).not.toHaveProperty("models");
+    expect(same).not.toHaveProperty("capabilityTable");
+
+    const changed = shareModelCapabilities({
+      ...provider,
+      models: [
+        ...provider.models,
+        ...decodeServerProvider({
+          ...baseProviderSnapshot,
+          models: [model("e", { optionDescriptors: [{ ...effort, id: "speed" }] })],
+        }).models,
+      ],
+    });
+    const [delta] = serverProviderDeltas([shared], [changed]);
+    expect(delta).toHaveProperty("capabilityTable");
+    const [rebuilt] = applyServerProviderDeltas([provider], [expandModelCapabilities(delta!)]);
+    expect(rebuilt).toEqual(expandModelCapabilities(changed));
   });
 });
 
