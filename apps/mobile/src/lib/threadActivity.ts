@@ -2642,6 +2642,13 @@ export function buildThreadFeed(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (
+      item.type === "assistant_message" &&
+      item.status === "cancelled" &&
+      item.text.length === 0 &&
+      !item.attachments?.length
+    )
+      continue;
+    if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
