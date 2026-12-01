@@ -441,6 +441,93 @@ it.live("a departure restarted mid-import and then refused releases the source t
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+const sendAfterRestart = (a: Environment) =>
+  a.orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: CommandId.make("command:send:while-departing"),
+    threadId,
+    messageId: MessageId.make("message:while-departing"),
+    text: "Are you still there?",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+  });
+
+it.live("a departure restarted mid-import and refused by the link stays departing and fenced", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
+      yield* link(a, b, "read-only");
+      const outsideGit = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fileSystem) => fileSystem.makeTempDirectoryScoped()),
+      );
+      yield* seedThread(a, outsideGit);
+      yield* seedRestartedDeparture(a);
+
+      yield* a.handoff.settle(threadId);
+
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "departing",
+        handoffId: "restarted-departure",
+      });
+      expect(yield* sendAfterRestart(a).pipe(Effect.flip)).toBeDefined();
+      expect(yield* flakyThreadsOn(b)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a departure restarted mid-import and refused as already imported stays departing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
+      yield* link(a, b, "full-access");
+      const outsideGit = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fileSystem) => fileSystem.makeTempDirectoryScoped()),
+      );
+      yield* seedThread(a, outsideGit);
+      yield* seedRestartedDeparture(a);
+      yield* a.handoff.settle(threadId);
+      const departed = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(departed).toMatchObject({ state: "departed", handoffId: "restarted-departure" });
+      const landed = yield* flakyThreadsOn(b);
+      expect(landed).toHaveLength(1);
+
+      // The same move comes again over a new link: the box holds it from the first one.
+      yield* a.links.unlink(box.environmentId);
+      yield* link(a, b, "full-access");
+      yield* a.threads.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("command:restarted-departure-again"),
+        threadId,
+        expected: "departed",
+        handoff: {
+          state: "departing",
+          handoffId: "restarted-departure",
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: ProjectId.make("project:box"),
+          confirmingImport: true,
+        },
+      });
+
+      yield* a.handoff.settle(threadId);
+
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "departing",
+        handoffId: "restarted-departure",
+      });
+      expect(yield* flakyThreadsOn(b)).toEqual(landed);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a departure restarted mid-import stays departing while the answer is unknown", () =>
   Effect.scoped(
     Effect.gen(function* () {
