@@ -1,4 +1,5 @@
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import type { DesktopBridge } from "@t3tools/contracts";
 import { redirect, useLocation } from "@tanstack/react-router";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -8,6 +9,7 @@ import "~/index.css";
 
 import { act, render } from "../../test/render";
 import { useCommitOnBlur } from "../hooks/useCommitOnBlur";
+import { resetDimmedWindowControls } from "../lib/windowControlsDimming";
 import { AppRouteModal } from "./AppRouteModal";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 
@@ -18,6 +20,30 @@ function CommitOnBlurField({ onCommit }: { onCommit: (next: string) => void }) {
 }
 
 describe("AppRouteModal", () => {
+  it("dims the native window controls while it is open", async () => {
+    const setWindowControlsDimmed = vi.fn(async () => {});
+    const previousBridge = window.desktopBridge;
+    window.desktopBridge = { setWindowControlsDimmed } as unknown as DesktopBridge;
+    resetDimmedWindowControls();
+    setWindowControlsDimmed.mockClear();
+
+    try {
+      await using _screen = await render(
+        <AppRouteModal label="Settings">
+          <div>Settings</div>
+        </AppRouteModal>,
+        { router: "/settings/general" },
+      );
+      await vi.waitFor(() => expect(setWindowControlsDimmed).toHaveBeenCalledWith(true));
+
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(setWindowControlsDimmed).toHaveBeenLastCalledWith(false));
+    } finally {
+      if (previousBridge === undefined) delete window.desktopBridge;
+      else window.desktopBridge = previousBridge;
+    }
+  });
+
   it("commits a focused field when Esc closes it", async () => {
     const onCommit = vi.fn();
     await using _screen = await render(

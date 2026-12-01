@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
+import { useDimmedWindowControls } from "../lib/useDimmedWindowControls";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
@@ -37,6 +38,7 @@ export function AppRouteModal({
 }) {
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
+  useDimmedWindowControls(open);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
   const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);

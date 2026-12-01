@@ -41,6 +41,7 @@ import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
+import { resetDimmedWindowControls } from "./lib/windowControlsDimming";
 import {
   getClientSettings,
   startModelPreferencesMigration,
@@ -269,6 +270,8 @@ export function startAppServices(): AppRouter {
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
+    // A reload unmounts an open modal without running its cleanup; clear the stale dim state.
+    resetDimmedWindowControls();
   }
 
   installDesktopPasteAsText(window.desktopBridge, window);

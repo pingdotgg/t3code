@@ -1377,6 +1377,45 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it.effect("dims the caption symbols while window controls are dimmed", () =>
+    Effect.gen(function* () {
+      const overlay = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: overlay.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "linux",
+        appearanceWindows: [{ window: overlay.window, titleBarOverlay: true }],
+      });
+      const overlays = vi.mocked(overlay.window.setTitleBarOverlay);
+      const muted = {
+        color: "#01000000",
+        height: 40,
+        symbolColor: "rgba(31, 41, 55, 0.45)",
+      };
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+
+        yield* desktopWindow.setWindowControlsDimmed(true);
+        assert.deepEqual(overlays.mock.lastCall?.[0], muted);
+        assert.lengthOf(overlays.mock.calls, 1);
+
+        // A theme update while the modal stays open keeps the muted symbols.
+        yield* desktopWindow.syncAppearance;
+        assert.deepEqual(overlays.mock.lastCall?.[0], muted);
+        assert.lengthOf(overlays.mock.calls, 2);
+
+        yield* desktopWindow.setWindowControlsDimmed(false);
+        assert.deepEqual(overlays.mock.lastCall?.[0], {
+          color: "#01000000",
+          height: 40,
+          symbolColor: "#1f2937",
+        });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect.each([
     { window: "normal", write: "flush" },
     { window: "normal", write: "debounce" },

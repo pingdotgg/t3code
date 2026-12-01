@@ -94,8 +94,12 @@ function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
 }
 
 const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
-const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
+// The modal backdrop is the page background at partial opacity, so muted symbols keep an alpha
+// that lets that backdrop through instead of hard-coding the blend for every theme.
+const TITLEBAR_SYMBOL_COLORS = {
+  light: { normal: "#1f2937", muted: "rgba(31, 41, 55, 0.45)" },
+  dark: { normal: "#f8fafc", muted: "rgba(248, 250, 252, 0.45)" },
+} as const;
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
@@ -153,6 +157,8 @@ export class DesktopWindow extends Context.Service<
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
+    /** Dims the native caption buttons while a modal layer covers the app. */
+    readonly setWindowControlsDimmed: (dimmed: boolean) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
 
@@ -336,6 +342,7 @@ function concealPendingQuitWindow(
 function getWindowTitleBarOptions(
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  mutedSymbols = false,
 ): WindowTitleBarOptions {
   if (platform === "darwin") {
     return {
@@ -347,12 +354,13 @@ function getWindowTitleBarOptions(
     };
   }
 
+  const symbolColors = TITLEBAR_SYMBOL_COLORS[shouldUseDarkColors ? "dark" : "light"];
   return {
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: TITLEBAR_COLOR,
       height: TITLEBAR_HEIGHT,
-      symbolColor: shouldUseDarkColors ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR,
+      symbolColor: mutedSymbols ? symbolColors.muted : symbolColors.normal,
     },
   };
 }
@@ -362,6 +370,7 @@ function syncWindowAppearance(
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  mutedSymbols: boolean,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
@@ -369,7 +378,11 @@ function syncWindowAppearance(
     }
 
     window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
-    const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
+    const { titleBarOverlay } = getWindowTitleBarOptions(
+      shouldUseDarkColors,
+      platform,
+      mutedSymbols,
+    );
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
     }
@@ -412,6 +425,7 @@ export const make = Effect.gen(function* () {
   const backendReadyRef = yield* Ref.make(false);
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
+  let windowControlsDimmed = false;
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
@@ -1243,6 +1257,19 @@ export const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
+  const syncAppearance = Effect.gen(function* () {
+    const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+    yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
+      syncWindowAppearance(
+        window,
+        titleBarOverlay,
+        shouldUseDarkColors,
+        environment.platform,
+        windowControlsDimmed,
+      ),
+    );
+  }).pipe(Effect.withSpan("desktop.window.syncAppearance"));
+
   return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
@@ -1319,12 +1346,14 @@ export const make = Effect.gen(function* () {
       else if (command === "forceReload") webContents.reloadIgnoringCache();
       else webContents.toggleDevTools();
     }),
-    syncAppearance: Effect.gen(function* () {
-      const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-      yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
-      );
-    }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
+    syncAppearance,
+    setWindowControlsDimmed: Effect.fn("desktop.window.setWindowControlsDimmed")(
+      function* (dimmed) {
+        if (windowControlsDimmed === dimmed) return;
+        windowControlsDimmed = dimmed;
+        yield* syncAppearance;
+      },
+    ),
   });
 });
 
