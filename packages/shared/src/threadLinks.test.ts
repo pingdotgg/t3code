@@ -126,7 +126,7 @@ describe("thread links", () => {
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
     expect(
       relabelThreadLinks("[Kept label](<t3-thread://v2/local/t1>)", local, () => undefined),
-    ).toBe("Kept label");
+    ).toBe("[Kept label](t3-thread://v2/local/t1)");
     expect(threadLinkRefs("[a](<t3-thread://v2/there/t2>)", local)).toEqual([ref("there", "t2")]);
     for (const threadId of ["mcp:launch:qa(1)", "mcp:launch:qa)"]) {
       const thread = ref("there", threadId);
@@ -136,7 +136,7 @@ describe("thread links", () => {
       expect(relabelThreadLinks(link, local, () => "Renamed")).toBe(
         `[Renamed](<t3-thread://v2/there/${threadId}>)`,
       );
-      expect(relabelThreadLinks(link, local, () => undefined)).toBe("Original");
+      expect(relabelThreadLinks(link, local, () => undefined)).toBe(link);
     }
     for (const threadId of ["mcp:launch:qa(1)", "feature(a(b))"]) {
       const thread = ref("there", threadId);
@@ -145,7 +145,9 @@ describe("thread links", () => {
       expect(relabelThreadLinks(unbracketed, local, () => "Renamed")).toBe(
         `[Renamed](<t3-thread://v2/there/${threadId}>)`,
       );
-      expect(relabelThreadLinks(unbracketed, local, () => undefined)).toBe("Original");
+      expect(relabelThreadLinks(unbracketed, local, () => undefined)).toBe(
+        `[Original](<t3-thread://v2/there/${threadId}>)`,
+      );
     }
     expect(threadLinkRefs("[Original](t3-thread://v2/there/feature\\(test\\))", local)).toEqual([
       ref("there", "feature(test)"),
@@ -156,7 +158,7 @@ describe("thread links", () => {
         local,
         () => undefined,
       ),
-    ).toBe("Original");
+    ).toBe("[Original](<t3-thread://v2/there/feature(test)>)");
     const unbalanced = "[Original](t3-thread://v2/there/feature(test)";
     expect(threadLinkRefs(unbalanced, local)).toEqual([]);
     expect(relabelThreadLinks(unbalanced, local, () => "Renamed")).toBe(unbalanced);
@@ -218,17 +220,37 @@ describe("thread links", () => {
     expect(replaceThreadLinks(markdown, () => "linked")).toBe(`${quotes} linked`);
   });
 
-  it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
+  it("keeps a v2 link it cannot resolve as a labeled link and reports it", () => {
+    const unresolved: string[] = [];
     expect(
       relabelThreadLinks(
         "<t3-thread://v2/there/t1>, <t3-thread://v2/local/t1>, [Old title](t3-thread://v2/there/t1)",
         local,
         () => undefined,
+        mFallback,
+        (href) => unresolved.push(href),
       ),
-    ).toBe("Thread on another machine, Thread no longer available, Old title");
+    ).toBe(
+      "[Thread on another machine](t3-thread://v2/there/t1), [Thread no longer available](t3-thread://v2/local/t1), [Old title](t3-thread://v2/there/t1)",
+    );
+    expect(unresolved).toEqual([
+      "t3-thread://v2/there/t1",
+      "t3-thread://v2/local/t1",
+      "t3-thread://v2/there/t1",
+    ]);
     expect(relabelThreadLinks("[Old](t3-thread://v1/t1)", local, () => undefined)).toBe(
       "[Old](t3-thread://v1/t1)",
     );
+    expect(
+      relabelThreadLinks(
+        "<t3-thread://v1/t1>",
+        local,
+        () => undefined,
+        mFallback,
+        () => unresolved.push("v1"),
+      ),
+    ).toBe("Thread no longer available");
+    expect(unresolved).not.toContain("v1");
     expect(relabelThreadLinks("See <t3-thread://v1/gone>", local, () => undefined, japanese)).toBe(
       "See スレッドは利用できなくなりました",
     );
@@ -566,7 +588,7 @@ describe("hosted thread links", () => {
     expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
     expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);
     expect(relabelThreadLinks(literalUrl, local, titlesIn({ local: { "task:1": "Other" } }))).toBe(
-      "Thread no longer available",
+      "[Thread no longer available](t3-thread://v2/local/task%3A1)",
     );
     expect(
       relabelThreadLinks(
@@ -632,7 +654,7 @@ describe("hosted thread links", () => {
     );
     expect(
       relabelThreadLinks("https://app.t3.codes/threads/there/t1", local, () => undefined),
-    ).toBe("Thread on another machine");
+    ).toBe("[Thread on another machine](t3-thread://v2/there/t1)");
     expect(threadLinkRefs("Open https://app.t3.codes/threads/there/t%3A1", local)).toEqual([
       ref("there", "t:1"),
     ]);
