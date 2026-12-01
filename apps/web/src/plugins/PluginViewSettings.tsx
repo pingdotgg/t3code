@@ -9,7 +9,7 @@ import { useGT } from "gt-react";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Input } from "../components/ui/input";
 import { Switch } from "../components/ui/switch";
-import { useDevicePluginPreference } from "./usePluginPreference";
+import { pluginSettingKey, useDevicePluginPreference } from "./usePluginPreference";
 
 export function PluginViewSettings({
   environmentId,
@@ -26,12 +26,7 @@ export function PluginViewSettings({
         <PluginSettingRow
           key={field.id}
           field={field}
-          preferenceKey={JSON.stringify([
-            "view-setting",
-            field.scope === "environment" ? environmentId : null,
-            manifest.id,
-            field.id,
-          ])}
+          preferenceKey={pluginSettingKey(environmentId, manifest.id, field)}
         />
       ))}
     </SettingsSection>

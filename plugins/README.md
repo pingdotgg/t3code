@@ -66,3 +66,36 @@ Each row describes what the plugin supplies today. The desktop app shares the we
 ## Additional catalog entry
 
 [DeepSeek Harness](deepseek-harness/README.md) launches the DeepSeek Harness CLI through ACP on the selected environment. It sits outside the ranked fork sample.
+
+### Settings in static panels
+
+A static panel can reference a setting declared by the same plugin. Put
+`{{setting:field-id}}` in the panel's HTML text. The panel shows the setting's
+default until the user edits it. Open panels update as settings change. Boolean
+values display as `true` or `false`. Unknown placeholders stay visible as written.
+
+```json
+{
+  "settingsFields": [
+    {
+      "id": "team",
+      "label": "Team name",
+      "kind": "text",
+      "scope": "environment",
+      "default": "Release engineering"
+    }
+  ],
+  "panels": [
+    {
+      "id": "overview",
+      "name": "Overview",
+      "html": "<p>Team: {{setting:team}}</p>"
+    }
+  ]
+}
+```
+
+Place these fields inside `contributes`. The host inserts values as text after
+sanitizing the markup. Placeholders work in text nodes only. The environment
+scope stores a value per environment on the current device. The device scope
+shares one value across environments on that device.

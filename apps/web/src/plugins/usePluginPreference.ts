@@ -1,4 +1,4 @@
-import type { EnvironmentId, PluginManifest } from "@t3tools/contracts";
+import type { EnvironmentId, PluginManifest, PluginSettingField } from "@t3tools/contracts";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 
@@ -59,4 +59,26 @@ export function useDevicePluginPreferenceValue(key: string) {
 
 export function readDevicePluginPreference(key: string) {
   return appAtomRegistry.get(devicePreferenceAtom(key));
+}
+
+export function pluginSettingKey(
+  environmentId: EnvironmentId,
+  pluginId: string,
+  field: PluginSettingField,
+) {
+  return JSON.stringify([
+    "view-setting",
+    field.scope === "environment" ? environmentId : null,
+    pluginId,
+    field.id,
+  ]);
+}
+
+const devicePreferencesAtom = Atom.family((serializedKeys: string) => {
+  const keys: string[] = JSON.parse(serializedKeys);
+  return Atom.make((get) => keys.map((key) => get(devicePreferenceAtom(key))));
+});
+
+export function useDevicePluginPreferenceValues(keys: readonly string[]) {
+  return useAtomValue(devicePreferencesAtom(JSON.stringify(keys)));
 }
