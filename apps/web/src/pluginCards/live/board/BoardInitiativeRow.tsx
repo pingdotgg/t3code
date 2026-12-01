@@ -55,7 +55,7 @@ interface MetaItem {
 
 function MetaLine({ items }: { readonly items: ReadonlyArray<MetaItem> }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-secondary-label">
+    <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap text-secondary-label group-hover/board-row:text-foreground/80">
       {items.map(({ key, node }, index) => (
         <Fragment key={key}>
           {index > 0 ? <span aria-hidden>·</span> : null}
@@ -227,7 +227,7 @@ export function BoardInitiativeRow({
               </TooltipPopup>
             </Tooltip>
             {showEnvironment ? (
-              <span className="max-w-[8rem] shrink-0 truncate text-xs text-secondary-label">
+              <span className="max-w-[8rem] shrink-0 truncate text-xs text-secondary-label group-hover/board-row:text-foreground/80">
                 {environmentLabel}
               </span>
             ) : null}

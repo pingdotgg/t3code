@@ -60,8 +60,18 @@ export function closeCommandLines(
           ),
         ]
       : []),
-    dpLine(initiativeCloseArgs(input)),
+    initiativeCloseLine(input),
   ];
+}
+
+function initiativeCloseLine(input: PluginInitiativeCloseInput): string {
+  if (input.note.trim() !== "") return dpLine(initiativeCloseArgs(input));
+  const flag = `--${input.outcome}=`;
+  const placeholder = `${flag}${input.outcome === "verified" ? "<evidence>" : "<reason>"}`;
+  return [
+    "dp",
+    ...initiativeCloseArgs(input).map((arg) => (arg === flag ? placeholder : quoteShellArg(arg))),
+  ].join(" ");
 }
 
 type CloseDialogPhase =

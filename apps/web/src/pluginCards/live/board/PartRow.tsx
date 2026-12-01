@@ -75,11 +75,13 @@ function PartMergeRequest({ part }: { readonly part: PluginInitiativePart }) {
         {label}
       </a>
     ) : (
-      <span className="truncate text-xs text-muted-foreground">{label}</span>
+      <span className="truncate text-xs text-muted-foreground group-hover/part-row:text-foreground/80">
+        {label}
+      </span>
     );
   }
   return (
-    <span className="truncate text-xs text-muted-foreground">
+    <span className="truncate text-xs text-muted-foreground group-hover/part-row:text-foreground/80">
       {status === "running" || status === "gating" || status === "gate-fail"
         ? gt("After gate")
         : null}
@@ -117,7 +119,7 @@ export function PartRow({
     <div
       role="group"
       aria-label={gt("{part}, {status}", { part: title, status })}
-      className="relative isolate grid h-9 grid-cols-[16px_minmax(0,1fr)_minmax(0,1.15fr)_64px_84px_88px] items-center gap-x-2.5 rounded-md px-2.5 hover:bg-accent max-sm:grid-cols-[16px_minmax(0,1fr)_64px_72px]"
+      className="group/part-row relative isolate grid h-9 grid-cols-[16px_minmax(0,1fr)_minmax(0,1.15fr)_64px_84px_88px] items-center gap-x-2.5 rounded-md px-2.5 hover:bg-accent max-sm:grid-cols-[16px_minmax(0,1fr)_64px_72px]"
     >
       <StatusIcon
         key={part.status}
@@ -149,10 +151,14 @@ export function PartRow({
           <span className="truncate">{status}</span>
         </Badge>
       ) : (
-        <span className="truncate text-xs text-muted-foreground max-sm:hidden">{status}</span>
+        <span className="truncate text-xs text-muted-foreground group-hover/part-row:text-foreground/80 max-sm:hidden">
+          {status}
+        </span>
       )}
       {total === 0 ? (
-        <span className="text-2xs text-muted-foreground">{gt("Not split")}</span>
+        <span className="text-2xs text-muted-foreground group-hover/part-row:text-foreground/80">
+          {gt("Not split")}
+        </span>
       ) : (
         <div
           role="img"
@@ -170,13 +176,13 @@ export function PartRow({
               />
             ))}
           </div>
-          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground group-hover/part-row:text-foreground/80">
             {gt("{done}/{total}", { done, total })}
           </span>
         </div>
       )}
       <PartMergeRequest part={part} />
-      <span className="truncate text-end text-xs tabular-nums text-muted-foreground max-sm:hidden">
+      <span className="truncate text-end text-xs tabular-nums text-muted-foreground group-hover/part-row:text-foreground/80 max-sm:hidden">
         {cost && ageText ? gt("{cost} · {age}", { cost, age: ageText }) : cost || ageText}
       </span>
       {animate ? (
