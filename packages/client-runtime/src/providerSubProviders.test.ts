@@ -44,9 +44,8 @@ it("groups one model's spellings and serving variants under its plainest name", 
     route("jcode-route:uncensored", "glm-5.2-uncensored (venice, openai-compatible:venice)"),
   ];
   expect(groupJcodeModelRoutes(models, (model) => model)).toEqual([
-    [models[2], models[3], models[4], models[1], models[0]],
+    [models[2], models[3], models[4], models[1], models[6], models[0]],
     [models[5]],
-    [models[6]],
   ]);
   expect(jcodeModelFamily("deepseek-v4-1-flash-1017-ultrafast")).toBe(
     jcodeModelFamily("deepseek-ai/DeepSeek-V4.1-Flash-1017-TEE"),
@@ -57,7 +56,7 @@ it("groups one model's spellings and serving variants under its plainest name", 
   expect(jcodeRouteDetail(tee, tee.name)).toBe("openai-compatible:chutes");
 });
 
-it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes apart", () => {
+it("groups dated, prefixed, tagged and fine-tuned spellings of a model", () => {
   const same = [
     ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "sana/claude-haiku-4-5-20251001"],
     ["claude-opus-4-6", "opus-4.6", "anthropic/claude-opus-4.6"],
@@ -72,16 +71,26 @@ it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes 
     ["qwen3.8-max", "Qwen/Qwen3.8-Max-0902"],
     ["deepseek-v4.1-flash-uncensored", "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"],
     ["gemma-4-31b", "google/gemma-4-31B-turbo-TEE"],
+    ["gemma-4-31b-it", "coder3101/gemma-4-31B-it-heretic-TEE"],
+    ["qwen3-235b-a22b-instruct-2507", "qwen3-235b-a22b-thinking-2507"],
+    [
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash-uncensored",
+      "deepseek-v4.1-flash-expires-on-0910",
+    ],
+    ["gpt-6-mini[web]", "gpt-6-thinking-mini[web]"],
+    ["qwen3.8-max", "qwen3.8-max-preview"],
+    ["abliterated-model-large-v2", "abliteration-abliterated-model-large-v2"],
   ];
   for (const names of same) {
     expect(new Set(names.map(jcodeModelFamily))).toHaveLength(1);
   }
   const apart = [
-    ["gemma-4-31b-it", "coder3101/gemma-4-31B-it-heretic-TEE"],
-    ["qwen3-235b-a22b-instruct-2507", "qwen3-235b-a22b-thinking-2507"],
     ["claude-opus-4-5-20251101", "claude-opus-4-6"],
     ["glm-5", "glm-5v-turbo"],
-    ["deepseek-v4.1-flash", "deepseek-v4.1-flash-uncensored"],
+    ["glm-5.3", "glm-5.3-flash"],
+    ["gpt-6", "gpt-6-mini"],
+    ["gemini-3.1-pro", "gemini-3.1-flash-lite"],
   ];
   for (const [a, b] of apart) {
     expect(jcodeModelFamily(a!)).not.toBe(jcodeModelFamily(b!));

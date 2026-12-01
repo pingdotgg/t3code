@@ -1,8 +1,10 @@
 import type { ServerProviderSubProvider } from "@t3tools/contracts";
 
-// Serving tiers of one model, such as Chutes' "-TEE", a "-fast" or "-turbo" tier or a "-free" one.
-const JCODE_VARIANT_SUFFIX =
-  /(?:[-_ ](?:tee|fast|ultrafast|turbo|slow|flex|highspeed|ultraspeed|free))+$/i;
+// Words that mark a serving tier, mode, fine-tune or release label of a model rather than another
+// model, such as "-TEE", "-fast", "-it", "-a3b", "-thinking", "-uncensored" or "-preview". Each
+// provider choice still names its exact model.
+const JCODE_VARIANT_TAG =
+  /(?:^|-)(?:tee|fast|ultrafast|turbo|slow|flex|highspeed|ultraspeed|free|instruct|it|a\d+(?:\.\d+)?b|thinking|uncensored|abliterated|abliteration|heretic|latest|preview|exp|beta|expires-on)(?=-|$)/gi;
 // A snapshot or release tag of the model: "-20251001", "-2025-08-07", "-0731". Sizes carry a unit ("-30b").
 const JCODE_SNAPSHOT_DATE = /-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4})(?=-|$)/g;
 
@@ -13,14 +15,12 @@ export function jcodeModelFamily(name: string) {
       .toLowerCase()
       .replace(/^.*\//, "")
       .replace(/\[[^\]]*\]$/, "")
-      .replace(/:/g, "-")
+      .replace(/[:_ ]/g, "-")
       // Brand and vendor prefixes some providers keep and others drop, as in "opus-4.6".
       .replace(/^(?:anthropic|claude|google|nvidia|openai)-/, "")
-      .replace(JCODE_VARIANT_SUFFIX, "")
       .replace(JCODE_SNAPSHOT_DATE, "")
-      .replace(JCODE_VARIANT_SUFFIX, "")
-      // Instruction-tuned ("-it") and MoE active-parameter ("-a3b") tags name the same served model.
-      .replace(/-(?:instruct|it|a\d+(?:\.\d+)?b)(?=-|$)/g, "")
+      .replace(JCODE_VARIANT_TAG, "")
+      .replace(/^-/, "")
       .replace(/(?<=[a-z])-(?=\d)/g, "")
       .replace(/(?<=\d)-(?=\d(?!\d))/g, ".")
   );
@@ -75,7 +75,7 @@ export function groupJcodeModelRoutes<Model>(
   const nameOf = (model: Model) => getJcodeModelRoute(modelOf(model))?.name ?? "";
   const isPlain = (name: string) =>
     !/[/:[]/.test(name) &&
-    !JCODE_VARIANT_SUFFIX.test(name) &&
+    name.search(JCODE_VARIANT_TAG) === -1 &&
     name.search(JCODE_SNAPSHOT_DATE) === -1;
   for (const group of routes.values()) {
     const counts = new Map<string, number>();
