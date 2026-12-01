@@ -48,6 +48,16 @@ export function issueParamsKey(
   ].join("\u0000");
 }
 
+/** Whether a list row is the selected issue. A key without a host names the issue on its public host. */
+export function isSelectedIssueRow(
+  selectedKey: string | null | undefined,
+  row: Readonly<Record<"environmentId" | "projectId" | "host" | "scope" | "key", string>>,
+) {
+  return [row.host, ""].some(
+    (host) => selectedKey === issueParamsKey({ ...row, issueKey: row.key, host }),
+  );
+}
+
 /** The selected issue's key from a route's params, when they name one. */
 export function selectedIssueKeyOf(params: object | undefined) {
   const value = params as Partial<Record<keyof IssueParams, unknown>> | undefined;
