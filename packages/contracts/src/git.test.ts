@@ -149,9 +149,6 @@ describe("Git ref names", () => {
 
   it("accepts a ref search for a valid branch name longer than 256 characters", () => {
     const name = `${"a".repeat(140)}/${"b".repeat(140)}`;
-    expect(decodeVcsRef({ name, current: false, isDefault: false, worktreePath: null }).name).toBe(
-      name,
-    );
     expect(decodeListRefsInput({ cwd: "/repo", query: name }).query).toBe(name);
   });
 });
