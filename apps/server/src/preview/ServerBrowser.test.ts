@@ -1970,12 +1970,13 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
       );
       yield* Effect.promise(() => started.promise);
-      // The 4,000-character cap falls between the halves of the emoji.
+      // The 4,000-character cap falls between the halves of the emoji, and of the flag.
       const message = `Delete row?${" ".repeat(3_988)}😀`;
+      const defaultValue = `Delete row?${" ".repeat(3_987)}🇺🇸`;
       const dialog = {
         type: () => "confirm",
         message: () => message,
-        defaultValue: () => "",
+        defaultValue: () => defaultValue,
         accept: vi.fn(async () => {
           resolvedEvaluation.resolve({ result: { value: true } });
         }),
@@ -1989,7 +1990,11 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         operation: "status",
         input: {},
       });
-      expect(status.dialog).toMatchObject({ type: "confirm", message: message.slice(0, 3_999) });
+      expect(status.dialog).toMatchObject({
+        type: "confirm",
+        message: message.slice(0, 3_999),
+        defaultValue: defaultValue.slice(0, 3_998),
+      });
       expect(page.title).not.toHaveBeenCalled();
       expect(dialog.dismiss).not.toHaveBeenCalled();
       const reuse = yield* broker

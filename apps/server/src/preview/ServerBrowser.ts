@@ -579,8 +579,19 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-const cutDialogText = (text: string) => text.slice(0, 4_000).replace(/[\uD800-\uDBFF]$/, "");
+const dialogGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
+// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
+const cutDialogText = (text: string) => {
+  if (text.length <= 4_000) return text;
+  let kept = "";
+  for (const { segment } of dialogGraphemes.segment(text)) {
+    if (kept.length + segment.length > 4_000) break;
+    kept += segment;
+  }
+  return kept;
+};
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
