@@ -25,6 +25,8 @@ import {
   type IssueCreateResult,
   type IssueDetail,
   type IssueDetailInput,
+  type IssueImage,
+  type IssueImageInput,
   type IssueError,
   type IssueListEntry,
   type IssueListInput,
@@ -53,6 +55,7 @@ import {
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -197,6 +200,7 @@ export class IssueService extends Context.Service<
   IssueService,
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly image: (input: IssueImageInput) => Effect.Effect<IssueImage | null, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
@@ -244,6 +248,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const jiraDescriptionWrites = yield* KeyedLock.make<string>();
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -676,6 +681,21 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const image = Effect.fn("IssueService.image")(function* (input: IssueImageInput) {
+    const project = yield* requireProject(input);
+    if (!project.api.getImage) return null;
+    return yield* project.api
+      .getImage({
+        cwd: project.project.workspaceRoot,
+        host: project.host,
+        scope: project.scope,
+        key: input.key,
+        attachmentId: input.attachmentId,
+        commentId: input.commentId,
+      })
+      .pipe(Effect.mapError(toIssueError("image")));
+  });
+
   const comments: IssueService["Service"]["comments"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
@@ -750,6 +770,8 @@ const make = Effect.gen(function* () {
             new IssueOperationError({ operation: "comment", detail: "A comment needs some text." }),
           );
         }
+        if (input.bodyFormat && project.tracker !== "jira")
+          return Effect.fail(unsupported("comment", "rich text"));
         if (input.audience === "internal" && project.api.capabilities.internalComments !== true) {
           return Effect.fail(unsupported("comment", "internal notes"));
         }
@@ -763,6 +785,7 @@ const make = Effect.gen(function* () {
                 key: input.key,
                 body: input.body,
                 audience: input.audience,
+                ...(input.bodyFormat ? { bodyFormat: input.bodyFormat } : {}),
               })
               .pipe(
                 Effect.mapError(toIssueError("comment")),
@@ -775,6 +798,8 @@ const make = Effect.gen(function* () {
     requireWritable(input, "update").pipe(
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
+        if (input.bodyFormat && project.tracker !== "jira")
+          return Effect.fail(unsupported("update", "rich text"));
         const wantsWords = input.title !== undefined || input.body !== undefined;
         if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
           return Effect.fail(
@@ -788,7 +813,7 @@ const make = Effect.gen(function* () {
           return Effect.fail(unsupported("update", "labels"));
         if (input.assignees !== undefined && !capabilities.assignees)
           return Effect.fail(unsupported("update", "assignees"));
-        return project.api
+        const write = project.api
           .update({
             cwd: project.project.workspaceRoot,
             host: project.host,
@@ -796,6 +821,8 @@ const make = Effect.gen(function* () {
             key: input.key,
             title: input.title,
             body: input.body,
+            ...(input.bodyFormat ? { bodyFormat: input.bodyFormat } : {}),
+            ...(input.bodyRevision ? { bodyRevision: input.bodyRevision } : {}),
             labels: input.labels,
             assignees: input.assignees,
           })
@@ -803,6 +830,9 @@ const make = Effect.gen(function* () {
             Effect.mapError(toIssueError("update")),
             Effect.ensuring(invalidateDetail(project, input.key)),
           );
+        return project.tracker === "jira" && input.body !== undefined
+          ? jiraDescriptionWrites.withLock(`${project.host}/${input.key.toUpperCase()}`, write)
+          : write;
       }),
     );
 
@@ -1036,6 +1066,7 @@ const make = Effect.gen(function* () {
   return IssueService.of({
     list,
     detail: traced("detail", detail),
+    image,
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),

@@ -1,4 +1,5 @@
 {
+  "63a02c70f64b2c5e": "Ce texte est trop long. Raccourcissez-le pour continuer.",
   "6c6e16b9488f8b91": "Faites défiler pour tout lire.",
   "035aab5e99159bd8": "{count, plural, one {… {hidden} caractère au milieu n’est pas affiché.} other {… {hidden} caractères au milieu ne sont pas affichés.}} Le texte se termine par :",
   "011b1ef726fa9928": "Faites défiler chaque partie pour la lire en entier.",
@@ -13281,5 +13282,16 @@
   "38785e57e9d383b9": "Ajouter le projet et déplacer",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "169c47b517da71bc": "Image",
+  "280c97ea2a4db41e": "Chargement de l’image…",
+  "0611cd78088f956b": "Image indisponible",
+  "e17bae3a53e3c4b3": "Gras",
+  "87c4a6e8013172f4": "Italique",
+  "109351f62a9135ff": "Barré",
+  "b370ba1ec6be6df9": "Liste à puces",
+  "1f5ee607795f69d4": "Liste numérotée",
+  "f5ee86444d3e6bac": "Mise en forme",
+  "3c81db63513b8f5f": "Insérer un tableau",
+  "cd98f9268eebd233": "Insérer un bloc dépliable"
 }

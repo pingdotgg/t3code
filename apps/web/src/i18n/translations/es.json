@@ -1,4 +1,5 @@
 {
+  "63a02c70f64b2c5e": "Este texto es demasiado largo. Acórtalo para continuar.",
   "6c6e16b9488f8b91": "Desplázate para leerlo todo.",
   "035aab5e99159bd8": "{count, plural, one {… No se muestra {hidden} carácter del medio.} other {… No se muestran {hidden} caracteres del medio.}} El texto termina con:",
   "011b1ef726fa9928": "Desplázate en cada parte para leerla entera.",
@@ -13276,5 +13277,16 @@
   "38785e57e9d383b9": "Añadir proyecto y mover",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "169c47b517da71bc": "Imagen",
+  "280c97ea2a4db41e": "Cargando imagen…",
+  "0611cd78088f956b": "Imagen no disponible",
+  "e17bae3a53e3c4b3": "Negrita",
+  "87c4a6e8013172f4": "Cursiva",
+  "109351f62a9135ff": "Tachado",
+  "b370ba1ec6be6df9": "Lista con viñetas",
+  "1f5ee607795f69d4": "Lista numerada",
+  "f5ee86444d3e6bac": "Formato",
+  "3c81db63513b8f5f": "Insertar tabla",
+  "cd98f9268eebd233": "Insertar bloque desplegable"
 }

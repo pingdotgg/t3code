@@ -8,6 +8,7 @@ import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent } from "../pull-requests/PullRequestSheetContent";
+import { IssueRichTextEditor, type IssueRichTextEditorHandle } from "./IssueRichTextEditor";
 import { issueTarget, type IssueParams } from "./issueParams";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
@@ -23,8 +24,17 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const access = useIssueAccess(params, detail);
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const useRichText = !isTitle && typeof detail?.bodyEditorHtml === "string";
+  const original = detail
+    ? isTitle
+      ? detail.title
+      : detail.bodyEditorHtml === undefined
+        ? detail.body
+        : detail.bodyEditorHtml
+    : null;
   const [draft, setDraft] = useState<string | null>(null);
+  const [richTooLong, setRichTooLong] = useState(false);
+  const richEditor = useRef<IssueRichTextEditorHandle>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,15 +42,19 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
-  const save = async () => {
-    if (!allowed || unchanged || invalid || inFlight.current) return;
+  const save = async (body = value, bodyRevision?: string) => {
+    if (!allowed || original === null || body === original || invalid || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     const failure = issueCommandError(
       await update({
         ...target,
-        input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+        input: {
+          ...target.input,
+          ...(isTitle ? { title: body.trim() } : { body }),
+          ...(useRichText ? { bodyFormat: "html" as const, bodyRevision } : {}),
+        },
       }),
     );
     inFlight.current = false;
@@ -63,32 +77,51 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
           tone="contrast"
           label={busy ? gt("Saving…") : gt("Save")}
           loading={busy}
-          disabled={!allowed || unchanged || invalid || original === null}
-          onPress={() => void save()}
+          disabled={!allowed || unchanged || invalid || richTooLong || original === null}
+          onPress={() => {
+            if (useRichText) richEditor.current?.submit();
+            else void save();
+          }}
         />
       }
     >
-      <TextInput
-        multiline={!isTitle}
-        editable={!busy && original !== null}
-        autoFocus
-        accessibilityLabel={isTitle ? gt("Issue title") : gt("Issue description")}
-        placeholder={
-          isTitle ? gt("Title", { $context: "issue title field" }) : gt("Write in Markdown…")
-        }
-        placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={isTitle ? 1024 : 65536}
-        value={value}
-        onChangeText={setDraft}
-        returnKeyType={isTitle ? "done" : undefined}
-        onSubmitEditing={isTitle ? () => void save() : undefined}
-        className={
-          isTitle
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
-        style={isTitle ? undefined : { textAlignVertical: "top" }}
-      />
+      {useRichText ? (
+        <IssueRichTextEditor
+          initialHtml={original ?? ""}
+          revision={detail?.bodyEditorRevision}
+          label={gt("Issue description")}
+          disabled={busy || !allowed}
+          autofocus
+          editorRef={richEditor}
+          onChange={(change) => {
+            setRichTooLong(change === null);
+            setDraft(change?.changed ? change.html : null);
+          }}
+          onSubmit={({ html }, revision) => void save(html, revision)}
+        />
+      ) : (
+        <TextInput
+          multiline={!isTitle}
+          editable={!busy && original !== null}
+          autoFocus
+          accessibilityLabel={isTitle ? gt("Issue title") : gt("Issue description")}
+          placeholder={
+            isTitle ? gt("Title", { $context: "issue title field" }) : gt("Write in Markdown…")
+          }
+          placeholderTextColorClassName="accent-foreground-muted"
+          maxLength={isTitle ? 1024 : 65536}
+          value={value}
+          onChangeText={setDraft}
+          returnKeyType={isTitle ? "done" : undefined}
+          onSubmitEditing={isTitle ? () => void save() : undefined}
+          className={
+            isTitle
+              ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
+              : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
+          }
+          style={isTitle ? undefined : { textAlignVertical: "top" }}
+        />
+      )}
       {detail && !allowed ? (
         <Text className="text-xs text-foreground-muted">
           {access?.blocked ?? gt("You can't edit this issue.")}

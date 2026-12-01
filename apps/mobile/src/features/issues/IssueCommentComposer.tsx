@@ -1,6 +1,7 @@
+import { IssueRichTextEditor, type IssueRichTextEditorHandle } from "./IssueRichTextEditor";
 import type { IssueCommentAudience } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
 
@@ -53,6 +54,7 @@ export function IssueCommentComposer(props: {
   readonly posting: boolean;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   readonly audiences: boolean;
+  readonly richText: boolean;
   readonly bottomInset: number;
   readonly contentMaxWidth?: number;
   /** Resolves true once the comment is posted, which clears the draft. */
@@ -64,6 +66,8 @@ export function IssueCommentComposer(props: {
   // Internal by default: a customer reply is always an explicit choice.
   const [audience, setAudience] = useState<IssueCommentAudience>("internal");
   const editorRef = useRef<ComposerEditorHandle>(null);
+  const richEditor = useRef<IssueRichTextEditorHandle>(null);
+  const [richEmpty, setRichEmpty] = useState(true);
   const [draft, setDraft] = useState("");
   // Read by dictation and by send after an await, when the render's `draft` may be stale.
   const latestDraft = useRef(draft);
@@ -86,11 +90,11 @@ export function IssueCommentComposer(props: {
   const voiceInput = useVoiceInputController({
     ownerKey: props.ownerKey,
     label: props.label,
-    readDraftMessage: () => latestDraft.current,
+    readDraftMessage: () => (props.richText ? "" : latestDraft.current),
     selection,
     disabled: props.blocked !== null,
     hidden: props.blocked !== null,
-    onChangeDraftMessage: changeDraft,
+    onChangeDraftMessage: props.richText ? (text) => richEditor.current?.insert(text) : changeDraft,
     onChangeSelection: setSelection,
   });
   const voicePresentation = resolveVoiceComposerPresentation(
@@ -98,23 +102,28 @@ export function IssueCommentComposer(props: {
     voiceInput.elapsedSeconds,
   );
   const dictating = voicePresentation.statusKind === "active";
-  const locked = props.posting || voiceInput.blocksSubmission;
-  const canSend = props.blocked === null && !locked && draft.trim().length > 0;
+  const locked = props.blocked !== null || props.posting || voiceInput.blocksSubmission;
+  const canSend =
+    props.blocked === null && !locked && (props.richText ? !richEmpty : draft.trim().length > 0);
 
   const sending = useRef(false);
-  const flushAndSubmit = async () => {
-    await editorRef.current?.flushPendingInput();
-    const submitted = latestDraft.current;
+  const flushAndSubmit = async (
+    html: string | undefined,
+    submittedAudience: IssueCommentAudience,
+  ) => {
+    if (html === undefined) await editorRef.current?.flushPendingInput();
+    const submitted = html ?? latestDraft.current;
     if (submitted.trim().length === 0) return;
-    const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
+    const sent = await props.onSubmit(submitted, props.audiences ? submittedAudience : undefined);
     if (sent) setAudience("internal");
-    if (sent && latestDraft.current === submitted) changeDraft("");
+    if (sent && props.richText) richEditor.current?.clearIfUnchanged(submitted);
+    if (sent && !props.richText && latestDraft.current === submitted) changeDraft("");
   };
-  const send = () => {
-    if (!canSend || sending.current) return Promise.resolve();
+  const send = (html?: string, submittedAudience = audience) => {
+    if (props.blocked !== null || locked || sending.current) return Promise.resolve();
     sending.current = true;
     // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
-    return flushAndSubmit().finally(() => {
+    return flushAndSubmit(html, submittedAudience).finally(() => {
       sending.current = false;
     });
   };
@@ -125,10 +134,38 @@ export function IssueCommentComposer(props: {
       icon="arrow.up"
       variant="primary"
       disabled={!canSend}
-      onPress={() => void send()}
+      onPress={() => {
+        if (props.richText) richEditor.current?.submit(props.audiences ? audience : undefined);
+        else void send();
+      }}
     />
   );
-  const editor = (
+  const editor = props.richText ? (
+    <IssueRichTextEditor
+      initialHtml=""
+      label={gt("Add a comment")}
+      placeholder={gt("Leave a comment")}
+      disabled={props.posting || props.blocked !== null}
+      readOnly={voiceInput.freezesEditor}
+      audience={props.audiences ? audience : undefined}
+      editorRef={richEditor}
+      onChange={(change) => setRichEmpty(change?.empty ?? true)}
+      onFocusChange={props.onFocusChange}
+      onSubmit={({ html, empty }, _revision, submission) => {
+        if (empty) return;
+        if (props.audiences) {
+          // A keyboard shortcut on an editor with stale settings must never post to the old audience.
+          if (
+            !submission.audience ||
+            (!submission.fromButton && submission.audience !== audience)
+          ) {
+            return;
+          }
+        }
+        void send(html, submission.audience);
+      }}
+    />
+  ) : (
     <ComposerEditor
       ref={editorRef}
       multiline
@@ -230,7 +267,7 @@ export function IssueCommentComposer(props: {
             paddingVertical: chrome.paddingVertical,
           }}
         >
-          {props.blocked !== null ? (
+          {props.blocked !== null && !props.richText ? (
             <View className="h-[44px] flex-row items-center">
               <Text
                 className="min-w-0 flex-1 text-base text-foreground-muted"
@@ -248,10 +285,14 @@ export function IssueCommentComposer(props: {
                 error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
                 onDismiss={voiceInput.cancel}
               />
-              {props.audiences ? (
-                <ComposerDictationDraftContent compact hidden={dictating}>
+              {props.audiences || props.richText ? (
+                <IssueCommentDraftContent richText={props.richText} hidden={dictating}>
+                  {props.blocked !== null ? (
+                    <Text className="px-3.5 pt-3 text-sm text-foreground-muted">
+                      {props.blocked}
+                    </Text>
+                  ) : null}
                   <View className="px-3.5 pt-3 pb-1">{editor}</View>
-                  {/* Send stays where the one-row composer and the dictation toolbar put it. */}
                   <View
                     className="flex-row items-center"
                     style={{ paddingLeft: EDITOR_LEADING_INSET - 8 }}
@@ -260,7 +301,7 @@ export function IssueCommentComposer(props: {
                     {dictationStart}
                     {sendButton}
                   </View>
-                </ComposerDictationDraftContent>
+                </IssueCommentDraftContent>
               ) : (
                 <View onLayout={compactEditor.onRowLayout}>
                   <ComposerDictationDraftContent
@@ -348,5 +389,33 @@ export function IssueCommentComposer(props: {
         </ComposerSurface>
       </View>
     </Animated.View>
+  );
+}
+
+function IssueCommentDraftContent({
+  richText,
+  hidden,
+  children,
+}: {
+  readonly richText: boolean;
+  readonly hidden: boolean;
+  readonly children: ReactNode;
+}) {
+  if (!richText)
+    return (
+      <ComposerDictationDraftContent compact hidden={hidden}>
+        {children}
+      </ComposerDictationDraftContent>
+    );
+  // WKWebView can go blank when a parent applies the dictation card's 3D flip.
+  return (
+    <View
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+      pointerEvents={hidden ? "none" : "auto"}
+      className={hidden ? "opacity-0" : undefined}
+    >
+      {children}
+    </View>
   );
 }

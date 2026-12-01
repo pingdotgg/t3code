@@ -76,6 +76,8 @@ import {
   PullRequestMetaLine,
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
+import { IssueRichTextEditor } from "./IssueRichTextEditor";
+import { IssueRichBody } from "./IssueRichBody";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueThreadLinks } from "./IssueThreadLinks";
@@ -467,6 +469,11 @@ export function IssueDetailPanel({
   const openLink = useOpenLink(threadRef);
   const [editing, setEditing] = useState<"title" | "body" | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
+  const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [descriptionSeed, setDescriptionSeed] = useState<{
+    html: string;
+    revision?: string | undefined;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
@@ -557,7 +564,12 @@ export function IssueDetailPanel({
     }
   };
 
-  const save = async (patch: { title?: string; body?: string }) => {
+  const save = async (patch: {
+    title?: string;
+    body?: string;
+    bodyFormat?: "html";
+    bodyRevision?: string | undefined;
+  }) => {
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
@@ -659,7 +671,7 @@ export function IssueDetailPanel({
         className={cn(
           "min-h-0 flex-1 overflow-y-auto",
           // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
+          detail.capabilities.comment && (detail.bodyEditorHtml !== undefined ? "pb-40" : "pb-32"),
         )}
         data-pull-request-summary-scroll
       >
@@ -864,16 +876,74 @@ export function IssueDetailPanel({
           title={gt("Description")}
           keepMounted
           actions={
-            canEdit && editing !== "body" ? (
+            canEdit && detail.bodyEditorHtml !== null && editing !== "body" ? (
               <PullRequestEditButton
                 aria-label={gt("Edit description")}
-                onClick={() => setEditing("body")}
+                onClick={() => {
+                  setDescriptionDraft(null);
+                  setDescriptionSeed(
+                    typeof detail.bodyEditorHtml === "string"
+                      ? { html: detail.bodyEditorHtml, revision: detail.bodyEditorRevision }
+                      : null,
+                  );
+                  setEditing("body");
+                }}
               />
             ) : null
           }
         >
           <div className="flex flex-col gap-2">
-            {editing === "body" ? (
+            {editing === "body" && descriptionSeed !== null ? (
+              <div
+                className="space-y-2"
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || saving || event.nativeEvent.isComposing) return;
+                  event.stopPropagation();
+                  setEditing(null);
+                }}
+              >
+                <IssueRichTextEditor
+                  initialHtml={descriptionSeed.html}
+                  label={gt("Description")}
+                  disabled={saving || !canEdit}
+                  autofocus
+                  onChange={setDescriptionDraft}
+                  onSubmit={() => {
+                    if (descriptionDraft !== null && !saving && canEdit)
+                      void save({
+                        body: descriptionDraft,
+                        bodyFormat: "html",
+                        bodyRevision: descriptionSeed.revision,
+                      });
+                  }}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={saving}
+                    onClick={() => setEditing(null)}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={descriptionDraft === null || saving || !canEdit}
+                    onClick={() => {
+                      if (descriptionDraft !== null && !saving && canEdit)
+                        void save({
+                          body: descriptionDraft,
+                          bodyFormat: "html",
+                          bodyRevision: descriptionSeed.revision,
+                        });
+                    }}
+                  >
+                    {saving ? gt("Saving...") : gt("Save")}
+                  </Button>
+                </div>
+              </div>
+            ) : editing === "body" ? (
               <PullRequestMarkdownEditor
                 value={detail.body}
                 cwd={cwd}
@@ -885,6 +955,11 @@ export function IssueDetailPanel({
                 allowEmpty
                 onSave={(next) => void save({ body: next })}
                 onCancel={() => setEditing(null)}
+              />
+            ) : detail.richBody ? (
+              <IssueRichBody
+                blocks={detail.richBody}
+                context={{ environmentId, reference, cwd, threadRef }}
               />
             ) : (
               <PullRequestMarkdown
@@ -994,12 +1069,25 @@ export function IssueDetailPanel({
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <PullRequestCommentBody
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
+                  {item.comment.richBody ? (
+                    <IssueRichBody
+                      blocks={item.comment.richBody}
+                      context={{
+                        environmentId,
+                        reference,
+                        cwd,
+                        threadRef,
+                        commentId: item.comment.id,
+                      }}
+                    />
+                  ) : (
+                    <PullRequestCommentBody
+                      text={item.comment.body}
+                      cwd={cwd}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                    />
+                  )}
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar
                       reactions={item.comment.reactions}
@@ -1035,6 +1123,7 @@ export function IssueDetailPanel({
           reference={reference}
           blocked={canComment ? null : (blocked ?? gt("You cannot comment here."))}
           audiences={detail.commentAudiences === true}
+          richText={detail.bodyEditorHtml !== undefined}
         />
       ) : null}
     </div>

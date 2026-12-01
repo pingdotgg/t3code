@@ -218,6 +218,8 @@ import {
   IssueDetail,
   IssueLinkedThreadsResult,
   IssueDetailInput,
+  IssueImage,
+  IssueImageInput,
   IssueListInput,
   IssueListResult,
   IssueOperationError,
@@ -727,6 +729,7 @@ export const WS_METHODS = {
   issuesList: "issues.list",
   issuesDetail: "issues.detail",
   issuesComments: "issues.comments",
+  issuesImage: "issues.image",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
   issuesCreate: "issues.create",
@@ -1554,6 +1557,12 @@ const WsIssuesDetailRpc = Rpc.make(WS_METHODS.issuesDetail, {
 const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
   payload: ThreadIssueKey,
   success: IssueLinkedThreadsResult,
+  error: IssueRpcError,
+});
+
+const WsIssuesImageRpc = Rpc.make(WS_METHODS.issuesImage, {
+  payload: IssueImageInput,
+  success: Schema.NullOr(IssueImage),
   error: IssueRpcError,
 });
 
@@ -2589,6 +2598,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesDetailRpc,
+  WsIssuesImageRpc,
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,

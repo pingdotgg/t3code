@@ -2,7 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import {
+  ISSUE_BODY_MAX_LENGTH,
+  ISSUE_HTML_BODY_MAX_LENGTH,
+  IssueCommentInput,
+  IssueUpdateInput,
+} from "@t3tools/contracts";
 import type {
   IssueTrackerCredential,
   StandaloneIssueTrackerApi,
@@ -11,6 +18,9 @@ import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrac
 
 import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
+
+const isIssueComment = Schema.is(IssueCommentInput);
+const isIssueUpdate = Schema.is(IssueUpdateInput);
 
 const STORED: IssueTrackerCredential = {
   token: "tok_stored",
@@ -125,6 +135,201 @@ const listInput = {
 } as const;
 
 describe("JiraIssueTracker", () => {
+  it.effect("keeps Jira table spans, expand blocks, and internal-note image references", () =>
+    Effect.gen(function* () {
+      const paragraph = (text: string) => ({
+        type: "paragraph",
+        content: [{ type: "text", text }],
+      });
+      const description = {
+        type: "doc",
+        version: 1,
+        content: [
+          {
+            type: "expand",
+            attrs: { title: "More information" },
+            content: [
+              {
+                type: "table",
+                content: [
+                  {
+                    type: "tableRow",
+                    content: [
+                      {
+                        type: "tableHeader",
+                        attrs: { colspan: 101 },
+                        content: [paragraph("First line"), paragraph("Second line")],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "orderedList",
+            attrs: { order: 999_999_999 },
+            content: [
+              { type: "listItem", content: [paragraph("Nine digits")] },
+              { type: "listItem", content: [paragraph("Ten digits")] },
+            ],
+          },
+        ],
+      };
+      const note = {
+        id: "123",
+        jsdPublic: false,
+        created: "2026-07-02T10:00:00.000+0000",
+        body: {
+          type: "doc",
+          content: [
+            {
+              type: "mediaSingle",
+              content: [{ type: "media", attrs: { id: "media-one", type: "file" } }],
+            },
+            {
+              type: "blockquote",
+              content: [
+                paragraph("First quoted paragraph"),
+                paragraph("Second quoted paragraph"),
+                {
+                  type: "orderedList",
+                  attrs: { order: 0 },
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [
+                        paragraph("Check this first"),
+                        {
+                          type: "bulletList",
+                          content: [
+                            {
+                              type: "listItem",
+                              content: [
+                                {
+                                  type: "paragraph",
+                                  content: [
+                                    { type: "text", text: "Example" },
+                                    {
+                                      type: "mediaInline",
+                                      attrs: { id: "media-two", type: "file" },
+                                    },
+                                  ],
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    { type: "listItem", content: [paragraph("Continue")] },
+                  ],
+                },
+                paragraph("Still quoting"),
+              ],
+            },
+          ],
+        },
+        renderedBody:
+          '<p><img src="/rest/api/3/attachment/content/11" alt="First"></p><p><img src="/rest/api/3/attachment/content/12" alt="Second"></p>',
+      };
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () =>
+          issue("ENG-7", { description, attachment: [{ id: "11" }, { id: "12" }] }),
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ comments: [note], total: 1 }),
+        "GET /rest/api/3/issue/ENG-7/comment/123": () => note,
+        "GET /rest/api/3/issue/ENG-7/comment/124": () => new Response(null, { status: 403 }),
+        "GET /rest/api/3/issue/ENG-7/comment/125": () => ({
+          ...note,
+          id: "125",
+          renderedBody: '<img src="/rest/api/3/attachment/content/13">',
+        }),
+        "GET /rest/api/3/attachment/thumbnail/11": () =>
+          new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
+            headers: { "content-type": "image/png" },
+          }),
+      });
+      const api = yield* tracker;
+      const ref = { ...target, key: "ENG-7" };
+      const detail = yield* api.getIssue(ref);
+      expect(detail.richBody).toEqual([
+        {
+          kind: "expand",
+          title: "More information",
+          blocks: [
+            {
+              kind: "table",
+              rows: [
+                [
+                  {
+                    header: true,
+                    colSpan: 101,
+                    rowSpan: 1,
+                    blocks: [{ kind: "markdown", text: "First line\n\nSecond line" }],
+                  },
+                ],
+              ],
+            },
+          ],
+        },
+        {
+          kind: "list",
+          start: 999_999_999,
+          items: [
+            [{ kind: "markdown", text: "Nine digits" }],
+            [{ kind: "markdown", text: "Ten digits" }],
+          ],
+        },
+      ]);
+      expect(detail.comments[0]).toMatchObject({
+        internal: true,
+        richBody: [
+          { kind: "image", attachmentId: "11", alt: "First" },
+          {
+            kind: "quote",
+            blocks: [
+              { kind: "markdown", text: "First quoted paragraph\n\nSecond quoted paragraph" },
+              {
+                kind: "list",
+                start: 0,
+                items: [
+                  [
+                    { kind: "markdown", text: "Check this first" },
+                    {
+                      kind: "list",
+                      start: null,
+                      items: [
+                        [
+                          { kind: "markdown", text: "Example" },
+                          { kind: "image", attachmentId: "12", alt: "Second" },
+                        ],
+                      ],
+                    },
+                  ],
+                  [{ kind: "markdown", text: "Continue" }],
+                ],
+              },
+              { kind: "markdown", text: "Still quoting" },
+            ],
+          },
+        ],
+      });
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "124" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "123" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "125" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "125" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "123" })).toEqual({
+        mimeType: "image/png",
+        base64: "iVBORw0KGgo=",
+      });
+      const downloads = requests.filter(({ path }) => path.includes("/attachment/"));
+      expect(downloads.map(({ path }) => path)).toEqual(["/rest/api/3/attachment/thumbnail/11"]);
+      expect(downloads[0]?.query.get("redirect")).toBe("false");
+      expect(downloads[0]?.authorization).toMatch(/^Basic /);
+    }),
+  );
+
   it.effect("vets a credential against its own site before anything is stored", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira(
@@ -236,7 +441,7 @@ describe("JiraIssueTracker", () => {
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
-          expect(query.get("expand")).toBe("transitions,changelog");
+          expect(query.get("expand")).toBe("transitions,changelog,renderedFields");
           return issue(
             "ENG-7",
             {
@@ -480,6 +685,118 @@ describe("JiraIssueTracker", () => {
         method: "PUT",
         body: { fields: { summary: "Renamed", assignee: null } },
       });
+    }),
+  );
+
+  it.effect("rejects an edit based on older text and rechecks Jira before sending it", () =>
+    Effect.gen(function* () {
+      const document = (text: string) => ({
+        type: "doc",
+        version: 1,
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "Original paragraph" }] },
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    attrs: { colspan: 2 },
+                    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const original = document("Original cell");
+      const newer = document("Newer cell");
+      let description: unknown = original;
+      let changeOnRead = 0;
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": ({ query }) => {
+          if (query.get("fields") === "description" && changeOnRead > 0 && --changeOnRead === 0) {
+            description = {
+              ...original,
+              content: [...original.content, { type: "mediaSingle", content: [] }],
+            };
+          }
+          return issue("ENG-7", { description });
+        },
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ comments: [], total: 0 }),
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      const ref = { ...target, key: "ENG-7" };
+      const detail = yield* api.getIssue(ref);
+      const edit = {
+        ...ref,
+        body: detail.bodyEditorHtml!.replace("Original paragraph", "My edited paragraph"),
+        bodyFormat: "html" as const,
+        bodyRevision: detail.bodyEditorRevision,
+      };
+      description = newer;
+      expect((yield* api.update(edit).pipe(Effect.flip)).detail).toContain("changed while");
+      description = original;
+      changeOnRead = 2;
+      expect((yield* api.update(edit).pipe(Effect.flip)).detail).toContain("changed while");
+      expect(requests.some(({ method }) => method === "PUT")).toBe(false);
+      description = original;
+      yield* api.update(edit);
+      expect(requests.at(-1)?.body).toMatchObject({
+        fields: {
+          description: {
+            content: [{ content: [{ text: "My edited paragraph" }] }, original.content[1]],
+          },
+        },
+      });
+    }),
+  );
+
+  it.effect("allows escaped HTML on the wire and bounds the converted Jira text", () =>
+    Effect.gen(function* () {
+      const ref = { ...target, projectId: "project-1", tracker: "jira", key: "ENG-7" };
+      const text = "&".repeat(ISSUE_BODY_MAX_LENGTH);
+      const body = `<p>${"&amp;".repeat(text.length)}</p>`;
+      const html = { ...ref, body, bodyFormat: "html" };
+      expect(isIssueComment(html)).toBe(true);
+      const htmlUpdate = { ...html, bodyRevision: "a".repeat(64) };
+      expect(isIssueUpdate(htmlUpdate)).toBe(true);
+      expect(isIssueUpdate(html)).toBe(false);
+      expect(isIssueUpdate({ ...ref, title: "New title" })).toBe(true);
+      expect(isIssueUpdate({ ...ref, body: "Plain Markdown" })).toBe(true);
+      expect(
+        isIssueUpdate({ ...ref, body: "Plain Markdown", bodyRevision: htmlUpdate.bodyRevision }),
+      ).toBe(false);
+      expect(
+        isIssueUpdate({ ...ref, title: "New title", bodyRevision: htmlUpdate.bodyRevision }),
+      ).toBe(false);
+      expect(isIssueComment({ ...ref, body })).toBe(false);
+      expect(
+        isIssueUpdate({ ...htmlUpdate, body: "x".repeat(ISSUE_HTML_BODY_MAX_LENGTH + 1) }),
+      ).toBe(false);
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
+        "POST /rest/api/3/issue/ENG-7/comment": () => undefined,
+      });
+      const api = yield* tracker;
+      yield* api.comment({ ...target, key: ref.key, body, bodyFormat: "html" });
+      expect(requests.at(-1)?.body).toMatchObject({
+        body: { content: [{ content: [{ text }] }] },
+      });
+      const refused = yield* api
+        .comment({
+          ...target,
+          key: ref.key,
+          body: `<p>${text}x</p>`,
+          bodyFormat: "html",
+        })
+        .pipe(Effect.flip);
+      expect(refused.detail).toContain("text is too long");
+      expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
     }),
   );
 

@@ -1401,6 +1401,8 @@
   "c59ddf9a3543013f": "Aller au message",
   "58d429970e815c66": "Copier la citation",
   "200acb0e96f98096": "Retirer du brouillon",
+  "4621375e6b2682d3": "L’éditeur a récupéré un brouillon antérieur. Certaines modifications peuvent manquer.",
+  "63a02c70f64b2c5e": "Ce texte est trop long. Raccourcissez-le pour continuer.",
   "cf063d4a1ffd5c6e": "Avec ce commentaire, le message est trop long pour être envoyé. Raccourcissez-le pour enregistrer et fermer.",
   "9d1893839b7b4881": "Dev",
   "ae2263d9d6e71fd8": "Preview",
@@ -5872,5 +5874,15 @@
   "f8cfb0a4af931a49": "Favoris",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "33591d9596fb7cb7": "Ajouter un commentaire",
+  "0611cd78088f956b": "Image indisponible",
+  "f5ee86444d3e6bac": "Mise en forme",
+  "e17bae3a53e3c4b3": "Gras",
+  "87c4a6e8013172f4": "Italique",
+  "109351f62a9135ff": "Barré",
+  "b370ba1ec6be6df9": "Liste à puces",
+  "1f5ee607795f69d4": "Liste numérotée",
+  "3c81db63513b8f5f": "Insérer un tableau",
+  "cd98f9268eebd233": "Insérer un bloc dépliable"
 }

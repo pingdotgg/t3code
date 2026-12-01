@@ -1401,6 +1401,8 @@
   "c59ddf9a3543013f": "Gå till meddelandet",
   "58d429970e815c66": "Kopiera citat",
   "200acb0e96f98096": "Ta bort från utkastet",
+  "4621375e6b2682d3": "Redigeraren återställde ett tidigare utkast. Vissa ändringar kan saknas.",
+  "63a02c70f64b2c5e": "Texten är för lång. Korta ned den för att fortsätta.",
   "cf063d4a1ffd5c6e": "Kommentaren gör meddelandet för långt för att skickas. Korta ned den för att spara och stänga.",
   "9d1893839b7b4881": "Dev",
   "ae2263d9d6e71fd8": "Förhandsversion",
@@ -5878,5 +5880,15 @@
   "f8cfb0a4af931a49": "Favoriter",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
+  "33591d9596fb7cb7": "Lägg till en kommentar",
+  "0611cd78088f956b": "Bilden är inte tillgänglig",
+  "f5ee86444d3e6bac": "Formatering",
+  "e17bae3a53e3c4b3": "Fetstil",
+  "87c4a6e8013172f4": "Kursiv",
+  "109351f62a9135ff": "Genomstruken",
+  "b370ba1ec6be6df9": "Punktlista",
+  "1f5ee607795f69d4": "Numrerad lista",
+  "3c81db63513b8f5f": "Infoga tabell",
+  "cd98f9268eebd233": "Infoga expanderbart block"
 }

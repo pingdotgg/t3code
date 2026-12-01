@@ -1401,6 +1401,8 @@
   "c59ddf9a3543013f": "Ir al mensaje",
   "58d429970e815c66": "Copiar cita",
   "200acb0e96f98096": "Quitar del borrador",
+  "4621375e6b2682d3": "El editor ha recuperado un borrador anterior. Es posible que falten algunos cambios.",
+  "63a02c70f64b2c5e": "Este texto es demasiado largo. Acórtalo para continuar.",
   "cf063d4a1ffd5c6e": "Este comentario hace que el mensaje sea demasiado largo para enviarlo. Acórtalo para guardar y cerrar.",
   "9d1893839b7b4881": "Dev",
   "ae2263d9d6e71fd8": "Vista previa",
@@ -5872,5 +5874,15 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "33591d9596fb7cb7": "Añadir un comentario",
+  "0611cd78088f956b": "Imagen no disponible",
+  "f5ee86444d3e6bac": "Formato",
+  "e17bae3a53e3c4b3": "Negrita",
+  "87c4a6e8013172f4": "Cursiva",
+  "109351f62a9135ff": "Tachado",
+  "b370ba1ec6be6df9": "Lista con viñetas",
+  "1f5ee607795f69d4": "Lista numerada",
+  "3c81db63513b8f5f": "Insertar tabla",
+  "cd98f9268eebd233": "Insertar bloque desplegable"
 }

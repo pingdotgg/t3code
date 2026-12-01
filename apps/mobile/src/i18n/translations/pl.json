@@ -1401,6 +1401,8 @@
   "c59ddf9a3543013f": "Przejdź do wiadomości",
   "58d429970e815c66": "Skopiuj cytat",
   "200acb0e96f98096": "Usuń ze szkicu",
+  "4621375e6b2682d3": "Edytor odzyskał wcześniejszą wersję roboczą. Niektórych zmian może brakować.",
+  "63a02c70f64b2c5e": "Ten tekst jest za długi. Skróć go, aby kontynuować.",
   "cf063d4a1ffd5c6e": "Ten komentarz sprawia, że wiadomość jest za długa, by ją wysłać. Skróć go, aby zapisać i zamknąć.",
   "9d1893839b7b4881": "Dev",
   "ae2263d9d6e71fd8": "Podgląd",
@@ -5880,5 +5882,15 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "33591d9596fb7cb7": "Dodaj komentarz",
+  "0611cd78088f956b": "Obraz niedostępny",
+  "f5ee86444d3e6bac": "Formatowanie",
+  "e17bae3a53e3c4b3": "Pogrubienie",
+  "87c4a6e8013172f4": "Kursywa",
+  "109351f62a9135ff": "Przekreślenie",
+  "b370ba1ec6be6df9": "Lista punktowana",
+  "1f5ee607795f69d4": "Lista numerowana",
+  "3c81db63513b8f5f": "Wstaw tabelę",
+  "cd98f9268eebd233": "Wstaw rozwijany blok"
 }

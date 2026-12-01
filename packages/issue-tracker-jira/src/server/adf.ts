@@ -1,5 +1,5 @@
 /**
- * Jira Cloud's rich text (Atlassian Document Format) to and from the markdown every client edits.
+ * Jira Cloud's rich text (Atlassian Document Format) to and from the Markdown used by issue tools and older clients.
  * Reading keeps what markdown can say and names the rest; writing produces only nodes Jira's
  * schema accepts where markdown put them, since Jira refuses a whole document over one bad node.
  */
@@ -20,21 +20,30 @@ export interface AdfNode {
   readonly content?: ReadonlyArray<AdfNode>;
 }
 
-function isNode(value: unknown): value is AdfNode {
+export function isNode(value: unknown): value is AdfNode {
   return typeof value === "object" && value !== null && typeof (value as AdfNode).type === "string";
 }
 
-const children = (node: AdfNode): ReadonlyArray<AdfNode> =>
+export const children = (node: AdfNode): ReadonlyArray<AdfNode> =>
   Array.isArray(node.content) ? node.content.filter(isNode) : [];
 
-const attr = (node: AdfNode, key: string): string | null => {
+export function orderedListStart(node: AdfNode): number | undefined {
+  const order = node.attrs?.["order"];
+  return typeof order === "number" && Number.isSafeInteger(order) && order >= 0 ? order : undefined;
+}
+
+export const attr = (node: AdfNode, key: string): string | null => {
   const value = node.attrs?.[key];
   return typeof value === "string" && value.length > 0 ? value : null;
 };
 
-/** Jira's literal characters that markdown would read as syntax; `_` inside a word is inert. */
+/** Bracket entities keep Jira prose out of TeX math; `_` inside a word is inert. */
 const escape = (text: string) =>
-  text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
+  text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (character) => {
+    if (character === "[") return "&lbrack;";
+    if (character === "]") return "&rbrack;";
+    return `\\${character}`;
+  });
 
 /** Line openers that would make a paragraph a heading, quote, list or setext underline. */
 const escapeLineStarts = (text: string) =>
@@ -125,7 +134,7 @@ function list(node: AdfNode, marker: (index: number) => string): string {
           if (next === undefined) return text;
           const loose =
             next.type === "paragraph" ||
-            (next.type === "orderedList" && (Number(next.attrs?.["order"]) || 1) !== 1);
+            (next.type === "orderedList" && (orderedListStart(next) ?? 1) !== 1);
           return `${text}${loose ? "\n\n" : "\n"}`;
         })
         .join("");
@@ -164,7 +173,7 @@ function block(node: AdfNode): string {
     case "bulletList":
       return list(node, () => "- ");
     case "orderedList": {
-      const start = Number(node.attrs?.["order"]) || 1;
+      const start = orderedListStart(node) ?? 1;
       return list(node, (index) => `${start + index}. `);
     }
     case "taskList":
@@ -190,6 +199,7 @@ function block(node: AdfNode): string {
     }
     case "table":
       return table(node);
+    case "media":
     case "mediaSingle":
     case "mediaGroup":
       return ATTACHMENT;
@@ -201,7 +211,7 @@ function block(node: AdfNode): string {
   }
 }
 
-const blocks = (nodes: ReadonlyArray<AdfNode>, separator = "\n\n") =>
+export const blocks = (nodes: ReadonlyArray<AdfNode>, separator = "\n\n") =>
   nodes
     .map(block)
     .filter((text) => text.length > 0)

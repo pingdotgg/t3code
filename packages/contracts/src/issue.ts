@@ -138,10 +138,87 @@ export const IssueListEntry = Schema.Struct({
 });
 export type IssueListEntry = typeof IssueListEntry.Type;
 
+type IssueRichBlockShape =
+  | { readonly kind: "markdown"; readonly text: string }
+  | {
+      readonly kind: "expand";
+      readonly title: string;
+      readonly blocks: ReadonlyArray<IssueRichBlockShape>;
+    }
+  | { readonly kind: "image"; readonly attachmentId: string; readonly alt: string }
+  | { readonly kind: "quote"; readonly blocks: ReadonlyArray<IssueRichBlockShape> }
+  | {
+      readonly kind: "list";
+      readonly start: number | null;
+      readonly items: ReadonlyArray<ReadonlyArray<IssueRichBlockShape>>;
+    }
+  | {
+      readonly kind: "table";
+      readonly rows: ReadonlyArray<
+        ReadonlyArray<{
+          readonly header: boolean;
+          readonly colSpan: number;
+          readonly rowSpan: number;
+          readonly blocks: ReadonlyArray<IssueRichBlockShape>;
+        }>
+      >;
+    };
+
+export const IssueRichBlock = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("markdown"), text: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("expand"),
+    title: Schema.String,
+    blocks: Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("image"), attachmentId: Schema.String, alt: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("quote"),
+    blocks: Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("list"),
+    start: Schema.NullOr(Schema.Int),
+    items: Schema.Array(
+      Schema.Array(Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock)),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("table"),
+    rows: Schema.Array(
+      Schema.Array(
+        Schema.Struct({
+          header: Schema.Boolean,
+          colSpan: Schema.Number,
+          rowSpan: Schema.Number,
+          blocks: Schema.Array(
+            Schema.suspend((): Schema.Codec<IssueRichBlockShape> => IssueRichBlock),
+          ),
+        }),
+      ),
+    ),
+  }),
+]);
+export type IssueRichBlock = typeof IssueRichBlock.Type;
+
+export const ISSUE_HTML_MAX_COLUMN_SPAN = 1_000;
+export const ISSUE_HTML_MAX_ROW_SPAN = 65_534;
+
+// HTML clamps these spans. Use the cell contents without a grid when it cannot draw the source.
+export function canRenderIssueTableGrid(block: Extract<IssueRichBlock, { kind: "table" }>) {
+  return block.rows.every((row) =>
+    row.every(
+      (cell) =>
+        cell.colSpan <= ISSUE_HTML_MAX_COLUMN_SPAN && cell.rowSpan <= ISSUE_HTML_MAX_ROW_SPAN,
+    ),
+  );
+}
+
 export const IssueComment = Schema.Struct({
   id: TrimmedNonEmptyString,
   author: Schema.NullOr(IssueActor),
   body: Schema.String,
+  richBody: Schema.optional(Schema.Array(IssueRichBlock)),
   createdAt: IsoDateTime,
   url: Schema.NullOr(Schema.String),
   /** Absent from a tracker with no reactions, which differs from none on this comment. */
@@ -262,6 +339,9 @@ export const IssueDetail = Schema.Struct({
   /** The signed-in account, so a comment edit is offered only on the viewer's own remarks. */
   viewer: Schema.NullOr(TrimmedNonEmptyString),
   body: Schema.String,
+  richBody: Schema.optional(Schema.Array(IssueRichBlock)),
+  bodyEditorHtml: Schema.optional(Schema.NullOr(Schema.String)),
+  bodyEditorRevision: Schema.optional(Schema.String),
   reactions: Schema.optional(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
@@ -279,6 +359,19 @@ export const IssueDetailInput = Schema.Struct({
   refresh: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
+
+export const IssueImageInput = Schema.Struct({
+  ...IssueRef.fields,
+  attachmentId: Schema.String.check(Schema.isPattern(/^\d{1,32}$/u)),
+  commentId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,32}$/u))),
+});
+export type IssueImageInput = typeof IssueImageInput.Type;
+
+export const IssueImage = Schema.Struct({
+  mimeType: Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  base64: Schema.String,
+});
+export type IssueImage = typeof IssueImage.Type;
 
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
 export const IssueCommentsPageInput = Schema.Struct({
@@ -372,8 +465,17 @@ export type IssueListResult = typeof IssueListResult.Type;
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
-const IssueBody = Schema.String.check(Schema.isMaxLength(65_536));
-const CommentBody = Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536));
+export const ISSUE_BODY_MAX_LENGTH = 65_536;
+// HTML character references and formatting tags add to the editor's wire size.
+export const ISSUE_HTML_BODY_MAX_LENGTH = 8 * ISSUE_BODY_MAX_LENGTH;
+const IssueBody = Schema.String.check(Schema.isMaxLength(ISSUE_BODY_MAX_LENGTH));
+const IssueTransportBody = Schema.String.check(Schema.isMaxLength(ISSUE_HTML_BODY_MAX_LENGTH));
+const withinBodyLimit = Schema.makeFilter(
+  (input: { readonly body?: string | undefined; readonly bodyFormat?: "html" | undefined }) =>
+    input.bodyFormat === "html" ||
+    (input.body?.length ?? 0) <= ISSUE_BODY_MAX_LENGTH ||
+    "The Markdown body exceeds the maximum length.",
+);
 
 export const IssueCreateInput = Schema.Struct({
   ...IssueScopeRef.fields,
@@ -394,10 +496,11 @@ export type IssueCreateResult = typeof IssueCreateResult.Type;
 
 export const IssueCommentInput = Schema.Struct({
   ...IssueRef.fields,
-  body: CommentBody,
+  body: IssueTransportBody.check(Schema.isNonEmpty()),
+  bodyFormat: Schema.optional(Schema.Literal("html")),
   /** Internal unless public where the detail has `commentAudiences`; internal is refused elsewhere. */
   audience: Schema.optional(IssueCommentAudience),
-});
+}).check(withinBodyLimit);
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
 /**
@@ -408,10 +511,26 @@ export type IssueCommentInput = typeof IssueCommentInput.Type;
 export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
   title: Schema.optional(IssueTitle),
-  body: Schema.optional(IssueBody),
+  body: Schema.optional(IssueTransportBody),
+  bodyFormat: Schema.optional(Schema.Literal("html")),
+  bodyRevision: Schema.optional(Schema.String.check(Schema.isPattern(/^[\da-f]{64}$/u))),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
-});
+}).check(
+  withinBodyLimit,
+  Schema.makeFilter((input) => {
+    const htmlUpdate = input.bodyFormat === "html" && input.body !== undefined;
+    if (htmlUpdate) {
+      return (
+        input.bodyRevision !== undefined ||
+        "An HTML description update requires the editor's revision."
+      );
+    }
+    return (
+      input.bodyRevision === undefined || "An editor revision requires an HTML description update."
+    );
+  }),
+);
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */
