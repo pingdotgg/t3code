@@ -161,5 +161,16 @@ export function splitForMiddleTruncate(
     }
     if (snapped > 0) cut = snapped;
   }
+  // Never start the tail on a combining mark cut off its base letter.
+  while (cut > 0 && /\p{M}/u.test(chars[cut]!)) cut -= 1;
+  // Regional indicators pair up from the start of their run, so an odd count
+  // before the cut means it would split a flag.
+  if (/\p{RI}/u.test(chars[cut] ?? "")) {
+    let pairedIndicators = 0;
+    while (/\p{RI}/u.test(chars[cut - 1 - pairedIndicators] ?? "")) {
+      pairedIndicators += 1;
+    }
+    cut -= pairedIndicators % 2;
+  }
   return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
 }
