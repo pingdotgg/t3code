@@ -571,6 +571,8 @@ export type PullRequestStack = typeof PullRequestStack.Type;
 
 export const PullRequestDiffStat = Schema.Struct({
   projectId: ProjectId,
+  /** Tells apart same-named repositories one project tracks on several hosts. Absent from older servers. */
+  host: Schema.optional(TrimmedNonEmptyString),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   additions: NonNegativeInt,
@@ -743,12 +745,12 @@ export const PullRequestDiffInput = Schema.Struct({
   cursor: Schema.optional(TrimmedNonEmptyString),
   commit: Schema.optional(TrimmedNonEmptyString),
   /** Reads one file the paged diff withheld as too large; ignores `cursor`. */
-  path: Schema.optional(TrimmedNonEmptyString),
+  path: Schema.optional(Schema.NonEmptyString),
 });
 export type PullRequestDiffInput = typeof PullRequestDiffInput.Type;
 
 export const PullRequestOmittedFileStat = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   additions: Schema.Number,
   deletions: Schema.Number,
 });

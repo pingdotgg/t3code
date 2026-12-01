@@ -2771,6 +2771,60 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect.each(["departing", "departed"] as const)(
+    "does not start a turn on the source if a question is answered while %s",
+    (state) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-async-question-moving");
+        const projectId = ProjectId.make("runtime-async-question-moving-project");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("async-question-moving-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Async question",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("async-question-moving-departing"),
+          threadId,
+          expected: null,
+          handoff: {
+            handoffId: "test-move",
+            environmentId: EnvironmentId.make("box"),
+            label: "Box",
+            ...(state === "departing" ? { state, projectId } : { state, threadId }),
+          },
+        });
+
+        const error = yield* orchestrator
+          .dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("async-question-moving-answer"),
+            threadId,
+            requestId,
+            answers: { color: "Blue", sizes: [], note: "" },
+          })
+          .pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => ({}) }));
+        const { runs, runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(runs, 0);
+        assert.include(error, { _tag: "OrchestratorThreadMovedError", state, label: "Box" });
+        assert.strictEqual(
+          runtimeRequests.find((request) => request.id === requestId)?.status,
+          "pending",
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("sends an async answer's files as attachments on the answer message", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3643,6 +3697,122 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect("deleting a thread deletes its subagent threads", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("runtime-delete-subagent-parent");
+      const childId = ThreadId.make("runtime-delete-subagent-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-delete-subagent-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("runtime-delete-subagent-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-delete-subagent-child-created"),
+            type: "thread.created",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: childId,
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-delete-subagent-delete"),
+        threadId: parentId,
+      });
+
+      assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.deletedAt);
+      assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
+    }),
+  );
+
+  it.effect("deleting a thread deletes nested and archived subagent threads", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("runtime-delete-nested-parent");
+      const childId = ThreadId.make("runtime-delete-nested-child");
+      const grandchildId = ThreadId.make("runtime-delete-nested-grandchild");
+      const otherId = ThreadId.make("runtime-delete-nested-other");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-delete-nested-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("runtime-delete-nested-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      const subagentOf = (id: ThreadId, parentThreadId: ThreadId, archived: boolean) => ({
+        id: EventId.make(`runtime-delete-nested-${id}-created`),
+        type: "thread.created" as const,
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id,
+          creationSource: "provider" as const,
+          archivedAt: archived ? now : null,
+          lineage: {
+            parentThreadId,
+            rootThreadId: parentId,
+            relationshipToParent: "subagent" as const,
+          },
+        },
+      });
+      yield* eventSink.write({
+        events: [
+          subagentOf(childId, parentId, true),
+          subagentOf(grandchildId, childId, false),
+          // A sibling's subagent in the same family stays.
+          subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-delete-nested-delete"),
+        threadId: parentId,
+      });
+
+      assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
+      assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);
+      assert.isNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -12707,7 +12877,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
 });
 
 it.layer(layerTest)("snooze queued runs", (it) => {
-  it.effect.each(["notification", "delegated-completion", "user", "limited-user"] as const)(
+  it.effect.each([
+    "notification",
+    "delegated-completion",
+    "scheduled-task",
+    "user",
+    "limited-user",
+  ] as const)(
     "only user messages block snooze with a queued %s run, unless a usage limit holds them",
     (kind) =>
       Effect.gen(function* () {
@@ -12777,8 +12953,14 @@ it.layer(layerTest)("snooze queued runs", (it) => {
           attachments: [],
           modelSelection,
           dispatchMode: { type: "queue_after_active" },
-          createdBy: kind === "user" || kind === "limited-user" ? "user" : "agent",
-          creationSource: kind === "user" || kind === "limited-user" ? "web" : "server",
+          createdBy:
+            kind === "user" || kind === "limited-user" || kind === "scheduled-task"
+              ? "user"
+              : "agent",
+          creationSource:
+            kind === "user" || kind === "limited-user" || kind === "scheduled-task"
+              ? "web"
+              : "server",
           ...(kind === "notification"
             ? {
                 notification: {
@@ -12795,7 +12977,9 @@ it.layer(layerTest)("snooze queued runs", (it) => {
                     taskIds: [NodeId.make("snooze-queued-task")],
                   },
                 }
-              : {}),
+              : kind === "scheduled-task"
+                ? { scheduledTaskId: ScheduledTaskId.make(`scheduled-task:${threadId}`) }
+                : {}),
         });
         if (kind === "limited-user") {
           yield* eventSink.write({
@@ -13215,7 +13399,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
         reason: "user",
       });
       const projections = yield* ProjectionStore.ProjectionStoreV2.pipe(
-        Effect.provide(ProjectionStore.layer),
+        Effect.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer))),
       );
       const [candidate] = yield* projections.getSettlementCandidates(threadId);
       assert.deepEqual(candidate?.lastSnoozeWakeAt, yield* DateTime.now);
