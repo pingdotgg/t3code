@@ -366,6 +366,17 @@ const make = Effect.gen(function* () {
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;
       if (branch !== null) {
+        // The name comes from the other machine and is passed to git as an argument below:
+        // "-Bmain" would be read as an option and reset a branch here.
+        if (
+          branch.startsWith("-") ||
+          !(yield* ok(input.repoRoot, ["check-ref-format", "--branch", branch]))
+        ) {
+          return yield* new HandoffGitStepError({
+            step: "check-ref-format",
+            detail: "The handed-off branch name is not a valid branch name.",
+          });
+        }
         const ref = `refs/heads/${branch}`;
         const existing = yield* git(input.repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
           allowNonZeroExit: true,

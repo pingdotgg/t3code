@@ -352,6 +352,46 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("refuses a branch name git would read as an option, and moves no branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* workOnLaptop(laptop);
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h8", outDir });
+
+        // A branch of the box's own, not checked out, that the sender never names.
+        yield* sh(box, ["checkout", "--quiet", "-b", "release"]);
+        yield* fileSystem.writeFileString(path.join(box, "box.ts"), "export const mine = 1;\n");
+        yield* sh(box, ["add", "."]);
+        yield* sh(box, ["commit", "--quiet", "-m", "box-only work"]);
+        yield* sh(box, ["checkout", "--quiet", "main"]);
+        const release = yield* sh(box, ["rev-parse", "release"]);
+        const worktreesBefore = yield* sh(box, ["worktree", "list", "--porcelain"]);
+
+        // `git worktree add <path> -Brelease` would reset `release` to HEAD.
+        const refused = yield* handoff
+          .apply({
+            repoRoot: box,
+            worktreePath: path.join(root, "box-worktree"),
+            handoffId: "h8",
+            bundlePath: packed.bundlePath,
+            branch: "-Brelease",
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "HandoffGitStepError");
+        assert.equal(yield* sh(box, ["rev-parse", "release"]), release);
+        assert.equal(yield* sh(box, ["worktree", "list", "--porcelain"]), worktreesBefore);
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/heads/-Brelease", "refs/t3code"]), "");
+        assert.isFalse(yield* fileSystem.exists(path.join(root, "box-worktree")));
+      }),
+    ),
+  );
+
   it.effect("moves a branch that is behind forward, and undoes it when a later step fails", () =>
     Effect.scoped(
       Effect.gen(function* () {
