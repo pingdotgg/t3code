@@ -216,6 +216,27 @@ describe("terminal shell integration", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // The hook runs from PROMPT_COMMAND, where a failing status would end a set -e shell.
+  it.live.skipIf(!bashIntegrated)("bash marks the prompt of a shell that sets -e", () =>
+    Effect.gen(function* () {
+      const { home, paths } = yield* fixture({ ".bashrc": "unset PROMPT_COMMAND\nset -e\n" });
+      for (const prompt of [
+        "$(printf main)\\n> ",
+        "`printf main`\\n> ",
+        '$(printf "a\\"b)" main)\\n> ',
+      ]) {
+        const { stdout, stderr } = runBash({
+          paths,
+          home,
+          login: false,
+          commands: `PS1=${quote(prompt)}\necho alive\n`,
+        });
+        expect.soft(stdout, prompt).toContain("alive\n");
+        expect.soft(stderr, prompt).toContain(`\r\n${PROMPT_LINE_START}> ${INPUT_START}`);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("macOS starts /bin/bash and a bare bash as before", () => {
     const paths = { zdotdir: "/t3/zsh", bashRcfile: "/t3/bash/t3code.bash" };
     const env = { HOME: "/home/user" };

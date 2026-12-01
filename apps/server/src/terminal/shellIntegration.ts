@@ -121,7 +121,7 @@ __t3code_mark_prompt() {
               if [[ "$c" == "$quote" ]]; then
                 quote=
               elif [[ "$quote" == '"' && "$c" == '\\' ]]; then
-                (( i += 1 ))
+                i=$((i + 1))
               # A substitution nested in double quotes is too much to follow here.
               elif [[ "$quote" == '"' && ( "$c" == '\`' || "\${head:i:2}" == '$(' ) ]]; then
                 return $ret
@@ -129,11 +129,11 @@ __t3code_mark_prompt() {
               continue
             fi
             case "$c" in
-              '\`') (( ticks ^= 1 )) ;;
-              '(') if (( depth )) || [[ $i -gt 0 && "\${head:i-1:1}" == '$' ]]; then (( depth += 1 )); fi ;;
-              ')') if (( depth )); then (( depth -= 1 )); fi ;;
+              '\`') ticks=$((ticks ^ 1)) ;;
+              '(') if (( depth )) || [[ $i -gt 0 && "\${head:i-1:1}" == '$' ]]; then depth=$((depth + 1)); fi ;;
+              ')') if (( depth )); then depth=$((depth - 1)); fi ;;
               "'" | '"') if (( depth || ticks )); then quote="$c"; fi ;;
-              '\\') if (( depth || ticks )); then (( i += 1 )); fi ;;
+              '\\') if (( depth || ticks )); then i=$((i + 1)); fi ;;
             esac
           done
           ;;
