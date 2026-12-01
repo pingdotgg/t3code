@@ -115,8 +115,12 @@ export const ensureBankList = Effect.fn("KinBankList.ensure")(function* (
   const choices =
     direction?.type === "choice"
       ? [
-          ...(direction.choices?.some((one) => DEBIT.test(one)) === true ? [] : ["debit"]),
-          ...(direction.choices?.some((one) => CREDIT.test(one)) === true ? [] : ["credit"]),
+          ...(direction.choices?.some((one) => kinBankDirection(one) === "debit") === true
+            ? []
+            : ["debit"]),
+          ...(direction.choices?.some((one) => kinBankDirection(one) === "credit") === true
+            ? []
+            : ["credit"]),
         ]
       : [];
   const categories = CATEGORIES.filter((one) => !found.categories.includes(one));
@@ -217,7 +221,7 @@ export const rowFields = (def: ListDef, statement: Statement, row: StatementRow)
   if (direction !== undefined) {
     const value =
       direction.type === "choice"
-        ? direction.choices?.find((one) => (row.direction === "debit" ? DEBIT : CREDIT).test(one))
+        ? direction.choices?.find((one) => kinBankDirection(one) === row.direction)
         : row.direction;
     if (value !== undefined) fields.direction = value;
   }
@@ -327,8 +331,7 @@ export const knownRows = Effect.fn("KinBankList.known")(function* (
       if (dayIn(other.dateAt, zone) !== row.date) return false;
       const fields = parseFields(other.fieldsJson);
       const direction = typeof fields.direction === "string" ? fields.direction : null;
-      if (direction !== null && !(row.direction === "debit" ? DEBIT : CREDIT).test(direction))
-        return false;
+      if (direction !== null && kinBankDirection(direction) !== row.direction) return false;
       const account = last4(typeof fields.account === "string" ? fields.account : null);
       return account === null || statement.account === null || account === statement.account;
     };

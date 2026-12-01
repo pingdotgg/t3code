@@ -16,7 +16,7 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinRecords from "./KinRecords.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import * as OwnerWork from "./ownerWork.ts";
-import { owedInvoices } from "./recordRows.ts";
+import { iso, owedInvoices } from "./recordRows.ts";
 import { presetList } from "./registers.ts";
 
 // Money's lists as the phone reads them: their counts, clients and days agree with Money's own.
@@ -24,7 +24,14 @@ import { presetList } from "./registers.ts";
 const orgId = KinOrgId.make("fixture");
 const ownerId = KinPersonId.make("owner");
 const owner = { _tag: "person" as const, orgId, personId: ownerId };
-const layer = Layer.mergeAll(KinRecords.layer, Layer.mock(KinIdentity)({ owner })).pipe(
+const layer = Layer.mergeAll(
+  KinRecords.layer,
+  Layer.mock(KinIdentity)({
+    owner,
+    isAgentThread: () => true,
+    isLeadThread: () => true,
+  }),
+).pipe(
   Layer.provideMerge(KinEventQueue.layer),
   Layer.provideMerge(KinPersistence.layer),
   Layer.provideMerge(Sqlite.layerMemory),
@@ -152,7 +159,7 @@ describe("Money's lists", () => {
       });
       assert.deepStrictEqual(
         [page.total, page.records[0]?.late, page.records[0]?.dueAt, page.days],
-        [1, true, null, [{ key: "INV-1", dueAt: new Date(canon!.dueAt!).toISOString() }]],
+        [1, true, null, [{ key: "INV-1", dueAt: iso(canon!.dueAt!) }]],
       );
       // Asked nothing, the page carries no days: what an agent reads doesn't grow.
       const plain = yield* OwnerWork.list([owner], { orgId, list: "invoices" });
