@@ -4583,6 +4583,33 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect.each([false, true])(
+    "a same-chat compaction summary survives an outside wake (fork %s)",
+    (enabled) => {
+      const fixture = outsideFixture();
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean-with-summary");
+        const [clean] = yield* carryRows;
+        yield* sql`UPDATE kin_session_seen SET summary = 'Invented safe same-chat summary', summary_at = 1`;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-after-summary"));
+        yield* Fiber.join(yield* run());
+        const turn = (yield* carryRows).at(-1)!;
+        assert.include(turn, { sent: "fresh", reason: "summary" });
+        assert.strictEqual(turn.threadId.startsWith(forkPrefix), enabled);
+        if (enabled) assert.include(turn, { throwaway: 1 });
+        else assert.strictEqual(turn.threadId, clean!.threadId);
+        assert.include(carriedSend(yield* carryProjection).text, "Invented safe same-chat summary");
+      }).pipe(
+        Effect.provide(
+          carryHarness({ prepare: fixture.prepare, settings: { kinSessionFork: enabled } }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
   it.effect("an unlaunched inherited-mark wake forks", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {

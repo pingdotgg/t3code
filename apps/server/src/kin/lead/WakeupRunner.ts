@@ -2919,7 +2919,8 @@ const make = Effect.gen(function* () {
                 }
                 if (sent !== "fork") {
                   sent = "fresh";
-                  text = full;
+                  // The clean session's summary passed the same-chat checks above; it stays.
+                  if (!summarized) text = full;
                   beside = undefined;
                   stats = null;
                 }
