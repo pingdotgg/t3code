@@ -475,6 +475,9 @@ describe("ACP Registry probe", () => {
 
   it.live("publishes the models while waiting for delayed commands and skills", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-commands-gate-" });
+      const gatePath = NodePath.join(directory, "release-commands.flag");
       const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
         search: () => Effect.die("unused search"),
         prepare: () => Effect.die("unused prepare"),
@@ -491,7 +494,7 @@ describe("ACP Registry probe", () => {
               env: {
                 ...process.env,
                 T3_ACP_AVAILABLE_COMMANDS: "review,$triage",
-                T3_ACP_AVAILABLE_COMMANDS_DELAY_MS: "1500",
+                T3_ACP_AVAILABLE_COMMANDS_GATE_PATH: gatePath,
               },
             },
           }),
@@ -504,12 +507,13 @@ describe("ACP Registry probe", () => {
         cwd: process.cwd(),
         environment: process.env,
         onModelCatalog: (catalog) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             firstCatalogs.push({
               models: catalog.probe.models.map((model) => model.id),
               commands: catalog.slashCommands.map((command) => command.name),
             });
-          }),
+            yield* fs.writeFileString(gatePath, "go");
+          }).pipe(Effect.orDie),
       }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
 
       expect(firstCatalogs).toEqual([
