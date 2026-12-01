@@ -12,6 +12,8 @@ The two clients share the [Rust crates](crates/). The server owns the [wire prot
 
 ## Development
 
+The root `t3.json` supplies the project actions that installed Conn clients can import. Those actions run the shared-core tests and server checks.
+
 - Run `cargo test --locked --workspace` at the root for the shared core.
 - Run `apps/conn-server/tools/check.sh` for the server and `apps/conn-gpui/scripts/check.sh` on macOS for the desktop. The iPhone guide covers bindings, the simulator, and the Xcode tests.
 - Run `npm ci --prefix tools/design-labs`, then open the [desktop lab](tools/design-labs/lab-gpui/) with `npm --prefix tools/design-labs run lab:gpui` or the [iPhone lab](tools/design-labs/lab-ios/) with `npm --prefix tools/design-labs run lab:ios`. Both labs use local fixtures.
