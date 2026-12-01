@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FileContents } from "@pierre/diffs";
+import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
@@ -320,7 +320,13 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => setEdited(file.contents)}
+            onEditChange={({ file }) => {
+              // Undoing every edit over a change on disk leaves nothing of the person's own, so
+              // the editor takes up the file as it is now. The editor keeps line breaks as `\n`.
+              const undone = normalizeLineBreaks(file.contents) === normalizeLineBreaks(baseline);
+              if (stale && !saving && undone) adopt();
+              else setEdited(file.contents);
+            }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
