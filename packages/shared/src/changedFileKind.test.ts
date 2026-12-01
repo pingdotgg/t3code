@@ -16,6 +16,8 @@ describe("classifyChangedFile", () => {
     ["src/Client.Generated.cs", "generated"],
     ["dist/app.MIN.JS", "generated"],
     ["src/agent.eval.ts", "tests"],
+    ["src/Button.cy.tsx", "tests"],
+    ["config/locales/devise.cy.yml", "code"],
     ["src/format.test-d.ts", "tests"],
     ["src/format.spec-d.ts", "tests"],
     ["src/format.d.ts", "code"],
