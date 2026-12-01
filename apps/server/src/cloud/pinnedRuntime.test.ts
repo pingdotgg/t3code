@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as NodePath from "node:path";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -556,11 +557,29 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const withdrawn = yield* install("", []).pipe(Effect.flip);
       assert.include(withdrawn.message, `finding ${archiveName} in the t3 release checksums`);
       const requests: string[] = [];
-      assert.equal((yield* install(yield* validChecksums, requests)).entryPath, cached.entryPath);
+      const spans: Array<unknown> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            spans.push(Object.fromEntries(span.attributes));
+          };
+          return span;
+        },
+      });
+      assert.equal(
+        (yield* install(yield* validChecksums, requests).pipe(Effect.withTracer(tracer))).entryPath,
+        cached.entryPath,
+      );
       // Listed, so the cached runtime is used without downloading it again.
       assert.deepEqual(requests, [
         `https://updates.example.com/t3code/v${version}/SHA256SUMS?token=abc`,
       ]);
+      // The mirror's signature stays out of the download's span.
+      assert.include(JSON.stringify(spans), "SHA256SUMS?token=REDACTED");
+      assert.notInclude(JSON.stringify(spans), "abc");
     }),
   );
 

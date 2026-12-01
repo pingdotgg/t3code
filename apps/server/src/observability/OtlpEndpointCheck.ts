@@ -3,6 +3,7 @@ import type {
   OtlpEndpointCheckResult,
   OtlpSignal,
 } from "@t3tools/contracts";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -52,7 +53,11 @@ const make = Effect.gen(function* () {
     url,
   }: OtlpEndpointCheckInput) {
     const { url: runningUrl, export: signalExport } = running[signal];
-    const headers = url === runningUrl ? signalExport.headers : undefined;
+    // Clients see the running endpoint redacted, so checking that form checks the running one.
+    const isRunning =
+      runningUrl !== undefined && (url === runningUrl || url === redactConfiguredUrl(runningUrl));
+    const target = isRunning ? runningUrl : url;
+    const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       return emptyExport(serialization, signal);
@@ -60,7 +65,7 @@ const make = Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     // Close after reading status so open bodies cannot hang; disable tracing to keep URLs and credentials out of spans.
     const response = yield* HttpClient.withScope(httpClient)
-      .post(url, { body, headers })
+      .post(target, { body, headers })
       .pipe(
         Effect.map(({ status }) => ({ status })),
         Effect.scoped,

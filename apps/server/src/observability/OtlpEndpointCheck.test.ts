@@ -141,6 +141,14 @@ describe("OtlpEndpointCheck", () => {
 
       assert.strictEqual(requests[0]?.headers["x-honeycomb-team"], "header-secret");
       assert.notInclude(JSON.stringify(recorded), "secret");
+
+      // Clients only see the redacted running URL; checking it checks the running endpoint.
+      yield* check({
+        signal: "logs",
+        url: "https://collector.example.com/v1/logs?api_key=REDACTED",
+      });
+      assert.strictEqual(requests[1]?.url, url);
+      assert.strictEqual(requests[1]?.headers["x-honeycomb-team"], "header-secret");
     }).pipe(Effect.provide(layer));
   });
 
