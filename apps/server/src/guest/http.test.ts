@@ -48,3 +48,25 @@ it.effect("keeps a multi-line form message within the length limit as the guest 
     assert.strictEqual(submission?.fields.text, text);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("keeps a double quote in a guest's file name, which browsers send as %22", () =>
+  Effect.gen(function* () {
+    const form = new FormData();
+    form.append("shareId", "share-1");
+    form.append("text", "");
+    form.append("file", new File(["x"], 'Report "final".txt', { type: "text/plain" }));
+    const request = HttpServerRequest.fromWeb(
+      new Request("http://localhost/api/guest/messages?share=share-1", {
+        method: "POST",
+        body: form,
+      }),
+    );
+    const submission = yield* readSubmission.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+    );
+    assert.deepEqual(
+      submission?.uploads.map((upload) => upload.name),
+      ['Report "final".txt'],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
