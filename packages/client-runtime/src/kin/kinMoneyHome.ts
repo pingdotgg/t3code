@@ -114,6 +114,11 @@ export const KIN_MONEY_HOME = {
     estimateNote:
       "The estimate is the bank's last figure plus what Kin recorded since. It assumes every payment went through these accounts.",
   },
+  /** The computer's wider home: the month and the next 30 days under one heading. */
+  monthAndNext: "This month and next",
+  /** The computer's name for the set-up row; its line is `setup`. */
+  moreTitle: "More in Money",
+  sendOne: "Send a statement",
 } as const;
 
 /** Signed with a real minus, paise always: the bank's own figure. */
