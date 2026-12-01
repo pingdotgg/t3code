@@ -2964,6 +2964,32 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a tap on a cross-site frame is editable only where the frame has a text field", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // Sandboxed frames get an opaque origin, so the page cannot see inside them.
+      const { viewer } = yield* realSelectPage(
+        `<style>
+          iframe { position: absolute; left: 0; width: 300px; height: 100px; border: 0 }
+          body * { position: absolute; left: 0; top: 0; width: 200px; height: 40px }
+        </style>
+        <iframe sandbox style="top: 0" srcdoc="<button>Play</button>"></iframe>
+        <iframe sandbox style="top: 200px" srcdoc="<input placeholder=Card>"></iframe>`,
+      );
+      const probe = Effect.fn(function* (x: number, y: number) {
+        yield* viewer.input({ type: "probe", x, y });
+        let answer = yield* Queue.take(viewer.output);
+        while (answer._tag !== "probe") answer = yield* Queue.take(viewer.output);
+        return answer.editable;
+      });
+      expect(yield* probe(20, 220), "a field inside a cross-site frame opens the keyboard").toBe(
+        true,
+      );
+      expect(yield* probe(20, 20), "a video player's button inside a frame does not").toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a relayed select press reaches page handlers, and a page can keep its own press", () =>
   Effect.scoped(
     Effect.gen(function* () {
