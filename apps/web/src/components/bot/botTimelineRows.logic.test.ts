@@ -145,6 +145,27 @@ describe("deriveBotTimelineRows", () => {
     expect(answered.map((row) => row.id)).toEqual(["ask", "reply", "land it", "landed"]);
   });
 
+  it("shows the newest MCP sign-in notice per server, since only the user can sign in", () => {
+    const signIn = (id: string, second: number, server: string) =>
+      work(id, second, {
+        itemType: "system_notice",
+        tone: "info",
+        structuredPayload: { type: "system_notice", mcpSignIn: { server } } as never,
+      });
+    const rows = deriveBotTimelineRows({
+      timelineEntries: [
+        message("setup", "user", 0),
+        message("ask", "user", 0),
+        signIn("gmail-1", 1, "gmail"),
+        signIn("axiom-1", 2, "axiom"),
+        signIn("gmail-2", 3, "gmail"),
+        work("notice", 4, { itemType: "system_notice", tone: "info" }),
+      ],
+      isWorking: false,
+    });
+    expect(rows.map((row) => row.id)).toEqual(["ask", "axiom-1", "gmail-2"]);
+  });
+
   it("keeps a running turn's progress on the typing row, never in the chat", () => {
     const toolsOnly = deriveBotTimelineRows({
       timelineEntries: [

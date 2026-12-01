@@ -74,6 +74,13 @@ export function deriveBotTimelineRows(
       isPrivate && !userRunIds.has(runId) ? [runId] : [],
     ),
   );
+  // Each turn that starts a signed-out MCP server notes it again; the chat keeps the newest.
+  const latestSignInByServer = new Map<string, string>();
+  for (const entry of input.timelineEntries) {
+    const server = entry.kind === "work" ? mcpSignInServer(entry.entry) : undefined;
+    if (server !== undefined) latestSignInByServer.set(server, entry.id);
+  }
+  const signInIds = new Set(latestSignInByServer.values());
   const rows: MessagesTimelineRow[] = greeting === null ? [] : [greetingRow(greeting)];
   for (const entry of input.timelineEntries) {
     if (entry.id === setupPromptId) continue;
@@ -89,6 +96,7 @@ export function deriveBotTimelineRows(
       privateRunIds,
       activeRunId,
       input.pendingApprovalRequestIds,
+      signInIds,
     );
     if (row !== null) rows.push(row);
   }
@@ -158,6 +166,7 @@ function botRow(
   privateRunIds: ReadonlySet<string>,
   activeRunId: string | null,
   pendingApprovalRequestIds: MessagesTimelineRowsInput["pendingApprovalRequestIds"],
+  signInIds: ReadonlySet<string>,
 ): MessagesTimelineRow | null {
   switch (entry.kind) {
     case "message": {
@@ -191,7 +200,8 @@ function botRow(
         work.tone === "error" ||
         work.sourceActivityKind === "runtime.error" ||
         (work.itemType === "error" && work.toolLifecycleStatus === "failed") ||
-        (item?.type === "approval_request" && pendingApprovalRequestIds?.has(item.requestId));
+        (item?.type === "approval_request" && pendingApprovalRequestIds?.has(item.requestId)) ||
+        signInIds.has(entry.id);
       return shown
         ? {
             kind: "work",
@@ -245,6 +255,14 @@ function botRow(
         mcpApp: entry.mcpApp,
       };
   }
+}
+
+/** The MCP server a "Sign in" notice is for: only the user can sign the Bot's session in. */
+function mcpSignInServer(
+  work: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): string | undefined {
+  const payload = work.structuredPayload;
+  return payload?.type === "system_notice" ? payload.mcpSignIn?.server : undefined;
 }
 
 /** The last line of the running turn's latest progress message, as plain text. */

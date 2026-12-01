@@ -138,6 +138,23 @@ describe("createBotFeedDeriver", () => {
     expect(answered.rows.map((row) => row.id)).toEqual(["ask", "reply", "land it", "landed"]);
   });
 
+  it("shows an MCP sign-in notice, since only the user can sign the Bot in", () => {
+    const signIn = activity("sign-in", 2, {
+      type: "system_notice",
+      mcpSignIn: { server: "gmail" },
+    });
+    const { rows } = createBotFeedDeriver()(
+      [
+        message("setup", "user", 0),
+        message("ask", "user", 0),
+        group("notices", 2, [signIn, activity("other", 2, { type: "system_notice" })]),
+      ],
+      settled,
+    );
+    expect(rows.map((row) => row.id)).toEqual(["ask", "notices"]);
+    expect(rows[1]).toMatchObject({ activities: [signIn] });
+  });
+
   it("shows a moved Bot's earlier chat, whose messages belong to no run", () => {
     const { rows } = createBotFeedDeriver()(
       [

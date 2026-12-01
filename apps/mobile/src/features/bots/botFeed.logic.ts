@@ -56,6 +56,8 @@ function botShowsActivity(activity: ThreadFeedActivity): boolean {
   if (activity.workEntry.questionAnswer !== undefined) return true;
   const { item } = activity.projectedItem;
   if (BOT_EVENT_ITEM_TYPES.has(item.type)) return true;
+  // Only the user can sign the Bot's session in to an MCP server.
+  if (item.type === "system_notice") return item.mcpSignIn !== undefined;
   if (item.type !== "error") return false;
   if (item.status === "failed") return true;
   // A usage limit still being waited out shows on its recovery card instead.
