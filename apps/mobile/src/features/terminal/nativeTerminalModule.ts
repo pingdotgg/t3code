@@ -51,7 +51,17 @@ export interface NativeTerminalSurfaceProps extends ViewProps {
 }
 
 export interface NativeTerminalSurfaceHandle {
-  readonly writeOutput: (data: string, reset: boolean) => Promise<void>;
+  /**
+   * From output revision 2 the view also takes the PTY grid the output was written for
+   * (0 when unknown), and `history` for output a later resize follows.
+   */
+  readonly writeOutput: (
+    data: string,
+    reset: boolean,
+    cols?: number,
+    rows?: number,
+    history?: boolean,
+  ) => Promise<void>;
   /** Absent on native builds that predate it. */
   readonly resetInput?: () => Promise<void>;
 }
@@ -114,13 +124,22 @@ export function hasNativeTerminalSurface() {
   return resolveNativeTerminalSurfaceView() !== null;
 }
 
-export function supportsNativeTerminalOutput(): boolean {
+function nativeTerminalOutputRevision(): number {
   try {
     const module = requireOptionalNativeModule<{ readonly outputRevision?: number }>(
       NATIVE_TERMINAL_MODULE_NAME,
     );
-    return (module?.outputRevision ?? 0) >= 1 && hasNativeTerminalSurface();
+    return hasNativeTerminalSurface() ? (module?.outputRevision ?? 0) : 0;
   } catch {
-    return false;
+    return 0;
   }
+}
+
+export function supportsNativeTerminalOutput(): boolean {
+  return nativeTerminalOutputRevision() >= 1;
+}
+
+/** The view resizes its terminal in step with the grid each write carries. */
+export function supportsNativeTerminalOutputGrid(): boolean {
+  return nativeTerminalOutputRevision() >= 2;
 }

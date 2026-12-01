@@ -332,15 +332,13 @@ function resizeOutput(
   };
 }
 
-/** The resizes at or after `start`, placed in the text that begins there. */
+/** The grid the text beginning at `start` was written for, then each resize placed in it. */
 function updateResizes(
   resizes: ReadonlyArray<TerminalOutputResize>,
   start: number,
-  includeEarlier: boolean,
 ): ReadonlyArray<TerminalOutputUpdateResize> {
   const placed: TerminalOutputUpdateResize[] = [];
   for (const resize of resizes) {
-    if (resize.offset < start && !includeEarlier) continue;
     const at = Math.max(0, resize.offset - start);
     if (placed.at(-1)?.at === at) placed.pop();
     placed.push({ at, cols: resize.cols, rows: resize.rows });
@@ -436,7 +434,6 @@ export function readTerminalOutputUpdate(
       resizes: updateResizes(
         output.resizes,
         (firstChunk?.startOffset ?? output.nextOffset) + start,
-        true,
       ),
       cursor: {
         ...position,
@@ -467,9 +464,38 @@ export function readTerminalOutputUpdate(
   return {
     type: "append",
     data: text.slice(start),
-    resizes: updateResizes(output.resizes, cursor.offset + start, false),
+    resizes: updateResizes(output.resizes, cursor.offset + start),
     cursor: nextCursor,
   };
+}
+
+/** One write to a terminal that takes its PTY grid with each write. */
+export interface TerminalOutputWrite {
+  readonly data: string;
+  readonly reset: boolean;
+  readonly grid: { readonly cols: number; readonly rows: number } | null;
+  /** Output from before a later resize: draw it on exactly this grid, then take the next. */
+  readonly history: boolean;
+}
+
+/** An update as writes in order, split where the PTY changed size. */
+export function terminalOutputWrites(
+  update: TerminalOutputUpdate,
+): ReadonlyArray<TerminalOutputWrite> {
+  if (update.type === "none") return [];
+  const writes: TerminalOutputWrite[] = [];
+  const bounds = [...update.resizes, { at: update.data.length, cols: 0, rows: 0 }];
+  let start = 0;
+  let grid: TerminalOutputWrite["grid"] = null;
+  for (const bound of bounds) {
+    const data = update.data.slice(start, bound.at);
+    const last = bound === bounds.at(-1);
+    const reset = update.type === "reset" && writes.length === 0;
+    if (data.length > 0 || (last && reset)) writes.push({ data, reset, grid, history: !last });
+    start = bound.at;
+    grid = { cols: bound.cols, rows: bound.rows };
+  }
+  return writes;
 }
 
 // OSC 133;A;redraw=1 asks a renderer to clear the prompt when it resizes, because the shell

@@ -11,12 +11,19 @@ class T3TerminalModule : Module() {
     // logs so a stale native binary is distinguishable from a broken key pipeline.
     Constants(
       "hardwareKeyRevision" to 2,
-      "outputRevision" to 1,
+      "outputRevision" to 2,
     )
 
     View(T3TerminalView::class) {
-      AsyncFunction("writeOutput") { view: T3TerminalView, data: String, reset: Boolean ->
-        view.writeOutput(data, reset)
+      AsyncFunction("writeOutput") {
+          view: T3TerminalView,
+          data: String,
+          reset: Boolean,
+          cols: Int,
+          rows: Int,
+          history: Boolean
+        ->
+        view.writeOutput(data, reset, cols, rows, history)
       }
 
       // The Android input field already clears after every change.

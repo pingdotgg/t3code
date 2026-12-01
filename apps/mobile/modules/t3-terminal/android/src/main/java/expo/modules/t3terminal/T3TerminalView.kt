@@ -65,6 +65,10 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   private var terminalHandle = 0L
   private var fedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer? = null
+
+  // The PTY grid the latest streamed output was written for. Output arrives in order with
+  // its grid, where the sharedGrid prop can land before output written for the grid before it.
+  private var streamedGrid: Pair<Int, Int>? = null
   private var cols = 0
   private var rows = 0
   private var cellSize = 0 to 0
@@ -364,12 +368,17 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     applyGrid()
   }
 
+  // `history` draws output a later resize follows on exactly the PTY grid it was written
+  // for, wider than the view or not: the shell's redraw after that resize counts on it.
   @Suppress("ComplexCondition")
-  private fun applyGrid() {
+  private fun applyGrid(history: Boolean = false) {
     if (measuredCols <= 0 || measuredRows <= 0 || isCleanedUp) return
-    val shared = sharedGrid.takeIf { it.size == 2 && it[0] > 0 && it[1] > 0 }
-    val nextCols = shared?.get(0)?.coerceAtMost(measuredCols) ?: measuredCols
-    val nextRows = shared?.get(1)?.coerceAtMost(measuredRows) ?: measuredRows
+    val shared = streamedGrid
+      ?: sharedGrid.takeIf { it.size == 2 && it[0] > 0 && it[1] > 0 }?.let { it[0] to it[1] }
+    val fitCols = if (history) Int.MAX_VALUE else measuredCols
+    val fitRows = if (history) Int.MAX_VALUE else measuredRows
+    val nextCols = shared?.first?.coerceAtMost(fitCols) ?: measuredCols
+    val nextRows = shared?.second?.coerceAtMost(fitRows) ?: measuredRows
     val nextCellSize = terminalCanvas.cellWidthPx.toInt() to terminalCanvas.cellHeightPx.toInt()
     if (nextCols == cols && nextRows == rows && nextCellSize == cellSize && terminalHandle != 0L) {
       return
@@ -447,18 +456,19 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     renderSnapshot()
   }
 
-  fun writeOutput(data: String, reset: Boolean) {
+  fun writeOutput(data: String, reset: Boolean, cols: Int, rows: Int, history: Boolean) {
     if (isCleanedUp) return
     val output = streamedOutput ?: TerminalOutputBuffer()
     val bytes = data.toByteArray(Charsets.UTF_8)
     output.write(bytes, reset)
     streamedOutput = output
-    if (reset) {
-      recreateTerminal()
-    } else if (terminalHandle != 0L) {
-      feedOutput(bytes)
-      renderSnapshot()
-    }
+    streamedGrid = (cols to rows).takeIf { cols > 0 && rows > 0 }
+    // A terminal made here is fed the whole buffer, this output included.
+    val fed = terminalHandle == 0L || reset
+    if (reset) destroyTerminal()
+    applyGrid(history)
+    if (!fed) feedOutput(bytes)
+    renderSnapshot()
   }
 
   private fun feedOutput(data: ByteArray) {

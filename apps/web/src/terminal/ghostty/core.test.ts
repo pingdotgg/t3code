@@ -6,6 +6,7 @@ import {
   nextTerminalAttachSeedState,
   readTerminalOutputUpdate,
   terminalOutputText,
+  terminalOutputWrites,
   type TerminalBufferState,
 } from "@t3tools/client-runtime/state/terminal";
 
@@ -373,6 +374,64 @@ describe("GhosttyTerminalCore snapshots", () => {
         { foreground: theme.foreground, background: explicitBackground },
       ],
     });
+  });
+
+  // The native mobile terminals take output as ordered writes, each with the PTY grid it was
+  // written for: history on exactly that grid, the rest no wider than the view.
+  it("draws one prompt when writes carry a PTY resize between a prompt and its redraw", async () => {
+    const prompt = "user@workstation:~/projects/a-rather-long-folder $ ";
+    const line = `\x1b]133;P;k=i\x07${prompt}\x1b]133;I\x07`;
+    const target = { threadId: "terminal-stream-test", terminalId: "term-1" };
+    let state = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: {
+        ...target,
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        history: `out\r\n\x1b]133;A;redraw=1\x07${line}`,
+        cols: 44,
+        rows: 6,
+        exitCode: null,
+        exitSignal: null,
+        label: "Terminal",
+        updatedAt: "2026-09-04T00:00:00.000Z",
+      },
+    });
+    state = applyTerminalAttachStreamEvent(state, {
+      type: "activity",
+      ...target,
+      hasRunningSubprocess: false,
+      label: "Terminal",
+      cols: 23,
+      rows: 6,
+    });
+    state = append(state, `\r\x1b[K\r\x1b[A\x1b[K\r${line}`);
+    const viewCols = 23;
+    const core = await createCore();
+    core.resize(viewCols, 6, 8, 16);
+
+    const writes = terminalOutputWrites(
+      readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR),
+    );
+    for (const write of writes) {
+      const cols = write.history ? write.grid!.cols : Math.min(write.grid!.cols, viewCols);
+      if (write.reset) core.resetAndWrite("");
+      core.resize(cols, 6, 8, 16);
+      core.write(write.data);
+    }
+
+    expect(writes.map((write) => [write.grid?.cols, write.history])).toEqual([
+      [44, true],
+      [23, false],
+    ]);
+    expect(
+      core
+        .snapshot()
+        .rowData.map((row) => row.text.trimEnd())
+        .filter(Boolean),
+    ).toEqual(["out", "user@workstation:~/proj", "ects/a-rather-long-fold", "er $"]);
   });
 
   it("preserves Unicode and split ANSI parser state across batched renderer reads", async () => {

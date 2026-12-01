@@ -21,11 +21,13 @@ export {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   terminalOutputReplay,
+  terminalOutputWrites,
   terminalOutputText,
   type TerminalOutputCursor,
   type TerminalOutputState,
   type TerminalOutputUpdate,
   type TerminalOutputUpdateResize,
+  type TerminalOutputWrite,
 } from "./terminalOutput.ts";
 export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
 
