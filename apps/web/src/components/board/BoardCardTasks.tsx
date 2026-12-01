@@ -876,7 +876,8 @@ function PlannedTasks({
     <div className="mb-2 flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-warning/60 bg-warning-surface px-2.5 py-1.5 text-xs">
         <ClipboardListIcon aria-hidden className="size-4 shrink-0 text-warning-foreground" />
-        <span className="min-w-0 flex-1">
+        {/* Wide enough to read as a line; the buttons wrap below it in a narrow panel. */}
+        <span className="min-w-48 flex-1">
           {gt(
             "A plan from the AI, not in effect yet. Change or remove tasks first, then take it whole.",
           )}

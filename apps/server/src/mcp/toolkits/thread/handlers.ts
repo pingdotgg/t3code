@@ -261,6 +261,9 @@ export function planShapeProblem(
     if (byRef.get(task.partOf)?.subRequirement !== true) {
       return `“${task.title}” is part of “${task.partOf}”, which is no sub-requirement of this plan.`;
     }
+    if (tasks.findIndex((other) => other.ref === task.partOf) > tasks.indexOf(task)) {
+      return `List the sub-requirement “${task.partOf}” before its task “${task.title}”.`;
+    }
     const outside = (task.waitsOn ?? []).find((ref) => byRef.get(ref)?.partOf !== task.partOf);
     if (outside !== undefined) {
       return `“${task.title}” waits on “${outside}” outside its sub-requirement. Put that in the sub-requirement's own \`waitsOn\` instead.`;

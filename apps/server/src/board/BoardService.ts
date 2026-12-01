@@ -1116,6 +1116,8 @@ const make = Effect.gen(function* () {
           if (firstPart !== -1) {
             yield* requireSubRequirementParent(input.requirementId, ids[firstPart] as string);
           }
+          // In the plan's order, so the board lists them as planned; a sub-requirement comes
+          // before its tasks.
           for (const [index, task] of input.tasks.entries()) {
             if (task.subRequirement === true) {
               if (task.partOf !== undefined) {
@@ -1137,14 +1139,14 @@ const make = Effect.gen(function* () {
                   ...(input.addedBy === undefined ? {} : { addedBy: input.addedBy }),
                 },
               );
+              continue;
             }
-          }
-          for (const [index, task] of input.tasks.entries()) {
-            if (task.subRequirement === true) continue;
             const part = task.partOf === undefined ? undefined : byRef.get(task.partOf);
             if (
               task.partOf !== undefined &&
-              (part === undefined || input.tasks[ids.indexOf(part)]?.subRequirement !== true)
+              (part === undefined ||
+                input.tasks[ids.indexOf(part)]?.subRequirement !== true ||
+                ids.indexOf(part) > index)
             ) {
               return yield* boardError(
                 `“${task.title}” is part of “${task.partOf}”, which is no sub-requirement of this plan.`,
