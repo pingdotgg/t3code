@@ -104,7 +104,15 @@ export function resolveProjectPathForDispatch(
 ): string {
   const trimmedValue = collapsePosixRoot(value.trim(), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
-  const base = splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
+  // The destination server expands `~/`, so it is a root of its own, and `..` cannot leave it here.
+  const base =
+    !relativeTo && trimmedValue.startsWith("~/")
+      ? {
+          root: "~/",
+          separator: "/" as const,
+          segments: splitPathSegments(trimmedValue.slice(2), "/"),
+        }
+      : splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
   if (!base) {
     return normalizeProjectPathForDispatch(trimmedValue);
   }
@@ -119,7 +127,10 @@ export function resolveProjectPathForDispatch(
   for (const segment of segments) {
     if (segment === ".") continue;
     if (segment === "..") {
-      nextSegments.pop();
+      // `~/..` is the home folder's parent, which the server resolves; keep it.
+      const last = nextSegments.at(-1);
+      if (base.root === "~/" && (last === undefined || last === "..")) nextSegments.push(segment);
+      else nextSegments.pop();
       continue;
     }
     nextSegments.push(segment);
