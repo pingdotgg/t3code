@@ -665,7 +665,7 @@ export function useThreadComposerState(input: {
       }) !== null
     )
       return null;
-    if (text.length === 0 && attachments.length === 0) {
+    if (text.length === 0 && attachments.length === 0 && !hasPendingVoice(threadKey)) {
       return null;
     }
     const modelSelection = draft.modelSelection ?? thread.modelSelection;
