@@ -1,5 +1,6 @@
 import {
   CHATGPT_USAGE_URL,
+  shouldShowAntigravityLimitsNotice,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -40,6 +41,7 @@ import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
+  ANTIGRAVITY_LIMITS_NOTICE,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
@@ -691,12 +693,14 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const showAntigravityNotice = shouldShowAntigravityLimitsNotice(presentations, pools);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
+      !showAntigravityNotice &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
@@ -749,6 +753,24 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
+      {showAntigravityNotice ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-medium text-muted-foreground">Antigravity</h2>
+            <p className="text-xs text-muted-foreground">{m(ANTIGRAVITY_LIMITS_NOTICE.message)}</p>
+          </div>
+          <Button
+            variant="ghost-muted"
+            size="xs"
+            render={
+              <a href={ANTIGRAVITY_LIMITS_NOTICE.url} target="_blank" rel="noopener noreferrer" />
+            }
+          >
+            {m(ANTIGRAVITY_LIMITS_NOTICE.linkLabel)}
+            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+          </Button>
+        </section>
+      ) : null}
       {externalLinks.map((link) => (
         <section
           key={link.url}

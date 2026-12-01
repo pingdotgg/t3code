@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  shouldShowAntigravityLimitsNotice,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -14,6 +15,7 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  ANTIGRAVITY_LIMITS_NOTICE,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
@@ -488,6 +490,7 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const showAntigravityNotice = shouldShowAntigravityLimitsNotice(selected, pools);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -497,6 +500,7 @@ export function UsageLimitsSection({
   return (
     <View className="gap-6">
       {pools.length === 0 &&
+      !showAntigravityNotice &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -564,6 +568,23 @@ export function UsageLimitsSection({
           </Fragment>
         );
       })}
+      {showAntigravityNotice ? (
+        <View className="gap-1 rounded-xl border border-border-subtle bg-grouped-card p-4">
+          <Text className="text-base font-t3-medium text-foreground-muted">Antigravity</Text>
+          <Text className="text-sm text-foreground-muted">
+            {m(ANTIGRAVITY_LIMITS_NOTICE.message)}
+          </Text>
+          <Pressable
+            accessibilityRole="link"
+            className="min-h-11 justify-center"
+            onPress={() => void tryOpenExternalUrl(ANTIGRAVITY_LIMITS_NOTICE.url)}
+          >
+            <Text className="text-sm font-t3-medium text-primary">
+              {m(ANTIGRAVITY_LIMITS_NOTICE.linkLabel)}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
