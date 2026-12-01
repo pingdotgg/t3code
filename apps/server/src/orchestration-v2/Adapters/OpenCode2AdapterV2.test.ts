@@ -4605,6 +4605,51 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("shows a form a nested background subagent asks after both calls completed", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: DEEP };
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        event("session.tool.input.started", { ...toolOf(CHILD, "call-deep"), name: "subagent" }),
+        event("session.tool.called", {
+          ...toolOf(CHILD, "call-deep"),
+          name: "subagent",
+          input: { description: "Deep", prompt: "sleep", background: true },
+          executed: false,
+        }),
+        event("session.created", { ...childCreated(DEEP), parentID: CHILD, title: "Deep" }),
+        event("session.tool.progress", {
+          ...toolOf(CHILD, "call-deep"),
+          metadata: { sessionID: DEEP, status: "running" },
+        }),
+        event("session.execution.started", { sessionID: DEEP }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        childReport("msg_report", "CHILD_OK"),
+        event("session.execution.succeeded", { sessionID: DEEP }),
+        event("session.inbox.enqueued", {
+          inboxID: "msg_deep_report",
+          sessionID: CHILD,
+          item: {
+            type: "synthetic",
+            payload: {
+              text: `<subagent sessionID="${DEEP}" state="completed" description="Deep">\nDEEP_OK\n</subagent>`,
+              description: "Deep",
+              metadata: { source: "subagent", childID: DEEP, agent: "General", state: "completed" },
+            },
+            delivery: "steer",
+          },
+        }),
+        // The grandchild starts a turn of its own while the child sits idle.
+        event("session.execution.started", { sessionID: DEEP }),
+        event("form.created", { form }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.equal((yield* Fiber.join(requested))?.nativeRequestRef?.nativeId, form.id);
+    }),
+  );
+
   it.effect("keeps a background child's question open past its parent's turn end", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };
