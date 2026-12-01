@@ -122,6 +122,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  isPickableProjectMember,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -195,6 +196,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { cn } from "~/lib/utils";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { metaProjectEnvironment, useMetaProject, useMetaProjectTree } from "../state/metaProjects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
@@ -940,9 +942,10 @@ const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${
 const decodeMetaProjectRole = Schema.decodeOption(MetaProjectRole);
 
 function folderMemberDropAssignment(
-  member: SidebarProjectGroupMember,
+  member: Pick<SidebarProjectGroupMember, "id" | "environmentId" | "archivedAt"> | undefined,
   workspace: MetaProjectTreeNode,
 ) {
+  if (!member || !isPickableProjectMember(member)) return null;
   return computeProjectDropAssignment(
     { kind: "physical_project", environmentId: member.environmentId, projectId: member.id },
     workspace,
@@ -981,6 +984,14 @@ function SidebarHubSection(props: {
   const treeQuery = useMetaProjectTree(props.environmentId);
   const gt = useGT();
   const projects = useProjects();
+  const linkedEnvironments = useLinkedEnvironments(
+    !props.showUncategorizedRepositories &&
+      projects.some((project) => project.environmentId !== props.environmentId)
+      ? props.environmentId
+      : null,
+  );
+  const canReachCheckout = (member: SidebarProjectGroupMember) =>
+    member.environmentId === props.environmentId || linkedEnvironments.has(member.environmentId);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
   const { removeProjectMembers } = useProjectRemoval();
@@ -1105,6 +1116,15 @@ function SidebarHubSection(props: {
     void applyDropAssignment(environmentId, resolveMetaProjectDragEndAssignment(event, tree));
   };
 
+  const currentFolderAssignment = (
+    member: SidebarProjectGroupMember,
+    workspace: MetaProjectTreeNode,
+  ) =>
+    folderMemberDropAssignment(
+      findCheckout({ environmentId: member.environmentId, projectId: member.id }),
+      workspace,
+    );
+
   const projectFolderDrop = {
     canDrop: (workspace: MetaProjectTreeNode) =>
       props
@@ -1119,11 +1139,11 @@ function SidebarHubSection(props: {
       );
       if (environmentId === null || !project || !workspace) return;
       const members = project.memberProjects.filter(
-        (member) => folderMemberDropAssignment(member, workspace) !== null,
+        (member) => currentFolderAssignment(member, workspace) !== null,
       );
       if (members.length === 0) return;
-      if (members.length === 1) {
-        void applyDropAssignment(environmentId, folderMemberDropAssignment(members[0]!, workspace));
+      if (members.length === 1 && canReachCheckout(members[0]!)) {
+        void applyDropAssignment(environmentId, currentFolderAssignment(members[0]!, workspace));
       } else {
         setFolderDrop({ environmentId, project, workspace, members });
       }
@@ -1132,20 +1152,12 @@ function SidebarHubSection(props: {
 
   const addDroppedCheckout = (member: SidebarProjectGroupMember) => {
     setFolderDrop(null);
-    if (
-      !folderDrop ||
-      findCheckout({ environmentId: member.environmentId, projectId: member.id }) === undefined
-    ) {
-      return;
-    }
+    if (!folderDrop || !canReachCheckout(member)) return;
     const workspace = treeQuery.data?.metaProjects.find(
       (candidate) => candidate.metaProjectId === folderDrop.workspace.metaProjectId,
     );
     if (props.environmentId !== folderDrop.environmentId || !workspace) return;
-    void applyDropAssignment(
-      folderDrop.environmentId,
-      folderMemberDropAssignment(member, workspace),
-    );
+    void applyDropAssignment(folderDrop.environmentId, currentFolderAssignment(member, workspace));
   };
 
   return (
@@ -1221,6 +1233,7 @@ function SidebarHubSection(props: {
                       key={member.physicalProjectKey}
                       variant="outline"
                       size="multiline"
+                      disabled={!canReachCheckout(member)}
                       onClick={() => addDroppedCheckout(member)}
                     >
                       <span className="flex min-w-0 flex-col text-left">
@@ -1228,6 +1241,7 @@ function SidebarHubSection(props: {
                         <span className="break-all text-xs text-muted-foreground">
                           {member.workspaceRoot}
                         </span>
+                        {!canReachCheckout(member) && <span>{gt("Not linked")}</span>}
                       </span>
                     </Button>
                   ))}
@@ -3950,7 +3964,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onFolderDrag={
-                                  canUpdateWorkspaces && !folder.group.isScratch
+                                  canUpdateWorkspaces &&
+                                  !folder.group.isScratch &&
+                                  !folder.group.archived
                                     ? setDraggedFolder
                                     : undefined
                                 }

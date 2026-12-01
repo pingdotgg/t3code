@@ -166,7 +166,8 @@ from T3 Code…** removes one checkout's entry and its threads after you confirm
 files on disk are kept. When a project is on more than one environment, the menu names each one.
 
 To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
-If the folder groups several checkouts, choose which checkout to add.
+If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
+[link that machine from the environment that owns the workspace](remote-access.md#link-another-environment) first.
 
 Pinned threads stay above the folders, and Snoozed and Settled stay below them. You can drag a
 thread onto the composer to mention it, but not within the sidebar, and there is no Working

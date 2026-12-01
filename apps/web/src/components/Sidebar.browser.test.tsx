@@ -31,6 +31,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -50,6 +51,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../state/metaProjects", { spy: true });
+vi.mock("../state/peerLinks", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadActions", { spy: true });
@@ -477,10 +479,12 @@ describe("sidebar thread row shortcuts", () => {
 
 describe("sidebar project folder drops", () => {
   it.each([
-    { name: "a lone checkout", grouped: false, remoteInWorkspace: false },
-    { name: "the chosen checkout of a grouped folder", grouped: true, remoteInWorkspace: false },
-    { name: "the only checkout left to add", grouped: true, remoteInWorkspace: true },
-  ])("adds $name to a workspace", async ({ grouped, remoteInWorkspace }) => {
+    { name: "a lone checkout", mac: "absent" },
+    { name: "the chosen checkout of a grouped folder", mac: "linked" },
+    { name: "the only checkout left to add", mac: "in workspace" },
+    { name: "the local checkout when the other machine is not linked", mac: "unlinked" },
+    { name: "the active checkout when the other is archived", mac: "archived" },
+  ])("adds $name to a workspace", async ({ mac }) => {
     const repositoryIdentity = {
       canonicalKey: "github.com/example/atlas",
       locator: {
@@ -495,6 +499,7 @@ describe("sidebar project folder drops", () => {
       id: ProjectId.make("Atlas-mac"),
       environmentId: EnvironmentId.make("mac"),
       workspaceRoot: "/Users/dev/Atlas",
+      archivedAt: mac === "archived" ? local.updatedAt : null,
     };
     const workspace = {
       metaProjectId: MetaProjectId.make("release"),
@@ -504,25 +509,26 @@ describe("sidebar project folder drops", () => {
       archived: false,
       pmThreads: [],
       crossCuttingThreads: [],
-      repositories: remoteInWorkspace
-        ? [
-            {
-              environmentId: remote.environmentId,
-              projectId: remote.id,
-              title: remote.title,
-              workspaceRoot: remote.workspaceRoot,
-              role: "other",
-              environmentBadge: {
+      repositories:
+        mac === "in workspace"
+          ? [
+              {
                 environmentId: remote.environmentId,
-                label: "mac",
-                isLocal: false,
-                online: true,
+                projectId: remote.id,
+                title: remote.title,
+                workspaceRoot: remote.workspaceRoot,
+                role: "other",
+                environmentBadge: {
+                  environmentId: remote.environmentId,
+                  label: "mac",
+                  isLocal: false,
+                  online: true,
+                },
+                threads: [],
+                missing: false,
               },
-              threads: [],
-              missing: false,
-            },
-          ]
-        : [],
+            ]
+          : [],
     };
     using settings = new DisposableStack();
     const previousSettings = getClientSettings();
@@ -535,7 +541,13 @@ describe("sidebar project folder drops", () => {
       sidebarProjectGroupingMode: "repository",
     });
     vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local.environmentId);
-    vi.mocked(useProjects).mockReturnValue(grouped ? [local, remote] : [local]);
+    settings.defer(() => vi.mocked(useLinkedEnvironments).mockReset());
+    vi.mocked(useLinkedEnvironments).mockImplementation((owner) =>
+      owner === local.environmentId && mac !== "unlinked"
+        ? new Map([[remote.environmentId, "Mac"]])
+        : new Map(),
+    );
+    vi.mocked(useProjects).mockReturnValue(mac === "absent" ? [local] : [local, remote]);
     vi.mocked(useQuietThreadShells).mockReturnValue([]);
     vi.mocked(useMetaProjectTree).mockReturnValue({
       data: { metaProjects: [workspace], uncategorizedRepositories: [] },
@@ -574,14 +586,20 @@ describe("sidebar project folder drops", () => {
     const folder = screen.getByRole("button", { name: "Atlas", exact: true });
     const target = screen.getByRole("button", { name: /^Release workspace/ });
     await userEvent.dragAndDrop(folder, target);
-    const chooses = grouped && !remoteInWorkspace;
+    const chooses = mac === "linked" || mac === "unlinked";
     if (chooses) {
       const dialog = page.getByRole("dialog");
       await expect.element(dialog.getByText(remote.workspaceRoot)).toBeVisible();
       expect(addMember).not.toHaveBeenCalled();
-      await userEvent.click(dialog.getByRole("button", { name: /mac/ }));
+      const macButton = dialog.getByRole("button", { name: /mac/i });
+      if (mac === "unlinked") {
+        await expect.element(macButton).toBeDisabled();
+        await userEvent.click(dialog.getByRole("button", { name: /local/i }));
+      } else {
+        await userEvent.click(macButton);
+      }
     }
-    const added = chooses ? remote : local;
+    const added = mac === "linked" ? remote : local;
     await vi.waitFor(() =>
       expect(addMember).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId: local.environmentId,
