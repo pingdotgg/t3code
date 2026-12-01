@@ -1674,6 +1674,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const nativeState = decodeNativeSessionState(asRecord(rewind)?.["state"]);
         const retainedHistory = historyEntries.slice(0, anchor);
         if (nativeSessionId === sessionIdOf()) {
+          if (nextInput >= 0) {
+            state.instructionsDelivered = { orchestration: false, device: false };
+          }
           const retainedIds = retainedTurnIds(
             retainedHistory,
             Option.getOrUndefined(nativeState)?.turns ?? [],

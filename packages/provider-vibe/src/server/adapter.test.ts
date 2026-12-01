@@ -908,6 +908,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         let starts = 0;
         let failNextResume = false;
         let historyFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
+        let historyEntries: ReadonlyArray<unknown> = [];
         const answer = (turnId: string, text: string, generationStatus: string) => ({
           id: `answer-${turnId}`,
           turnId,
@@ -1001,7 +1002,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
                   : {}),
               };
             }
-            return { result: { items: [] } };
+            return { result: { items: historyEntries } };
           }
           return undefined;
         });
@@ -1221,6 +1222,39 @@ describe("Vibe adapter against an in-memory app-server", () => {
           status: "completed",
         });
         expect(yield* takeEvent("turn.terminal")).toMatchObject({ runOrdinal: 4 });
+
+        historyEntries = [
+          {
+            id: "prior-input",
+            type: "message",
+            role: "user",
+            turnId: "prior-turn",
+            content: [{ type: "text", text: "Earlier request" }],
+          },
+          {
+            id: "first-input",
+            type: "message",
+            role: "user",
+            turnId: "turn-1",
+            content: firstStart["message"],
+          },
+        ];
+        const earlierTurn = checkpointTurn(providerThread, "prior-turn", 1);
+        yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [earlierTurn, first],
+          target: {
+            type: "provider_turn",
+            providerTurn: earlierTurn,
+            appRunOrdinal: 1,
+            checkpointId: CheckpointId.make("rewind-before-instructions"),
+          },
+        });
+        expect(yield* takeRequest("session/rewind")).toMatchObject({ entryId: "first-input" });
+        yield* runtime.startTurn(input(5));
+        const nextStart = yield* takeRequest("turn/start");
+        const [nextPrompt] = nextStart["message"] as ReadonlyArray<{ readonly text?: string }>;
+        expect(nextPrompt?.text).toContain("<pull_request_linking>");
       }).pipe(Effect.provide(layerTest)),
     ),
   );
