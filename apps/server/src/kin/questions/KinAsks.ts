@@ -73,8 +73,8 @@ type AgentSource = {
 };
 type Open = {
   readonly orgId: KinOrgId;
+  /** The agent that asks, or, on a card Kin asks for itself, the agent whose chat it is in. */
   readonly agentId: KinAgentId;
-  readonly askerChatId: KinChatId;
   readonly to: Recipient;
   readonly about: ReadonlyArray<string>;
   /** Keys Kin adds from the turn's task; a confined turn replaces only its own chat's asks on them. */
@@ -82,11 +82,19 @@ type Open = {
   readonly dueAt?: number;
   readonly clientId: string;
 } & (
-  | (AgentSource & { readonly render?: never } & CardContent)
+  | (AgentSource & {
+      readonly askerChatId: KinChatId;
+      readonly render?: never;
+    } & CardContent)
   | ({
       readonly source: "host";
       readonly wakeupId?: never;
       readonly toolInput?: never;
+      /**
+       * The chat an agent asked from. Without one Kin asks for itself: no agent asked, so none is
+       * woken by the card and no agent's tools can find, replace, close or answer it.
+       */
+      readonly askerChatId?: KinChatId;
       /** Trusted server renderer: no turn payload may be captured here. */
       readonly render: () => CardContent;
     } & { readonly [K in keyof CardContent]?: never })
@@ -120,6 +128,8 @@ export type MootInput = {
 };
 type AskRow = {
   orgId: KinOrgId;
+  /** Who made it: an agent's tool, the host for an agent, or Kin for itself (`kin`). */
+  source: "agent" | "host" | "kin";
   askId: KinAskId;
   agentId: KinAgentId;
   askerChatId: KinChatId;
@@ -140,7 +150,7 @@ type AskRow = {
   answer: string | null;
   clientActionId: string | null;
 };
-const columns = `org_id AS "orgId", ask_id AS "askId", agent_id AS "agentId",
+const columns = `org_id AS "orgId", json_extract(request_key, '$[0]') AS source, ask_id AS "askId", agent_id AS "agentId",
   asker_chat_id AS "askerChatId", person_id AS "personId", recipient, chat_id AS "chatId",
   widget_id AS "widgetId", question, due_at AS "dueAt", expires_at AS "expiresAt",
   asked_at AS "askedAt", agent_name AS "agentName", person_name AS "personName",
@@ -178,8 +188,15 @@ const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
 const privateStampKey = (key: string) => "ask-private:" + key;
 const askStampKey = (askId: KinAskId) => `ask-source:${askId}`;
-type Request = Pick<Open, "orgId" | "agentId" | "askerChatId" | "to" | "clientId">;
+type Request = Pick<Open, "orgId" | "agentId" | "to" | "clientId"> & {
+  readonly askerChatId: KinChatId;
+};
 type ToolRequest = Request & AgentSource & { readonly toolInput: unknown };
+/** A card Kin asks for itself: the host made it from no asking chat. */
+const kinOwn = (input: Open | ToolRequest) =>
+  input.source === "host" && input.askerChatId === undefined;
+/** Rows an agent's own tools and context may see: never Kin's own cards. */
+const agentsOwn = `json_extract(request_key, '$[0]') <> 'kin'`;
 
 const personName = Effect.fn("KinAsks.personName")(function* (
   orgId: KinOrgId,
@@ -268,10 +285,15 @@ const make = Effect.gen(function* () {
                 ),
           ];
     const hash = NodeCrypto.createHash("sha256")
-      .update(stableStringify([input.askerChatId, recipient, content]))
+      .update(stableStringify([input.askerChatId ?? null, recipient, content]))
       .digest("hex");
-    const lane = input.source === "agent" ? input.wakeupId : input.askerChatId;
-    const key = yield* encodeStrings([input.source, lane, input.clientId, hash]);
+    const lane = input.source === "agent" ? input.wakeupId : (input.askerChatId ?? "");
+    const key = yield* encodeStrings([
+      kinOwn(input) ? "kin" : input.source,
+      lane,
+      input.clientId,
+      hash,
+    ]);
     const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND request_key = ${key}`;
     return { key, row };
@@ -310,6 +332,8 @@ const make = Effect.gen(function* () {
     ending: Ending | "due",
     now: number,
   ) {
+    // No agent asked Kin's own card, so none is told of it.
+    if (row.source === "kin") return;
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
     const outside = yield* storedStamp(row.orgId, askStampKey(row.askId));
@@ -465,7 +489,8 @@ const make = Effect.gen(function* () {
 
   const open = Effect.fn("KinAsks.open")(function* (input: Open) {
     const chat = yield* KinChatService;
-    const { orgId, agentId, askerChatId } = input;
+    const { orgId, agentId } = input;
+    const kin = kinOwn(input);
     if (input.source !== "agent" && (input.source !== "host" || typeof input.render !== "function"))
       return yield* notAllowed;
     const { outside, privatePerson } =
@@ -481,6 +506,7 @@ const make = Effect.gen(function* () {
     if (previous !== undefined) return { ...(yield* opened(previous)), retry: true as const };
     if (Option.isNone(queue)) return yield* unavailable;
 
+    const asked = input.askerChatId;
     const [agent] = yield* sql<{
       agentName: string;
       ownerPersonId: KinPersonId;
@@ -489,10 +515,15 @@ const make = Effect.gen(function* () {
       SELECT COALESCE(l.name, a.display_name) AS "agentName", a.owner_person_id AS "ownerPersonId",
         l.thread_id AS "threadId" FROM kin_leads l JOIN kin_agents a
         ON a.org_id = l.org_id AND a.agent_id = l.agent_id AND a.retired_at IS NULL
-      JOIN kin_chat_members m ON m.org_id = a.org_id AND m.agent_id = a.agent_id
-        AND m.chat_id = ${askerChatId} AND m.left_at IS NULL
-      JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id AND c.archived_at IS NULL
-      WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} AND l.thread_id IS NOT NULL`;
+      WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} AND l.thread_id IS NOT NULL
+        ${
+          asked === undefined
+            ? sql``
+            : sql`AND EXISTS (SELECT 1 FROM kin_chat_members m JOIN kin_chats c
+                ON c.org_id = m.org_id AND c.chat_id = m.chat_id AND c.archived_at IS NULL
+                WHERE m.org_id = a.org_id AND m.agent_id = a.agent_id AND m.chat_id = ${asked}
+                  AND m.left_at IS NULL)`
+        }`;
     if (agent === undefined) return yield* notFound;
     const notAPerson =
       "That's a question for the group: write it in the chat. A card asks one person.";
@@ -528,7 +559,11 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
     const confined = outside !== undefined || privatePerson !== null;
-    const seen = confined ? sql`AND chat_id = ${askerChatId}` : sql``;
+    const seen = confined ? sql`AND chat_id = ${asked}` : sql``;
+    // Kin's own cards and an agent's asks never count against, or replace, each other.
+    const sameMaker = kin
+      ? sql`AND json_extract(request_key, '$[0]') = 'kin'`
+      : sql`AND ${sql.literal(agentsOwn)}`;
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
         FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
@@ -541,14 +576,16 @@ const make = Effect.gen(function* () {
           `This ask was dismissed. Ask again on or after ${day(dismissed.until)}.`,
         );
     }
-    const existing = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+    const existing = kin
+      ? []
+      : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
-        AND person_id = ${personId} ${seen} AND ending IS NULL ORDER BY serial`;
+        AND person_id = ${personId} ${seen} ${sameMaker} AND ending IS NULL ORDER BY serial`;
     const openOn = (list: ReadonlyArray<string>) =>
       list.length === 0
         ? Effect.succeed([])
         : sql<AskRow>`SELECT ${sql.literal(columns)}
-      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId} ${seen}
+      FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId} ${seen} ${sameMaker}
         AND ending IS NULL
         AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(list)})
       ORDER BY serial`;
@@ -565,6 +602,7 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
+    const askerChatId = asked ?? home.chatId;
     if ((outside !== undefined || privatePerson !== null) && home.chatId !== askerChatId)
       return yield* notAllowed;
     const { zone, work } = yield* personClock(orgId, personId);
@@ -783,7 +821,12 @@ const make = Effect.gen(function* () {
     if (option === undefined) return yield* invalid("Unknown option.");
     const sealed = yield* planFor({ ...row, optionId: option.optionId });
     if (input.via === "words") {
-      if (row.protected === 1 || row.agentId !== input.agentId || sealed !== undefined)
+      if (
+        row.protected === 1 ||
+        row.source === "kin" ||
+        row.agentId !== input.agentId ||
+        sealed !== undefined
+      )
         return yield* notAllowed;
       const [card] = yield* sql<{ seq: number }>`SELECT seq FROM kin_messages
         WHERE org_id = ${row.orgId} AND message_id = ${widget.messageId}`;
@@ -898,7 +941,7 @@ const make = Effect.gen(function* () {
           ? sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.value.toUpperCase()})`
           : sql`question = ${input.value}`;
     const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(agentsOwn)}
         AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector}
         ${input.inChat === undefined ? sql`` : sql`AND chat_id = ${input.inChat}`} ORDER BY serial`;
     return yield* Effect.filter(rows, (row) =>
@@ -921,7 +964,8 @@ const make = Effect.gen(function* () {
         ? sql`ask_id = ${input.askId}`
         : sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.about.trim().toUpperCase()})`;
     const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ending IS NULL AND ${selector} ORDER BY serial`;
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(agentsOwn)}
+        AND ending IS NULL AND ${selector} ORDER BY serial`;
     const now = yield* Clock.currentTimeMillis;
     for (const row of rows)
       yield* end(row, "withdrawn", now, {
@@ -1028,7 +1072,7 @@ export const openAskLines = Effect.fn("KinAsks.openLines")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const target = yield* personOfChat(input.orgId, input.chatId);
   const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-    WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
+    WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(agentsOwn)}
       AND ending IS NULL AND (asker_chat_id = ${input.chatId} OR chat_id = ${input.chatId})
     ORDER BY asked_at DESC, serial DESC LIMIT 8`;
   const lines = rows.map((row) =>
@@ -1040,6 +1084,7 @@ export const openAskLines = Effect.fn("KinAsks.openLines")(function* (input: {
   if (target === undefined || !(yield* ownerLevel(input.orgId, target))) return lines;
   const owners = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
     WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ending IS NULL
+      AND ${sql.literal(agentsOwn)}
       AND recipient = 'owner_level' AND asker_chat_id <> ${input.chatId}
       AND chat_id <> ${input.chatId}
     ORDER BY asked_at DESC, serial DESC LIMIT 8`;
@@ -1063,7 +1108,7 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
     WHERE org_id = ${input.orgId} AND ask_id = ${input.askId} AND agent_id = ${input.agentId}
-      AND (chat_id = ${input.chatId} OR asker_chat_id = ${input.chatId})
+      AND ${sql.literal(agentsOwn)} AND (chat_id = ${input.chatId} OR asker_chat_id = ${input.chatId})
       AND EXISTS (SELECT 1 FROM kin_chats c JOIN kin_chat_members m
         ON c.org_id = m.org_id AND c.chat_id = m.chat_id
         WHERE c.org_id = ${input.orgId} AND c.chat_id = ${input.chatId}

@@ -25,7 +25,7 @@ import { keySentClientId } from "../chat/keySent.ts";
 import { DAY_MS } from "../durations.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
-import { askTurnText, inheritAskPrivacy } from "./KinAsks.ts";
+import { askTurnText, inheritAskPrivacy, type KinAsks, openAskLines } from "./KinAsks.ts";
 
 import {
   agentId,
@@ -77,6 +77,29 @@ const payment: PaymentPlan = {
   owedAfterMinor: 0,
   draw,
 };
+/** A card Kin asks for itself: made by the host, from no asking chat. */
+const kinCard = (
+  asks: KinAsks["Service"],
+  opts: {
+    readonly to?: Parameters<KinAsks["Service"]["open"]>[0]["to"];
+    readonly about?: ReadonlyArray<string>;
+    readonly clientId?: string;
+    readonly question?: string;
+  } = {},
+) =>
+  asks.open({
+    source: "host",
+    orgId,
+    agentId,
+    to: opts.to ?? zoya.personId,
+    about: opts.about ?? ["P-9"],
+    clientId: opts.clientId ?? "kin-card",
+    render: () => ({
+      question: opts.question ?? "Is P-9 still on track?",
+      options: [{ label: "Yes" }, { label: "No" }],
+    }),
+  });
+
 const writer = {
   actor: { _tag: "person", personId: rhea.personId },
   via: "owner",
@@ -1144,5 +1167,70 @@ it.effect(
         yield* sql`SELECT state FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId}`,
         [{ state: "heads_up" }],
       );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a card Kin asks for itself wakes no agent, and no agent route finds, replaces, closes or answers it",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, sql } = yield* seed();
+      const told = (askIds: ReadonlyArray<string>) =>
+        sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+          WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`.pipe(
+          Effect.map((rows) => rows.filter(({ key }) => askIds.includes(key.split(":")[1]!))),
+        );
+      const card = yield* kinCard(asks);
+      const { chatId, widget } = yield* asks.read(card.askId, [zoya]);
+
+      // Finance's turn in Zoya's chat, through kin_ask: by id, key or words the card isn't its own.
+      const lead = yield* askTurn("Is P-9 on track?", chatId, zoya);
+      const call = (input: Parameters<typeof askQuestion>[2]) =>
+        inAskTurn(lead, "kin_ask", input, (turn, here) => askQuestion(turn, here, input));
+      for (const close of [card.askId, "P-9", "Is P-9 still on track?"]) {
+        assert.strictEqual(
+          (yield* call({ close }).pipe(Effect.flip)).message,
+          "No open ask of yours matches; use an id from Waiting.",
+        );
+        assert.strictEqual(
+          (yield* call({ close, answer: "Is P-9 on track?" }).pipe(Effect.flip)).message,
+          "No open ask of yours matches; use an id from Waiting.",
+        );
+      }
+      // Its own ask on the same key stands beside Kin's card and replaces nothing.
+      const own = yield* call({
+        to: "Zoya",
+        question: "Which day does P-9 ship?",
+        answers: [{ label: "Monday" }, { label: "Tuesday" }],
+        about: ["P-9"],
+      });
+      assert.isNull((yield* asks.read(card.askId, [zoya])).widget.closedAt);
+      const lines = yield* openAskLines({ orgId, agentId, chatId });
+      assert.deepStrictEqual(
+        lines.map((line) => line.split(":")[0]),
+        [own.askId],
+      );
+
+      // Due, a tap, a record moot and an expiry: none of them wakes an agent.
+      const moot = yield* kinCard(asks, { about: ["P-10"], clientId: "kin-moot" });
+      const late = yield* kinCard(asks, { about: ["P-11"], clientId: "kin-late" });
+      const [times] = yield* sql<{ due: number; expires: number }>`SELECT due_at AS due,
+          expires_at AS expires FROM kin_asks WHERE ask_id = ${late.askId}`;
+      assert.isAtLeast(yield* asks.due(orgId, times!.due), 3);
+      yield* chat.act(zoya, tap(widget));
+      yield* asks.moot({ orgId, reason: { kind: "record", key: "P-10", state: "done" } });
+      yield* asks.expire(orgId, times!.expires);
+      assert.deepStrictEqual(
+        yield* sql<{ id: string; ending: string | null }>`SELECT ask_id AS id, ending
+          FROM kin_asks WHERE ask_id IN (${card.askId}, ${moot.askId}, ${late.askId})
+          ORDER BY serial`,
+        [
+          { id: card.askId, ending: "answered" },
+          { id: moot.askId, ending: "moot" },
+          { id: late.askId, ending: "expired" },
+        ],
+      );
+      assert.deepStrictEqual(yield* told([card.askId, moot.askId, late.askId]), []);
+      assert.isNotEmpty(yield* told([own.askId]));
     }).pipe(Effect.provide(layer)),
 );
