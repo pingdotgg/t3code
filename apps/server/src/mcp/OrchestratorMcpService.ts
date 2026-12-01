@@ -169,6 +169,20 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function promptTitle(prompt: string): string {
+  const line = prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
+  if (line.length <= 80) return line;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let title = "";
+  for (const { segment } of titleGraphemes.segment(line)) {
+    if (title.length + segment.length > 80) break;
+    title += segment;
+  }
+  return title;
+}
+
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -318,7 +332,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
  * get a short list by default and search for the rest. These providers have
  * small official catalogs, so all their current models are listed.
  */
-const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse", "grok"]);
+const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
 /**
@@ -2519,10 +2533,7 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
-      // Never end on a lone high surrogate, which renders as a broken character.
-      const derivedTitle = (input.prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "")
-        .slice(0, 80)
-        .replace(/[\uD800-\uDBFF]$/, "");
+      const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
       // Scope the idempotency key by provider session so two callers
@@ -3046,8 +3057,26 @@ const make = Effect.gen(function* () {
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
       ) {
-        // A plain project folder has no commit of its own; `HEAD` leaves each repository on its default branch.
-        workspaceStrategy = { type: "worktree", baseRef: "HEAD" };
+        const repositories = yield* threadLaunch
+          .childWorktreeRepositories({
+            projectId: parent.thread.projectId,
+            parentWorktreePath: parent.thread.worktreePath,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "invalid_request",
+                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+              ),
+            ),
+          );
+        // A plain project folder has no commit of its own: each repository starts from the
+        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: parent.thread.branch ?? "HEAD",
+          ...(repositories === undefined ? {} : { repositories }),
+        };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
