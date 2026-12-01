@@ -482,11 +482,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
-    bodyText,
-    draftMessage,
-    Platform.OS === "ios" && isFocused,
-  );
+  const compactEditor = useCompactComposerEditor(bodyText, draftMessage, isFocused);
   const showsCompactDictation = isVoiceInputPresented;
   const isToolbarVisible = isVoiceInputPresented;
   const hasEditingAttachments =
