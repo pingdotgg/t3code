@@ -20,8 +20,8 @@ import {
 
 const DETAIL_SCOPE = "thread-details";
 
-const detailIsUnavailable = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
-  result.waiting || result._tag === "Failure";
+const detailFailed = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  result._tag === "Failure";
 
 function LinkedNoteRow({
   link,
@@ -35,17 +35,17 @@ function LinkedNoteRow({
   const { environmentId } = threadRef;
   const { projectId, tracker, host, scope, key } = link;
   const cachedDetail = useLinkedIssueDetail(environmentId, link, DETAIL_SCOPE);
-  // The shared detail reader can return a previous success during refreshes and failures.
-  const unavailable = useEnvironmentQuerySelector(
+  // The shared detail reader keeps returning the previous success after a failed refresh.
+  const failed = useEnvironmentQuerySelector(
     cachedDetail
       ? issueEnvironment.detail(
           { environmentId, input: { projectId, tracker, host, scope, key } },
           DETAIL_SCOPE,
         )
       : null,
-    detailIsUnavailable,
+    detailFailed,
   );
-  const detail = unavailable ? null : cachedDetail;
+  const detail = failed ? null : cachedDetail;
   const state = detail ? issueStatePresentation(noteIssueState(detail.state.name)) : null;
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const content = (
@@ -92,18 +92,23 @@ export function ThreadDetailsNoteRows({
         </span>
         <ChevronDownIcon
           aria-hidden
-          className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, "group-aria-expanded:rotate-180")}
+          className={cn(
+            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+            "-rotate-90 group-aria-expanded:rotate-0",
+          )}
         />
       </CollapsibleTrigger>
-      <CollapsiblePanel animate={false} data-thread-details-issue-list>
-        {notes.map((link) => (
-          <LinkedNoteRow
-            key={threadIssueKeyOf(link)}
-            link={link}
-            threadRef={threadRef}
-            onOpenNote={onOpenNote}
-          />
-        ))}
+      <CollapsiblePanel animate={false}>
+        <div className="ps-5" data-thread-details-issue-list>
+          {notes.map((link) => (
+            <LinkedNoteRow
+              key={threadIssueKeyOf(link)}
+              link={link}
+              threadRef={threadRef}
+              onOpenNote={onOpenNote}
+            />
+          ))}
+        </div>
       </CollapsiblePanel>
     </Collapsible>
   );

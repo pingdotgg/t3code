@@ -15,7 +15,8 @@ import { NotePreviewCard, NotePreviewHoverCard } from "./NotePreviewCard";
 import type { NotePreviewData } from "./notePreviewData";
 
 const TITLE = "Tighten the release checklist";
-const BODY = "Check **upgrade logs** before tagging.\n<draft>Keep the draft private.</draft>";
+const BODY = `# ${TITLE}\n\nCheck **upgrade logs** before tagging.\n\n- Keep [the draft](https://example.com/draft) private.`;
+const EXCERPT = "Check upgrade logs before tagging. Keep the draft private.";
 const REPOSITORY = "acme/widgets";
 const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
 const UNREADABLE_IMAGE = "data:image/png,unreadable";
@@ -64,9 +65,8 @@ it("shows the note title, state glyph and name, repository, plain body, images a
     const repository = screen.getByText(REPOSITORY, { exact: true });
     await expect.element(repository).toHaveClass("font-mono");
     expect(repository.element().parentElement).toHaveTextContent("In progress · acme/widgets");
-    const body = screen.getByText(/Check \*\*upgrade logs\*\*/);
+    const body = screen.getByText(EXCERPT, { exact: true });
     await expect.element(body).toHaveClass("line-clamp-5");
-    expect(body.element().textContent).toBe(BODY);
     expect(body.element().children).toHaveLength(0);
     const image = screen.getByRole("img", { name: "release-diagram.gif" });
     const bitmap = image.element().querySelector("img")!;
@@ -74,8 +74,8 @@ it("shows the note title, state glyph and name, repository, plain body, images a
     await expect.element(page.elementLocator(bitmap)).toBeVisible();
     expect(bitmap).toHaveAttribute("src", PIXEL);
     expect(bitmap).toHaveClass("object-cover");
-    const timestamp = screen.getByText("As sent at 13:07", { exact: true });
-    expect(timestamp.element().closest("footer")).toHaveTextContent("As sent at 13:07");
+    const timestamp = screen.getByText(/^As sent at Nov 23, 2026, 13:07$/);
+    expect(timestamp.element().closest("footer")).not.toBeNull();
     expect(timestamp.element().closest("footer")?.previousElementSibling).toHaveAttribute(
       "data-slot",
       "separator",
@@ -85,33 +85,57 @@ it("shows the note title, state glyph and name, repository, plain body, images a
   }
 });
 
-it("appends an ellipsis to the end of a truncated body", async () => {
+it("ends a long or truncated body with a single ellipsis", async () => {
   const body = "x".repeat(48_000);
   await using screen = await render(<NotePreviewCard note={{ ...NOTE, body, truncated: true }} />);
 
   const paragraph = screen.getByText(/^xxx/).element();
-  expect(paragraph.textContent).toBe(`${body}…`);
+  expect(paragraph.textContent).toMatch(/^x+…$/);
+  expect(paragraph.textContent!.length).toBeLessThan(1_000);
   expect(paragraph).toHaveClass("line-clamp-5", "wrap-anywhere");
 });
 
-it.each([
-  { day: 22, year: 2026, label: "As sent at yesterday at 1:07 PM" },
-  { day: 21, year: 2026, label: "As sent at 11/21 1:07 PM" },
-  { day: 23, year: 2025, label: "As sent at 11/23/2025 1:07 PM" },
-])("formats older send times as the chat row does ($label)", async ({ day, year, label }) => {
-  using _clock = fakeTimers({ now: new Date(2026, 10, 23, 15, 0) });
-  const previous = getClientSettings();
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" });
-  try {
-    await using screen = await render(
-      <NotePreviewCard note={{ ...NOTE, sentAt: new Date(year, 10, day, 13, 7).toISOString() }} />,
-    );
+it("ends a short truncated body with an ellipsis", async () => {
+  await using screen = await render(
+    <NotePreviewCard note={{ ...NOTE, body: "Short body", truncated: true }} />,
+  );
 
-    await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
-  } finally {
-    __setClientSettingsForTests(previous);
-  }
+  await expect.element(screen.getByText("Short body…", { exact: true })).toBeVisible();
 });
+
+it("keeps a heading that differs from the title and drops markup", async () => {
+  await using screen = await render(
+    <NotePreviewCard note={{ ...NOTE, body: "# Rollout notes\n\nShip `widgets` first." }} />,
+  );
+
+  await expect
+    .element(screen.getByText("Rollout notes Ship widgets first.", { exact: true }))
+    .toBeVisible();
+});
+
+it.each([
+  { day: 22, year: 2026, label: /^As sent at Nov 22, 2026, 1:07\sPM$/ },
+  { day: 21, year: 2026, label: /^As sent at Nov 21, 2026, 1:07\sPM$/ },
+  { day: 23, year: 2025, label: /^As sent at Nov 23, 2025, 1:07\sPM$/ },
+])(
+  "formats older send times as an absolute date and time ($label)",
+  async ({ day, year, label }) => {
+    using _clock = fakeTimers({ now: new Date(2026, 10, 23, 15, 0) });
+    const previous = getClientSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" });
+    try {
+      await using screen = await render(
+        <NotePreviewCard
+          note={{ ...NOTE, sentAt: new Date(year, 10, day, 13, 7).toISOString() }}
+        />,
+      );
+
+      await expect.element(screen.getByText(label)).toBeVisible();
+    } finally {
+      __setClientSettingsForTests(previous);
+    }
+  },
+);
 
 it("updates the preview when the user's timestamp setting changes", async () => {
   using _clock = fakeTimers({ now: new Date(2026, 10, 23, 15, 0) });
@@ -121,9 +145,9 @@ it("updates the preview when the user's timestamp setting changes", async () => 
     await using screen = await render(
       <NotePreviewCard note={{ ...NOTE, sentAt: new Date(2026, 10, 23, 13, 7).toISOString() }} />,
     );
-    await expect.element(screen.getByText("As sent at 13:07", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(/^As sent at .*13:07$/)).toBeVisible();
     await act(() => persistClientSettingsPatch({ timestampFormat: "12-hour" }, async () => {}));
-    await expect.element(screen.getByText("As sent at 1:07 PM", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(/^As sent at .*1:07\sPM$/)).toBeVisible();
   } finally {
     __setClientSettingsForTests(previous);
   }
@@ -295,7 +319,7 @@ it("omits the meta line when both state and repository are absent", async () => 
   );
 
   const title = screen.getByText(TITLE, { exact: true }).element();
-  expect(title.parentElement?.nextElementSibling?.textContent).toBe(BODY);
+  expect(title.parentElement?.nextElementSibling?.textContent).toBe(EXCERPT);
 });
 
 it.each(["", " \n "])(

@@ -1,12 +1,13 @@
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 import { ImageIcon, NotebookPenIcon } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
+import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import { issueStatePresentation } from "../../issue/issuePresentation";
+import { markdownExcerpt } from "../../pullRequest/pullRequestDetail.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../../ui/preview-card";
 import { Separator } from "../../ui/separator";
 import type { NotePreviewData, NotePreviewImage } from "./notePreviewData";
@@ -35,6 +36,18 @@ function NotePreviewThumbnail({ image }: { image: NotePreviewImage }) {
   );
 }
 
+const LEADING_HEADING = /^\s*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/u;
+
+function noteExcerpt(note: NotePreviewData): string {
+  const heading = LEADING_HEADING.exec(note.body);
+  const body =
+    heading !== null && heading[1]!.trim() === note.title.trim()
+      ? note.body.slice(heading[0].length)
+      : note.body;
+  const excerpt = markdownExcerpt(body) ?? "";
+  return note.truncated && excerpt !== "" && !excerpt.endsWith("…") ? `${excerpt}…` : excerpt;
+}
+
 export function NotePreviewCard({
   note,
   action,
@@ -43,11 +56,9 @@ export function NotePreviewCard({
   action?: ReactNode;
 }): ReactElement {
   const gt = useGT();
-  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const time = note.sentAt
-    ? formatDayAwareTimestamp(note.sentAt, timestampFormat, undefined, undefined, m)
-    : "";
+  const time = note.sentAt ? formatDateTimeTimestamp(note.sentAt, timestampFormat) : "";
+  const excerpt = noteExcerpt(note);
   const state = note.state === null ? null : issueStatePresentation(note.state);
   const repository = note.repository;
   const hasAction = action != null && typeof action !== "boolean";
@@ -75,10 +86,9 @@ export function NotePreviewCard({
           {repository !== null ? <span className="truncate font-mono">{repository}</span> : null}
         </div>
       ) : null}
-      {note.body.trim() !== "" ? (
-        <p className="line-clamp-5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted-foreground">
-          {note.body}
-          {note.truncated ? "…" : null}
+      {excerpt !== "" ? (
+        <p className="line-clamp-5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+          {excerpt}
         </p>
       ) : null}
       {note.images.length > 0 ? (

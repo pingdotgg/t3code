@@ -317,44 +317,60 @@ it("keeps the linked title when a pending detail read ends without detail", asyn
   expectLinkedTitleWithoutState(screen, checklist.title);
 });
 
-it.each([
-  ["is pending", AsyncResult.waiting(AsyncResult.success(completedChecklist))],
-  [
-    "fails",
-    AsyncResult.fail(new Error("Note file is unavailable"), {
-      previousSuccess: Option.some(AsyncResult.success(completedChecklist)),
-    }),
-  ],
-] as const)(
-  "uses the linked title when a refresh %s with cached detail",
-  async (_status, result) => {
-    setup();
-    const query = Atom.make<AsyncResult.AsyncResult<NoteDetail, Error>>(
-      AsyncResult.success(completedChecklist),
-    );
-    readDetailQuery.mockReturnValue(query);
-    readDetail.mockReturnValue(completedChecklist);
-    await using screen = await render(
-      <AppAtomRegistryProvider>
-        <ThreadDetailsNoteRows links={[checklist]} threadRef={threadRef} />
-      </AppAtomRegistryProvider>,
-    );
-    await expect
-      .element(screen.getByText("Tighten the release checklist", { exact: true }))
-      .toBeVisible();
-    expect(readDetailQuery).toHaveBeenCalledWith(
-      {
-        environmentId: threadRef.environmentId,
-        input: { projectId, tracker: "notes", host: "notes", scope: "notes", key: "123" },
-      },
-      "thread-details",
-    );
+async function renderWithDetailQuery() {
+  setup();
+  const query = Atom.make<AsyncResult.AsyncResult<NoteDetail, Error>>(
+    AsyncResult.success(completedChecklist),
+  );
+  readDetailQuery.mockReturnValue(query);
+  readDetail.mockReturnValue(completedChecklist);
+  const screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadDetailsNoteRows links={[checklist]} threadRef={threadRef} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByText("Tighten the release checklist", { exact: true }))
+    .toBeVisible();
+  expect(readDetailQuery).toHaveBeenCalledWith(
+    {
+      environmentId: threadRef.environmentId,
+      input: { projectId, tracker: "notes", host: "notes", scope: "notes", key: "123" },
+    },
+    "thread-details",
+  );
+  return { screen, query };
+}
 
-    await act(() => appAtomRegistry.set(query, result));
-    expectLinkedTitleWithoutState(screen, checklist.title);
-    expect(screen.getByText("Tighten the release checklist", { exact: true }).query()).toBeNull();
-  },
-);
+it("keeps the cached title and state while a refresh is pending", async () => {
+  const { screen, query } = await renderWithDetailQuery();
+  await using _screen = screen;
+
+  await act(() =>
+    appAtomRegistry.set(query, AsyncResult.waiting(AsyncResult.success(completedChecklist))),
+  );
+  await expect
+    .element(screen.getByText("Tighten the release checklist", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText("Done", { exact: true })).toBeVisible();
+  expect(screen.getByText(checklist.title, { exact: true }).query()).toBeNull();
+});
+
+it("uses the linked title when a refresh fails with cached detail", async () => {
+  const { screen, query } = await renderWithDetailQuery();
+  await using _screen = screen;
+
+  await act(() =>
+    appAtomRegistry.set(
+      query,
+      AsyncResult.fail(new Error("Note file is unavailable"), {
+        previousSuccess: Option.some(AsyncResult.success(completedChecklist)),
+      }),
+    ),
+  );
+  expectLinkedTitleWithoutState(screen, checklist.title);
+  expect(screen.getByText("Tighten the release checklist", { exact: true }).query()).toBeNull();
+});
 
 it("collapses on click and reopens from the keyboard", async () => {
   setup();
@@ -378,6 +394,27 @@ it("collapses on click and reopens from the keyboard", async () => {
   await expect.element(header).toHaveAttribute("aria-expanded", "true");
   await expect.element(checklistTitle).toBeVisible();
   await expect.element(examplesTitle).toBeVisible();
+});
+
+it("nests the note rows under the Notes header and points its chevron down when open", async () => {
+  setup();
+  await using screen = await render(
+    <ThreadDetailsNoteRows links={[checklist]} threadRef={threadRef} />,
+  );
+  const header = screen.getByRole("button", { name: "Notes 1", exact: true });
+  const headerIcon = header.element().querySelector("svg.lucide-notebook-pen")!;
+  const rowIcon = screen.container.querySelector(
+    "[data-thread-details-issue-list] svg",
+  ) as SVGElement;
+  expect(
+    rowIcon.getBoundingClientRect().left - headerIcon.getBoundingClientRect().left,
+  ).toBeGreaterThanOrEqual(16);
+
+  const chevron = header.element().querySelector("svg.lucide-chevron-down")!;
+  expect(getComputedStyle(chevron).rotate).not.toBe("-90deg");
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  expect(getComputedStyle(chevron).rotate).toBe("-90deg");
 });
 
 it("leaves note rows outside the tab order when no open handler is provided", async () => {

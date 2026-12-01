@@ -143,6 +143,53 @@ it("excludes another note's image even when the notes share a slug prefix", () =
   ).toEqual([{ id: "diagram", name: "release-diagram.png", previewUrl: "/assets/diagram" }]);
 });
 
+const remapped = (record: ComposerContextRecord, attachmentId: string): ComposerContextRecord =>
+  ({ ...record, attachmentId }) as ComposerContextRecord;
+
+it("keeps an image on its own note after the send gives the record a new attachment ID", () => {
+  const { note, files } = noteSnapshotRecords(ref, { ...snapshot, attachments: [diagram] });
+  const sentFiles = files.map((record) => remapped(record, "sent-diagram"));
+
+  expect(sentFiles[0]?.contextId).toBe(files[0]?.contextId);
+  expect(
+    preview(
+      note,
+      [note, ...sentFiles],
+      [{ ...diagramImage, id: "sent-diagram", previewUrl: "/assets/sent-diagram" }],
+    )?.images,
+  ).toEqual([
+    { id: "sent-diagram", name: "release-diagram.png", previewUrl: "/assets/sent-diagram" },
+  ]);
+});
+
+it("gives each note only its own images after the send gives the records new attachment IDs", () => {
+  const first = noteSnapshotRecords(
+    { ...ref, key: "alpha-checklist" },
+    { ...snapshot, attachments: [diagram] },
+  );
+  const second = noteSnapshotRecords(
+    { ...ref, key: "beta-checklist" },
+    { ...snapshot, attachments: [logs] },
+  );
+  const records = [
+    first.note,
+    ...first.files.map((record) => remapped(record, "sent-1")),
+    second.note,
+    ...second.files.map((record) => remapped(record, "sent-2")),
+  ];
+  const images = [
+    { ...diagramImage, id: "sent-1", previewUrl: "/assets/first" },
+    { ...diagramImage, id: "sent-2", previewUrl: "/assets/second" },
+  ];
+
+  expect(preview(first.note, records, images)?.images).toEqual([
+    { id: "sent-1", name: "release-diagram.png", previewUrl: "/assets/first" },
+  ]);
+  expect(preview(second.note, records, images)?.images).toEqual([
+    { id: "sent-2", name: "logs.png", previewUrl: "/assets/second" },
+  ]);
+});
+
 it("excludes the note's file records and ordinary image records", () => {
   const { note, files } = noteSnapshotRecords(ref, {
     ...snapshot,

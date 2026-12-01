@@ -124,7 +124,7 @@ async function focusChip(element: Element) {
   await act(() => vi.advanceTimersByTimeAsync(350));
 }
 
-it("renders the snapshot title and notebook tint inside the sent message bubble", async () => {
+it("renders the snapshot title with the icon inheriting the chip's message ink inside the sent message bubble", async () => {
   const { note } = noteSnapshotRecords(noteRef, {
     title,
     state: preview.state,
@@ -140,8 +140,9 @@ it("renders the snapshot title and notebook tint inside the sent message bubble"
   expect(chip).toHaveAttribute("data-slot", "context-chip");
   expect(chip).toHaveAttribute("data-markdown-copy", copyMarkdown);
   expect(chip).not.toHaveAttribute("data-context-unresolved");
+  expect(getComputedStyle(chip).color).toBe("rgb(0, 0, 255)");
   expect(getComputedStyle(chip.querySelector(".lucide-notebook-pen")!).color).toBe(
-    "rgb(122, 90, 0)",
+    "rgb(0, 0, 255)",
   );
 
   await focusChip(chip);
@@ -186,6 +187,48 @@ it("uses the message image URL when rendering the saved note attachment", async 
   expect(previewPopups()).toHaveLength(1);
   const card = page.elementLocator(previewPopups()[0]!);
   expect(card.getByRole("img").elements()).toHaveLength(1);
+  expect(
+    card.getByRole("img", { name: "Publishing diagram.gif" }).element().querySelector("img"),
+  ).toHaveAttribute("src", pixel);
+});
+
+it("shows the thumbnail for a note whose image records took new attachment IDs on send", async () => {
+  const { note, files } = noteSnapshotRecords(noteRef, {
+    title,
+    state: preview.state,
+    repository,
+    body,
+    attachments: [
+      {
+        attachmentId: "draft-diagram",
+        name: "Publishing diagram.gif",
+        kind: "image",
+        mimeType: "image/gif",
+        sizeBytes: 43,
+      },
+    ],
+  });
+  const sentFiles = files.map(
+    (record) => ({ ...record, attachmentId: "sent-diagram" }) as ComposerContextRecord,
+  );
+  await using screen = await renderMessage(
+    [note, ...sentFiles],
+    [
+      {
+        id: "sent-diagram",
+        name: "diagram.gif",
+        type: "image",
+        mimeType: "image/gif",
+        sizeBytes: 43,
+        previewUrl: pixel,
+      },
+    ],
+  );
+  using _timers = fakeTimers();
+
+  await focusChip(screen.getByRole("button", { name: `Note, ${title}` }).element());
+
+  const card = page.elementLocator(previewPopups()[0]!);
   expect(
     card.getByRole("img", { name: "Publishing diagram.gif" }).element().querySelector("img"),
   ).toHaveAttribute("src", pixel);

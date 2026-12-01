@@ -349,7 +349,7 @@ function UserMessageNoteChip(props: {
       data-slot="context-chip"
       data-markdown-copy={props.copyMarkdown}
     >
-      <NotebookPenIcon aria-hidden className="text-(--context-chip-note)" />
+      <NotebookPenIcon aria-hidden />
       <ContextChipLabel>{label}</ContextChipLabel>
     </ContextChip>
   );
