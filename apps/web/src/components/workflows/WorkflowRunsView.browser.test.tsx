@@ -14,6 +14,7 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { initializeI18n } from "~/i18n/initializeI18n";
 import { render } from "../../../test/render";
+import { useRightPanelStore } from "../../rightPanelStore";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowRunsView } from "./WorkflowRunsView";
 
@@ -353,6 +354,38 @@ describe("WorkflowRunsView", () => {
     await expect.element(screen.getByRole("article", { name: "Release 1.2" })).toBeVisible();
   });
 
+  it("keeps the run picked before the panel was hidden until it disappears", async () => {
+    const fallback = run({ runId: "fallback", title: "Fallback report", status: "completed" });
+    const picked = run({
+      runId: "picked",
+      title: "Picked report",
+      status: "completed",
+      updatedAt: at(6),
+    });
+    setup({ runs: [fallback, picked], questions: [] });
+    await using _desktop = await desktop();
+    // The panel is left hidden, which the tests after this one do not expect.
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
+    await using screen = await render(page(picked.runId));
+    await screen.getByRole("button", { name: "Close Picked report" }).click();
+    await screen.rerender(page());
+
+    const runs = screen.getByRole("navigation", { name: "Workflow runs" });
+    await expect
+      .element(runs.getByRole("button", { name: /Picked report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect
+      .element(runs.getByRole("button", { name: /Fallback report/ }))
+      .not.toHaveAttribute("aria-current");
+
+    setup({ runs: [fallback], questions: [] });
+    await screen.rerender(page());
+    await expect
+      .element(runs.getByRole("button", { name: /Fallback report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+  });
+
   it("says a linked run is not here where nothing has run yet", async () => {
     setup({ runs: [], questions: [] });
     const select = vi.fn();
@@ -387,7 +420,7 @@ describe("WorkflowRunsView", () => {
       .getByRole("button", { name: "#101 Wrong minutes" });
     await row.click();
 
-    expect(reference).toHaveBeenCalledWith("fix", subject);
+    expect(reference).toHaveBeenCalledWith("fix", subject, row.element());
   });
 
   it("marks a thread subject as open beside its run, and a subject's state as unknown", async () => {
@@ -546,7 +579,7 @@ describe("WorkflowRunsView", () => {
     const onRun = touched.getByRole("button", { name: "#101 Wrong minutes" });
     await expect.element(onRun).toMatchTextContent(/^#101$/);
     await onRun.click();
-    expect(reference).toHaveBeenCalledWith("fix", issue101);
+    expect(reference).toHaveBeenCalledWith("fix", issue101, onRun.element());
     // This client is not connected to the linked environment, so there is nothing to open.
     await flow.getByRole("button", { name: /implement/ }).click();
     await expect
