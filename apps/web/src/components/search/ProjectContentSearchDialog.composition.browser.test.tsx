@@ -76,7 +76,9 @@ it("ignores composing keys in the search", async () => {
 });
 
 it("keeps typing in the search after clicking an option toggle", async () => {
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+  await using _screen = await render(
+    <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Close" />,
+  );
   const input = page.getByRole("combobox");
   const matchCase = page.getByRole("button", { name: "Match case" });
 

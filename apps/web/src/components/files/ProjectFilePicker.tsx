@@ -157,11 +157,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
-  // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
-    ? highlightedItemValue
-    : (items[0]?.value ?? null);
-
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, messages);
   // `autoHighlight="always"` highlights the first row without reporting it, so
   // a stale or cleared value falls back to that row.
