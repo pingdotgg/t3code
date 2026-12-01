@@ -90,7 +90,7 @@ const turnRunning = (turnId: string) =>
 /** Starts a run in `thread` and returns what the reactor steered and dispatched. */
 const deliverTo = (
   thread: OrchestrationV2AppThread,
-  input: { readonly steerFails?: boolean } = {},
+  input: { readonly steerFails?: boolean; readonly failMessageIds?: ReadonlySet<string> } = {},
 ) =>
   Effect.gen(function* () {
     const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
@@ -115,7 +115,7 @@ const deliverTo = (
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (send) =>
-              input.steerFails
+              input.steerFails || input.failMessageIds?.has(send.messageId)
                 ? Effect.fail(
                     new ThreadManagementService.ThreadManagementNoSteerableRunError({
                       threadId: send.threadId,
@@ -163,6 +163,22 @@ describe("ForkBotInboxReactor", () => {
     Effect.gen(function* () {
       const { commands } = yield* deliverTo(botThread, { steerFails: true });
       assert.deepStrictEqual(commands, []);
+    }),
+  );
+
+  it.effect("steers later inbox messages when an earlier one cannot", () =>
+    Effect.gen(function* () {
+      const { commands, sends } = yield* deliverTo(botThread, {
+        failMessageIds: new Set(["message:a"]),
+      });
+      assert.deepStrictEqual(
+        sends.map((send) => send.messageId),
+        ["message:b"],
+      );
+      assert.deepStrictEqual(
+        commands.map((command) => command.type === "thread.bot.inbox" && command.delivered),
+        [["message:b"]],
+      );
     }),
   );
 

@@ -15,7 +15,8 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 /**
  * Fork: hands a bot thread's inbox to the run whose provider turn just started there, oldest
  * first, each as a steer from the thread that left it. A message no run can take stays for the
- * next one. A run can take a steer only once its provider turn runs, so that is the trigger.
+ * next one, and the ones behind it are still offered. A run can take a steer only once its
+ * provider turn runs, so that is the trigger.
  */
 export class ForkBotInboxReactor extends Context.Service<
   ForkBotInboxReactor,
@@ -52,7 +53,7 @@ const make = Effect.gen(function* () {
             creationSource: "mcp",
           })
           .pipe(Effect.option);
-        if (steered._tag === "None") return;
+        if (steered._tag === "None") continue;
         yield* orchestrator.dispatch({
           type: "thread.bot.inbox",
           commandId: CommandId.make(`server:fork-bot-inbox-delivered:${message.messageId}`),
