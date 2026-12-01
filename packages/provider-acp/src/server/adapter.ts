@@ -5683,7 +5683,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
           ) {
             if (flavor.subagentsOutlivingPrompt === undefined) return;
-            if (context.finalized || context.interrupted) return;
+            const isTurnActive = Effect.map(
+              Ref.get(activeTurn),
+              (current) => !context.finalized && !context.interrupted && current === context,
+            );
+            if (!(yield* isTurnActive)) return;
             const allowIdle = reconcileOptions?.allowIdle !== false;
             const hadDeferredWork =
               reconcileOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
@@ -5740,8 +5744,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ...(childSessionIds.size === 0 ? {} : { childSessionIds }),
               }),
             );
-            if (context.finalized || context.interrupted) return;
             for (const [taskId, candidate] of candidates) {
+              if (!(yield* isTurnActive)) return;
               const { subagent } = candidate;
               if (
                 subagent.task.status !== candidate.status ||
@@ -5763,8 +5767,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 continue;
               }
               if (subagent.task.status === "idle" && atWork.has(taskId)) {
-                idleOutlivingSubagents.get(subagent.rootSessionId)?.delete(taskId);
                 yield* stopSubagentTranscriptFollower(subagent);
+                if (!(yield* isTurnActive)) return;
+                if (
+                  subagent.task.status !== candidate.status ||
+                  subagent.lifecycleEpoch !== candidate.epoch
+                ) {
+                  continue;
+                }
+                idleOutlivingSubagents.get(subagent.rootSessionId)?.delete(taskId);
                 if (subagent.task.runId !== context.input.runId) {
                   subagent.task = {
                     ...subagent.task,
@@ -5800,7 +5811,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               }
             }
-            if (hadDeferredWork && !hasDeferredBackgroundWork(context)) {
+            if (hadDeferredWork && (yield* isTurnActive) && !hasDeferredBackgroundWork(context)) {
               yield* rearmDeferredFinalize(context);
             }
           },

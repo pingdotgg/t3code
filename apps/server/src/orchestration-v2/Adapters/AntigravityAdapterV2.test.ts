@@ -1656,6 +1656,13 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly reached: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    /** Trailing transcript reads pause here while holding transcriptDrainPermit. */
+    readonly trailingTranscriptGate?: {
+      readonly armed: Ref.Ref<boolean>;
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+      readonly reconcileChecked: Deferred.Deferred<void>;
+    };
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1775,19 +1782,24 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
   const finalizeGate = options?.finalizeGate;
-  const adapter =
+  const trailingTranscriptGate = options?.trailingTranscriptGate;
+  const baseFlavor =
     options === undefined
+      ? undefined
+      : makeAntigravityAcpAdapterFlavor({
+          ...adapterOptions,
+          random: crypto,
+          fileSystem: yield* FileSystem.FileSystem,
+          path,
+          host: yield* ProviderHost.ProviderHost,
+        });
+  const adapter =
+    baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
           flavor: {
-            ...makeAntigravityAcpAdapterFlavor({
-              ...adapterOptions,
-              random: crypto,
-              fileSystem: yield* FileSystem.FileSystem,
-              path,
-              host: yield* ProviderHost.ProviderHost,
-            }),
+            ...baseFlavor,
             ...(finalizeGate === undefined
               ? {}
               : {
@@ -1796,6 +1808,46 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                       Effect.andThen(Deferred.await(finalizeGate.release)),
                       Effect.as(undefined),
                     ),
+                }),
+            ...(trailingTranscriptGate === undefined
+              ? {}
+              : {
+                  ...(baseFlavor.readSubagentTranscript === undefined
+                    ? {}
+                    : {
+                        readSubagentTranscript: (readInput) =>
+                          Effect.gen(function* () {
+                            if (
+                              readInput.finalize &&
+                              (yield* Ref.get(trailingTranscriptGate.armed))
+                            ) {
+                              yield* Ref.set(trailingTranscriptGate.armed, false);
+                              yield* Deferred.succeed(trailingTranscriptGate.reached, undefined);
+                              yield* Deferred.await(trailingTranscriptGate.release);
+                            }
+                            return yield* baseFlavor.readSubagentTranscript!(readInput);
+                          }),
+                      }),
+                  ...(baseFlavor.subagentsOutlivingPrompt === undefined
+                    ? {}
+                    : {
+                        subagentsOutlivingPrompt: (queryInput) =>
+                          baseFlavor.subagentsOutlivingPrompt!(queryInput).pipe(
+                            Effect.tap((working) =>
+                              Effect.gen(function* () {
+                                if (
+                                  working.length > 0 &&
+                                  (yield* Deferred.isDone(trailingTranscriptGate.reached))
+                                ) {
+                                  yield* Deferred.succeed(
+                                    trailingTranscriptGate.reconcileChecked,
+                                    undefined,
+                                  );
+                                }
+                              }),
+                            ),
+                          ),
+                      }),
                 }),
           },
           selfInvocation,
@@ -4181,6 +4233,181 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.isFalse(pending);
       assert.equal(lastResult, "Late Round 2 reply.");
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not emit running after turn finalization when reactivation waits on a trailing transcript drain",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-finalize-race-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm finalize race",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Round 1 task",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "author",
+                  brief: "Round 1 task",
+                }),
+              },
+            },
+          },
+        });
+        // No PLANNER_RESPONSE yet so parking starts a trailing transcript drain.
+        yield* writeTranscript([
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Round 1 task" },
+        ]);
+        yield* writeMembers("working");
+
+        const trailingTranscriptGate = {
+          armed: yield* Ref.make(false),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+          reconcileChecked: yield* Deferred.make<void>(),
+        };
+
+        const {
+          events,
+          usage,
+          send,
+          startTurn,
+          until,
+          scheduledFinalizes,
+          promptSettledWithBackgroundWork,
+        } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Round 1 task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+          trailingTranscriptGate,
+        });
+
+        // Turn 1 settles while the worker is still running, keeping the turn open.
+        yield* startTurn(1, false);
+        yield* Queue.take(promptSettledWithBackgroundWork);
+        yield* Queue.clear(scheduledFinalizes);
+
+        // Park the worker: trailing transcript drain starts and deferred finalize arms.
+        yield* writeMembers("mentions");
+        yield* send(usage);
+        yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "idle",
+        );
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+
+        // Pause the first trailing transcript poll while it holds transcriptDrainPermit.
+        yield* Ref.set(trailingTranscriptGate.armed, true);
+        yield* TestClock.adjust("500 millis");
+        yield* Deferred.await(trailingTranscriptGate.reached);
+
+        // Start reactivation; it blocks in stopSubagentTranscriptFollower waiting on the permit.
+        yield* writeMembers("working");
+        const reconcileFiber = yield* send(usage).pipe(Effect.forkScoped);
+        yield* Deferred.await(trailingTranscriptGate.reconcileChecked);
+        yield* Effect.yieldNow;
+
+        // While reactivation waits on the permit, the worker is still idle so Turn 1 finalizes.
+        yield* TestClock.adjust("3 seconds");
+        yield* until((event) => event.type === "turn.terminal");
+
+        // Release the trailing drain and let the blocked reconciliation finish.
+        yield* Deferred.succeed(trailingTranscriptGate.release, undefined);
+        yield* Fiber.join(reconcileFiber);
+        yield* Effect.yieldNow;
+
+        const postTerminalEvents = Array.from(yield* Queue.takeAll(events));
+        const lateRunning = postTerminalEvents.filter(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "running",
+        );
+        assert.lengthOf(
+          lateRunning,
+          0,
+          "reconcileOutlivingSubagents must not emit running after turn finalization",
+        );
+
+        // The parked worker must remain tracked in idleOutlivingSubagents so Turn 2 can reactivate it.
+        yield* startTurn(2, false);
+        const turn2Reactivated = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "running",
+        );
+        const reactivated = turn2Reactivated.at(-1);
+        assert.equal(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.runId : null,
+          RunId.make("run-antigravity-wake-2"),
+        );
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("ends a continuation run whose replayed reply launched a subagent", () =>
