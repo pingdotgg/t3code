@@ -914,7 +914,7 @@ impl ChatView {
             if total > 0 || index > 0 {
                 list = list.child(divider(!(index == 0 && filled_above)));
             }
-            list = list.child(self.render_pending_send_row(pending));
+            list = list.child(self.render_pending_send_row(index, pending));
         }
 
         let tray = div()
@@ -941,12 +941,15 @@ impl ChatView {
 
     /// A message on its way: a turning arc, its text, and whether it waits for the connection.
     /// It has no actions: the server does not have it yet.
-    fn render_pending_send_row(&self, row: &PendingSendRow) -> AnyElement {
+    fn render_pending_send_row(&self, index: usize, row: &PendingSendRow) -> AnyElement {
         let tokens = &self.tokens;
         let muted = hsla(tokens.muted_foreground);
         let status = row.status();
         let row_el = div()
-            .id(SharedString::from(format!("chat-pending-send-{}", row.id)))
+            .id(SharedString::from(format!(
+                "chat-pending-send-{index}-{}",
+                row.id
+            )))
             .a11y_group(
                 SharedString::from(format!("chat.pending-send.{}", row.id)),
                 format!("{status}: {}", row.preview),
@@ -1058,7 +1061,9 @@ impl ChatView {
 
         if is_editing {
             let cancel = div()
-                .id(SharedString::from(format!("chat-queue-cancel-edit-{id}")))
+                .id(SharedString::from(format!(
+                    "chat-queue-cancel-edit-{index}-{id}"
+                )))
                 .a11y_button(
                     SharedString::from(format!("chat.queue.cancel-edit.{id}")),
                     "Cancel editing queued message",
@@ -1095,7 +1100,7 @@ impl ChatView {
             // Steer is an icon-only button (arrow up: send it now), like the trash and more
             // buttons beside it; the tooltip says what it does.
             let steer = icon_button(
-                format!("chat-queue-steer-{id}"),
+                format!("chat-queue-steer-{index}-{id}"),
                 format!("chat.queue.steer.{id}"),
                 "Steer",
             )
@@ -1114,7 +1119,7 @@ impl ChatView {
 
             let run_for_remove = run_id.clone();
             let trash = icon_button(
-                format!("chat-queue-remove-{id}"),
+                format!("chat-queue-remove-{index}-{id}"),
                 format!("chat.queue.remove.{id}"),
                 "Remove queued message",
             )
@@ -1133,7 +1138,7 @@ impl ChatView {
 
             let run_for_menu = run_id.clone();
             let more = icon_button(
-                format!("chat-queue-more-{id}"),
+                format!("chat-queue-more-{index}-{id}"),
                 format!("chat.queue.more.{id}"),
                 "More actions for queued message",
             )
@@ -1168,7 +1173,7 @@ impl ChatView {
         let a11y_label = format!("Queued message {} of {total}: {}", index + 1, row.preview);
 
         let row_el = div()
-            .id(SharedString::from(format!("chat-queue-row-{id}")))
+            .id(SharedString::from(format!("chat-queue-row-{index}-{id}")))
             .a11y_group(SharedString::from(format!("chat.queue.row.{id}")), a11y_label)
             .relative()
             .flex()

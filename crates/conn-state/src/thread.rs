@@ -1760,6 +1760,7 @@ impl ThreadState {
         let old_queued = existing_queued.clone();
         let mut next_queued: Vec<TimelineEntry> = Vec::with_capacity(queued_runs.len());
         let mut consumed = vec![false; existing_queued.len()];
+        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         for run in &queued_runs {
             let existing_idx = existing_queued.iter().enumerate().find_map(|(idx, e)| {
@@ -1775,9 +1776,13 @@ impl ThreadState {
             });
 
             if let Some(msg) = self.messages.get(&run.user_message_id) {
-                let id = existing_idx
+                let mut id = existing_idx
                     .map(|idx| existing_queued[idx].id().to_owned())
                     .unwrap_or_else(|| format!("turn-item:{}", run.user_message_id));
+                if !seen_ids.insert(id.clone()) {
+                    id = format!("turn-item:{}:{}", run.user_message_id, run.id);
+                    seen_ids.insert(id.clone());
+                }
                 if let Some(idx) = existing_idx {
                     consumed[idx] = true;
                 }
@@ -1792,10 +1797,27 @@ impl ThreadState {
                 });
             } else if let Some(idx) = existing_idx {
                 consumed[idx] = true;
-                next_queued.push(existing_queued[idx].clone());
+                let mut entry = existing_queued[idx].clone();
+                if let TimelineEntry::QueuedUser {
+                    ref mut id,
+                    ref run_id,
+                    ref message_id,
+                    ..
+                } = entry
+                    && !seen_ids.insert(id.clone())
+                {
+                    *id = format!("turn-item:{message_id}:{run_id}");
+                    seen_ids.insert(id.clone());
+                }
+                next_queued.push(entry);
             } else if allow_placeholder {
+                let mut id = format!("turn-item:{}", run.user_message_id);
+                if !seen_ids.insert(id.clone()) {
+                    id = format!("turn-item:{}:{}", run.user_message_id, run.id);
+                    seen_ids.insert(id.clone());
+                }
                 next_queued.push(TimelineEntry::QueuedUser {
-                    id: format!("turn-item:{}", run.user_message_id),
+                    id,
                     run_id: run.id.clone(),
                     message_id: run.user_message_id.clone(),
                     text: "Queued message".to_owned(),
@@ -1808,13 +1830,21 @@ impl ThreadState {
 
         // Preserve standalone pending turn-item queued entries whose run_id is not tracked in
         // `self.runs` (for example, projections or streams emitting only `turn-item.updated`).
-        for (idx, entry) in existing_queued.into_iter().enumerate() {
+        for (idx, mut entry) in existing_queued.into_iter().enumerate() {
             if consumed[idx] {
                 continue;
             }
-            if let TimelineEntry::QueuedUser { ref run_id, .. } = entry
+            if let TimelineEntry::QueuedUser {
+                ref mut id,
+                ref run_id,
+                ..
+            } = entry
                 && (run_id.is_empty() || !self.runs.contains_key(run_id))
             {
+                if !seen_ids.insert(id.clone()) {
+                    *id = format!("{id}:standalone:{idx}");
+                    seen_ids.insert(id.clone());
+                }
                 next_queued.push(entry);
             }
         }
