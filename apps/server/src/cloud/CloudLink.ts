@@ -37,6 +37,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { isUpstreamT3Url } from "@t3tools/shared/connectAuth";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -102,7 +103,7 @@ import { relayUrlConfig } from "./publicConfig.ts";
 import {
   filterRelayResponse,
   relayRequestError,
-  type RelayRequestError,
+  RelayRequestError,
   shouldRetryRelayRequest,
 } from "./relayResponse.ts";
 import {
@@ -344,7 +345,7 @@ function validateCloudMintPublicKey(
 function invalidRelayConfigField(
   payload: RelayEnvironmentConfigRequest,
 ): CloudLinkRelayConfigInvalidError["field"] | null {
-  if (!isSecureRelayUrl(payload.relayUrl)) return "relayUrl";
+  if (!isSecureRelayUrl(payload.relayUrl) || isUpstreamT3Url(payload.relayUrl)) return "relayUrl";
   if (payload.relayIssuer !== undefined && !isSecureRelayUrl(payload.relayIssuer)) {
     return "relayIssuer";
   }
@@ -853,16 +854,25 @@ const make = Effect.gen(function* () {
     readonly schema: Schema.Decoder<A>;
     readonly timeout?: Duration.Input;
   }) =>
-    HttpClientRequest.post(input.url).pipe(
-      HttpClientRequest.bearerToken(input.token),
-      HttpClientRequest.bodyJson(input.payload),
-      Effect.flatMap(httpClient.execute),
-      Effect.flatMap(filterRelayResponse),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(input.schema)),
-      Effect.timeout(input.timeout ?? "10 seconds"),
-      Effect.mapError(relayRequestError),
-      withRelayClientTracing,
-    );
+    isUpstreamT3Url(input.url)
+      ? Effect.fail(
+          new RelayRequestError({
+            rejection: "forbidden",
+            description:
+              "Y3 Code does not connect to the upstream relay. Configure your own relay.",
+          }),
+        )
+      : HttpClientRequest.post(input.url).pipe(
+          HttpClientRequest.bearerToken(input.token),
+          HttpClientRequest.bodyJson(input.payload),
+          Effect.flatMap(httpClient.execute),
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+          Effect.flatMap(filterRelayResponse),
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(input.schema)),
+          Effect.timeout(input.timeout ?? "10 seconds"),
+          Effect.mapError(relayRequestError),
+          withRelayClientTracing,
+        );
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
     function* (localOrigin: string) {
@@ -1016,7 +1026,8 @@ const make = Effect.gen(function* () {
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
       Option.isNone(cloudUserId) ||
-      Option.isNone(environmentCredential)
+      Option.isNone(environmentCredential) ||
+      isUpstreamT3Url(bytesToString(relayUrl.value))
     ) {
       return { status: "not_linked" as const };
     }

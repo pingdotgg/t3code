@@ -2,6 +2,7 @@ import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
+import { isUpstreamT3Url } from "@t3tools/shared/connectAuth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -70,6 +71,7 @@ export const readAgentActivityPublishingActive: (
       isAgentActivityPublishingEnabledValue(enabled) &&
       url !== null &&
       url !== "" &&
+      !isUpstreamT3Url(url) &&
       environmentCredential !== null &&
       environmentCredential !== ""
     );
@@ -91,7 +93,7 @@ export const readRelayConnection = Effect.all([
   readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
 ]).pipe(
   Effect.map(([url, environmentCredential]) =>
-    url && environmentCredential ? { url, environmentCredential } : null,
+    url && !isUpstreamT3Url(url) && environmentCredential ? { url, environmentCredential } : null,
   ),
 );
 

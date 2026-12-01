@@ -20,10 +20,29 @@ it.effect("rejects an insecure runtime relay URL override", () =>
   ),
 );
 
-it.effect("rejects malformed or insecure hosted app URLs", () =>
+it.effect("does not fall back to upstream hosting or accept an old upstream relay", () =>
+  Effect.gen(function* () {
+    const missing = yield* hostedAppUrlConfig.pipe(provideEnv({}), Effect.result);
+    const old = yield* makeRelayUrlConfig("https://relay.t3.codes").pipe(
+      provideEnv({}),
+      Effect.result,
+    );
+    assert.isTrue(Result.isFailure(missing));
+    assert.isTrue(Result.isFailure(old));
+    assert.equal(
+      yield* hostedAppUrlConfig.pipe(
+        provideEnv({ T3CODE_HOSTED_APP_URL: "https://code.example.com" }),
+      ),
+      "https://code.example.com",
+    );
+  }),
+);
+
+it.effect("rejects malformed, insecure, and upstream hosted app URLs", () =>
   Effect.gen(function* () {
     for (const value of [
       "app.t3.codes",
+      "https://app.t3.codes",
       "http://app.t3.codes",
       "https://app.t3.codes/nested",
       "https://app.t3.codes?alias=true",

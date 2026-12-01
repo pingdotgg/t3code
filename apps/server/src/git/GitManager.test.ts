@@ -1104,7 +1104,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([]);
 
-      // A remote added outside T3 Code shows on the next read.
+      // A remote added outside Y3 Code shows on the next read.
       yield* runGit(repoDir, [
         "remote",
         "add",

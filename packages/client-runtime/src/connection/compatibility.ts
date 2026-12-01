@@ -34,7 +34,7 @@ export function orchestrationProtocolCompatibilityError(
     : new ConnectionBlockedError({
         reason: "unsupported",
         ...translatableDetail(
-          msg("This client requires a newer server. Update T3 Code on {host} to connect.", {
+          msg("This client requires a newer server. Update Y3 Code on {host} to connect.", {
             host: descriptor.label,
           }),
         ),

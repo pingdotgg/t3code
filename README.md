@@ -44,5 +44,6 @@ Install and sign in to at least one supported agent on the machine running Y3 Co
 ## Project and upstream
 
 - Report Y3 Code-specific issues in [this repository](https://github.com/yaoshining/y3code/issues).
+- See [branding and upgrade compatibility](./docs/operations/y3-branding-compatibility.md) for retained identifiers and [data and connections](./docs/user/y3-privacy.md) for the fork's defaults.
 - See the [architecture overview](./docs/internals/01_architecture.md) for how clients and execution environments fit together.
 - The source code is distributed under the [MIT License](./LICENSE). Upstream names and marks belong to their respective owners; see the [upstream branding policy](./TRADEMARK.md).

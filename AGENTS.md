@@ -1,4 +1,6 @@
-# T3 Code
+# Y3 Code
+
+This checkout is **Y3 Code**, an independent fork of upstream T3 Code. Refer to this app as Y3 Code in replies, prompts, and user-facing copy. The `t3` CLI, `t3_*` tools, and `@t3tools/*` packages retain their names for compatibility. The product background below describes upstream.
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 

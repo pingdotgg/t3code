@@ -7,6 +7,12 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("identifies the host to a fresh native Codey session", () => {
+    const instructions = buildRuntimeInstructions({ harness: "Codey" });
+    assert.include(instructions, "running in Y3 Code through the Codey harness");
+    assert.notInclude(instructions, "T3 Code");
+  });
+
   it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
     const instructions = buildRuntimeInstructions({
       harness: "Antigravity",

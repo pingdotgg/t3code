@@ -1,5 +1,9 @@
 import Constants from "expo-constants";
-import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
+import { isUpstreamT3Host, isUpstreamT3Url } from "@t3tools/shared/connectAuth";
+import {
+  clerkFrontendApiHostnameFromPublishableKey,
+  relayClerkTokenOptions,
+} from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
@@ -50,20 +54,30 @@ function normalizeSecureUrl(value: unknown): string | null {
   }
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !isUpstreamT3Host(url.hostname) ? url.toString() : null;
   } catch {
     return null;
   }
 }
 
+function usesUpstreamClerk(key: string): boolean {
+  try {
+    return isUpstreamT3Host(clerkFrontendApiHostnameFromPublishableKey(key));
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
+  const relayUrl = normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? "");
+  const clerkKey = trimNonEmpty(extra?.clerk?.publishableKey);
   return {
     clerk: {
-      publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
+      publishableKey: clerkKey && !usesUpstreamClerk(clerkKey) ? clerkKey : null,
       jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
     },
     relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      url: relayUrl && !isUpstreamT3Url(relayUrl) ? relayUrl : null,
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),

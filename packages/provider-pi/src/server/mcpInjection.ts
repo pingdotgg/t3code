@@ -141,7 +141,7 @@ export function resolvePiLaunchArgs(
     if (reserved !== undefined) {
       return {
         ok: false,
-        message: `${label} launch argument '${reserved}' is controlled by T3 Code and cannot be overridden.`,
+        message: `${label} launch argument '${reserved}' is controlled by Y3 Code and cannot be overridden.`,
       };
     }
     if (arg === "--") {
@@ -177,7 +177,7 @@ export function resolvePiLaunchArgs(
     if (arg.startsWith("-")) {
       return {
         ok: false,
-        message: `${label} launch argument '${arg}' is not supported by T3 Code.`,
+        message: `${label} launch argument '${arg}' is not supported by Y3 Code.`,
       };
     }
     return {

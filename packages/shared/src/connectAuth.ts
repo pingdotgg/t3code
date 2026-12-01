@@ -7,7 +7,10 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+// Kept for recognizing links users already have. Do not use as a network default.
+export const LEGACY_T3_HOSTED_APP_URL = "https://app.t3.codes";
+
+export { isUpstreamT3Host, isUpstreamT3Url } from "./upstreamT3Url.ts";
 
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
