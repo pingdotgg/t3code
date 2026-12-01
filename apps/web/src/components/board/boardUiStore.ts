@@ -1,4 +1,5 @@
-import type { BoardCardId, EnvironmentId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { BoardCardId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
 export interface BoardCardKey {
@@ -7,37 +8,101 @@ export interface BoardCardKey {
 }
 
 /**
+ * Whose open card a board shows: the page's, or one thread's panel. Each thread's panel keeps its
+ * own, so switching threads shows each one's card.
+ */
+export const boardPathKey = (thread: ScopedThreadRef | null) =>
+  thread === null ? "page" : `thread:${scopedThreadKey(thread)}`;
+
+/**
  * Board view state shared by the page and every thread's panel, so switching threads keeps the
- * open card, the chosen day and the filter. It lasts for the session only.
+ * chosen day and the filter. It lasts for the session only.
  */
 interface BoardUiState {
-  readonly openCard: BoardCardKey | null;
+  /**
+   * The cards opened one from another, the open one last, by `boardPathKey`. Back goes to the one
+   * before; from the first, back to the board. A panel with none yet starts from `fallback`.
+   */
+  readonly cardPaths: Readonly<Record<string, ReadonlyArray<BoardCardKey>>>;
   readonly selectedDay: string | null;
   /** A project key ("environmentId:projectId"), "none" for unfiled cards, or null for all. */
   readonly projectFilter: string | null;
+  /** A module key ("environmentId:moduleId"), or null for all. */
+  readonly moduleFilter: string | null;
   readonly showArchive: boolean;
   readonly showOlderDone: boolean;
-  openCardDetail: (key: BoardCardKey | null) => void;
+  /**
+   * The task open in each requirement's list, by requirement key: a task id, or null once the
+   * user closed it. A requirement not here opens on its task under way.
+   */
+  readonly expandedTasks: Readonly<Record<string, string | null>>;
+  /** Opens a card from a list: its path starts over. Null closes it. */
+  openCardDetail: (pathKey: string, key: BoardCardKey | null) => void;
+  /** Opens a card from the open one, so back returns there. */
+  followCard: (pathKey: string, key: BoardCardKey, fallback?: ReadonlyArray<BoardCardKey>) => void;
+  /**
+   * Back to the card before, or to the board. Cards gone since they were opened drop off the
+   * path first, so one press always moves.
+   */
+  backFromCard: (
+    pathKey: string,
+    exists: (key: BoardCardKey) => boolean,
+    fallback?: ReadonlyArray<BoardCardKey>,
+  ) => void;
   selectDay: (day: string | null) => void;
   setProjectFilter: (filter: string | null) => void;
+  setModuleFilter: (filter: string | null) => void;
   setShowArchive: (show: boolean) => void;
   setShowOlderDone: (show: boolean) => void;
+  setExpandedTask: (requirementKey: string, taskId: string | null) => void;
 }
 
 export const useBoardUiStore = create<BoardUiState>((set) => ({
-  openCard: null,
+  cardPaths: {},
   selectedDay: null,
   projectFilter: null,
+  moduleFilter: null,
   showArchive: false,
   showOlderDone: false,
-  openCardDetail: (key) => set({ openCard: key }),
+  expandedTasks: {},
+  openCardDetail: (pathKey, key) =>
+    set((state) => ({ cardPaths: { ...state.cardPaths, [pathKey]: key === null ? [] : [key] } })),
+  followCard: (pathKey, key, fallback = []) =>
+    set((state) => ({
+      cardPaths: {
+        ...state.cardPaths,
+        [pathKey]: followedPath(state.cardPaths[pathKey] ?? fallback, key),
+      },
+    })),
+  backFromCard: (pathKey, exists, fallback = []) =>
+    set((state) => ({
+      cardPaths: {
+        ...state.cardPaths,
+        [pathKey]: (state.cardPaths[pathKey] ?? fallback).filter(exists).slice(0, -1),
+      },
+    })),
   selectDay: (day) => set({ selectedDay: day }),
   setProjectFilter: (filter) => set({ projectFilter: filter }),
-  setShowArchive: (show) => set({ showArchive: show, openCard: null }),
+  setModuleFilter: (filter) => set({ moduleFilter: filter }),
+  setShowArchive: (show) => set({ showArchive: show }),
   setShowOlderDone: (show) => set({ showOlderDone: show }),
+  setExpandedTask: (requirementKey, taskId) =>
+    set((state) => ({ expandedTasks: { ...state.expandedTasks, [requirementKey]: taskId } })),
 }));
 
 export const sameCardKey = (a: BoardCardKey | null, b: BoardCardKey | null) =>
   a !== null && b !== null && a.environmentId === b.environmentId && a.cardId === b.cardId;
 
 export const cardKeyString = (key: BoardCardKey) => `${key.environmentId}|${key.cardId}`;
+
+/**
+ * The path after opening a card from the open one. A card already on the path is gone back to,
+ * so going from a task to its requirement and back never piles up.
+ */
+export function followedPath(
+  path: ReadonlyArray<BoardCardKey>,
+  key: BoardCardKey,
+): ReadonlyArray<BoardCardKey> {
+  const at = path.findIndex((entry) => sameCardKey(entry, key));
+  return at === -1 ? [...path, key] : path.slice(0, at + 1);
+}

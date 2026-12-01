@@ -30,8 +30,8 @@ import {
 } from "../../state/entities";
 import { mutateThreadSideTasks, useThreadSideTasks } from "../../state/threadSideTasks";
 import { mutateBoard, useBoard } from "../../state/board";
-import { BOARD_COLUMN_ORDER } from "../board/board.logic";
-import { useBoardUiStore } from "../board/boardUiStore";
+import { BOARD_COLUMN_ORDER, checklistProgress } from "../board/board.logic";
+import { boardPathKey, useBoardUiStore } from "../board/boardUiStore";
 import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "../board/useBoardColumnLabels";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
@@ -103,6 +103,24 @@ export function ThreadBoardSection({ threadRef }: { readonly threadRef: ScopedTh
   );
   if (card === undefined) return null;
   const title = gt("Board", { $context: "thread details section showing the thread's board card" });
+  const sameBoard = board.cards.filter(
+    (entry) => entry.environmentId === card.environmentId && entry.archivedAt === null,
+  );
+  const requirement =
+    card.parentCardId === null
+      ? undefined
+      : sameBoard.find((entry) => entry.id === card.parentCardId);
+  const tasks = sameBoard.filter((entry) => entry.parentCardId === card.id);
+  const criteria = checklistProgress(card.acceptance);
+  // Tasks this thread's agent found and added while on this card; each can be taken back until
+  // it starts.
+  const found = sameBoard.filter((entry) => entry.originCardId === card.id && entry.addedByAgent);
+  const openCard = (cardId: typeof card.id) => {
+    useBoardUiStore
+      .getState()
+      .openCardDetail(boardPathKey(threadRef), { environmentId: card.environmentId, cardId });
+    useRightPanelStore.getState().open(threadRef, "board");
+  };
   return (
     <ThreadDetailsSection
       headingId="thread-details-board-heading"
@@ -147,22 +165,76 @@ export function ThreadBoardSection({ threadRef }: { readonly threadRef: ScopedTh
         </Menu>
       }
     >
-      <ThreadDetailsControl
-        size="sm"
-        variant="ghost"
-        part="row"
-        onClick={() => {
-          useBoardUiStore
-            .getState()
-            .openCardDetail({ environmentId: card.environmentId, cardId: card.id });
-          useRightPanelStore.getState().open(threadRef, "board");
-        }}
-      >
+      <ThreadDetailsControl size="sm" variant="ghost" part="row" onClick={() => openCard(card.id)}>
         <SquareKanbanIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/80">
           {card.title}
         </span>
       </ThreadDetailsControl>
+      {/* A task names its requirement and how much of done it has; a requirement, its tasks. */}
+      {requirement !== undefined || criteria !== null || tasks.length > 0 ? (
+        <div className="flex min-w-0 items-center gap-2 px-2.5 text-xs text-muted-foreground">
+          {requirement !== undefined ? (
+            <button
+              type="button"
+              onClick={() => openCard(requirement.id)}
+              className="min-w-0 cursor-pointer truncate outline-none hover:text-foreground hover:underline focus-visible:underline"
+            >
+              {gt("Part of {title}", { title: requirement.title })}
+            </button>
+          ) : null}
+          <span className="flex-1" />
+          {criteria !== null ? (
+            <span className="shrink-0 tabular-nums">
+              {gt("Done when {done}/{total}", { done: criteria.done, total: criteria.total })}
+            </span>
+          ) : null}
+          {tasks.length > 0 ? (
+            <span className="shrink-0 tabular-nums">
+              {gt("Tasks {done}/{total}", {
+                done: tasks.filter((task) => task.column === "done").length,
+                total: tasks.length,
+              })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {found.length > 0 ? (
+        <div className="flex flex-col gap-0.5 px-2.5 text-xs">
+          <span className="text-2xs text-muted-foreground">{gt("Tasks this thread added")}</span>
+          {found.map((task) => (
+            <div key={task.id} className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openCard(task.id)}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left outline-none hover:underline focus-visible:underline"
+              >
+                {task.title}
+              </button>
+              {task.column === "todo" && task.threadIds.length === 0 ? (
+                <ThreadDetailsControl
+                  size="xs"
+                  variant="ghost"
+                  part="meta"
+                  onClick={() =>
+                    void mutateBoard(
+                      task.environmentId,
+                      { type: "card.undoAdd", cardId: task.id },
+                      gt("Could not take the task back"),
+                    )
+                  }
+                >
+                  {gt("Undo", { $context: "take back a task the agent added" })}
+                </ThreadDetailsControl>
+              ) : (
+                <span className="shrink-0 text-2xs text-muted-foreground">
+                  {columnLabels[task.column]}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </ThreadDetailsSection>
   );
 }
@@ -321,11 +393,8 @@ function SideTaskRow({
   const [busy, setBusy] = useState(false);
   const run = async (mutation: Promise<unknown>) => {
     setBusy(true);
-    try {
-      await mutation;
-    } finally {
-      setBusy(false);
-    }
+    // Promise#finally, since React Compiler cannot compile a try/finally block.
+    await mutation.finally(() => setBusy(false));
   };
   const start = (workspace: ThreadSideTaskWorkspace) =>
     run(startSideTask(threadRef, task, workspace, gt("Could not start side task")));

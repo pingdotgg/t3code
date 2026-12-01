@@ -6,7 +6,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { BoardView } from "./BoardView";
 
 /** The board as a right panel tab; opening a card's thread keeps the board open beside it. */
-export function BoardPanel() {
+export function BoardPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const navigate = useNavigate();
   const openThread = (ref: ScopedThreadRef) => {
     useRightPanelStore.getState().open(ref, "board");
@@ -14,7 +14,7 @@ export function BoardPanel() {
   };
   return (
     <div className="flex h-full min-h-0 flex-col" data-board-panel>
-      <BoardView layout="panel" onOpenThread={openThread} />
+      <BoardView layout="panel" thread={threadRef} onOpenThread={openThread} />
     </div>
   );
 }

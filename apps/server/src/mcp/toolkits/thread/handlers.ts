@@ -9,7 +9,9 @@ import {
   ThreadSideTaskId,
   ThreadId,
   BoardCardId,
+  type BoardCard,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
@@ -37,6 +39,8 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import * as ThreadFolders from "../../../threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTasks from "../../../threadSideTasks/ThreadSideTaskService.ts";
 import * as Board from "../../../board/BoardService.ts";
+import { checkOutputs, collectGitFacts, uncommittedFiles } from "../../../board/BoardFacts.ts";
+import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -107,6 +111,118 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   return { ...context, request, item };
 });
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
+/**
+ * The most steps an agent may give one task still to do. Steps are a task's checkpoints; a longer
+ * list is actions written one by one, which the board would show as a wall of lines.
+ */
+const MAX_AGENT_STEPS = 12;
+const tooManySteps = (title: string | null, count: number) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `${title === null ? "This task" : `“${title}”`} has ${count} steps to do; keep 3 to 8, at most ${MAX_AGENT_STEPS}. A step is a stage that can be checked once it is done: merge the small actions inside it into one step, and send the list again.`,
+  });
+/** A live task of the requirement with the same title as one about to be added. */
+const sameTask = (
+  cards: ReadonlyArray<BoardCard>,
+  requirementId: BoardCardId,
+  titles: ReadonlyArray<string>,
+) => {
+  const wanted = new Set(titles.map((title) => title.trim().toLowerCase()));
+  return cards.find(
+    (card) =>
+      card.parentCardId === requirementId &&
+      card.archivedAt === null &&
+      !card.draft &&
+      wanted.has(card.title.trim().toLowerCase()),
+  );
+};
+const duplicateTask = (card: BoardCard) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `“${card.title}” is already a task of this requirement (${card.id}). Change that task instead of adding it again: the thread working on it updates its steps with board_set_steps.`,
+  });
+
+const boardFailure = (error: { readonly message: string }) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+
+/** The calling thread and the board, for tools that act on the thread's own card. */
+const boardThread = Effect.fn("mcp.boardThread")(function* (tool: string) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `${tool} works inside a thread: it acts on that thread's board card.`,
+    });
+  }
+  return { threadId: scope.thread.threadId, board: yield* Board.BoardService };
+});
+
+/**
+ * The card a thread works on. A side chat sits on no card of its own; it works on what the
+ * thread it branched from does.
+ */
+const workingCardOf = Effect.fn("mcp.boardWorkingCardOf")(function* (threadId: ThreadId) {
+  const board = yield* Board.BoardService;
+  const { threads } = yield* readCaller();
+  let current: ThreadId | null = threadId;
+  for (let depth = 0; current !== null && depth < 8; depth++) {
+    const card = yield* board.cardForThread(current).pipe(Effect.mapError(boardFailure));
+    if (card !== null) return card;
+    const shell: OrchestrationV2ThreadShell | null = yield* threads
+      .getThreadShell(current)
+      .pipe(Effect.orElseSucceed(() => null));
+    current = shell?.lineage.parentThreadId ?? null;
+  }
+  return null;
+});
+
+/** The requirement a thread works on: its card's requirement, or its card when that is top level. */
+const requirementOf = Effect.fn("mcp.boardRequirementOf")(function* (threadId: ThreadId) {
+  const card = yield* workingCardOf(threadId);
+  return card === null ? null : (card.parentCardId ?? card.id);
+});
+
+/** A side chat adds tasks and cards; taking, finishing and planning stay with the main thread. */
+const refuseSideChat = Effect.fn("mcp.boardRefuseSideChat")(function* (
+  threadId: ThreadId,
+  tool: string,
+) {
+  const { threads } = yield* readCaller();
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  if (shell?.lineage.sideChat === true) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `${tool} is for the main thread. A side chat can add tasks with board_add_task or cards with board_add_card.`,
+    });
+  }
+});
+
+/** A requirement's tasks that can start now, in plan order. */
+function readyTasks(cards: ReadonlyArray<BoardCard>, requirementId: BoardCardId) {
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  return (
+    cards
+      .filter(
+        (card) =>
+          card.parentCardId === requirementId &&
+          card.archivedAt === null &&
+          !card.draft &&
+          card.column === "todo" &&
+          card.threadIds.length === 0 &&
+          card.blockedBy.every((id) => {
+            const blocker = byId.get(id);
+            return (
+              blocker === undefined || blocker.archivedAt !== null || blocker.column === "done"
+            );
+          }),
+      )
+      // The board lists newest first; turned around, tasks planned together keep their plan order.
+      .toReversed()
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((card) => ({ cardId: card.id, title: card.title, executor: card.executor }))
+  );
+}
+
 const required = <A>(value: A | undefined, name: string) =>
   value === undefined
     ? Effect.fail(
@@ -626,6 +742,331 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           })
           .pipe(Effect.mapError(boardFailure));
         return { cardId, attached: attach };
+      }),
+  ),
+  board_propose_plan: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_propose_plan");
+        yield* refuseSideChat(threadId, "board_propose_plan");
+        const named = input.tasks.map((task) => task.title.trim().toLowerCase());
+        const twice = input.tasks.find(
+          (task, index) => named.indexOf(named[index] ?? "") !== index,
+        );
+        if (twice !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Two tasks of this plan are both called “${twice.title}”. Make them one task, or name them apart.`,
+          });
+        }
+        const crowded = input.tasks.find((task) => (task.steps ?? []).length > MAX_AGENT_STEPS);
+        if (crowded !== undefined) {
+          return yield* tooManySteps(crowded.title, (crowded.steps ?? []).length);
+        }
+        let requirementId = input.requirementId ?? (yield* requirementOf(threadId));
+        let draft: boolean;
+        if (requirementId === null) {
+          if (input.revise === true) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "That plan no longer waits for the user: they confirmed or turned it down. Tell the user before planning again.",
+            });
+          }
+          if (input.title === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "This thread is on no board card. Pass `title` for a new requirement card, or `requirementId`.",
+            });
+          }
+          const { projection } = yield* readThread(threadId);
+          // A plan for new work waits for the user to take it.
+          requirementId = yield* board
+            .createDraftRequirement({
+              title: input.title,
+              projectId: projection.thread.projectId,
+              threadId,
+            })
+            .pipe(Effect.mapError(boardFailure));
+          draft = true;
+        } else {
+          // Tasks join a requirement already under way; splitting a lone card waits for the user.
+          const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+          const twin = sameTask(
+            cards,
+            requirementId,
+            input.tasks.map((task) => task.title),
+          );
+          if (twin !== undefined) return yield* duplicateTask(twin);
+          const target = cards.find((card) => card.id === requirementId);
+          const pending = cards.some((card) => card.parentCardId === requirementId && card.draft);
+          draft =
+            target?.draft === true ||
+            // A revision of a plan that still waits stays a plan.
+            (input.revise === true && pending) ||
+            !cards.some(
+              (card) =>
+                card.parentCardId === requirementId && card.archivedAt === null && !card.draft,
+            );
+        }
+        const ids = yield* board
+          .addTasks({
+            requirementId,
+            tasks: input.tasks,
+            draft,
+            // A plan takes the place of the one before it; a revision needs one to replace.
+            replaceDrafts: input.revise === true ? "required" : draft,
+          })
+          .pipe(Effect.mapError(boardFailure));
+        return {
+          requirementId,
+          draft,
+          tasks: input.tasks.map((task, index) => ({
+            ref: task.ref,
+            cardId: ids[index] as BoardCardId,
+          })),
+        };
+      }),
+  ),
+  board_add_task: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_add_task");
+        const requirementId = input.requirementId ?? (yield* requirementOf(threadId));
+        if (requirementId === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "This thread is on no board card. Use board_propose_plan to make a requirement, or pass `requirementId`.",
+          });
+        }
+        // A lone card asked for one more step becomes a requirement: the work so far is its first
+        // task, and the new one follows it.
+        const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+        const twin = sameTask(cards, requirementId, [input.title]);
+        if (twin !== undefined) return yield* duplicateTask(twin);
+        const target = cards.find((card) => card.id === requirementId);
+        const lone =
+          target !== undefined &&
+          target.parentCardId === null &&
+          !target.draft &&
+          !cards.some(
+            (card) =>
+              card.parentCardId === requirementId && card.archivedAt === null && !card.draft,
+          );
+        // A lone card's work becomes its first task under the card's own title.
+        if (
+          lone &&
+          target !== undefined &&
+          target.title.trim().toLowerCase() === input.title.trim().toLowerCase()
+        ) {
+          return yield* duplicateTask(target);
+        }
+        const firstTaskId = lone
+          ? yield* board.upgradeToRequirement(requirementId).pipe(Effect.mapError(boardFailure))
+          : null;
+        // Found while working on a task: by default the task's waiting followers also wait for it.
+        const working = yield* workingCardOf(threadId);
+        const origin =
+          firstTaskId ??
+          (working !== null && working.parentCardId === requirementId ? working.id : null);
+        const followers =
+          input.blocks !== undefined || origin === null
+            ? (input.blocks ?? [])
+            : cards
+                .filter(
+                  (card) =>
+                    card.blockedBy.includes(origin) &&
+                    card.column === "todo" &&
+                    card.threadIds.length === 0 &&
+                    card.archivedAt === null,
+                )
+                .map((card) => card.id);
+        const [cardId] = yield* board
+          .addTasks({
+            requirementId,
+            addedBy: "agent",
+            originCardId: origin,
+            tasks: [
+              {
+                title: input.title,
+                details: input.details,
+                acceptance: input.acceptance,
+                executor: input.executor,
+                waitsOn:
+                  firstTaskId === null
+                    ? input.waitsOn
+                    : [firstTaskId, ...(input.waitsOn ?? []).filter((id) => id !== firstTaskId)],
+                blocks: followers.length === 0 ? input.blocks : followers,
+              },
+            ],
+          })
+          .pipe(Effect.mapError(boardFailure));
+        return {
+          cardId: cardId as BoardCardId,
+          requirementId,
+          ...(firstTaskId === null ? {} : { firstTaskId }),
+        };
+      }),
+  ),
+  board_start_task: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_start_task");
+        yield* refuseSideChat(threadId, "board_start_task");
+        let cardId = input.cardId ?? null;
+        if (cardId === null) {
+          const requirementId = yield* requirementOf(threadId);
+          const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+          cardId =
+            requirementId === null
+              ? null
+              : (readyTasks(cards, requirementId).find((task) => task.executor === "agent")
+                  ?.cardId ?? null);
+          if (cardId === null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                requirementId === null
+                  ? "This thread is on no board card; pass `cardId`."
+                  : "No agent task of this requirement is ready to start.",
+            });
+          }
+        }
+        const { cards } = yield* board
+          .startTask({ cardId, threadId })
+          .pipe(Effect.mapError(boardFailure));
+        const brief = yield* board.taskPrompt(cardId).pipe(Effect.mapError(boardFailure));
+        const title = cards.find((card) => card.id === cardId)?.title ?? "";
+        return { cardId, title, brief };
+      }),
+  ),
+  board_set_steps: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_set_steps");
+        yield* refuseSideChat(threadId, "board_set_steps");
+        // Finished steps are history and may run long; what is still to do stays a few stages.
+        const open = input.steps.filter((step) => step.status !== "done").length;
+        if (open > MAX_AGENT_STEPS) return yield* tooManySteps(null, open);
+        const card =
+          input.cardId === undefined
+            ? yield* board.cardForThread(threadId).pipe(Effect.mapError(boardFailure))
+            : null;
+        const cardId = input.cardId ?? card?.id ?? null;
+        if (cardId === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This thread is on no board card; pass `cardId`.",
+          });
+        }
+        // Only the task this thread works on: steps are its own account of its work.
+        if (card === null) {
+          const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+          if (!cards.some((entry) => entry.id === cardId && entry.threadIds.includes(threadId))) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Set steps on the task this thread works on.",
+            });
+          }
+        }
+        const steps = yield* board
+          .setSteps(cardId, input.steps)
+          .pipe(Effect.mapError(boardFailure));
+        return { cardId, steps };
+      }),
+  ),
+  board_complete_task: McpToolAccess.writesThreads(
+    () => [undefined],
+    (input) =>
+      Effect.gen(function* () {
+        const { threadId, board } = yield* boardThread("board_complete_task");
+        yield* refuseSideChat(threadId, "board_complete_task");
+        const card =
+          input.cardId === undefined
+            ? yield* board.cardForThread(threadId).pipe(Effect.mapError(boardFailure))
+            : null;
+        const cardId = input.cardId ?? card?.id ?? null;
+        if (cardId === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This thread is on no board card; pass `cardId`.",
+          });
+        }
+        const before = yield* board.list().pipe(Effect.mapError(boardFailure));
+        if (
+          before.cards.some((entry) => entry.parentCardId === cardId && entry.archivedAt === null)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "That card is a requirement; the user accepts it. Complete its tasks instead.",
+          });
+        }
+        // What the work left behind, read from its checkout rather than taken on the agent's word.
+        const cwd = yield* threadWorkspaceRoot(threadId);
+        const task = before.cards.find((entry) => entry.id === cardId);
+        const requirementOfTask =
+          task === undefined || task.parentCardId === null
+            ? undefined
+            : before.cards.find((entry) => entry.id === task.parentCardId);
+        // Tasks after this one start in new worktrees from what is committed, the moment this
+        // one is done; uncommitted work would be missing from all of them.
+        const feedsWorktrees =
+          requirementOfTask?.taskWorkspace === "worktree" &&
+          before.cards.some(
+            (entry) =>
+              entry.archivedAt === null &&
+              entry.column !== "done" &&
+              entry.blockedBy.includes(cardId),
+          );
+        if (feedsWorktrees && input.leaveUncommitted !== true) {
+          const dirty = yield* uncommittedFiles(cwd);
+          if (dirty.length > 0) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `This checkout has uncommitted changes (${dirty.join(", ")}). The tasks after this one start from the committed branch and would not see them. Commit this task's work, then call board_complete_task again. If those changes are not this task's work, pass leaveUncommitted: true.`,
+            });
+          }
+        }
+        const startedAt = task?.startedAt ?? null;
+        const git = yield* collectGitFacts({ cwd, startedAt });
+        const outputs = yield* checkOutputs(input.outputs ?? [], cwd);
+        const { cards } = yield* board
+          .complete({
+            cardId,
+            author: "agent",
+            threadId,
+            summary: {
+              headline: input.headline,
+              did: input.did,
+              ...(input.decisions === undefined ? {} : { decisions: input.decisions }),
+              ...(input.rejected === undefined ? {} : { rejected: input.rejected }),
+              ...(input.openItems === undefined ? {} : { openItems: input.openItems }),
+            },
+            outputs,
+            git,
+          })
+          .pipe(Effect.mapError(boardFailure));
+        const done = cards.find((entry) => entry.id === cardId);
+        const requirementId = done?.parentCardId ?? null;
+        const requirement = cards.find((entry) => entry.id === requirementId);
+        return {
+          cardId,
+          ready: requirementId === null ? [] : readyTasks(cards, requirementId),
+          autoAdvance: requirement?.autoAdvance ?? false,
+          ...(outputs.some((output) => !output.exists)
+            ? {
+                missingOutputs: outputs
+                  .filter((output) => !output.exists)
+                  .map((output) => output.path),
+              }
+            : {}),
+        };
       }),
   ),
   t3_thread_organize: writesThread((input) =>
