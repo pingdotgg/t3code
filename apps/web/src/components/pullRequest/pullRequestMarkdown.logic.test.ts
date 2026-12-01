@@ -5,6 +5,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
   pullRequestMarkdownExtensions,
+  splitPullRequestBody,
 } from "./pullRequestMarkdown.logic";
 
 function links(markdown: string) {
@@ -67,6 +68,36 @@ describe("pullRequestMarkdownExtensions", () => {
     };
     expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:`");
   });
+});
+
+describe("splitPullRequestBody", () => {
+  it.each(
+    ["\n", "\r\n", "\r"].flatMap((eol) => [
+      [eol, ["> [user", "> guide]: https://example.com/docs"]],
+      [eol, ["> > [user", ">   > guide]: https://example.com/docs"]],
+    ]),
+  )(
+    "keeps a quoted definition with a wrapped label past lifted media (%j, %j)",
+    (eol, definition) => {
+      const body = [
+        ...definition,
+        "",
+        "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456",
+        "",
+        "See [the docs][user guide].",
+      ].join(eol);
+      const segments = splitPullRequestBody(body);
+      expect(segments.map((segment) => segment.kind)).toEqual([
+        "markdown",
+        "attachment",
+        "markdown",
+      ]);
+      const last = segments.at(-1);
+      expect(links(last?.kind === "markdown" ? last.text : "")).toEqual([
+        ["the docs", "https://example.com/docs", undefined],
+      ]);
+    },
+  );
 });
 
 describe("pullRequestCommentPreview", () => {

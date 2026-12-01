@@ -590,6 +590,7 @@ describe("wordsHast", () => {
     ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
     ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
     ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
+    ["> [user\n> guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
     ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
     ["<div>\n[a]: https://x.dev\n</div>", []],
     ["- ```\n  [a]: https://x.dev\n  ```", []],
