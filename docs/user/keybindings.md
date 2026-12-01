@@ -78,6 +78,8 @@ Combine with `!`, `&&`, `||`, and parentheses:
 
 > Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. Remove that condition in Settings if you want thread jumps on web.
 
+On macOS desktop, `Ctrl+1`–`Ctrl+9` open threads in Working in sidebar order, even when Working is collapsed. Remap **Thread: Jump to Working** commands in **Settings → Keybindings**.
+
 ## Precedence
 
 The last matching rule in `keybindings.json` wins, even across different commands. Place more specific rules after general ones.

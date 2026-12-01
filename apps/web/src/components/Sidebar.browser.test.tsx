@@ -70,6 +70,8 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
+    { key: "ctrl+1", command: "thread.jumpWorking.1", when: "isMac" },
+    { key: "ctrl+2", command: "thread.jumpWorking.2", when: "isMac" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -207,8 +209,8 @@ describe("sidebar project folder new thread", () => {
   });
 });
 
-// regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
+  // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
   it("numbers the unsent draft at the top before the threads below it", async () => {
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
@@ -266,6 +268,65 @@ describe("sidebar numbered jumps", () => {
     await vi.waitFor(() =>
       expect(screen.router!.state.location.pathname).toBe(`/draft/${draftId}`),
     );
+  });
+
+  it("uses Working order while the section is collapsed and keeps Cmd jumps global", async () => {
+    const previousSettings = getClientSettings();
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(previousSettings),
+    };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const web = project("web");
+    const inbox = threadShell(web.id, 0);
+    const working = (index: number, updatedAt: string): EnvironmentThreadShell => ({
+      ...threadShell(web.id, index),
+      createdAt: updatedAt,
+      updatedAt,
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt,
+      },
+    });
+    const older = working(1, "2026-01-01T00:00:00.000Z");
+    const newer = working(2, "2026-01-02T00:00:00.000Z");
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([older, inbox, newer]);
+    const threadRef = scopeThreadRef(web.environmentId, inbox.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: /^Working\s*2$/ }))
+      .toHaveAttribute("aria-expanded", "false");
+
+    for (const [keys, target] of [
+      ["{Control>}1{/Control}", newer],
+      ["{Control>}2{/Control}", older],
+      ["{Meta>}1{/Meta}", inbox],
+    ] as const) {
+      await userEvent.keyboard(keys);
+      await vi.waitFor(() =>
+        expect(screen.router!.state.location.pathname).toBe(`/${web.environmentId}/${target.id}`),
+      );
+    }
   });
 });
 
