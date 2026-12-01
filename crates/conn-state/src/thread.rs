@@ -1849,7 +1849,14 @@ impl ThreadState {
             }
         }
 
-        let changed = interleaved || next_queued != old_queued;
+        let non_queued_before = non_queued.len();
+        if !seen_ids.is_empty() {
+            non_queued.retain(|entry| {
+                !(matches!(entry, TimelineEntry::User { .. }) && seen_ids.contains(entry.id()))
+            });
+        }
+        let changed =
+            interleaved || non_queued.len() != non_queued_before || next_queued != old_queued;
         non_queued.extend(next_queued);
         self.entries = non_queued;
         changed
@@ -2195,10 +2202,93 @@ fn map_item_status(status: TurnItemStatus) -> ItemStatus {
 
 fn upsert_entry(
     entries: &mut Vec<TimelineEntry>,
-    entry: TimelineEntry,
+    mut entry: TimelineEntry,
     ordinal: Option<i64>,
     ordinals: &HashMap<String, i64>,
 ) -> bool {
+    if let TimelineEntry::QueuedUser {
+        ref mut id,
+        ref mut run_id,
+        ref message_id,
+        ..
+    } = entry
+    {
+        let before = entries.len();
+        entries.retain(|e| !(matches!(e, TimelineEntry::User { .. }) && e.id() == id));
+        let removed = entries.len() != before;
+        let match_rank = |e: &TimelineEntry| match e {
+            TimelineEntry::QueuedUser {
+                id: eid,
+                run_id: er,
+                message_id: em,
+                ..
+            } => {
+                if !run_id.is_empty() && !er.is_empty() && er != run_id {
+                    None
+                } else if eid == id {
+                    Some(0)
+                } else if !run_id.is_empty() && er == run_id {
+                    Some(1)
+                } else if !message_id.is_empty() && em == message_id {
+                    Some(2)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let matching_idx = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, e)| match_rank(e).map(|rank| (idx, rank)))
+            .min_by_key(|(_, rank)| *rank)
+            .map(|(idx, _)| idx);
+        if let Some(mut idx) = matching_idx {
+            let matched_run_id = match &entries[idx] {
+                TimelineEntry::QueuedUser { run_id, .. } => run_id.clone(),
+                _ => unreachable!("only queued rows match"),
+            };
+            let target_run_id = if !run_id.is_empty() {
+                run_id.as_str()
+            } else {
+                matched_run_id.as_str()
+            };
+            let mut changed = removed;
+            for i in (0..entries.len()).rev() {
+                let distinct_run = matches!(
+                    &entries[i],
+                    TimelineEntry::QueuedUser { run_id: er, .. }
+                        if !er.is_empty() && er != target_run_id
+                );
+                if i != idx && !distinct_run && match_rank(&entries[i]).is_some() {
+                    entries.remove(i);
+                    if i < idx {
+                        idx -= 1;
+                    }
+                    changed = true;
+                }
+            }
+            if run_id.is_empty() {
+                *run_id = matched_run_id;
+            }
+            // Server updates reuse the message's ID across distinct queued runs.
+            if entries
+                .iter()
+                .enumerate()
+                .any(|(i, e)| i != idx && e.id() == id)
+            {
+                *id = entries[idx].id().to_owned();
+            }
+            changed |= entries[idx] != entry;
+            entries[idx] = entry;
+            return changed;
+        }
+        if entries.iter().any(|e| e.id() == id) {
+            *id = format!("{id}:{run_id}");
+        }
+        entries.push(entry);
+        return true;
+    }
     if let Some(existing) = entries.iter_mut().find(|e| e.id() == entry.id()) {
         if *existing == entry {
             return false;
@@ -2206,30 +2296,7 @@ fn upsert_entry(
         *existing = entry;
         return true;
     }
-    if let TimelineEntry::QueuedUser {
-        ref run_id,
-        ref message_id,
-        ..
-    } = entry
     {
-        if let Some(existing) = entries.iter_mut().find(|e| match e {
-            TimelineEntry::QueuedUser {
-                run_id: er,
-                message_id: em,
-                ..
-            } => {
-                (!run_id.is_empty() && er == run_id) || (!message_id.is_empty() && em == message_id)
-            }
-            _ => false,
-        }) {
-            if *existing == entry {
-                return false;
-            }
-            *existing = entry;
-            return true;
-        }
-        entries.push(entry);
-    } else {
         // Before the queued rows, and before the first row the server places after it.
         let later = |e: &TimelineEntry| {
             ordinal.is_some_and(|ordinal| ordinals.get(e.id()).is_some_and(|o| *o > ordinal))
@@ -3552,6 +3619,303 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod queued_user_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const NOW: &str = "2026-12-01T12:00:00.000Z";
+
+    fn event(kind: &str, payload: Value) -> DomainEvent {
+        serde_json::from_value(json!({
+            "id": "event", "threadId": "t", "occurredAt": NOW,
+            "type": kind, "payload": payload,
+        }))
+        .unwrap_or_else(|error| panic!("invalid queued-event fixture: {error}"))
+    }
+
+    fn message(id: &str) -> DomainEvent {
+        event(
+            "message.updated",
+            json!({
+                "id": id, "threadId": "t", "role": "user", "text": id,
+                "attachments": [], "streaming": false, "createdAt": NOW, "updatedAt": NOW,
+                "createdBy": "user", "creationSource": "web",
+            }),
+        )
+    }
+
+    fn run(kind: &str, id: &str, message: &str, status: &str, position: i64) -> DomainEvent {
+        event(
+            kind,
+            json!({
+                "id": id, "threadId": "t", "ordinal": position, "queuePosition": position,
+                "providerInstanceId": "codex", "modelSelection": {"instanceId": "codex", "model": "test"},
+                "userMessageId": message, "status": status, "requestedAt": NOW,
+            }),
+        )
+    }
+
+    fn item(id: &str, run: &str, message: &str, intent: &str, status: &str) -> DomainEvent {
+        event(
+            "turn-item.updated",
+            json!({
+                "id": id, "threadId": "t", "runId": run, "ordinal": 1,
+                "type": "user_message", "messageId": message, "inputIntent": intent,
+                "text": message, "attachments": [], "status": status,
+                "startedAt": NOW, "updatedAt": NOW, "createdBy": "user", "creationSource": "web",
+            }),
+        )
+    }
+
+    fn queued_rows(state: &ThreadState) -> Vec<(&str, &str, &str)> {
+        state
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                TimelineEntry::QueuedUser {
+                    id,
+                    run_id,
+                    message_id,
+                    ..
+                } => Some((id.as_str(), run_id.as_str(), message_id.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pending_replays_preserve_distinct_runs_sharing_a_message() {
+        let mut state = ThreadState::new("t");
+        state.apply_domain_event(message("m"));
+        state.apply_domain_event(run("run.created", "r1", "m", "queued", 1));
+        state.apply_domain_event(run("run.created", "r2", "m", "queued", 2));
+        let expected = vec![("turn-item:m", "r1", "m"), ("turn-item:m:r2", "r2", "m")];
+        assert_eq!(
+            queued_rows(&state),
+            expected,
+            "reconciliation keeps both runs"
+        );
+        for (id, run) in [
+            ("turn-item:m:r2", "r2"),
+            ("turn-item:m", "r2"),
+            ("turn-item:m", "r1"),
+        ] {
+            for _ in 0..2 {
+                let before = state.entries.clone();
+                assert!(
+                    !state.apply_domain_event(item(id, run, "m", "queued_turn", "pending")),
+                    "replaying an unchanged pending row must be a no-op"
+                );
+                assert_eq!(
+                    state.entries, before,
+                    "neither run may be replaced or removed"
+                );
+                assert_eq!(
+                    queued_rows(&state),
+                    expected,
+                    "queue identities and order must survive"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pending_items_before_run_created_keep_distinct_row_ids() {
+        let mut state = ThreadState::new("t");
+        for run in ["r1", "r2"] {
+            assert!(
+                state.apply_domain_event(item("turn-item:m", run, "m", "queued_turn", "pending")),
+                "each distinct run must insert a queued row"
+            );
+        }
+        let expected = vec![("turn-item:m", "r1", "m"), ("turn-item:m:r2", "r2", "m")];
+        assert_eq!(
+            queued_rows(&state),
+            expected,
+            "server IDs must be disambiguated"
+        );
+        for run in ["r2", "r1"] {
+            assert!(
+                !state.apply_domain_event(item("turn-item:m", run, "m", "queued_turn", "pending")),
+                "replaying a server ID must preserve the disambiguated row"
+            );
+            assert_eq!(
+                queued_rows(&state),
+                expected,
+                "queue identities must survive"
+            );
+        }
+    }
+
+    #[test]
+    fn pending_replay_without_run_id_preserves_known_runs() {
+        let mut state = ThreadState::new("t");
+        state.apply_domain_event(message("m"));
+        state.apply_domain_event(run("run.created", "r1", "m", "queued", 1));
+        state.apply_domain_event(run("run.created", "r2", "m", "queued", 2));
+        let expected = vec![("turn-item:m", "r1", "m"), ("turn-item:m:r2", "r2", "m")];
+        for id in ["turn-item:m", "turn-item:m:r2"] {
+            for _ in 0..2 {
+                let before = state.entries.clone();
+                assert!(
+                    !state.apply_domain_event(item(id, "", "m", "queued_turn", "pending")),
+                    "a replay without a run ID must retain the matched run ID"
+                );
+                assert_eq!(state.entries, before, "neither known run may be removed");
+                assert_eq!(
+                    queued_rows(&state),
+                    expected,
+                    "queue identities must survive"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pending_replay_prefers_exact_row_or_run_over_an_earlier_message_match() {
+        for exact_id in ["turn-item:m", "older-row-for-run"] {
+            for placeholder_first in [true, false] {
+                let mut state = ThreadState::new("t");
+                for (id, run, message) in [
+                    ("placeholder", "", "m"),
+                    ("other", "other-run", "other"),
+                    (exact_id, "r", "m"),
+                ] {
+                    let DomainEvent::TurnItemUpdated(ev) =
+                        item(id, run, message, "queued_turn", "pending")
+                    else {
+                        unreachable!("item creates a turn-item update");
+                    };
+                    state.entries.extend(map_turn_item(ev.payload));
+                }
+                if !placeholder_first {
+                    state.entries.reverse();
+                }
+                assert!(
+                    state.apply_domain_event(item(
+                        "turn-item:m",
+                        "r",
+                        "m",
+                        "queued_turn",
+                        "pending"
+                    )),
+                    "the placeholder must be deduplicated"
+                );
+                let mut expected = vec![("other", "other-run", "other"), ("turn-item:m", "r", "m")];
+                if !placeholder_first {
+                    expected.reverse();
+                }
+                assert_eq!(
+                    queued_rows(&state),
+                    expected,
+                    "keep the exact match's queue position"
+                );
+                assert!(
+                    !state.apply_domain_event(item(
+                        "turn-item:m",
+                        "r",
+                        "m",
+                        "queued_turn",
+                        "pending"
+                    )),
+                    "repeated pending updates are no-ops"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn empty_run_placeholder_replay_preserves_known_queued_runs_sharing_a_message() {
+        let mut state = ThreadState::new("t");
+        for (id, run, message) in [
+            ("placeholder", "", "m"),
+            ("turn-item:m", "r1", "m"),
+            ("turn-item:m:r2", "r2", "m"),
+        ] {
+            let DomainEvent::TurnItemUpdated(ev) = item(id, run, message, "queued_turn", "pending")
+            else {
+                unreachable!("item creates a turn-item update");
+            };
+            state.entries.extend(map_turn_item(ev.payload));
+        }
+        assert!(
+            !state.apply_domain_event(item("placeholder", "", "m", "queued_turn", "pending")),
+            "replaying the empty-run placeholder must be a no-op"
+        );
+        assert_eq!(
+            queued_rows(&state),
+            vec![
+                ("placeholder", "", "m"),
+                ("turn-item:m", "r1", "m"),
+                ("turn-item:m:r2", "r2", "m"),
+            ],
+            "known queued runs sharing the message must stay intact"
+        );
+    }
+
+    #[test]
+    fn declined_promotion_requeues_once_with_another_message_and_repeated_events() {
+        let mut state = ThreadState::new("t");
+        state.apply_domain_event(run("run.created", "active", "active-message", "running", 1));
+        for (id, run_id, position) in [("m", "original", 2), ("other", "other-run", 3)] {
+            state.apply_domain_event(message(id));
+            state.apply_domain_event(run("run.created", run_id, id, "queued", position));
+        }
+        for event in [
+            run("run.updated", "original", "m", "cancelled", 2),
+            item(
+                "turn-item:m",
+                "active",
+                "m",
+                "promoted_queued_to_steer",
+                "completed",
+            ),
+        ] {
+            state.apply_domain_event(event.clone());
+            assert!(
+                !state.apply_domain_event(event),
+                "repeated promotion events are no-ops"
+            );
+        }
+        assert!(
+            matches!(&state.entries[0], TimelineEntry::User { id, is_steer: true, .. } if id == "turn-item:m"),
+            "the promoted message appears as a steer"
+        );
+        assert_eq!(
+            queued_rows(&state),
+            vec![("turn-item:other", "other-run", "other")],
+            "promotion leaves the other message queued"
+        );
+
+        let requeued = [
+            run("run.created", "fallback", "m", "queued", 2),
+            message("m"),
+            item("turn-item:m", "fallback", "m", "queued_turn", "pending"),
+        ];
+        for event in requeued.iter().cycle().take(requeued.len() * 2) {
+            state.apply_domain_event(event.clone());
+            assert!(
+                !state.apply_domain_event(event.clone()),
+                "repeated fallback events are no-ops"
+            );
+            assert_eq!(
+                state.entries.len(),
+                2,
+                "fallback must leave no stale User or duplicate queued row"
+            );
+            assert_eq!(
+                queued_rows(&state),
+                vec![
+                    ("turn-item:m", "fallback", "m"),
+                    ("turn-item:other", "other-run", "other"),
+                ],
+                "the requeued message keeps its priority ahead of the other message"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
