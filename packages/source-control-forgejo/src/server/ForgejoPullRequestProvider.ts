@@ -814,24 +814,30 @@ export const make = Effect.gen(function* () {
       },
     ),
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
+      if (!input.applied) {
+        // Forgejo 17 answers 422 to deleting an organization label, so removal replaces the set.
+        const pr = yield* getPull(input);
+        return yield* write({
+          ...input,
+          path: `${issuePath(input)}/labels`,
+          method: "PUT",
+          body: {
+            labels: (pr.labels ?? [])
+              .filter((label) => !input.labels.includes(label.name))
+              .map((label) => label.id),
+          },
+        });
+      }
       const labels = yield* readLabels(input);
       const selected = labels.items.filter((label) => input.labels.includes(label.name));
       if (selected.length !== input.labels.length)
         return yield* failure("setLabels", "One or more requested labels could not be found.");
-      if (input.applied)
-        yield* write({
-          ...input,
-          path: `${issuePath(input)}/labels`,
-          method: "POST",
-          body: { labels: selected.map((label) => label.id) },
-        });
-      else
-        yield* Effect.forEach(
-          selected,
-          (label) =>
-            write({ ...input, path: `${issuePath(input)}/labels/${label.id}`, method: "DELETE" }),
-          { concurrency: 1 },
-        );
+      yield* write({
+        ...input,
+        path: `${issuePath(input)}/labels`,
+        method: "POST",
+        body: { labels: selected.map((label) => label.id) },
+      });
     }),
     setReaction: Effect.fn("ForgejoPullRequestProvider.setReaction")(function* (input) {
       let commentId = input.subjectId;

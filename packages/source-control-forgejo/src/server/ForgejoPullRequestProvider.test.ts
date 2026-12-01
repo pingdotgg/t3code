@@ -323,7 +323,7 @@ it.effect("lists organization labels after repository labels, tolerating a perso
           Layer.mock(ForgejoCli.ForgejoCli)({
             api: (input) => {
               const [route] = input.path.split("?");
-              if (input.method === "POST" || input.method === "DELETE") {
+              if (input.method === "POST" || input.method === "PUT") {
                 writes.push({ method: input.method, path: route ?? "", body: input.body });
                 return labelPage("");
               }
@@ -346,7 +346,10 @@ it.effect("lists organization labels after repository labels, tolerating a perso
                   updated_at: "2026-10-12T00:00:00Z",
                   closed_at: null,
                   merged_at: null,
-                  labels: [{ id: 101, name: "security", color: "ff0000" }],
+                  labels: [
+                    { id: 3, name: "bug", color: "d73a4a" },
+                    { id: 101, name: "security", color: "ff0000" },
+                  ],
                 });
               }
               return Effect.die(`unexpected route ${route}`);
@@ -372,7 +375,7 @@ it.effect("lists organization labels after repository labels, tolerating a perso
     const pull = { ...input, number: 3 };
     assert.deepStrictEqual(yield* org.listLabelCandidates!(pull), {
       candidates: [
-        { name: "bug", color: "d73a4a", description: null, isApplied: false },
+        { name: "bug", color: "d73a4a", description: null, isApplied: true },
         { name: "security", color: "ff0000", description: null, isApplied: true },
       ],
       truncated: false,
@@ -385,7 +388,11 @@ it.effect("lists organization labels after repository labels, tolerating a perso
         path: "repos/forgejo/acme/web/issues/3/labels",
         body: { labels: [3, 101] },
       },
-      { method: "DELETE", path: "repos/forgejo/acme/web/issues/3/labels/101", body: undefined },
+      {
+        method: "PUT",
+        path: "repos/forgejo/acme/web/issues/3/labels",
+        body: { labels: [3] },
+      },
     ]);
 
     const personal = yield* make(
