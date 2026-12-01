@@ -338,7 +338,9 @@ const make = Effect.gen(function* () {
       if (
         input.branch !== null &&
         (input.branch.startsWith("-") ||
-          !(yield* ok(input.repoRoot, ["check-ref-format", "--branch", input.branch])))
+          !(yield* ok(input.repoRoot, ["check-ref-format", "--branch", input.branch])) ||
+          // --branch expands shorthands such as "@{-1}"; the ref used below is the literal name.
+          !(yield* ok(input.repoRoot, ["check-ref-format", `refs/heads/${input.branch}`])))
       ) {
         return yield* new HandoffGitStepError({
           step: "check-ref-format",
