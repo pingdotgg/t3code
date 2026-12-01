@@ -346,27 +346,33 @@ export function ViewedImagesTimelineRow({
   );
 }
 
-function revealCommandOutputLine(output: HTMLElement): DOMRect | undefined {
+function revealCommandOutputLine(
+  output: HTMLElement,
+  settled: boolean,
+): { line: DOMRect; provisional?: true } | undefined {
   const text = output.querySelector("[data-command-output-text], pre");
-  if (!text) return output.querySelector("[data-command-output-status]")?.getBoundingClientRect();
+  if (!text) {
+    const status = output.querySelector("[data-command-output-status]");
+    return status ? { line: status.getBoundingClientRect() } : undefined;
+  }
   const scroller = text.matches("pre") ? text : text.parentElement!;
   const bounds = scroller.getBoundingClientRect();
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let nearestLine: DOMRect | undefined;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const content = node.textContent ?? "";
-    const start = content.search(/\S/u);
-    if (start < 0) continue;
-    range.setStart(node, start);
-    range.setEnd(node, content.trimEnd().length);
-    for (const rect of range.getClientRects()) {
-      if (rect.width === 0) continue;
-      if (rect.bottom > bounds.top && rect.top < bounds.bottom) return rect;
-      if (rect.bottom <= bounds.top) nearestLine = rect;
-      else nearestLine ??= rect;
+    for (const match of (node.textContent ?? "").matchAll(/\S+/gu)) {
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      for (const rect of range.getClientRects()) {
+        if (rect.width === 0) continue;
+        if (rect.bottom > bounds.top && rect.top < bounds.bottom) return { line: rect };
+        if (rect.bottom <= bounds.top) nearestLine = rect;
+        else nearestLine ??= rect;
+      }
     }
   }
+  if (!settled) return { line: bounds, provisional: true };
   if (!nearestLine) return;
   const offset =
     nearestLine.bottom <= bounds.top
@@ -374,12 +380,14 @@ function revealCommandOutputLine(output: HTMLElement): DOMRect | undefined {
       : Math.ceil(nearestLine.bottom - bounds.bottom);
   const start = scroller.scrollTop;
   scroller.scrollTop += offset;
-  return new DOMRect(
-    nearestLine.x,
-    nearestLine.y + start - scroller.scrollTop,
-    nearestLine.width,
-    nearestLine.height,
-  );
+  return {
+    line: new DOMRect(
+      nearestLine.x,
+      nearestLine.y + start - scroller.scrollTop,
+      nearestLine.width,
+      nearestLine.height,
+    ),
+  };
 }
 
 function watchCommandOutput(
@@ -392,6 +400,7 @@ function watchCommandOutput(
   const observer = new MutationObserver(() => schedule());
   let frame: number | undefined;
   let scrolling = false;
+  let revealedPanel = false;
   const cleanup = () => {
     input.abort();
     observer.disconnect();
@@ -408,31 +417,30 @@ function watchCommandOutput(
         .catch(() => undefined);
     }
   };
-  const finishScroll = () => {
-    scrolling = false;
-    cleanup();
-  };
   const cancelReveal = () => {
     settle();
     cleanup();
   };
   const schedule = () => {
-    if (frame !== undefined) return;
+    if (frame !== undefined || scrolling || input.signal.aborted) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      const line = revealCommandOutputLine(output);
-      if (!line) {
-        if (
-          output.matches("[data-command-output-settled]") ||
-          output.querySelector("[data-command-output-settled]")
-        ) {
-          settle();
-          cleanup();
-        }
+      const settled =
+        output.matches("[data-command-output-settled]") ||
+        output.querySelector("[data-command-output-settled]") !== null;
+      const target = revealCommandOutputLine(output, settled);
+      if (!target && !settled) return;
+      if (target?.provisional) {
+        if (revealedPanel) return;
+        revealedPanel = true;
+      } else {
+        settle();
+        observer.disconnect();
+      }
+      if (!target) {
+        cleanup();
         return;
       }
-      settle();
-      observer.disconnect();
       const composer = viewport
         .closest("[data-chat-canvas]")
         ?.querySelector("[data-chat-composer-overlay]");
@@ -440,12 +448,17 @@ function watchCommandOutput(
         viewport.getBoundingClientRect().bottom,
         composer?.getBoundingClientRect().top ?? Infinity,
       );
-      const delta = Math.ceil(line.bottom - bottom);
+      const delta = Math.ceil(target.line.bottom - bottom);
       if (delta <= 0) {
-        cleanup();
+        if (!target.provisional) cleanup();
         return;
       }
       const start = viewport.scrollTop;
+      const finishScroll = () => {
+        scrolling = false;
+        if (target.provisional) schedule();
+        else cleanup();
+      };
       scrolling = true;
       void list
         .scrollToOffset({
