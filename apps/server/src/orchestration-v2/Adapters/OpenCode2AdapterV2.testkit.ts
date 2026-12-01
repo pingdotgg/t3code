@@ -110,6 +110,7 @@ const operationOf = (
     if (method === "DELETE" && rest === "") return { type: "session.remove", input };
     if (method === "PATCH" && rest === "") return { type: "session.update", input };
     if (method === "POST" && rest === "/prompt") return { type: "session.prompt", input };
+    if (method === "POST" && rest === "/generate") return { type: "session.generate", input };
     if (method === "POST" && rest === "/command") return { type: "session.command", input };
     if (method === "POST" && rest === "/compact") return { type: "session.compact", input };
     if (method === "POST" && rest === "/interrupt") return { type: "session.interrupt", input };
@@ -343,6 +344,7 @@ export const openCode2ReplayRuntime = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    readonly promptSuggestions?: Effect.Effect<boolean>;
   },
 ) =>
   Effect.gen(function* () {
@@ -369,6 +371,9 @@ export const openCode2ReplayRuntime = (
         interactionMode: "default",
         cwd: "/work/opencode2",
       },
+      ...(options?.promptSuggestions === undefined
+        ? {}
+        : { promptSuggestions: options.promptSuggestions }),
     });
   }).pipe(
     Effect.provide(
