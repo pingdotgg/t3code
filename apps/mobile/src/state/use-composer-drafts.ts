@@ -62,6 +62,7 @@ import {
   abortComposerDraftOperationsWhere,
 } from "./composerDraftOperations";
 import {
+  isListedNewTaskDraft,
   isNewTaskDraftKey,
   newTaskDraftKey,
   parseLegacyNewTaskDraftKey,
@@ -2049,10 +2050,11 @@ export function createNewTaskDraft(project: {
     projectId: project.projectId,
     createdAt: new Date().toISOString(),
   };
-  updateComposerDrafts((current) => ({
-    ...current,
+  // Contentless drafts are never written to disk, so minting one schedules no write.
+  appAtomRegistry.set(composerDraftsAtom, {
+    ...appAtomRegistry.get(composerDraftsAtom),
     [draftKey]: { ...EMPTY_DRAFT, project: stamp },
-  }));
+  });
   return draftKey;
 }
 
@@ -2181,9 +2183,10 @@ export const questionAttachmentDraftsAtom = Atom.family((prefix: string) =>
   }).pipe(Atom.withEquality(sameDrafts)),
 );
 
-export const newTaskComposerDraftsAtom = Atom.make((get): ComposerDraftsByKey => {
-  const matching = Object.entries(get(composerDraftsAtom)).filter(([key]) =>
-    isNewTaskDraftKey(key),
+// A New thread tap creates an empty draft, which has no row, so the lists do not re-render for it.
+export const listedNewTaskDraftsAtom = Atom.make((get): ComposerDraftsByKey => {
+  const matching = Object.entries(get(composerDraftsAtom)).filter(([key, draft]) =>
+    isListedNewTaskDraft(key, draft),
   );
   return matching.length === 0 ? EMPTY_DRAFTS : Object.fromEntries(matching);
 }).pipe(Atom.withEquality(sameDrafts));

@@ -1,12 +1,12 @@
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
+import { createDraftChrome, DraftChromeBinding } from "./NewTaskDraftChrome";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -24,14 +24,13 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import {
   CommonActions,
   StackActions,
-  useIsFocused,
   useNavigation,
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useIsFocusedOnReturn } from "../../lib/useIsFocusedWhile";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import {
@@ -107,9 +106,6 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
-const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
@@ -157,6 +153,82 @@ function NewTaskWorkspaceIcon(props: {
   );
 }
 
+function NewTaskDraftHero(props: {
+  readonly scratch: boolean;
+  readonly projectLabel: string;
+  readonly locked: boolean;
+  readonly onChooseProject: () => void;
+  readonly environmentControl: ReactNode;
+  readonly notice: ReactNode;
+}) {
+  const gt = useGT();
+  if (props.scratch) {
+    return (
+      <View className="items-center gap-2 px-6" testID="new-task-hero">
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          <T>What should we work on?</T>
+        </Text>
+        <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+          <ComposerInlineControl
+            accessibilityHint={gt("Opens the project picker")}
+            accessibilityLabel={gt("No project")}
+            chevronDirection="right"
+            disabled={props.locked}
+            icon="folder"
+            label={gt("No project")}
+            onPress={props.onChooseProject}
+          />
+          {props.environmentControl}
+        </View>
+        {props.notice}
+      </View>
+    );
+  }
+  const headingParts = gt("What should we build in {project}?", {
+    project: HEADING_PROJECT_SLOT,
+  }).split(HEADING_PROJECT_SLOT);
+  const headingBefore = headingParts[0] ?? "";
+  const headingAfter = headingParts[1] ?? "";
+  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
+  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
+  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  return (
+    <View className="items-center gap-6 px-6" testID="new-task-hero">
+      <View className="w-full items-center gap-1.5">
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          {headingFirstLine}
+        </Text>
+        <View className="max-w-full flex-row items-center justify-center">
+          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+            {headingLead}
+          </Text>
+          <Pressable
+            accessibilityHint={gt("Opens the project picker")}
+            accessibilityLabel={props.projectLabel}
+            accessibilityRole="button"
+            disabled={props.locked}
+            onPress={props.onChooseProject}
+            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+          >
+            <Text
+              className="text-2xl font-t3-medium tracking-tight text-foreground"
+              numberOfLines={1}
+            >
+              {props.projectLabel}
+            </Text>
+          </Pressable>
+          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+            {headingAfter}
+          </Text>
+        </View>
+      </View>
+
+      {props.environmentControl}
+      {props.notice}
+    </View>
+  );
+}
+
 export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
     readonly environmentId?: string;
@@ -171,15 +243,16 @@ export function NewTaskDraftScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const [chrome] = useState(createDraftChrome);
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
-  const isFocused = useIsFocused();
+  const isFocused = useIsFocusedOnReturn();
   const goBack = useWorkspaceBackNavigation();
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
-  const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const { selectedProject, selectedProjectKey, setProject, projectGroups: projectScopes } = flow;
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   useRememberThreadProject(
     selectedProject &&
@@ -793,105 +866,16 @@ export function NewTaskDraftScreen(props: {
       <T>The shared content is no longer in the inbox. You can continue editing this task draft.</T>
     </Text>
   ) : null;
-  const headingParts = gt("What should we build in {project}?", {
-    project: HEADING_PROJECT_SLOT,
-  }).split(HEADING_PROJECT_SLOT);
-  const headingBefore = headingParts[0] ?? "";
-  const headingAfter = headingParts[1] ?? "";
-  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
-  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
-  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
-      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
-      </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
-        <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("No project")}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={gt("No project")}
-          onPress={chooseProject}
-        />
-        {environmentControl}
-      </View>
-      {shareUnavailableNotice}
-    </View>
-  ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
-      <View className="w-full items-center gap-1.5">
-        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-          {headingFirstLine}
-        </Text>
-        <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingLead}
-          </Text>
-          <Pressable
-            accessibilityHint={gt("Opens the project picker")}
-            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
-            accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
-            onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
-          >
-            <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
-          </Pressable>
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingAfter}
-          </Text>
-        </View>
-      </View>
-
-      {environmentControl}
-      {shareUnavailableNotice}
-    </View>
+  const hero = (
+    <NewTaskDraftHero
+      scratch={flow.isScratchDraft}
+      projectLabel={selectedProjectLabel ?? selectedProject.title}
+      locked={isComposerInteractionLocked}
+      onChooseProject={chooseProject}
+      environmentControl={environmentControl}
+      notice={shareUnavailableNotice}
+    />
   );
-  // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
-      <NativeScrollEdgeEffectsContext
-        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
-      >
-        <View
-          collapsable={false}
-          style={{
-            position: "absolute",
-            top: headerInset,
-            bottom: bottomInset,
-            left: 0,
-            right: 0,
-            overflow: "hidden",
-          }}
-        >
-          <ScrollView
-            alwaysBounceVertical={false}
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={{ flex: 1 }}
-            testID="new-task-hero-scroll"
-          >
-            <View style={{ flexGrow: 1 }} />
-            {hero}
-            <View style={{ flexGrow: 2 }} />
-          </ScrollView>
-        </View>
-      </NativeScrollEdgeEffectsContext>
-    );
-
   const contextProjectLabel = flow.isScratchDraft
     ? gt("No project")
     : (selectedProjectLabel ?? selectedProject.title);
@@ -1007,36 +991,31 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
-    <View className="pb-1">
-      {projectClone && projectClone.phase !== "done" && selectedProject ? (
-        <View className="px-1 pb-2">
-          <ProjectCloneBanner
-            clone={projectClone}
-            onCancel={() =>
-              void runCloneAction(gt("Failed to cancel clone"), () =>
-                cancelProjectClone({
-                  environmentId: selectedProject.environmentId,
-                  input: { projectId: selectedProject.id },
-                }),
-              )
-            }
-            onRetry={() =>
-              void runCloneAction(gt("Failed to retry clone"), () =>
-                retryProjectClone({
-                  environmentId: selectedProject.environmentId,
-                  input: { projectId: selectedProject.id },
-                }),
-              )
-            }
-            onRemove={() => void removeClonedProject()}
-          />
-        </View>
-      ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
-    </View>
-  );
+  const cloneBanner =
+    projectClone && projectClone.phase !== "done" ? (
+      <View className="px-1 pb-2">
+        <ProjectCloneBanner
+          clone={projectClone}
+          onCancel={() =>
+            void runCloneAction(gt("Failed to cancel clone"), () =>
+              cancelProjectClone({
+                environmentId: selectedProject.environmentId,
+                input: { projectId: selectedProject.id },
+              }),
+            )
+          }
+          onRetry={() =>
+            void runCloneAction(gt("Failed to retry clone"), () =>
+              retryProjectClone({
+                environmentId: selectedProject.environmentId,
+                input: { projectId: selectedProject.id },
+              }),
+            )
+          }
+          onRemove={() => void removeClonedProject()}
+        />
+      </View>
+    ) : null;
 
   if (!flow.selectedModel) {
     return (
@@ -1086,14 +1065,21 @@ export function NewTaskDraftScreen(props: {
   );
   return (
     <>
+      <DraftChromeBinding
+        chrome={chrome}
+        hero={hero}
+        cloneBanner={cloneBanner}
+        contextControls={contextControls}
+        workspaceControls={flow.canChooseWorkspace ? workspaceControls : null}
+      />
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
           <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
         }
         draftMode={{
-          content: heroViewport,
-          controls: draftControls,
+          content: chrome.content,
+          controls: chrome.controls,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

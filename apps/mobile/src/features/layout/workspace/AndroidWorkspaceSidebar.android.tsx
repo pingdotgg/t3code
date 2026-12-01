@@ -50,6 +50,7 @@ export function AndroidWorkspaceSidebar() {
       <WorkspaceTabPanes
         tabs={NAVIGATION_TAB_ORDER}
         selected={selectedTab}
+        home="threads"
         renderTab={(tab) =>
           tab === "threads" ? (
             <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>

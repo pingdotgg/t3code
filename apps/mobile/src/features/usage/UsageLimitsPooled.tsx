@@ -483,17 +483,19 @@ export function UsageLimitsSection({
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
+  // Hooks first: the compiler memoizes nothing that spans a hook call, and new pools on every
+  // render, such as a tab switch, re-render every card.
+  const m = useMessages();
+  const colors = useProviderColors();
+  const gt = useGT();
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
-  const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
-  const colors = useProviderColors();
-  const gt = useGT();
   return (
     <View className="gap-6">
       {pools.length === 0 &&

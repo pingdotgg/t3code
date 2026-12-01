@@ -59,6 +59,8 @@ export function PullRequestAvatar(props: {
       accessibilityLabel={props.actor.login}
       style={{ width: size, height: size, borderRadius: size / 2 }}
       cachePolicy="memory-disk"
+      // iOS otherwise memory-caches the full-size decode: ~830 KB for a 460 px GitHub avatar.
+      enforceEarlyResizing
     />
   ) : (
     <View

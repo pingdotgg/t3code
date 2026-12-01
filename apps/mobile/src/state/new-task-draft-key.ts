@@ -1,3 +1,5 @@
+import type { ComposerDraft, ComposerDraftProject } from "./use-composer-drafts";
+
 const NEW_TASK_DRAFT_PREFIX = "new-task:";
 
 export function newTaskDraftKey(draftId: string): string {
@@ -6,6 +8,18 @@ export function newTaskDraftKey(draftId: string): string {
 
 export function isNewTaskDraftKey(draftKey: string): boolean {
   return draftKey.startsWith(NEW_TASK_DRAFT_PREFIX);
+}
+
+/** Thread lists show a new-task draft once it has a project and something to send. */
+export function isListedNewTaskDraft(
+  draftKey: string,
+  draft: ComposerDraft,
+): draft is ComposerDraft & { readonly project: ComposerDraftProject } {
+  return (
+    isNewTaskDraftKey(draftKey) &&
+    draft.project !== undefined &&
+    (draft.text.trim().length > 0 || draft.attachments.length > 0)
+  );
 }
 
 export function restoredNewTaskDraftKey(messageId: string): string {

@@ -50,8 +50,13 @@ import {
 } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { useFormattingLocale } from "./i18n/formattingLocale";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
+import { environmentCatalog } from "./connection/catalog";
+import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
+import { prewarmMessageTimeFormatter } from "./features/threads/useMessageTimeFormatter";
+import { prewarmMarkdownPlurals } from "./native/EnrichedMarkdownText";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -119,6 +124,10 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
+prewarmDpopProofKeyPair();
+// The first thread opened otherwise builds these (~100 ms on Android); separate idle tasks
+// leave room for input between them. AppContent prewarms the message time formatters.
+requestIdleCallback(prewarmMarkdownPlurals);
 
 const linkingConfig = {
   initialRouteName: "Home",
@@ -200,6 +209,10 @@ function handleNavigationReady(): void {
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const appServiceDisposers = [
+  // Building the connection runtime connects every saved environment. Starting here rather than at
+  // the first screen read lets the handshakes, several round trips on a slow network, overlap the
+  // first render instead of following it.
+  appAtomRegistry.mount(environmentCatalog.catalogValueAtom),
   installUiRuntimeMemoryWarningGc(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
@@ -289,6 +302,13 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const formattingLocale = useFormattingLocale();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- builds the feed's Intl formatters for the active locale at idle, so the first thread opened doesn't wait on them
+  useEffect(() => {
+    const handle = requestIdleCallback(() => prewarmMessageTimeFormatter(formattingLocale));
+    return () => cancelIdleCallback(handle);
+  }, [formattingLocale]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {

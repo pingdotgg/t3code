@@ -44,13 +44,17 @@ export function useNavigationTabOrder() {
 
 export function useHiddenNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  // Selects the absentee, not the selected tab, so most tab switches don't re-render callers.
+  const absentee =
+    useWorkspaceTabsSelector((state) =>
+      sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
+    ) ?? sharedSlotAbsentee("threads", saved?.sharedSlotTab);
   return [
     ...(navigationCustomizationAvailable()
       ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
+    absentee,
   ];
 }
 

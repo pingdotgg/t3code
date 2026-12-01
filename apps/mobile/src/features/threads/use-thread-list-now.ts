@@ -4,15 +4,16 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { nextSnoozeWakeAfter } from "./threadListV2";
 
 /**
- * The thread list's clock as an ISO timestamp. It advances on each wall-clock
- * minute and the moment any snooze expires, so the list re-partitions on time
- * instead of on the next minute tick. Waking on every snoozed thread, not just
- * the ones the list shows as snoozed, only costs an extra render.
+ * The thread list's clock as an ISO timestamp, advancing each wall-clock minute
+ * and the moment any snooze expires, so the list re-partitions on time. Waking on
+ * every snoozed thread only costs an extra render. A hidden list (`live` false)
+ * skips minute ticks and reads the time when it next renders.
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  live = true,
 ): string {
-  const minuteMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs(live);
   // The latest time returned. The next wake is searched after it, not after
   // the floored minute, so a second snooze expiring later in the same minute
   // arms its own wake instead of waiting for the next minute tick.

@@ -178,6 +178,8 @@ export function PullRequestImageAttachment(props: {
             style={{ width: 174, height: 112 }}
             contentFit="contain"
             cachePolicy="memory-disk"
+            // iOS otherwise memory-caches the full-size screenshot decode, often 10-20 MB.
+            enforceEarlyResizing
           />
         </View>
         <AppText numberOfLines={1} className="text-xs text-foreground-muted">

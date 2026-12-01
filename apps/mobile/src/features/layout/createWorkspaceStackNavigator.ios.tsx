@@ -34,7 +34,11 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/layout";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
+import {
+  WorkspaceTabsProvider,
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "./workspace/WorkspaceTabsContext";
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
 import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
@@ -261,8 +265,8 @@ function WorkspaceColumns(
     });
   }
 
-  const workspaceTabs = useWorkspaceTabs();
-  const selectedTab = workspaceTabs?.state.selectedTab;
+  const workspaceTabs = useWorkspaceTabControls();
+  const selectedTab = useWorkspaceTabsSelector((state) => state.selectedTab);
   const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
@@ -488,7 +492,15 @@ function WorkspaceColumns(
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
-  const workspace = useWorkspaceTabs()!;
+  // Only iPad's sidebar column follows the selected tab here. A re-render rebuilds the shown slot,
+  // so elsewhere a tab switch must leave this view alone.
+  const settingsOpen = useWorkspaceTabControls()?.settingsOpen ?? false;
+  const tabsInSidebarColumn = useWorkspaceTabsSelector(
+    (state) =>
+      props.nativeColumns &&
+      deviceType === "pad" &&
+      workspaceUsesColumns(state.selectedTab, settingsOpen),
+  );
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
@@ -511,7 +523,6 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const descriptors = props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const visibleRoute = projection.detail.at(-1) ?? primaryRoute;
-  const workspacePage = !workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
   const baseDescriptor: Descriptor = {
     ...primaryDescriptor,
     navigation: props.descriptors[visibleRoute.key]!.navigation,
@@ -521,7 +532,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     options: { headerShown: false, statusBarStyle: primaryDescriptor.options.statusBarStyle },
     render: () => (
       <WorkspaceNativeTabs
-        tabsInSidebarColumn={props.nativeColumns && !workspacePage && deviceType === "pad"}
+        tabsInSidebarColumn={tabsInSidebarColumn}
         hidden={
           projection.detail.length > 0 &&
           !primaryVisible &&
@@ -529,10 +540,10 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
           (metrics?.verticalBarEdge ?? "none") === "none"
         }
       >
-        {(slotWorkspace, headerOnly) => {
+        {(slot, headerOnly) => {
           // A tab not shown yet renders the page opening it shows, under the key it opens with,
           // so that page is already on screen in the tab when it's selected.
-          const tab = slotWorkspace.settingsOpen ? "settings" : slotWorkspace.state.selectedTab;
+          const tab = slot.settingsOpen ? "settings" : slot.tab;
           const page = headerOnly
             ? (workspaceTabPage(props.state, tab, currentWorkspaceSelections(), {
                 columns: workspaceTabColumns(Platform.OS, tab, layout.usesSplitView),
@@ -545,8 +556,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             page && !descriptors[page.key]
               ? { ...descriptors, [page.key]: props.describe(page, true) }
               : descriptors;
-          return props.nativeColumns &&
-            workspaceUsesColumns(slotWorkspace.state.selectedTab, slotWorkspace.settingsOpen) ? (
+          return props.nativeColumns && workspaceUsesColumns(slot.tab, slot.settingsOpen) ? (
             <WorkspaceColumns
               {...props}
               descriptors={slotDescriptors}

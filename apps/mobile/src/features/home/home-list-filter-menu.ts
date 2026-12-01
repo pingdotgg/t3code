@@ -26,6 +26,26 @@ export function homeListFilterEnvironments(environments: ReadonlyArray<Workspace
   );
 }
 
+/**
+ * The menu's environments, or `previous` while their ids and labels match. Reconnects change only
+ * connection states, so the menu's items keep their identity and the header skips re-rendering.
+ */
+export function keepHomeListFilterMenuEnvironments(
+  previous: ReadonlyArray<HomeListFilterMenuEnvironment> | undefined,
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+): ReadonlyArray<HomeListFilterMenuEnvironment> {
+  const next = homeListFilterEnvironments(environments);
+  return previous !== undefined &&
+    previous.length === next.length &&
+    next.every(
+      (environment, index) =>
+        environment.environmentId === previous[index]?.environmentId &&
+        environment.label === previous[index]?.label,
+    )
+    ? previous
+    : next;
+}
+
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;

@@ -215,6 +215,7 @@ import {
   findNewTaskDraftKeys,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  listedNewTaskDraftsAtom,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
@@ -2121,6 +2122,22 @@ describe("mobile composer drafts", () => {
     ]);
   });
 
+  it("writes nothing to disk for a freshly minted new-task draft until it has content", async () => {
+    const project = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    await waitForComposerDraftsLoaded();
+
+    const key = createNewTaskDraft(project);
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getWrites()).toEqual([]);
+
+    setComposerDraftText(key, "an idea");
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getWrites()).toHaveLength(1);
+  });
+
   it("keeps a freshly minted new-task draft bound until content arrives, then lists it per project", () => {
     const project = {
       environmentId: EnvironmentId.make("environment-1"),
@@ -2131,12 +2148,15 @@ describe("mobile composer drafts", () => {
     expect(first).not.toBe(second);
 
     expect(appAtomRegistry.get(composerDraftsAtom)[first]?.project).toMatchObject(project);
+    const listedKeys = () => Object.keys(appAtomRegistry.get(listedNewTaskDraftsAtom));
+    expect(listedKeys()).not.toContain(first);
 
     setComposerDraftText(first, "first idea");
     setComposerDraftText(second, "second idea");
     expect(findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), project)).toEqual(
       expect.arrayContaining([first, second]),
     );
+    expect(listedKeys()).toEqual(expect.arrayContaining([first, second]));
 
     clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
     expect(appAtomRegistry.get(composerDraftsAtom)[first]).toBeUndefined();

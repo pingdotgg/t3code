@@ -203,7 +203,7 @@ describe("Android workspace navigation", () => {
   });
 
   it("resets from the navigation container before any navigation action", () => {
-    const root = router.getInitialState(options);
+    const root = withThread();
     const actions: RootStackResetAction[] = [];
     // The container only learns the root state after the first action.
     resetAndroidWorkspace({
@@ -215,6 +215,17 @@ describe("Android workspace navigation", () => {
     const [action] = actions;
     expect(action?.target).toBe(root.key);
     expect(names(apply(root, action!))).toEqual(["Home"]);
+  });
+
+  it("sends no reset when the stack already shows the workspace list", () => {
+    const root = router.getInitialState(options);
+    const actions: RootStackResetAction[] = [];
+    resetAndroidWorkspace({
+      dispatch: (action) => actions.push(action),
+      getParent: () => undefined,
+      getState: () => root,
+    });
+    expect(actions).toEqual([]);
   });
 });
 

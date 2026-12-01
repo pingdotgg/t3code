@@ -11,6 +11,8 @@ import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 import { createWidgetTheme } from "./widgetTheme";
+import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
+import { useAppActive } from "../lib/appState";
 import type { MessageResolver } from "../i18n/messages";
 
 // Isolate quota changes from the much busier thread/config presentation stream.
@@ -47,7 +49,9 @@ export function SubscriptionUsageCoordinator() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const resolve = useMessages();
   const locale = useLocale();
-  const snapshot = useAtomValue(snapshotAtom(locale, resolve));
+  // The widget only shows while the app is away, and every provider status push rebuilds the
+  // snapshot, so it follows pushes only then and is read fresh on the way out.
+  const snapshot = useAtomValueWhileVisible(snapshotAtom(locale, resolve), !useAppActive());
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
   useEffect(() => {

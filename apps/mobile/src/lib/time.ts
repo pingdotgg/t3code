@@ -14,13 +14,29 @@ export function byTimestamp(newestFirst: boolean) {
       : compareTimestamps(left.date, right.date);
 }
 
+// Every thread row builds its label's message on each re-render, and building one hashes the
+// template; a handful of labels ("5m", "3d") cover every row.
+const elapsedMessages = new Map<string, string>();
+function elapsedMessage(key: string, build: () => string): string {
+  let message = elapsedMessages.get(key);
+  if (message === undefined) {
+    message = build();
+    elapsedMessages.set(key, message);
+  }
+  return message;
+}
+
 export function relativeTime(
   input: string,
   nowMs: number = Date.now(),
   resolve: MessageResolver = m,
 ): string {
   const underAMinute = () =>
-    resolve(msg("<1m", { $context: "compact elapsed time, under one minute" }));
+    resolve(
+      elapsedMessage("<1m", () =>
+        msg("<1m", { $context: "compact elapsed time, under one minute" }),
+      ),
+    );
   const timestamp = Date.parse(input);
   if (Number.isNaN(timestamp)) {
     return underAMinute();
@@ -32,19 +48,27 @@ export function relativeTime(
   const deltaMinutes = Math.floor(deltaSeconds / 60);
   if (deltaMinutes < 60) {
     return resolve(
-      msg("{count}m", { count: String(deltaMinutes), $context: "compact elapsed minutes" }),
+      elapsedMessage(`${deltaMinutes}m`, () =>
+        msg("{count}m", { count: String(deltaMinutes), $context: "compact elapsed minutes" }),
+      ),
     );
   }
 
   const deltaHours = Math.floor(deltaMinutes / 60);
   if (deltaHours < 24) {
     return resolve(
-      msg("{count}h", { count: String(deltaHours), $context: "compact elapsed hours" }),
+      elapsedMessage(`${deltaHours}h`, () =>
+        msg("{count}h", { count: String(deltaHours), $context: "compact elapsed hours" }),
+      ),
     );
   }
 
   const deltaDays = Math.floor(deltaHours / 24);
-  return resolve(msg("{count}d", { count: String(deltaDays), $context: "compact elapsed days" }));
+  return resolve(
+    elapsedMessage(`${deltaDays}d`, () =>
+      msg("{count}d", { count: String(deltaDays), $context: "compact elapsed days" }),
+    ),
+  );
 }
 
 /** Milliseconds until the relative-time label next changes. */

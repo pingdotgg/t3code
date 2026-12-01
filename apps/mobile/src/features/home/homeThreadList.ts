@@ -154,25 +154,26 @@ export function sortHomeProjectScopes(input: {
     );
   }
 
+  // Lists re-sort on every thread update, so each scope's timestamp is resolved once up front.
+  // Parsing dates inside the comparator cost tens of ms per sort on a mid-range phone.
+  const ranked = input.scopes.map((scope) => ({
+    scope,
+    timestamp:
+      latestActivityByScope.get(scope.key) ??
+      Math.max(
+        ...scope.projects.map((project) =>
+          getProjectSortTimestamp(project, input.projectSortOrder),
+        ),
+      ),
+    title: scope.title,
+    key: scope.key,
+  }));
   return Arr.sort(
-    input.scopes,
-    Order.mapInput(
-      Order.Struct({
-        timestamp: Order.flip(Order.Number),
-        title: Order.String,
-        key: Order.String,
-      }),
-      (scope: HomeProjectScope) => ({
-        timestamp:
-          latestActivityByScope.get(scope.key) ??
-          Math.max(
-            ...scope.projects.map((project) =>
-              getProjectSortTimestamp(project, input.projectSortOrder),
-            ),
-          ),
-        title: scope.title,
-        key: scope.key,
-      }),
-    ),
-  );
+    ranked,
+    Order.Struct({
+      timestamp: Order.flip(Order.Number),
+      title: Order.String,
+      key: Order.String,
+    }),
+  ).map((entry) => entry.scope);
 }

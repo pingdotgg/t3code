@@ -31,6 +31,14 @@ export function dispatchRootStackReset(
   state: NavigationState,
   payload: RootStackResetAction["payload"],
 ) {
+  // Switching between list tabs resets to the routes already shown. That changes nothing, but the
+  // new state object would still re-render every screen in the stack.
+  if (
+    payload?.index === state.index &&
+    payload.routes.length === state.routes.length &&
+    payload.routes.every((route, index) => route === state.routes[index])
+  )
+    return;
   // Same shape as `CommonActions.reset`, which would pull React Native into node tests.
   navigation.dispatch({ type: "RESET", payload, target: state.key });
 }

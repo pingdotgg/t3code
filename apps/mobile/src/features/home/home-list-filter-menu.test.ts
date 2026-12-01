@@ -3,7 +3,11 @@ import { expect, it } from "vite-plus/test";
 
 import { findAppBarMenuItem } from "../../components/ui/menuActionItems";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import {
+  buildHomeListFilterMenuItems,
+  homeListFilterEnvironments,
+  keepHomeListFilterMenuEnvironments,
+} from "./home-list-filter-menu";
 
 function environment(
   environmentId: string,
@@ -47,4 +51,19 @@ it("filters to an environment whose ID is all instead of resetting on Android", 
   });
   findAppBarMenuItem(items, "environment:all")?.onPress();
   expect(changes).toEqual(["all"]);
+});
+
+it("keeps the menu's environments while only connection states change", () => {
+  const before = keepHomeListFilterMenuEnvironments(undefined, [
+    environment("env-desk", "Desk", true),
+  ]);
+  const reconnecting: WorkspaceEnvironment = {
+    ...environment("env-desk", "Desk", true),
+    connectionState: "reconnecting",
+  };
+
+  expect(keepHomeListFilterMenuEnvironments(before, [reconnecting])).toBe(before);
+  expect(
+    keepHomeListFilterMenuEnvironments(before, [environment("env-desk", "Office", true)]),
+  ).toEqual([{ environmentId: "env-desk", label: "Office", connectionState: "connected" }]);
 });
