@@ -17,6 +17,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import { BoardPage } from "./BoardPage";
 import { InitiativeDetailsSection } from "./InitiativeDetailsSection";
 import { CloseInitiativeDialog, type CloseDialogTarget } from "./board/CloseInitiativeDialog";
 import { InitiativeBoard } from "./board/InitiativeBoard";
+import * as closeHook from "./board/useCloseInitiative";
 import { boardSearchFromUrl } from "./boardSearch";
 import * as liveAtoms from "./liveAtoms";
 import type { BoardEnvironmentLive, InitiativeBoardView } from "./liveAtoms";
@@ -45,6 +47,7 @@ import type { InitiativeNeedsYouItem } from "./liveStateIndex";
 import "~/index.css";
 
 vi.mock(import("./liveAtoms"), { spy: true });
+vi.mock(import("./board/useCloseInitiative"), { spy: true });
 vi.mock(import("~/rpc/pluginCards"), { spy: true });
 vi.mock(import("~/state/environments"), { spy: true });
 
@@ -174,8 +177,18 @@ function readyEnvironment(
   };
 }
 
-function boardRouter(initialPath: string) {
-  const root = createRootRoute();
+function boardRouter(initialPath: string, withToasts = false) {
+  const root = createRootRoute(
+    withToasts
+      ? {
+          component: () => (
+            <ToastProvider>
+              <Outlet />
+            </ToastProvider>
+          ),
+        }
+      : {},
+  );
   const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
   const boardRoute = createRoute({
     getParentRoute: () => chat,
@@ -371,11 +384,42 @@ it("settles an unresolved slug on a multi-environment board without opening an u
   const router = boardRouter("/board?slug=missing");
   // This fixture supplies the board route.
   await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await expect.element(screen.getByText("Can't read this initiative right now")).toBeVisible();
+  await expect.element(screen.getByText("Initiative not found")).toBeVisible();
+  await expect
+    .element(
+      screen.getByText("No open initiative with this name was found on a connected environment."),
+    )
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("The board refreshes when the server reconnects."))
+    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("link", { name: "All initiatives" }))
     .toHaveAttribute("href", "/board");
   expect(subscription).not.toHaveBeenCalled();
+});
+
+it("says the server did not return the board when its environment is connected", async () => {
+  using _connected = connectOnly(environmentId);
+  const unreadable: InitiativeBoardView = { status: "unavailable", board: null, needsYou: [] };
+  await using screen = await render(screenFor(unreadable));
+  await expect.element(screen.getByText("Can't read this initiative right now")).toBeVisible();
+  await expect
+    .element(screen.getByText("The server didn't return this initiative's board."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("The board refreshes when the server reconnects."))
+    .not.toBeInTheDocument();
+});
+
+it("promises a refresh on reconnect only while the environment is disconnected", async () => {
+  using _connected = connectOnly(secondEnvironmentId);
+  const unreadable: InitiativeBoardView = { status: "unavailable", board: null, needsYou: [] };
+  await using screen = await render(screenFor(unreadable));
+  await expect.element(screen.getByText("Can't read this initiative right now")).toBeVisible();
+  await expect
+    .element(screen.getByText("The board refreshes when the server reconnects."))
+    .toBeVisible();
 });
 
 it("opens the close dialog when a row is dragged onto Done, and leaves the row in its section", async () => {
@@ -641,7 +685,7 @@ it("renders phase segments, MR links, cost and age from the part snapshot", asyn
   await expect.element(link).toHaveAttribute("target", "_blank");
   await expect.element(link).toHaveAttribute("rel", "noreferrer");
   await expect.element(screen.getByText("~$1.25 · 2m", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Not split", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Not split", { exact: true })).not.toBeInTheDocument();
 });
 
 it.each([
@@ -672,7 +716,7 @@ it.each([
       screenFor(board({ waves: [wave(1, "Account access", "active", [failed])] })),
     );
     await expect.element(screen.getByText(status, { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("After gate", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("MR after gate", { exact: true })).toBeVisible();
   },
 );
 
@@ -1825,4 +1869,112 @@ it("leaves --reason out of the previewed commands until a reason is typed", asyn
   expect(preview()).not.toContain("--reason=");
   await dialog.getByRole("textbox").fill("shipped");
   await expect.element(dialog.getByText(/--reason=shipped/)).toBeVisible();
+});
+
+const unmerged = (slug: string, overrides: Partial<PluginLiveInitiative> = {}) => ({
+  ...liveInitiative(slug, "Alpha"),
+  lastLedgerEventAt: minutesAgo(30 * 24 * 60),
+  ...overrides,
+});
+
+it("reads Drop… on a quiet unmerged review row and opens the drop dialog", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(environmentId, [unmerged("alpha")])]);
+  const router = boardRouter("/board?view=review");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const row = screen.getByRole("row", { name: /Alpha/ });
+  await expect.element(row.getByText("Dropped", { exact: true })).toBeVisible();
+  await expect.element(row.getByRole("button", { name: "Close Alpha…" })).not.toBeInTheDocument();
+  const drop = row.getByRole("button", { name: "Drop Alpha…" });
+  await expect.element(drop).toHaveTextContent("Drop…");
+  await drop.click();
+  await expect.element(screen.getByRole("dialog", { name: "Drop Alpha?" })).toBeVisible();
+});
+
+it.each([
+  ["a waiting decision", { decisions: [waitingDecision("d1", "alpha")] }, {}],
+  ["a running part", {}, { running: 1 }],
+  ["recent activity", {}, { lastLedgerEventAt: minutesAgo(60) }],
+] as const)(
+  "suggests no outcome and reads Close… on an unmerged review row with %s",
+  async (_name, state, initiativeOverrides) => {
+    using _clock = pinClock();
+    using _connected = connectOnly(environmentId);
+    using _canClose = vi
+      .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+      .mockReturnValue(Atom.make(true));
+    using _list = vi
+      .spyOn(liveAtoms, "useBoardEnvironments")
+      .mockReturnValue([
+        readyEnvironment(environmentId, [unmerged("alpha", initiativeOverrides)], state),
+      ]);
+    const router = boardRouter("/board?view=review");
+    // This fixture supplies the board route.
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+    const row = screen.getByRole("row", { name: /Alpha/ });
+    await expect.element(row.getByRole("button", { name: "Close Alpha…" })).toBeVisible();
+    await expect.element(row.getByRole("button", { name: "Drop Alpha…" })).not.toBeInTheDocument();
+    await expect.element(row.getByText("Dropped", { exact: true })).not.toBeInTheDocument();
+    await expect.element(row.getByText("Unverified", { exact: true })).not.toBeInTheDocument();
+  },
+);
+
+it("shows a Pair degraded badge for a degraded pair and no pair text for a healthy one", async () => {
+  using _connected = connectOnly(environmentId);
+  const degraded = { slug: "alpha", state: "degraded", flags: [] } as unknown as PluginRun;
+  const healthy = { slug: "bravo", state: "running", flags: [] } as unknown as PluginRun;
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(
+        environmentId,
+        [liveInitiative("alpha", "Alpha"), liveInitiative("bravo", "Bravo")],
+        { runs: [degraded, healthy] },
+      ),
+    ]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const alpha = screen.getByRole("link", { name: /^Alpha/ });
+  const bravo = screen.getByRole("link", { name: /^Bravo/ });
+  await expect.element(bravo).toBeVisible();
+  const badge = badgeWithText(alpha.element(), "Pair degraded");
+  expect(isBadge(badge, "warning")).toBe(true);
+  expect(bravo.element().textContent).not.toMatch(/pair/i);
+});
+
+it("shows a success toast naming the initiative when a close succeeds", async () => {
+  using _connected = connectOnly(environmentId);
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _close = vi.spyOn(closeHook, "useCloseInitiative").mockReturnValue(() =>
+    Promise.resolve({
+      type: "closed",
+      result: { slug: "alpha", outcome: "unverified", closedAt: now, pair: "none" },
+    }),
+  );
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [
+        { ...liveInitiative("alpha", "Alpha"), parts: mergedParts },
+      ]),
+    ]);
+  const router = boardRouter("/board?view=review", true);
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await screen.getByRole("button", { name: "Close Alpha…" }).click();
+  const dialog = screen.getByRole("dialog", { name: "Close Alpha?" });
+  await dialog.getByRole("radio", { name: /^Unverified/ }).click();
+  await dialog.getByRole("textbox").fill("shipped");
+  await dialog.getByRole("button", { name: "Close initiative" }).click();
+  await expect.element(screen.getByText("Closed Alpha as Unverified")).toBeVisible();
 });

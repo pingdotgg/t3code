@@ -779,11 +779,16 @@ describe("closeDialogTarget", () => {
       slug: "checkout",
       title: "Checkout retries",
       kind: "done",
-      suggested: "dropped",
+      suggested: null,
       checkout: "/home/dev/acme/.worktrees/checkout",
       pairOpen: false,
       interactive: true,
     });
+  });
+
+  it("suggests Dropped for a quiet card with parts still open", () => {
+    const quiet = boardCard({ section: "quiet", partsMerged: 1, partsTotal: 3 });
+    expect(closeDialogTarget(quiet, "dropped", null, true).suggested).toBe("dropped");
   });
 
   it("suggests Unverified once every part merged", () => {
@@ -808,8 +813,18 @@ describe("closeDialogTarget", () => {
 describe("reviewCloseKind", () => {
   it.each([
     ["every part merged", { partsMerged: 2, partsTotal: 2 }, "done"],
-    ["one part still open", { partsMerged: 1, partsTotal: 2 }, "dropped"],
-    ["no parts at all", { partsMerged: 0, partsTotal: 0 }, "dropped"],
+    [
+      "one part still open and quiet",
+      { section: "quiet", partsMerged: 1, partsTotal: 2 },
+      "dropped",
+    ],
+    ["no parts at all and quiet", { section: "quiet", partsMerged: 0, partsTotal: 0 }, "dropped"],
+    [
+      "one part still open and not quiet",
+      { section: "now", partsMerged: 1, partsTotal: 2 },
+      "done",
+    ],
+    ["no parts at all and not quiet", { section: "next", partsMerged: 0, partsTotal: 0 }, "done"],
   ] as const)("closes toward %s as %s", (_name, parts, expected) => {
     expect(reviewCloseKind(boardCard(parts))).toBe(expected);
   });

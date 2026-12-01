@@ -621,17 +621,44 @@ describe("initiativeActivityAt", () => {
 });
 
 describe("suggestedOutcome", () => {
-  const card = (partsMerged: number, partsTotal: number) =>
-    ({ partsMerged, partsTotal }) as BoardCard;
+  const card = (partsMerged: number, partsTotal: number, section: BoardCard["section"] = "next") =>
+    ({ partsMerged, partsTotal, section }) as BoardCard;
 
   it.each([
-    ["every part merged", 3, 3, "unverified"],
-    ["one part merged of one", 1, 1, "unverified"],
-    ["one part still open", 2, 3, "dropped"],
-    ["no part merged", 0, 3, "dropped"],
-    ["no parts at all", 0, 0, "dropped"],
-  ] as const)("%s", (_name, merged, total, expected) => {
-    expect(suggestedOutcome(card(merged, total))).toBe(expected);
+    ["every part merged", 3, 3, "next", "unverified"],
+    ["one part merged of one", 1, 1, "next", "unverified"],
+    ["every part merged and quiet", 3, 3, "quiet", "unverified"],
+    ["one part still open and quiet", 2, 3, "quiet", "dropped"],
+    ["no part merged and quiet", 0, 3, "quiet", "dropped"],
+    ["no parts at all and quiet", 0, 0, "quiet", "dropped"],
+    ["one part still open and not quiet", 2, 3, "next", null],
+    ["no part merged and not quiet", 0, 3, "now", null],
+    ["no parts at all and not quiet", 0, 0, "later", null],
+  ] as const)("%s", (_name, merged, total, section, expected) => {
+    expect(suggestedOutcome(card(merged, total, section))).toBe(expected);
+  });
+
+  it("suggests nothing for an unmerged initiative with a waiting decision", () => {
+    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })], {
+      decisions: [decision({ waitsOnPerson: true })],
+    });
+    expect(suggestedOutcome(cards[0]!)).toBeNull();
+  });
+
+  it("suggests nothing for an unmerged initiative with a running part", () => {
+    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30), running: 1 })]);
+    expect(suggestedOutcome(cards[0]!)).toBeNull();
+  });
+
+  it("suggests nothing for an unmerged initiative with recent activity", () => {
+    const cards = boardWith([initiative({ lastLedgerEventAt: ago(1) })]);
+    expect(suggestedOutcome(cards[0]!)).toBeNull();
+  });
+
+  it("suggests dropping a quiet unmerged initiative with nothing waiting", () => {
+    const cards = boardWith([initiative({ lastLedgerEventAt: ago(30) })]);
+    expect(cards[0]?.section).toBe("quiet");
+    expect(suggestedOutcome(cards[0]!)).toBe("dropped");
   });
 
   it("suggests unverified for a built card whose parts are all merged", () => {
