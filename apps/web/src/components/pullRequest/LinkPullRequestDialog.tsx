@@ -42,6 +42,8 @@ registerThreadOverlay((threadKey) => {
 });
 
 export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
+  const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) === scopedThreadKey(threadRef)) return;
   appAtomRegistry.set(linkPullRequestDialogThreadAtom, { ...threadRef });
 }
 

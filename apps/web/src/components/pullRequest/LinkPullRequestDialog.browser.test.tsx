@@ -192,4 +192,19 @@ it("closes when leaving its thread, drops unsaved input, and ignores a left thre
     await settlePromise(() => Promise.resolve());
   });
   await expect.element(dialogPopup).toBeVisible();
+
+  const sameThreadPending = Promise.withResolvers<void>();
+  linking.changeLink.mockReturnValueOnce(sameThreadPending.promise);
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(linking.changeLink).toHaveBeenCalledTimes(2));
+
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await act(async () => {
+    sameThreadPending.resolve(undefined);
+    await settlePromise(() => Promise.resolve());
+  });
+  await expect.element(dialogPopup).not.toBeInTheDocument();
 });
