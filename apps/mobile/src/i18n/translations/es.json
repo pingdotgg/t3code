@@ -2207,6 +2207,7 @@
       "t": "p"
     }
   },
+  "8a2e30f51e9a1b1b": "Informes de problemas",
   "9ecbf9cadd5bbf7f": "Fallos al iniciar",
   "0bab38399ee6746c": "Registro de fallos no disponible",
   "be735b872d5ac200": "Los registros de fallos al iniciar solo se guardan en las compilaciones de la tienda y de TestFlight.",

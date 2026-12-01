@@ -2207,6 +2207,7 @@
       "t": "p"
     }
   },
+  "8a2e30f51e9a1b1b": "Relatórios de problemas",
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
   "0bab38399ee6746c": "Log de falhas indisponível",
   "be735b872d5ac200": "Os registros de falhas na inicialização só são mantidos nas builds da loja e do TestFlight.",

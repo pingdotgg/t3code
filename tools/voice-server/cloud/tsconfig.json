@@ -9,7 +9,9 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // packages/client-runtime's plan imports the SDK; resolve it to this package's copy (wrangler.jsonc aliases it too).
+    "paths": { "@gils/analytics/plan": ["./node_modules/@gils/analytics/dist/plan.d.ts"] }
   },
   "include": ["src", "scripts", "test"]
 }
