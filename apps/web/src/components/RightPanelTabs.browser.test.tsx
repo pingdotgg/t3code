@@ -6,6 +6,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  dismissContextMenu,
+  isContextMenuOpen,
+  showContextMenuFallback,
+} from "~/contextMenuFallback";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
@@ -400,5 +405,63 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(0);
     expect(await pressModT()).toBe(false);
     expect(page.getByRole("menu").query()).toBeNull();
+  });
+
+  it("ignores launcher shortcuts and Mod+T while a fallback context menu is open", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddFiles = vi.fn();
+    const pressModT = async () => {
+      const event = new KeyboardEvent("keydown", {
+        key: "t",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(() => {
+        (document.activeElement ?? document.body).dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddFiles={onAddFiles}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    try {
+      const menuPromise = showContextMenuFallback([{ id: "pin", label: "Pin thread" }]);
+      const pinItem = page.getByRole("menuitem", { name: "Pin thread" });
+      await expect.element(pinItem).toBeVisible();
+      expect(isContextMenuOpen()).toBe(true);
+
+      await userEvent.keyboard("f");
+      expect(onAddFiles).not.toHaveBeenCalled();
+      expect(isContextMenuOpen()).toBe(true);
+      await expect.element(pinItem).toBeVisible();
+
+      expect(await pressModT()).toBe(false);
+      expect(page.getByRole("menuitem", { name: /Files/ }).query()).toBeNull();
+      expect(isContextMenuOpen()).toBe(true);
+      await expect.element(pinItem).toBeVisible();
+
+      await userEvent.keyboard("{Escape}");
+      expect(isContextMenuOpen()).toBe(false);
+      await expect(menuPromise).resolves.toBeNull();
+
+      await userEvent.keyboard("f");
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+      expect(await pressModT()).toBe(true);
+      await expect.element(page.getByRole("menuitem", { name: /Files/ })).toBeVisible();
+    } finally {
+      dismissContextMenu(false);
+    }
   });
 });
