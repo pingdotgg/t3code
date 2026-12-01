@@ -173,9 +173,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     if (textbox && !textbox.matches(disabledSelector)) textbox.focus({ preventScroll: true });
     if (!textbox?.contains(document.activeElement)) {
       drawer.focus({ preventScroll: true });
-      if (document.activeElement === drawer && active instanceof HTMLElement) {
-        drawerFocusOrigin.current = active;
-      }
+      if (active instanceof HTMLElement) drawerFocusOrigin.current = active;
     }
   });
 
