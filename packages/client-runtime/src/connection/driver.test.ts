@@ -163,6 +163,62 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  it.effect("tells the platform about a header socket only once it passed validation", () =>
+    Effect.gen(function* () {
+      const validated: Array<string> = [];
+      const ready = { ...({} as RpcSession.RpcSession), ready: Effect.void };
+      const connectWith = (describedResult: "match" | "mismatch") =>
+        ConnectionDriver.make.pipe(
+          Effect.flatMap((driver) =>
+            driver.connect(
+              { target: sshTarget("only"), profile: Option.none(), enabled: true },
+              () => Effect.void,
+            ),
+          ),
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ConnectionResolver.ConnectionResolver)({
+                prepareConnect: (entry) => {
+                  const prepared: PreparedConnection = {
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl: HOST,
+                    socketUrl: "wss://host.example.test/ws",
+                    socketHeaders: { authorization: "Bearer token" },
+                    httpAuthorization: { _tag: "Bearer", token: "token" },
+                    target: entry.target,
+                  };
+                  return Effect.succeed({
+                    prepared,
+                    described:
+                      describedResult === "match"
+                        ? Effect.succeed(prepared)
+                        : Effect.fail(
+                            new ConnectionBlockedError({ reason: "configuration", detail: "No." }),
+                          ),
+                  });
+                },
+              }),
+              Layer.mock(RpcSession.RpcSessionFactory)({ connect: () => Effect.succeed(ready) }),
+              Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
+              Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
+                Effect.sync(() => {
+                  validated.push(socketUrl);
+                }),
+              ),
+              FetchHttpClient.layer,
+            ),
+          ),
+        );
+
+      yield* Effect.exit(connectWith("mismatch"));
+      expect(validated).toEqual([]);
+      yield* connectWith("match");
+      expect(validated).toEqual([RpcSession.sessionSocketUrl("wss://host.example.test/ws")]);
+    }),
+  );
+
   it.effect("retries a refused header upgrade with a ticket and keeps tickets for that host", () =>
     Effect.gen(function* () {
       const { lease, opened, refusing } = yield* connectBehindHeaderStrippingHost(["token"]);

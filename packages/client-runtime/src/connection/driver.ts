@@ -224,6 +224,7 @@ export const make = Effect.gen(function* () {
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const httpClient = yield* HttpClient.HttpClient;
+  const headerSocketValidated = yield* RpcSession.HeaderSocketValidated;
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -318,6 +319,12 @@ export const make = Effect.gen(function* () {
         }
         if (Result.isFailure(opened)) return yield* opened.failure;
         const connection: RouteConnection = opened.success;
+        if (connection.prepared.socketHeaders !== undefined) {
+          yield* headerSocketValidated({
+            prepared: connection.prepared,
+            socketUrl: RpcSession.sessionSocketUrl(connection.prepared.socketUrl),
+          });
+        }
         const authorization = connection.prepared.httpAuthorization;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (authorization?._tag === "Dpop") {

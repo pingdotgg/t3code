@@ -67,6 +67,26 @@ export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
   readonly upgradeStatus?: number | undefined;
 }
 
+/**
+ * Told when a header-authorized socket passed validation, so a platform can open the same
+ * socket before its app code loads at the next launch. `socketUrl` is the URL the socket used.
+ */
+export class HeaderSocketValidated extends Context.Reference<
+  (input: {
+    readonly prepared: PreparedConnection;
+    readonly socketUrl: string;
+  }) => Effect.Effect<void>
+>("@t3tools/client-runtime/rpc/session/HeaderSocketValidated", {
+  defaultValue: () => () => Effect.void,
+}) {}
+
+/** The URL a session's socket dials for a prepared connection. */
+export const sessionSocketUrl = (preparedSocketUrl: string) => {
+  const url = new URL(preparedSocketUrl);
+  url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+  return url.toString();
+};
+
 const upgradeStatusOf = (socket: Socket.WebSocketLike | undefined) =>
   socket !== undefined && "upgradeStatus" in socket && typeof socket.upgradeStatus === "number"
     ? socket.upgradeStatus
@@ -292,14 +312,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
       return opened;
     };
-    const socketUrl = new URL(connection.socketUrl);
-    socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
     ).pipe(
       Layer.provide(
-        Socket.layerWebSocket(socketUrl.toString(), {
+        Socket.layerWebSocket(sessionSocketUrl(connection.socketUrl), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
           ...(connection.socketHeaders === undefined ? {} : { headers: connection.socketHeaders }),
         }),
