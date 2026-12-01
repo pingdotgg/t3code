@@ -1422,8 +1422,8 @@ export const ServerSettings = Schema.Struct({
   ),
   kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Host-local: only the host's own settings file sets these; no client patch carries them.
-  // Off until a live capture shows a copy reads the parent's cache as carrying would.
-  kinSessionFork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // On: live captures showed every copy reading its parent's whole cached prefix.
+  kinSessionFork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinForkShortCache: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinSessionCompactAtTokens: KinSessionCompactAtTokens.pipe(

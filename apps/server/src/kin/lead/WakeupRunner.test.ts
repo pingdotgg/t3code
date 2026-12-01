@@ -5766,31 +5766,32 @@ describe("WakeupRunner", () => {
     },
   );
 
-  it.effect("with the host's own defaults, an outside wake takes today's road", () => {
-    const fixture = outsideFixture();
-    return Effect.gen(function* () {
-      const sql = yield* seedCarry;
-      fixture.use(sql);
-      yield* wake("clean");
-      const [clean] = yield* carryRows;
-      yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
-      yield* Fiber.join(yield* run());
-      // Copying needs evidence that a copy reads the parent's cache; until then the host keeps it off.
-      assert.include((yield* carryRows).at(-1), {
-        sent: "carried",
-        threadId: clean!.threadId,
-        throwaway: null,
-      });
-    }).pipe(
-      Effect.provide(
-        harnessWith(
-          { prepare: fixture.prepare, settings: { kinSessionCarry: true } },
-          carryServices(),
+  it.effect(
+    "with the host's own defaults, an outside wake runs on a copy of the clean chat",
+    () => {
+      const fixture = outsideFixture();
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        // Copying is on by default: live captures showed every copy reading its parent's cache.
+        const copy = (yield* carryRows).at(-1)!;
+        assert.include(copy, { sent: "fork", carriedFrom: clean!.threadId });
+        assert.isTrue(copy.threadId.startsWith(forkPrefix));
+      }).pipe(
+        Effect.provide(
+          harnessWith(
+            { prepare: fixture.prepare, settings: { kinSessionCarry: true } },
+            carryServices(),
+          ),
         ),
-      ),
-      provideDeterministicTestRuntime,
-    );
-  });
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
 
   it.effect.each([false, true])(
     "a same-chat compaction summary survives an outside wake (fork %s)",
