@@ -1461,15 +1461,45 @@ describe("ChatMarkdown external links", () => {
   it("adds slash break points to formatted external links rendered through ChatMarkdown", async () => {
     setup();
     await using screen = await renderText(
-      "[https://example.com/team/docs **details**](https://example.com/team/docs)",
+      "[https://example.com/team/docs **details**](https://example.com/team/docs)\n\n[https://example.com/**team**/docs](https://example.com/team/docs)",
     );
-    const anchor = screen.container.querySelector("a")!;
-    const wbrs = Array.from(anchor.querySelectorAll("wbr"));
-    expect(wbrs.map((node) => node.previousSibling?.textContent)).toEqual([
-      "example.com/",
-      "team/",
-    ]);
-    expect(anchor.querySelector("strong")?.textContent).toBe("details");
-    expect(anchor.textContent).toBe("https://example.com/team/docs details");
+    const [leadingAnchor, splitAnchor] = Array.from(screen.container.querySelectorAll("a"));
+    expect(
+      Array.from(leadingAnchor!.querySelectorAll("wbr")).map(
+        (node) => node.previousSibling?.textContent,
+      ),
+    ).toEqual(["example.com/", "team/"]);
+    expect(leadingAnchor!.querySelector("strong")?.textContent).toBe("details");
+    expect(leadingAnchor!.textContent).toBe("https://example.com/team/docs details");
+
+    expect(
+      Array.from(splitAnchor!.querySelectorAll("wbr")).map(
+        (node) => node.previousSibling?.textContent,
+      ),
+    ).toEqual(["example.com/", "/"]);
+    expect(splitAnchor!.querySelector("strong")?.textContent).toBe("team");
+    expect(splitAnchor!.textContent).toBe("https://example.com/team/docs");
+  });
+
+  it("keeps inline-code URLs after a text prefix wrapped inside narrow tables", async () => {
+    setup();
+    const longUrl = `https://example.com/${"a".repeat(80)}`;
+    await using screen = await render(
+      <div className="w-80">
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text={`| Link | Note |\n| --- | --- |\n| [See \`${longUrl}\`](${longUrl}) | ok |`}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => {
+      const table = screen.container.querySelector("table")!;
+      const code = table.querySelector("code")!;
+      expect(code.textContent).toBe(longUrl);
+      expect(getComputedStyle(code).overflowWrap).toBe("anywhere");
+      expect(table.scrollWidth).toBeLessThanOrEqual(
+        screen.container.firstElementChild!.clientWidth,
+      );
+    });
   });
 });

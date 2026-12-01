@@ -1,6 +1,14 @@
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
-import { Children, cloneElement, isValidElement, memo, useState, type ReactNode } from "react";
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  memo,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
@@ -56,55 +64,117 @@ function leadingExternalLinkTextLength(text: string): number {
 const BREAKABLE_WORD_MIN_LENGTH = 17;
 const MAX_SLASH_BREAK_OPPORTUNITIES = 64;
 
-function slashBreakableWord(word: string, budget: { remaining: number }): ReactNode {
-  if (!word.includes("/") || budget.remaining <= 0) return word;
-  const parts: ReactNode[] = [];
-  let start = 0;
-  for (const match of word.matchAll(/\/+/g)) {
-    if (budget.remaining <= 0) break;
-    const end = match.index + match[0].length;
-    if (end === word.length) continue;
-    // Keep leading and protocol slashes attached to the segment that follows.
-    if (match.index === 0 || word[match.index - 1] === ":") continue;
-    parts.push(word.slice(start, end), <wbr key={end} />);
-    start = end;
-    budget.remaining -= 1;
-  }
-  if (parts.length === 0) return word;
-  parts.push(word.slice(start));
-  return parts;
+interface BreakableLinkLayout {
+  readonly longWords: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  readonly slashBreaks: ReadonlyArray<number>;
 }
 
 // Keep short labels such as PR numbers intact in narrow table columns.
-function breakableExternalLinkText(
-  text: string,
-  leadingLength: number,
-  budget: { remaining: number },
-): ReactNode[] {
-  return Array.from(text.matchAll(/\s+|\S+/g), ({ 0: word, index: start }) =>
-    word.length + (start === 0 ? leadingLength : 0) < BREAKABLE_WORD_MIN_LENGTH ? (
-      word
-    ) : (
-      <span key={start} className="[overflow-wrap:anywhere]">
-        {slashBreakableWord(word, budget)}
-      </span>
-    ),
-  );
+function computeBreakableLinkLayout(text: string): BreakableLinkLayout {
+  const longWords: Array<{ start: number; end: number }> = [];
+  const slashBreaks: number[] = [];
+  for (const { 0: word, index: wordStart } of text.matchAll(/\S+/g)) {
+    if (word.length < BREAKABLE_WORD_MIN_LENGTH) continue;
+    longWords.push({ start: wordStart, end: wordStart + word.length });
+    if (!word.includes("/") || slashBreaks.length >= MAX_SLASH_BREAK_OPPORTUNITIES) continue;
+    for (const match of word.matchAll(/\/+/g)) {
+      if (slashBreaks.length >= MAX_SLASH_BREAK_OPPORTUNITIES) break;
+      const end = match.index + match[0].length;
+      if (end === word.length) continue;
+      // Keep leading and protocol slashes attached to the segment that follows.
+      if (match.index === 0 || word[match.index - 1] === ":") continue;
+      slashBreaks.push(wordStart + end);
+    }
+  }
+  return { longWords, slashBreaks };
 }
 
-function breakableExternalLinkChild(node: ReactNode, budget: { remaining: number }): ReactNode {
+function renderBreakableTextSlice(
+  text: string,
+  sliceStart: number,
+  layout: BreakableLinkLayout,
+): ReactNode {
+  if (layout.longWords.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let changed = false;
+  for (const { 0: token, index: tokenOffset } of text.matchAll(/\s+|\S+/g)) {
+    const tokenStart = sliceStart + tokenOffset;
+    const tokenEnd = tokenStart + token.length;
+    const isLongWord = layout.longWords.some(
+      (span) => tokenStart >= span.start && tokenEnd <= span.end,
+    );
+    if (!isLongWord) {
+      parts.push(token);
+      continue;
+    }
+    changed = true;
+    const segments: ReactNode[] = [];
+    let cursor = tokenStart;
+    for (const breakAt of layout.slashBreaks) {
+      if (breakAt <= tokenStart) continue;
+      if (breakAt > tokenEnd) break;
+      segments.push(token.slice(cursor - tokenStart, breakAt - tokenStart), <wbr key={breakAt} />);
+      cursor = breakAt;
+    }
+    if (cursor < tokenEnd) {
+      segments.push(token.slice(cursor - tokenStart));
+    }
+    parts.push(
+      <span key={tokenStart} className="[overflow-wrap:anywhere]">
+        {segments}
+      </span>,
+    );
+  }
+  return changed ? parts : text;
+}
+
+function collectExternalLinkText(nodes: ReadonlyArray<ReactNode>): string {
+  let text = "";
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      text += node;
+    } else if (
+      isValidElement<{ children?: ReactNode }>(node) &&
+      typeof node.type === "string" &&
+      node.props.children !== undefined
+    ) {
+      text += collectExternalLinkText(Children.toArray(node.props.children));
+    } else {
+      // Atomic elements (such as custom inline code or images) break word continuity.
+      text += " ";
+    }
+  }
+  return text;
+}
+
+function renderBreakableExternalLinkChild(
+  node: ReactNode,
+  cursor: { offset: number },
+  layout: BreakableLinkLayout,
+): ReactNode {
   if (typeof node === "string") {
-    return breakableExternalLinkText(node, 0, budget);
+    const start = cursor.offset;
+    cursor.offset += node.length;
+    const rendered = renderBreakableTextSlice(node, start, layout);
+    return Array.isArray(rendered) ? <Fragment key={start}>{rendered}</Fragment> : rendered;
   }
   if (
     isValidElement<{ children?: ReactNode }>(node) &&
     typeof node.type === "string" &&
     node.props.children !== undefined
   ) {
-    return cloneElement(
-      node,
-      undefined,
-      Children.map(node.props.children, (child) => breakableExternalLinkChild(child, budget)),
+    const transformed = Children.toArray(node.props.children).map((child) =>
+      renderBreakableExternalLinkChild(child, cursor, layout),
+    );
+    return cloneElement(node, undefined, transformed);
+  }
+  const start = cursor.offset;
+  cursor.offset += 1;
+  if (isValidElement(node) && typeof node.type !== "string") {
+    return (
+      <span key={node.key ?? start} className="[overflow-wrap:anywhere]">
+        {node}
+      </span>
     );
   }
   return node;
@@ -119,45 +189,51 @@ export function MarkdownExternalLinkContent({
   plainText: string | null;
   children: ReactNode;
 }) {
-  const budget = { remaining: MAX_SLASH_BREAK_OPPORTUNITIES };
-
   if (plainText) {
     const leadingLength = leadingExternalLinkTextLength(plainText);
+    const layout = computeBreakableLinkLayout(plainText);
     return (
       <>
         <span className="whitespace-nowrap">
           <MarkdownLinkFavicon host={host} />
           {plainText.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(plainText.slice(leadingLength), leadingLength, budget)}
+        {renderBreakableTextSlice(plainText.slice(leadingLength), leadingLength, layout)}
       </>
     );
   }
 
   const childNodes = Children.toArray(children);
   const firstChild = childNodes[0];
+  const layout = computeBreakableLinkLayout(collectExternalLinkText(childNodes));
 
   if (typeof firstChild === "string" && firstChild.length > 0) {
     const leadingLength = leadingExternalLinkTextLength(firstChild);
+    const cursor = { offset: firstChild.length };
     return (
       <>
         <span className="whitespace-nowrap">
           <MarkdownLinkFavicon host={host} />
           {firstChild.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(firstChild.slice(leadingLength), leadingLength, budget)}
-        {childNodes.slice(1).map((child) => breakableExternalLinkChild(child, budget))}
+        {renderBreakableTextSlice(firstChild.slice(leadingLength), leadingLength, layout)}
+        {childNodes
+          .slice(1)
+          .map((child) => renderBreakableExternalLinkChild(child, cursor, layout))}
       </>
     );
   }
 
+  const cursor = { offset: 0 };
   return (
     <>
       <span className="[overflow-wrap:anywhere]">
         <MarkdownLinkFavicon host={host} />
-        {breakableExternalLinkChild(firstChild, budget)}
+        {firstChild !== undefined
+          ? renderBreakableExternalLinkChild(firstChild, cursor, layout)
+          : null}
       </span>
-      {childNodes.slice(1).map((child) => breakableExternalLinkChild(child, budget))}
+      {childNodes.slice(1).map((child) => renderBreakableExternalLinkChild(child, cursor, layout))}
     </>
   );
 }

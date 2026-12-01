@@ -193,6 +193,13 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
           </MarkdownExternalLinkContent>
         </a>
       </p>
+      <p data-testid="single-char-prefix">
+        <a href="https://github.com/x/aVeryLongRepositoryName">
+          <MarkdownExternalLinkContent host="github.com" plainText="x/aVeryLongRepositoryName">
+            x/aVeryLongRepositoryName
+          </MarkdownExternalLinkContent>
+        </a>
+      </p>
       <p data-testid="embedded">
         <a href={url}>
           <MarkdownExternalLinkContent host="linear.app" plainText={`See ${url}`}>
@@ -239,6 +246,11 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
   expect(screen.container.querySelectorAll('[data-testid="trailing-triple"] wbr')).toHaveLength(0);
   expect(screen.container.querySelectorAll('[data-testid="short"] wbr')).toHaveLength(0);
 
+  const singleCharWbrs = Array.from(
+    screen.container.querySelectorAll('[data-testid="single-char-prefix"] wbr'),
+  );
+  expect(singleCharWbrs.map((node) => node.previousSibling?.textContent)).toEqual(["/"]);
+
   // Embedded "https://" inside a multi-word label breaks after the host and path segments, not "://".
   const embeddedWbrs = Array.from(
     screen.container.querySelectorAll('[data-testid="embedded"] wbr'),
@@ -268,6 +280,17 @@ it("adds bounded slash break points to formatted link labels without losing mark
           <MarkdownLinkContext value>
             <MarkdownExternalLinkContent host="example.com" plainText={null}>
               <strong>{"https://example.com/team/docs"}</strong>
+            </MarkdownExternalLinkContent>
+          </MarkdownLinkContext>
+        </a>
+      </p>
+      <p data-testid="split-around-strong">
+        <a href="https://example.com/team/docs">
+          <MarkdownLinkContext value>
+            <MarkdownExternalLinkContent host="example.com" plainText={null}>
+              {"https://example.com/"}
+              <strong>team</strong>
+              {"/docs"}
             </MarkdownExternalLinkContent>
           </MarkdownLinkContext>
         </a>
@@ -303,6 +326,14 @@ it("adds bounded slash break points to formatted link labels without losing mark
     "https://example.com/",
     "team/",
   ]);
+
+  const splitWbrs = Array.from(
+    screen.container.querySelectorAll('[data-testid="split-around-strong"] wbr'),
+  );
+  expect(splitWbrs.map((node) => node.previousSibling?.textContent)).toEqual(["example.com/", "/"]);
+  expect(
+    screen.container.querySelector('[data-testid="split-around-strong"] strong')?.textContent,
+  ).toBe("team");
 
   expect(
     screen.container.querySelectorAll('[data-testid="bounded-formatted"] wbr').length,
