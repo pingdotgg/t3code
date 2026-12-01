@@ -312,7 +312,7 @@ import {
 } from "../../state/runtimeModeLimits";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
-import { useComposerStash } from "./useComposerStash";
+import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
@@ -506,10 +506,7 @@ export interface ChatComposerProps {
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
   onMoveEditingQueuedMessageToStash?:
-    | ((move: {
-        readonly stash: () => boolean;
-        readonly clearComposer: () => void;
-      }) => Promise<boolean>)
+    | ((move: QueuedMessageStashMove) => Promise<boolean>)
     | undefined;
 
   onCompactContext: () => void;

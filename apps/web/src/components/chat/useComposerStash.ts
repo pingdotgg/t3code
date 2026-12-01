@@ -86,6 +86,12 @@ const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-endi
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
  */
+export interface QueuedMessageStashMove {
+  /** Writes the stash entry; false when nothing was stashed. */
+  readonly stash: () => boolean;
+  readonly clearComposer: () => void;
+}
+
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
@@ -123,10 +129,7 @@ export function useComposerStash(input: {
      * Removes the queued message, then calls `stash` to write the entry and `clearComposer`
      * while the edit is still open. False when nothing was stashed.
      */
-    readonly onMovedToStash: (move: {
-      readonly stash: () => boolean;
-      readonly clearComposer: () => void;
-    }) => Promise<boolean>;
+    readonly onMovedToStash: (move: QueuedMessageStashMove) => Promise<boolean>;
   } | null;
 }) {
   const {
