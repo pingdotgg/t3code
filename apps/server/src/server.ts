@@ -12,6 +12,7 @@ import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchRea
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as ForkOneShotSettleReactor from "./orchestration-v2/ForkOneShotSettleReactor.ts"; // fork: one-shot
 import * as ForkBotInboxReactor from "./orchestration-v2/ForkBotInboxReactor.ts"; // fork: bots
+import * as ForkBotHubReporter from "./orchestration-v2/ForkBotHubReporter.ts"; // fork: bots
 import * as ForkBots from "./orchestration-v2/ForkBots.ts"; // fork: bots
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -794,6 +795,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     ForkBotInboxReactor.ForkBotInboxReactor.pipe(Effect.flatMap((service) => service.start())),
   ).pipe(Layer.provide(ForkBotInboxReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    ForkBotHubReporter.ForkBotHubReporter.pipe(Effect.flatMap((service) => service.start())),
+  ).pipe(
+    Layer.provide(ForkBotHubReporter.layer),
+    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProcessRunner.layer),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();

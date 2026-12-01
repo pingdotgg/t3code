@@ -1449,6 +1449,10 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** fork: bots. Folder of bot briefs, one `<botId>.md` each; empty turns bots off. */
   forkBotsDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** fork: bots. The hub every bot run is posted to; empty turns posting off. */
+  forkBotHubUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** fork: bots. The hub bearer, or an `op://` reference the server reads with `op read`. */
+  forkBotHubBearer: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -1944,7 +1948,10 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
-  forkBotsDirectory: Schema.optionalKey(TrimmedString), // fork: bots
+  // fork: bots. Where bot briefs live, and the hub their runs are posted to.
+  forkBotsDirectory: Schema.optionalKey(TrimmedString),
+  forkBotHubUrl: Schema.optionalKey(TrimmedString),
+  forkBotHubBearer: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),

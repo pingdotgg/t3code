@@ -9,6 +9,20 @@ export const FORK_BOTS_SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("bots bot briefs folder path standing job agent")],
   },
   {
+    id: "fork-bot-hub-url",
+    title: msg("Hub endpoint"),
+    to: "/settings/bots",
+    scope: "environment-defaults",
+    searchTerms: [msg("hub ingest run post bot runs health job")],
+  },
+  {
+    id: "fork-bot-hub-bearer",
+    title: msg("Hub bearer"),
+    to: "/settings/bots",
+    scope: "environment-defaults",
+    searchTerms: [msg("hub token bearer 1password op reference")],
+  },
+  {
     id: "fork-bot-rows",
     title: msg("Bot rows"),
     to: "/settings/bots",

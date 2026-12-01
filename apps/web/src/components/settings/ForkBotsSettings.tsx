@@ -92,7 +92,73 @@ function ForkBotsSettingsSection() {
           />
         }
       />
+      <ForkBotHubRow
+        settingKey="forkBotHubUrl"
+        searchId="fork-bot-hub-url"
+        label={gt("Hub endpoint")}
+        description={gt(
+          "Every bot run is posted to this hub's /ingest/run as job t3.bot.<bot>: a start, then a finish with its status and what started it. Leave empty to turn it off.",
+        )}
+        placeholder="https://example.convex.site"
+      />
+      <ForkBotHubRow
+        settingKey="forkBotHubBearer"
+        searchId="fork-bot-hub-bearer"
+        label={gt("Hub bearer")}
+        description={gt(
+          "The token the hub expects, or an op:// reference this machine reads with the 1Password CLI. Prefer the reference: a token here is stored in plain text.",
+        )}
+        placeholder="op://Vault/Item/credential"
+      />
       {scope.kind === "all" ? <ForkBotRowLayoutRow /> : null}
     </SettingsSection>
+  );
+}
+
+/** A server setting for posting bot runs to the hub, saved when the field loses focus. */
+function ForkBotHubRow(props: {
+  readonly settingKey: "forkBotHubUrl" | "forkBotHubBearer";
+  readonly searchId: "fork-bot-hub-url" | "fork-bot-hub-bearer";
+  readonly label: string;
+  readonly description: string;
+  readonly placeholder: string;
+}) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed([props.settingKey]);
+  const value = settings[props.settingKey];
+  const scopeKey = targets.map((target) => target.environmentId).join(",");
+  return (
+    <SettingsRow
+      {...setting(props.searchId)}
+      description={props.description}
+      serverScoped
+      settingKeys={[props.settingKey]}
+      resetAction={
+        mixed || value !== "" ? (
+          <SettingResetButton
+            ariaLabel={gt("Clear {setting}", { setting: props.label })}
+            onClick={() => updateSettings({ [props.settingKey]: "" })}
+          />
+        ) : null
+      }
+      control={
+        <Input
+          key={`${scopeKey}:${mixed}:${value}`}
+          aria-label={props.label}
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={mixed ? gt("Mixed") : props.placeholder}
+          defaultValue={mixed ? "" : value}
+          onBlur={(event) => {
+            const next = event.target.value.trim();
+            if (mixed ? next !== "" : next !== value) updateSettings({ [props.settingKey]: next });
+          }}
+        />
+      }
+    />
   );
 }
