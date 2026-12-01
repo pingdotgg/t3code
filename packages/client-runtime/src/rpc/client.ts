@@ -77,6 +77,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribeTerminalMetadata
   | typeof WS_METHODS.subscribePreviewEvents
+  | typeof WS_METHODS.subscribeHtmlPreviewTheme
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.subscribeResourceTelemetry
@@ -293,6 +294,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
+  /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
+  readonly includeOpeningSession?: boolean;
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -313,16 +316,30 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
-      const sessionChanges = SubscriptionRef.changes(supervisor.session);
+      const openingSession =
+        options?.includeOpeningSession === true ? supervisor.openingSession : undefined;
+      const readSession = () =>
+        openingSession === undefined
+          ? SubscriptionRef.get(supervisor.session)
+          : SubscriptionRef.get(supervisor.session).pipe(
+              Effect.filterOrElse(Option.isSome, () => SubscriptionRef.get(openingSession)),
+            );
+      const sessionChanges =
+        openingSession === undefined
+          ? SubscriptionRef.changes(supervisor.session)
+          : Stream.merge(
+              SubscriptionRef.changes(supervisor.session),
+              SubscriptionRef.changes(openingSession),
+            ).pipe(
+              Stream.mapEffect(readSession),
+              Stream.changesWith(
+                (previous, next) => Option.getOrNull(previous) === Option.getOrNull(next),
+              ),
+            );
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges
-          : Stream.merge(
-              sessionChanges,
-              options.resubscribe.pipe(
-                Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
-              ),
-            );
+          : Stream.merge(sessionChanges, options.resubscribe.pipe(Stream.mapEffect(readSession)));
       return sessions.pipe(
         Stream.switchMap(
           Option.match({
