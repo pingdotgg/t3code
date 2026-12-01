@@ -14,6 +14,7 @@ import {
   EnvironmentId,
   PluginCardError,
   ThreadId,
+  type DesktopSshEnvironmentTarget,
   type PluginLiveDecision,
   type PluginLiveState,
   type PluginRun,
@@ -126,17 +127,19 @@ describe("commandForEnvironment", () => {
     target: ConnectionCatalogEntry["target"],
     profile: ConnectionCatalogEntry["profile"] = Option.none(),
   ): ConnectionCatalogEntry => ({ target, profile, enabled: true });
-  const ssh = entry(
-    new SshConnectionTarget({ environmentId, label: "devbox", connectionId: "ssh-1" }),
-    Option.some(
-      new SshConnectionProfile({
-        connectionId: "ssh-1",
-        environmentId,
-        label: "devbox",
-        target: { alias: "devbox", hostname: "devbox.lan", username: "dev", port: 22 },
-      }),
-    ),
-  );
+  const sshEntry = (target: DesktopSshEnvironmentTarget): ConnectionCatalogEntry =>
+    entry(
+      new SshConnectionTarget({ environmentId, label: "devbox", connectionId: "ssh-1" }),
+      Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh-1",
+          environmentId,
+          label: "devbox",
+          target,
+        }),
+      ),
+    );
+  const ssh = sshEntry({ alias: "devbox", hostname: "devbox.lan", username: "dev", port: 22 });
 
   it("copies the command verbatim for the primary environment", () => {
     const primary = entry(
@@ -163,17 +166,79 @@ describe("commandForEnvironment", () => {
     });
   });
 
-  it("wraps the command in ssh -t with the alias and single quotes", () => {
+  it("wraps the command in ssh -t with the saved user, port and alias and single quotes", () => {
     expect(commandForEnvironment("tmux attach -t main:rc-driver", ssh)).toEqual({
-      command: "ssh -t devbox 'tmux attach -t main:rc-driver'",
+      command: "ssh -t -p 22 dev@devbox 'tmux attach -t main:rc-driver'",
       runsOnThisMachine: true,
     });
   });
 
   it("escapes single quotes inside the quoted command", () => {
     expect(commandForEnvironment("tmux attach -t 'my pair'", ssh)).toEqual({
-      command: "ssh -t devbox 'tmux attach -t '\\''my pair'\\'''",
+      command: "ssh -t -p 22 dev@devbox 'tmux attach -t '\\''my pair'\\'''",
       runsOnThisMachine: true,
+    });
+  });
+
+  it.each<[string, DesktopSshEnvironmentTarget, string]>([
+    [
+      "neither user nor port",
+      { alias: "devbox", hostname: "devbox.lan", username: null, port: null },
+      "ssh -t devbox 'tmux attach'",
+    ],
+    [
+      "a port but no user",
+      { alias: "devbox", hostname: "devbox.lan", username: null, port: 2222 },
+      "ssh -t -p 2222 devbox 'tmux attach'",
+    ],
+    [
+      "a user but no port",
+      { alias: "devbox", hostname: "devbox.lan", username: "dev", port: null },
+      "ssh -t dev@devbox 'tmux attach'",
+    ],
+    [
+      "a user that differs from the alias's own user",
+      { alias: "devbox", hostname: "devbox.lan", username: "work", port: null },
+      "ssh -t work@devbox 'tmux attach'",
+    ],
+    [
+      "an empty user, which is not prefixed",
+      { alias: "devbox", hostname: "devbox.lan", username: "", port: null },
+      "ssh -t devbox 'tmux attach'",
+    ],
+    [
+      "a blank alias, which falls back to the hostname",
+      { alias: "  ", hostname: "devbox.lan", username: null, port: null },
+      "ssh -t devbox.lan 'tmux attach'",
+    ],
+    [
+      "a blank alias with a user and port, which falls back to the hostname",
+      { alias: "", hostname: "devbox.lan", username: "dev", port: 22 },
+      "ssh -t -p 22 dev@devbox.lan 'tmux attach'",
+    ],
+  ])("builds the attach command from %s", (_label, target, expected) => {
+    expect(commandForEnvironment("tmux attach", sshEntry(target))).toEqual({
+      command: expected,
+      runsOnThisMachine: true,
+    });
+  });
+
+  it("says it runs elsewhere when the saved SSH target has neither alias nor hostname", () => {
+    expect(
+      commandForEnvironment(
+        "tmux attach",
+        sshEntry({ alias: " ", hostname: "", username: "dev", port: 22 }),
+      ),
+    ).toEqual({ command: "tmux attach", runsOnThisMachine: false });
+  });
+
+  it("copies verbatim when the SSH environment has no saved profile yet", () => {
+    const unprofiled = entry(
+      new SshConnectionTarget({ environmentId, label: "devbox", connectionId: "ssh-1" }),
+    );
+    expect(commandForEnvironment("tmux attach", unprofiled)).toEqual({
+      command: "tmux attach",
+      runsOnThisMachine: false,
     });
   });
 
