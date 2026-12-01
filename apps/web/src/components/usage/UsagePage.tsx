@@ -389,7 +389,7 @@ export function UsagePage() {
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
 
-  const labelWindow = rangeWindow ?? shownWindow;
+  const labelWindow = reportWindow;
   const windowLabel =
     shownHourly && labelWindow.sinceTime !== undefined && labelWindow.untilTime !== undefined
       ? gt("{start} to {end}", {
