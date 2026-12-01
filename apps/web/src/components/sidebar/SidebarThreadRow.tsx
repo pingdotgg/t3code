@@ -711,6 +711,7 @@ type SidebarThreadRowProps = {
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
   title: string;
+  weightClassName: string;
   onTitleChange: (title: string) => void;
   onCommit: () => void;
   onCancel: () => void;
@@ -745,7 +746,10 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-normal text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+      className={cn(
+        "-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        props.weightClassName,
+      )}
     />
   );
 }
@@ -885,6 +889,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
+  // Weight ignores active/selected: SF Pro is wider at 500, so a click would re-truncate the title.
+  const titleWeightClassName = shouldRecedeSidebarThread({
+    status,
+    isUnread,
+    isWoke,
+    isActive: false,
+    isSelected: false,
+  })
+    ? "font-normal"
+    : "font-medium";
   const runStatus =
     status === "preparing" || status === "working"
       ? {
@@ -1203,6 +1217,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
+      weightClassName={titleWeightClassName}
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
@@ -1211,7 +1226,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm font-normal transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        titleWeightClassName,
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
