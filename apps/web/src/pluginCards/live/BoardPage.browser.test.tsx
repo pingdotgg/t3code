@@ -2,12 +2,15 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
   PluginCardError,
+  PluginCardId,
   ThreadId,
   type PluginInitiativeBoard,
   type PluginInitiativePart,
   type PluginInitiativeWave,
+  type PluginLiveDecision,
   type PluginLiveInitiative,
   type PluginLiveState,
+  type PluginRun,
 } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -19,9 +22,11 @@ import {
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { createContext, use } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { Badge } from "~/components/ui/badge";
 import { ToastProvider } from "~/components/ui/toast";
 import * as pluginCardsRpc from "~/rpc/pluginCards";
 import { runsAtoms } from "~/rpc/runs";
@@ -1460,4 +1465,247 @@ it("shows no Needs you group when there are no decisions", async () => {
   await using screen = await render(env.ui([]));
   await expect.element(screen.getByRole("heading", { name: "Alpha" })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
+});
+
+const classTokens = (className: string) => className.split(/\s+/);
+const badgeTokens = (variant: "default" | "error" | "success" | "warning" | "secondary") =>
+  classTokens(
+    (
+      /class="([^"]*)"/.exec(renderToStaticMarkup(<Badge variant={variant} />))?.[1] ?? ""
+    ).replaceAll("&amp;", "&"),
+  );
+const defaultBadgeTokens = new Set(badgeTokens("default"));
+
+function isBadge(element: Element | null, variant: "error" | "success" | "warning" | "secondary") {
+  if (element === null || element.getAttribute("data-slot") !== "badge") return false;
+  const own = new Set(classTokens(element.getAttribute("class") ?? ""));
+  return badgeTokens(variant)
+    .filter((token) => !defaultBadgeTokens.has(token))
+    .every((token) => own.has(token));
+}
+
+const badgeWithText = (root: Element, text: string) =>
+  Array.from(root.querySelectorAll('[data-slot="badge"]')).find(
+    (badge) => badge.textContent?.trim() === text,
+  ) ?? null;
+
+const minutesAgo = (minutes: number) => new Date(Date.parse(now) - minutes * 60_000).toISOString();
+
+function pinClock() {
+  vi.setSystemTime(Date.parse(now));
+  return { [Symbol.dispose]: () => vi.useRealTimers() };
+}
+
+function waitingDecision(id: string, slug: string): PluginLiveDecision {
+  return {
+    cardId: PluginCardId.make(`dispatch.decision:${id}`),
+    decisionId: id,
+    dir: "/work/checkout",
+    kind: "choice",
+    question: "Ship it?",
+    initiative: slug,
+    part: "part-a",
+    threadId: null,
+    needsPerson: true,
+    waitsOnPerson: true,
+    raisedAt: asOf,
+    applyAfter: null,
+  };
+}
+
+function connectOnly(...environmentIds: ReadonlyArray<EnvironmentId>) {
+  return vi.spyOn(environments, "useConnectedEnvironmentIds").mockReturnValue([...environmentIds]);
+}
+
+it("sorts cards with waiting decisions first within a section, more waiting first", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  const quiet = { ...liveInitiative("charlie", "Charlie"), lastLedgerEventAt: minutesAgo(1) };
+  const one = { ...liveInitiative("alpha", "Alpha"), lastLedgerEventAt: minutesAgo(2) };
+  const two = { ...liveInitiative("bravo", "Bravo"), lastLedgerEventAt: minutesAgo(3) };
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(environmentId, [quiet, one, two], {
+      decisions: [
+        waitingDecision("d1", "alpha"),
+        waitingDecision("d2", "bravo"),
+        waitingDecision("d3", "bravo"),
+      ],
+    }),
+  ]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const next = screen.getByRole("region", { name: "Next" });
+  await expect.element(next.getByRole("link", { name: /^Charlie/ })).toBeVisible();
+  const titles = next
+    .getByRole("link")
+    .elements()
+    .map((link) => /^(Alpha|Bravo|Charlie)/.exec(link.textContent ?? "")?.[1]);
+  expect(titles).toEqual(["Bravo", "Alpha", "Charlie"]);
+});
+
+it("marks a waiting decision count with an icon", async () => {
+  using _connected = connectOnly(environmentId);
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")], {
+      decisions: [waitingDecision("d1", "alpha")],
+    }),
+  ]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const count = screen.getByText("1 decision waiting");
+  await expect.element(count).toBeVisible();
+  expect(count.element().querySelector("svg")).not.toBeNull();
+});
+
+it("shows a gate failure as an error badge", async () => {
+  const failing = wave(1, "Account access", "active", [part("part-a", { status: "gate-fail" })]);
+  await using screen = await render(screenFor(board({ waves: [failing] })));
+  await expect.element(screen.getByText("Gate failed")).toBeVisible();
+  expect(isBadge(badgeWithText(screen.container, "Gate failed"), "error")).toBe(true);
+});
+
+it("offers no review view on the empty page", async () => {
+  using _connected = connectOnly(environmentId);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(environmentId, [])]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect.element(screen.getByText("No initiatives", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Review open initiatives" }))
+    .not.toBeInTheDocument();
+});
+
+it("offers the review view while an open initiative exists", async () => {
+  using _connected = connectOnly(environmentId);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")])]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect
+    .element(screen.getByRole("link", { name: "Review open initiatives" }))
+    .toHaveAttribute("href", "/board?view=review");
+});
+
+it("shows closed rows with their outcome as a badge and no review view", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  const closedAt = minutesAgo(60);
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(environmentId, [], {
+      closedInitiatives: [
+        {
+          slug: "billing",
+          title: "Billing",
+          outcome: "verified",
+          closedAt,
+          note: null,
+          repoRoots: [],
+        },
+        {
+          slug: "ledger",
+          title: "Ledger",
+          outcome: "unverified",
+          closedAt,
+          note: null,
+          repoRoots: [],
+        },
+        {
+          slug: "legacy",
+          title: "Legacy",
+          outcome: "dropped",
+          closedAt,
+          note: "superseded",
+          repoRoots: [],
+        },
+      ],
+    }),
+  ]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const expected = [
+    ["Done", "Billing", "Verified", "success"],
+    ["Done", "Ledger", "Unverified", "warning"],
+    ["Dropped", "Legacy", "Dropped", "secondary"],
+  ] as const;
+  for (const name of ["Done", "Dropped"]) {
+    const toggle = screen
+      .getByRole("region", { name })
+      .getByRole("button", { name: new RegExp(`^${name}`) });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+  }
+  for (const [section, title, outcome, variant] of expected) {
+    const region = screen.getByRole("region", { name: section });
+    const row = region.getByRole("link", { name: new RegExp(`^${title}`) });
+    await expect.element(row).toBeVisible();
+    const container = row.element().closest("li, div") ?? row.element();
+    const badge = badgeWithText(container, outcome);
+    expect(isBadge(badge, variant)).toBe(true);
+  }
+  await expect
+    .element(screen.getByRole("link", { name: "Review open initiatives" }))
+    .not.toBeInTheDocument();
+});
+
+const mergedParts: PluginLiveInitiative["parts"] = [
+  { id: "part-a", title: "part-a", wave: 1, status: "merged", threadIds: [] },
+];
+const openPair = { slug: "alpha", state: "running", flags: [] } as unknown as PluginRun;
+
+it("explains each outcome in the close dialog", async () => {
+  using _connected = connectOnly(environmentId);
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [
+        { ...liveInitiative("alpha", "Alpha"), parts: mergedParts },
+      ]),
+    ]);
+  const router = boardRouter("/board?view=review");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await screen.getByRole("button", { name: "Close Alpha…" }).click();
+  const dialog = screen.getByRole("dialog", { name: "Close Alpha?" });
+  await expect.element(dialog).toBeVisible();
+  const group = dialog.getByRole("radiogroup", { name: "Outcome" }).element();
+  for (const outcome of ["Verified", "Unverified"]) {
+    const radio = dialog.getByRole("radio", { name: new RegExp(`^${outcome}`) }).element();
+    let item: Element = radio;
+    while (item.parentElement !== null && item.parentElement !== group) item = item.parentElement;
+    expect(item.textContent?.trim().length).toBeGreaterThan(outcome.length);
+  }
+});
+
+it("leaves --reason out of the previewed commands until a reason is typed", async () => {
+  using _connected = connectOnly(environmentId);
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(environmentId, [{ ...liveInitiative("alpha", "Alpha"), parts: mergedParts }], {
+      runs: [openPair],
+    }),
+  ]);
+  const router = boardRouter("/board?view=review");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await screen.getByRole("button", { name: "Close Alpha…" }).click();
+  const dialog = screen.getByRole("dialog", { name: "Close Alpha?" });
+  await expect.element(dialog).toBeVisible();
+  const preview = () => dialog.element().querySelector("pre")?.textContent ?? "";
+  expect(preview()).toContain("dp pair close alpha");
+  expect(preview()).not.toContain("--reason=");
+  await dialog.getByRole("textbox").fill("shipped");
+  await expect.element(dialog.getByText(/--reason=shipped/)).toBeVisible();
 });
