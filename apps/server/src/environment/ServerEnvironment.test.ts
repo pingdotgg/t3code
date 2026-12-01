@@ -481,7 +481,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
                 path === nextGateway ? Deferred.succeed(probedNext, undefined) : Effect.void,
               ),
             ),
-      } satisfies FileSystem.FileSystem["Service"];
+      } satisfies FileSystem.FileSystem;
 
       yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -527,7 +527,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
             path === gateway
               ? Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never))
               : fileSystem.stat(path),
-        } satisfies FileSystem.FileSystem["Service"];
+        } satisfies FileSystem.FileSystem;
 
         const descriptor = yield* Effect.gen(function* () {
           const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
