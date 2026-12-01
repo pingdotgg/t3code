@@ -41,6 +41,10 @@ export const ThreadTimelineProps = Schema.Struct({
   hasEarlier: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
   earlierError: Schema.NullOr(Schema.String),
+  /** Turns a jump skipped, each drawn before its row (the end when null) to load on press. */
+  historyGaps: Schema.optional(
+    Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
+  ),
   scrollRequest: ScrollRequest,
   /** The 12/24-hour setting; the locale's when unset. */
   timestampFormat: Schema.optional(TimestampFormat),
@@ -58,6 +62,8 @@ export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 export const ThreadTimelineEvents = UiSchema.TaggedEnum({
   ...timelineRowEventFields,
   RequestedLoadEarlier: {},
+  /** The turns skipped before the gap's seam row. */
+  RequestedLoadGap: { seamItemId: Schema.String },
   /** A fold opened, or was pressed again after failing, over work the server deferred. */
   RequestedFoldWork: { anchorIds: Schema.Array(TurnItemId) },
   /** The first item on screen changed: a row id, or a turn fold's. */
@@ -70,6 +76,7 @@ const ThreadTimelineMessage = UiSchema.TaggedEnum({
   PressedFailedFold: { anchorIds: Schema.Array(TurnItemId) },
   EmittedRow: { event: TimelineRowEvents },
   PressedLoadEarlier: {},
+  PressedLoadGap: { seamItemId: Schema.String },
   ScrolledList: { first: Schema.Number },
 });
 type ThreadTimelineMessage = typeof ThreadTimelineMessage.Type;
@@ -334,6 +341,8 @@ export const ThreadTimeline = Html.component({
       $.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds })),
     EmittedRow: ($, { event }) => $.emit(event),
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
+    PressedLoadGap: ($, { seamItemId }) =>
+      $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
     ScrolledList: ($, { first }) =>
       $.emit(
         ThreadTimelineEvents.Scrolled({
@@ -348,30 +357,38 @@ export const ThreadTimeline = Html.component({
     const hits = findInRows(props.rows, props.findQuery).rowIds;
     const request = props.scrollRequest;
     const jumpKey = request.rowId === null ? undefined : itemKeyOfRow.get(request.rowId);
+    const gapsByKey = new Map<string | null, Array<string>>();
+    for (const gap of props.historyGaps ?? []) {
+      const key = gap.rowId === null ? null : (itemKeyOfRow.get(gap.rowId) ?? null);
+      gapsByKey.set(key, [...(gapsByKey.get(key) ?? []), gap.seamItemId]);
+    }
+    // apps/web TimelineHistoryGap: a dashed rule where a jump skipped turns.
+    const gapControls = (key: string | null) =>
+      (gapsByKey.get(key) ?? []).map((seamItemId) =>
+        historyDivider(h, {
+          key: `gap:${seamItemId}`,
+          dashed: true,
+          disabled: props.loadingEarlier,
+          onPress: ThreadTimelineMessage.PressedLoadGap({ seamItemId }),
+          label: props.loadingEarlier
+            ? m(msg("Loading skipped turns…"))
+            : m(msg("Load skipped turns")),
+        }).class("mb-4"),
+      );
     return h.div.class("flex flex-col gap-4").children(
       // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
       (props.hasEarlier || props.earlierError !== null) &&
         h.div.class("flex flex-col gap-1.5 pb-2").children(
           props.hasEarlier &&
-            PlainButton(h, {
-              props: { disabled: props.loadingEarlier },
+            historyDivider(h, {
+              key: "earlier",
+              dashed: false,
+              disabled: props.loadingEarlier,
               onPress: ThreadTimelineMessage.PressedLoadEarlier(),
-            })
-              .attr("aria-label", m(msg("Load earlier turns")))
-              .class(
-                "flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default",
-              )
-              .children(
-                h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70"),
-                h.span
-                  .class("shrink-0")
-                  .children(
-                    props.loadingEarlier
-                      ? m(msg("Loading earlier turns…"))
-                      : m(msg("Load earlier turns")),
-                  ),
-                h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70"),
-              ),
+              label: props.loadingEarlier
+                ? m(msg("Loading earlier turns…"))
+                : m(msg("Load earlier turns")),
+            }).attr("aria-label", m(msg("Load earlier turns"))),
           props.earlierError !== null &&
             h.p
               .attr("role", "status")
@@ -405,10 +422,39 @@ export const ThreadTimeline = Html.component({
                 .class(
                   value._tag === "Fold" ? "" : rowSpacing(value.row, nextRow(items, itemIndex)),
                 )
-                .children(item(h, m, value, props, model.expanded, hits));
+                .children(
+                  gapControls(keys[itemIndex]!),
+                  item(h, m, value, props, model.expanded, hits),
+                );
             }),
           ),
       }),
+      gapControls(null),
     );
   },
 });
+
+function historyDivider(
+  h: H,
+  options: {
+    readonly key: string;
+    readonly dashed: boolean;
+    readonly disabled: boolean;
+    readonly onPress: ThreadTimelineMessage;
+    readonly label: string;
+  },
+) {
+  const rule = options.dashed
+    ? "h-px flex-1 border-t border-dashed border-border/70"
+    : "h-px flex-1 bg-border/70";
+  return PlainButton(h, { props: { disabled: options.disabled }, onPress: options.onPress })
+    .key(options.key)
+    .class(
+      "flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default",
+    )
+    .children(
+      h.span.attr("aria-hidden", "true").class(rule),
+      h.span.class("shrink-0").children(options.label),
+      h.span.attr("aria-hidden", "true").class(rule),
+    );
+}

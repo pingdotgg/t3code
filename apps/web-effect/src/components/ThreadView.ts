@@ -60,7 +60,7 @@ import { Composer } from "./Composer.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { Icons } from "./Icons.ts";
-import { ThreadViewMessage } from "./thread/messages.ts";
+import { ServerFindMatch, ThreadViewMessage } from "./thread/messages.ts";
 import {
   FocusOnMount,
   FocusPromptOnRequest,
@@ -187,16 +187,15 @@ export const ThreadViewModel = Schema.Struct({
   /** Bumped by each find search or step, so the same match can be revealed again. */
   findNavigation: Schema.Number,
   /**
-   * The server's count for the find query. While it exceeds the loaded matches, find pages in
-   * older turns until the local search covers them; `failed` shows "Search failed".
+   * The server's find for the query; `failed` shows "Search failed". While it counts matches the
+   * loaded turns lack, find steps through the server's `match`, loading just its turns.
    */
   findServer: Schema.NullOr(
     Schema.Struct({
       query: Schema.String,
       total: Schema.Number,
       failed: Schema.Boolean,
-      /** Rows loaded when find last asked for an older page; the next ask waits for a change. */
-      requestedAtRows: Schema.Number,
+      match: Schema.NullOr(ServerFindMatch),
     }),
   ),
   /** The user's keymap from the server config; null until it arrives (defaults apply). */
@@ -643,20 +642,46 @@ const PressOpenFavorite = Command.make(
     }),
 );
 
-class SearchThreadTotal extends Command.Service<SearchThreadTotal>()(
-  "t3/thread/SearchThreadTotal",
-  { args: { threadId: ThreadId, query: Schema.String }, success: ThreadViewMessage },
-) {
+class SearchThreadFind extends Command.Service<SearchThreadFind>()("t3/thread/SearchThreadFind", {
+  args: {
+    threadId: ThreadId,
+    query: Schema.String,
+    /** The match `offset` counts from; without one, the first (so -1 is the newest). */
+    start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
+    offset: Schema.Number,
+    /** Typing settles before the server searches; a step does not wait. */
+    debounce: Schema.Boolean,
+  },
+  success: ThreadViewMessage,
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      // Typing settles before the server searches; a stale answer is dropped by query.
-      return ({ threadId, query }) =>
-        Effect.sleep("250 millis").pipe(
-          Effect.andThen(api.searchThread({ threadId, query })),
+      // A stale answer is dropped by query.
+      return ({ threadId, query, start, offset, debounce }) =>
+        (debounce ? Effect.sleep("250 millis") : Effect.void).pipe(
+          Effect.andThen(
+            api.searchThread({
+              threadId,
+              query,
+              ...(start === null ? {} : { start }),
+              ...(offset === 0 ? {} : { offset }),
+            }),
+          ),
           Effect.match({
             onSuccess: (result) =>
-              ThreadViewMessage.ReceivedFindTotal({ query, total: result.totalMatches }),
+              ThreadViewMessage.ReceivedFindResult({
+                query,
+                total: result.totalMatches,
+                match:
+                  result.match === null
+                    ? null
+                    : {
+                        entryId: result.match.entryId,
+                        occurrence: result.match.occurrence,
+                        index: result.activeIndex,
+                      },
+              }),
             onFailure: () => ThreadViewMessage.FailedFindSearch({ query }),
           }),
         );
@@ -665,19 +690,30 @@ class SearchThreadTotal extends Command.Service<SearchThreadTotal>()(
 }
 
 class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadEarlier", {
-  args: { threadId: ThreadId },
+  args: {
+    threadId: ThreadId,
+    /** Loads the turns around this message or item instead of the next page. */
+    throughEntryId: Schema.optional(Schema.String),
+    /** Loads the turns a jump skipped before this row instead. */
+    gapSeamItemId: Schema.optional(Schema.String),
+  },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId }) =>
-        api.loadEarlier(threadId).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
-          }),
-        );
+      return ({ threadId, throughEntryId, gapSeamItemId }) =>
+        api
+          .loadEarlier(threadId, {
+            ...(throughEntryId === undefined ? {} : { throughEntryId }),
+            ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }),
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
+            }),
+          );
     }),
   );
 }
@@ -729,6 +765,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.PickedThreadAction({ value: event.action });
     case "RequestedLoadEarlier":
       return ThreadViewMessage.PressedLoadEarlier();
+    case "RequestedLoadGap":
+      return ThreadViewMessage.PressedLoadGap({ seamItemId: event.seamItemId });
     case "RequestedFoldWork":
       return ThreadViewMessage.OpenedDeferredFold({ anchorIds: event.anchorIds });
     case "Scrolled":
@@ -847,13 +885,13 @@ const ThreadViewBase = Html.component({
     update: {
       ReceivedSnapshot: ($, { snapshot }) => {
         const step = $.evolve({ snapshot, streamError: null });
-        const server = $.model.findServer;
-        const rows = findHistoryPage({ ...$.model, snapshot });
-        return rows === null || server === null
-          ? step
-          : step
-              .evolve({ findServer: { ...server, requestedAtRows: rows } })
-              .run(LoadEarlier.make({ threadId: $.props.threadId }));
+        // The server's match lands with its loaded turns; reveal it then.
+        const match = $.model.findOpen ? ($.model.findServer?.match ?? null) : null;
+        if (match === null) return step;
+        const landed = rowOfEntry(snapshot.rows, match.entryId);
+        return landed !== null && rowOfEntry($.model.snapshot?.rows ?? [], match.entryId) === null
+          ? step.evolve(revealFindRow($.model, landed))
+          : step;
       },
       FailedStream: ($, { message }) => $.evolve({ streamError: message }),
       ForwardedLaunchThread: ($, { project, prompt }) =>
@@ -1029,27 +1067,55 @@ const ThreadViewBase = Html.component({
           findServer: null,
           ...findSelection($.model, value, index >= result.total ? 0 : index),
         });
-        // Only history the client has not loaded needs the server's count.
-        return query.length > 0 && $.model.snapshot?.meta.hasEarlier === true
-          ? step.run(SearchThreadTotal.make({ threadId: $.props.threadId, query }))
-          : step;
+        if (query.length === 0 || !hasUnloadedHistory($.model.snapshot)) return step;
+        // Only history the client has not loaded needs the server: it counts from the local
+        // selection, or, with none loaded, picks the newest match.
+        const local = findMatchAt(result, index >= result.total ? 0 : index);
+        const row = local === null ? undefined : rows.find((r) => r.id === local.rowId);
+        return step.run(
+          SearchThreadFind.make({
+            threadId: $.props.threadId,
+            query,
+            start:
+              local === null || row === undefined
+                ? null
+                : { entryId: entryIdOf(row), occurrence: local.occurrence },
+            offset: local === null ? -1 : 0,
+            debounce: true,
+          }),
+        );
       },
-      ReceivedFindTotal: ($, { query, total }) => {
+      ReceivedFindResult: ($, { query, total, match }) => {
         if (query !== $.model.findQuery.trim()) return $;
-        const findServer = { query, total, failed: false, requestedAtRows: -1 };
-        const rows = findHistoryPage({ ...$.model, findServer });
-        return rows === null
-          ? $.evolve({ findServer })
-          : $.evolve({ findServer: { ...findServer, requestedAtRows: rows } }).run(
-              LoadEarlier.make({ threadId: $.props.threadId }),
-            );
+        const rows = $.model.snapshot?.rows ?? [];
+        // The loaded turns hold every match: find steps through them locally.
+        if (match === null || total <= findInRows(rows, query).total)
+          return $.evolve({ findServer: { query, total, failed: false, match: null } });
+        const step = $.evolve({ findServer: { query, total, failed: false, match } });
+        const rowId = rowOfEntry(rows, match.entryId);
+        // apps/web jumps straight to an old match: only the turns around it load.
+        return rowId === null
+          ? step.run(
+              LoadEarlier.make({ threadId: $.props.threadId, throughEntryId: match.entryId }),
+            )
+          : step.evolve(revealFindRow($.model, rowId));
       },
       FailedFindSearch: ($, { query }) =>
         query !== $.model.findQuery.trim()
           ? $
-          : $.evolve({ findServer: { query, total: 0, failed: true, requestedAtRows: -1 } }),
-      PressedFindNext: ($) => $.evolve(findStep($.model, 1)),
-      PressedFindPrevious: ($) => $.evolve(findStep($.model, -1)),
+          : $.evolve({ findServer: { query, total: 0, failed: true, match: null } }),
+      PressedFindNext: ($) => {
+        const match = serverFindMatch($.model);
+        return match === null
+          ? $.evolve(findStep($.model, 1))
+          : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, 1));
+      },
+      PressedFindPrevious: ($) => {
+        const match = serverFindMatch($.model);
+        return match === null
+          ? $.evolve(findStep($.model, -1))
+          : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, -1));
+      },
       ScrolledTimeline: ($, { firstRowId }) =>
         firstRowId === $.model.firstVisibleRowId ? $ : $.evolve({ firstVisibleRowId: firstRowId }),
       DismissedErrors: ($) => $.evolve({ actionError: null, streamError: null }),
@@ -1130,6 +1196,8 @@ const ThreadViewBase = Html.component({
           }),
         ),
       PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
+      PressedLoadGap: ($, { seamItemId }) =>
+        $.run(LoadEarlier.make({ threadId: $.props.threadId, gapSeamItemId: seamItemId })),
       OpenedDeferredFold: ($, { anchorIds }) =>
         $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
@@ -1436,10 +1504,10 @@ const ThreadViewBase = Html.component({
         })
           ? context.usedTokens
           : null;
-      const findActive = model.findOpen && model.findQuery.trim().length > 0;
-      const find = findInRows(snapshot?.rows ?? [], findActive ? model.findQuery : "");
-      const findIndex = clampFindIndex(model.findIndex, find.total);
-      const findMatch = findMatchAt(find, findIndex);
+      const find = findView(model);
+      const findActive = find.active;
+      const findMatch = find.match;
+      const findSearching = findActive && find.total === 0 && findAwaitsServer(model);
       const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
       const workspaceCwd =
@@ -1557,14 +1625,11 @@ const ThreadViewBase = Html.component({
                           .attr("aria-live", "polite")
                           .class(
                             "min-w-10 text-center text-xs tabular-nums",
-                            findActive &&
-                              find.total === 0 &&
-                              findHistoryPage(model) === null &&
-                              !(model.snapshot?.meta.loadingEarlier ?? false)
+                            findActive && find.total === 0 && !findSearching
                               ? "text-destructive"
                               : "text-muted-foreground",
                           )
-                          .children(findCountLabel(m, findActive, find.total, findIndex, model)),
+                          .children(findCountLabel(m, find, findSearching, model)),
                         Button(h, {
                           variant: "ghost",
                           size: "icon-xs",
@@ -1705,6 +1770,7 @@ const ThreadViewBase = Html.component({
                                   hasEarlier: snapshot.meta.hasEarlier,
                                   loadingEarlier: snapshot.meta.loadingEarlier,
                                   earlierError: snapshot.meta.earlierError,
+                                  historyGaps: snapshot.meta.historyGaps,
                                   scrollRequest: model.scrollRequest,
                                   timestampFormat: model.timestampFormat,
                                   cwd: workspaceCwd,
@@ -1933,7 +1999,7 @@ const ThreadViewBase = Html.component({
     Component.provide(UpdateQueuedRun.layer),
     Component.provide(GuestShareAction.layer),
     Component.provide(LoadEarlier.layer),
-    Component.provide(SearchThreadTotal.layer),
+    Component.provide(SearchThreadFind.layer),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide([RunThreadMenuOp.layer, ShowNativeMenu.layer]),
@@ -2043,32 +2109,71 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   return derived;
 }
 
-/** Selects the `index`th match of `query` and scrolls its row into view. */
-/**
- * apps/web finds over the whole thread. While the server counts more matches than the loaded
- * turns hold, the next older page loads: the row count to record when one should, else null.
- */
-function findHistoryPage(
-  model: Pick<ThreadViewModel, "findOpen" | "findQuery" | "findServer" | "snapshot">,
-): number | null {
+/** Whether turns the client has not loaded remain: above the oldest, or in a gap a jump left. */
+function hasUnloadedHistory(snapshot: ThreadSnapshot | null): boolean {
+  return snapshot !== null && (snapshot.meta.hasEarlier || snapshot.meta.historyGaps.length > 0);
+}
+
+/** The server's find names a message by its message id, any other row by its item id. */
+function entryIdOf(row: ThreadRow): string {
+  return row._tag === "UserMessage" || row._tag === "AssistantMessage" ? row.messageId : row.id;
+}
+
+function rowOfEntry(rows: ReadonlyArray<ThreadRow>, entryId: string): string | null {
+  return rows.find((row) => entryIdOf(row) === entryId)?.id ?? null;
+}
+
+/** The server's selected match, while it counts matches the loaded turns lack. */
+function serverFindMatch(model: ThreadViewModel): ServerFindMatch | null {
   const server = model.findServer;
-  const snapshot = model.snapshot;
-  if (!model.findOpen || server === null || server.failed || snapshot === null) return null;
-  const { meta, rows } = snapshot;
-  if (!meta.hasEarlier || meta.loadingEarlier || meta.earlierError !== null) return null;
-  if (rows.length === server.requestedAtRows) return null;
-  return findInRows(rows, server.query).total < server.total ? rows.length : null;
+  return model.findOpen && server !== null && server.query === model.findQuery.trim()
+    ? server.match
+    : null;
+}
+
+function serverFindStep(threadId: ThreadId, query: string, match: ServerFindMatch, delta: number) {
+  return SearchThreadFind.make({
+    threadId,
+    query: query.trim(),
+    start: { entryId: match.entryId, occurrence: match.occurrence },
+    offset: delta,
+    debounce: false,
+  });
+}
+
+function revealFindRow(model: ThreadViewModel, rowId: string) {
+  return {
+    findNavigation: model.findNavigation + 1,
+    scrollRequest: { rowId, nonce: model.scrollRequest.nonce + 1, align: "center" as const },
+  };
+}
+
+/** What the find bar shows: the server's selection while it has one, else the loaded matches. */
+function findView(model: ThreadViewModel) {
+  const rows = model.snapshot?.rows ?? [];
+  const active = model.findOpen && model.findQuery.trim().length > 0;
+  const local = findInRows(rows, active ? model.findQuery : "");
+  const server = serverFindMatch(model);
+  if (active && server !== null) {
+    const rowId = rowOfEntry(rows, server.entryId);
+    return {
+      active,
+      total: model.findServer?.total ?? 0,
+      index: server.index,
+      match: rowId === null ? null : { rowId, occurrence: server.occurrence },
+    };
+  }
+  const index = clampFindIndex(model.findIndex, local.total);
+  return { active, total: local.total, index, match: findMatchAt(local, index) };
 }
 
 function findSelection(model: ThreadViewModel, query: string, index: number) {
   const match = findMatchAt(findInRows(model.snapshot?.rows ?? [], query), index);
   return {
     findIndex: index,
-    findNavigation: model.findNavigation + 1,
-    scrollRequest:
-      match === null
-        ? model.scrollRequest
-        : { rowId: match.rowId, nonce: model.scrollRequest.nonce + 1, align: "center" as const },
+    ...(match === null
+      ? { findNavigation: model.findNavigation + 1 }
+      : revealFindRow(model, match.rowId)),
   };
 }
 
@@ -2785,25 +2890,25 @@ function renderProviderSubagentBar(
     );
 }
 
-/** The find bar's count; older turns still loading for it read "Searching…". */
+/** Whether the server has yet to answer for turns the client has not loaded. */
+function findAwaitsServer(model: ThreadViewModel): boolean {
+  return (
+    hasUnloadedHistory(model.snapshot) &&
+    (model.findServer === null || model.findServer.query !== model.findQuery.trim())
+  );
+}
+
+/** The find bar's count; while the server searches unloaded turns it reads "Searching…". */
 function findCountLabel(
   m: MFunctionType,
-  active: boolean,
-  total: number,
-  index: number,
+  find: ReturnType<typeof findView>,
+  searching: boolean,
   model: ThreadViewModel,
 ): string {
-  if (!active) return "";
-  const server = model.findServer;
-  if (server?.failed === true && total === 0) return m(msg("Search failed"));
-  const pending =
-    server !== null &&
-    !server.failed &&
-    total < server.total &&
-    (model.snapshot?.meta.hasEarlier ?? false);
-  if (pending && total === 0) return m(msg("Searching…"));
-  const count = `${total === 0 ? 0 : index + 1}/${pending ? server.total : total}`;
-  return count;
+  if (!find.active) return "";
+  if (model.findServer?.failed === true && find.total === 0) return m(msg("Search failed"));
+  if (searching) return m(msg("Searching…"));
+  return `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
 }
 
 /** Cited text as a quote the composer starts the next message with. */

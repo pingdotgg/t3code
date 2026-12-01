@@ -81,7 +81,7 @@ export type ThreadApiCall =
       readonly decision: "send" | "dismiss";
     }
   | { readonly _tag: "closeGuestShare"; readonly threadId: ThreadId }
-  | { readonly _tag: "loadEarlier"; readonly threadId: ThreadId }
+  | ({ readonly _tag: "loadEarlier"; readonly threadId: ThreadId } & EarlierHistoryRange)
   | {
       readonly _tag: "loadWork";
       readonly threadId: ThreadId;
@@ -90,6 +90,15 @@ export type ThreadApiCall =
   | { readonly _tag: "answerSecret"; readonly input: SecretRequestAnswerInput }
   | { readonly _tag: "answerFeedback"; readonly input: AgentFeedbackAnswerInput }
   | { readonly _tag: "answerLink"; readonly input: PeerLinkRequestAnswerInput };
+
+/**
+ * Which older turns to load: the next page by default, the page around `throughEntryId` (a
+ * message or item id) when it is far back, leaving a gap, or the gap before `gapSeamItemId`.
+ */
+export interface EarlierHistoryRange {
+  readonly throughEntryId?: string;
+  readonly gapSeamItemId?: string;
+}
 
 /** Which MCP app a call is for: the tool item that produced it. */
 export interface McpAppTarget {
@@ -269,8 +278,11 @@ export class ThreadApi extends Context.Service<
     readonly prefetch: (threadId: ThreadId) => Effect.Effect<void>;
     /** Local branch names, current first as git lists them. */
     readonly vcsBranches: (cwd: string) => Effect.Effect<ReadonlyArray<string>, RequestError>;
-    /** Fetches the next page of older turns into the thread's `snapshots` stream. */
-    readonly loadEarlier: (threadId: ThreadId) => Effect.Effect<void, EarlierMessagesRejectedError>;
+    /** Fetches older turns, the next page unless `range` says, into the `snapshots` stream. */
+    readonly loadEarlier: (
+      threadId: ThreadId,
+      range?: EarlierHistoryRange,
+    ) => Effect.Effect<void, EarlierMessagesRejectedError>;
     /**
      * Fetches the work a fold's anchors stand in for into the `snapshots` stream; a failure is
      * recorded there, as the fold's `workFailed`.
@@ -427,13 +439,15 @@ const make = Effect.gen(function* () {
       hit.failed === failed &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
-      hit.history.error === state.history.error
+      hit.history.error === state.history.error &&
+      hit.history.gaps === state.history.gaps
     )
       return hit.snapshot;
     const snapshot = projectThreadSnapshot(projection, {
       hasEarlier: state.history.hasMoreHistory,
       loadingEarlier: state.history.loading,
       earlierError: state.history.error,
+      gaps: state.history.gaps,
       ...(failed === undefined ? {} : { failedWork: failed }),
     });
     projected.set(projection, { history: state.history, failed, snapshot });
@@ -477,10 +491,17 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const loadHistory = (threadId: ThreadId, workAnchorId?: string) =>
+  const loadHistory = (
+    threadId: ThreadId,
+    options?: EarlierHistoryRange & { readonly workAnchorId?: string },
+  ) =>
     Effect.flatMap(refOf(threadId), (ref) =>
       threads
-        .loadEarlier(ref, workAnchorId === undefined ? undefined : { workAnchorId })
+        .loadEarlier(ref, {
+          ...options,
+          // ThreadTimeline draws gaps, so a target far back loads as the page around it.
+          ...(options?.throughEntryId === undefined ? {} : { detach: true }),
+        })
         .pipe(
           Effect.flatMap((result) =>
             result._tag === "error"
@@ -501,7 +522,7 @@ const make = Effect.gen(function* () {
       anchorIds,
       (anchorId) =>
         markWork(threadId, anchorId, false).pipe(
-          Effect.andThen(loadHistory(threadId, anchorId)),
+          Effect.andThen(loadHistory(threadId, { workAnchorId: anchorId })),
           Effect.catch(() => markWork(threadId, anchorId, true)),
         ),
       { concurrency: "unbounded", discard: true },
@@ -634,7 +655,7 @@ const make = Effect.gen(function* () {
       ),
     closeGuestShare: (threadId) =>
       command("closeGuestShare", threadId)(Operations.closeGuestShare({ threadId })),
-    loadEarlier: (threadId) => loadHistory(threadId),
+    loadEarlier: (threadId, range) => loadHistory(threadId, range),
     loadWork,
     // One subscription per checkout, shared with every other reader, as apps/web reads it.
     vcsStatus: (cwd) =>
@@ -919,6 +940,8 @@ export const makeMemory = (options?: {
   /** A folder's git status; without it git is unavailable. */
   readonly vcs?: { readonly status: VcsStatusResult };
   readonly relations?: Readonly<Record<string, ThreadRelations>>;
+  /** What the server's find answers; without it the search fails. */
+  readonly search?: OrchestrationV2SearchThreadResult;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -955,7 +978,7 @@ export const makeMemory = (options?: {
         resolveGuestMessage: ({ threadId, guestMessageId, decision }) =>
           record({ _tag: "resolveGuestMessage", threadId, guestMessageId, decision }),
         closeGuestShare: (threadId) => record({ _tag: "closeGuestShare", threadId }),
-        loadEarlier: (threadId) => record({ _tag: "loadEarlier", threadId }),
+        loadEarlier: (threadId, range) => record({ _tag: "loadEarlier", threadId, ...range }),
         loadWork: ({ threadId, anchorIds }) => record({ _tag: "loadWork", threadId, anchorIds }),
         vcsStatus: () =>
           options?.vcs
@@ -983,7 +1006,10 @@ export const makeMemory = (options?: {
         mcpUpdateModelContext: () => Effect.fail(new Environments.RpcUnavailableError()),
         mcpSignInStart: () => Effect.fail(new Environments.RpcUnavailableError()),
         mcpSignInComplete: () => Effect.fail(new Environments.RpcUnavailableError()),
-        searchThread: () => Effect.fail(new Environments.RpcUnavailableError()),
+        searchThread: () =>
+          options?.search
+            ? Effect.succeed(options.search)
+            : Effect.fail(new Environments.RpcUnavailableError()),
         writeProjectFile: () => Effect.void,
         threadFacts: () => Stream.empty,
         runLineageAction: () => Effect.void,

@@ -8,6 +8,10 @@ import {
   notificationChildThreadId,
   deriveProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  historyGapSeamsByRow,
+  type ThreadHistoryGapSeam,
+} from "@t3tools/client-runtime/state/thread-history-merge";
 import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -166,6 +170,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
   },
   UserMessage: {
     id: Schema.String,
+    /** The server's find names a message by this id, not its item's. */
+    messageId: Schema.String,
     runId: Schema.NullOr(RunId),
     text: Schema.String,
     createdAt: Schema.String,
@@ -181,6 +187,7 @@ export const ThreadRow = UiSchema.TaggedEnum({
   },
   AssistantMessage: {
     id: Schema.String,
+    messageId: Schema.String,
     foldId: FoldId,
     runId: Schema.NullOr(RunId),
     text: Schema.String,
@@ -406,6 +413,13 @@ export const ThreadMeta = Schema.Struct({
   hasEarlier: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
   earlierError: Schema.NullOr(Schema.String),
+  /**
+   * Stretches a jump to an old turn skipped, each drawn before `rowId` (the end when null);
+   * loading one names its `seamItemId`.
+   */
+  historyGaps: Schema.Array(
+    Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) }),
+  ),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -430,6 +444,7 @@ export const emptyThreadMeta: ThreadMeta = {
   hasEarlier: false,
   loadingEarlier: false,
   earlierError: null,
+  historyGaps: [],
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -1113,6 +1128,8 @@ export interface ThreadHistoryState {
   readonly hasEarlier: boolean;
   readonly loadingEarlier: boolean;
   readonly earlierError: string | null;
+  /** Where the loaded history skips turns, oldest first. */
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   /** Deferred-work anchors whose last load failed. */
   readonly failedWork?: ReadonlySet<string>;
 }
@@ -1135,7 +1152,7 @@ const readByThreadView = (item: OrchestrationV2TurnItem) =>
 
 export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
-  { failedWork, ...history }: ThreadHistoryState = NO_HISTORY,
+  { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
 ): ThreadSnapshot {
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
     const deferredWork = deferredAnchors(hidden);
@@ -1165,6 +1182,7 @@ export function projectThreadSnapshot(
   const failedRuns = new Set<string>();
   const usageLimitedRuns = new Set<string>();
   let previousRunId: string | null = null;
+  let nextGap = 0;
   for (const visible of projection.visibleTurnItems) {
     const item = visible.item as OrchestrationV2TurnItem;
     const runId = item.runId;
@@ -1179,6 +1197,11 @@ export function projectThreadSnapshot(
     const createdAt = iso(item.startedAt ?? item.updatedAt);
     const time = { runId, at: createdAt, end: createdAt };
     const local = visible.visibility === "local";
+    // Turns across a gap are not adjacent, so a rewind there has no known previous turn.
+    if (local && nextGap < gaps.length && item.ordinal >= gaps[nextGap]!.ordinal) {
+      while (nextGap < gaps.length && item.ordinal >= gaps[nextGap]!.ordinal) nextGap += 1;
+      previousRunId = null;
+    }
     const card = (kind: "card" | "standalone", sig: string, build: () => ThreadRow) =>
       entries.push({ kind, ...time, row: cached(rowCache, item, sig, build) });
     switch (item.type) {
@@ -1216,7 +1239,7 @@ export function projectThreadSnapshot(
         ) {
           const ordinal =
             previousRunId === null
-              ? rewind.hasStart
+              ? rewind.hasStart && nextGap === 0
                 ? 0
                 : undefined
               : rewind.ordinalByRun.get(previousRunId);
@@ -1248,6 +1271,7 @@ export function projectThreadSnapshot(
           row: cached(rowCache, item, sig, () =>
             ThreadRow.UserMessage({
               id: item.id,
+              messageId: item.messageId,
               runId,
               text: presentation.text,
               createdAt,
@@ -1275,6 +1299,7 @@ export function projectThreadSnapshot(
           row: cached(rowCache, item, String(text.length), () =>
             ThreadRow.AssistantMessage({
               id: item.id,
+              messageId: item.messageId,
               foldId: null,
               runId,
               text,
@@ -1783,8 +1808,28 @@ export function projectThreadSnapshot(
               : null,
       providerSubagent: providerSubagentOf(projection),
       ...history,
+      historyGaps: gapAnchors(projection, rows, gaps),
     },
   };
+}
+
+/** apps/web MessagesTimeline's gap rows: each before the first row at or past its seam. */
+function gapAnchors(
+  projection: OrchestrationV2ThreadProjection,
+  rows: ReadonlyArray<ThreadRow>,
+  gaps: ReadonlyArray<ThreadHistoryGapSeam>,
+): ThreadMeta["historyGaps"] {
+  if (gaps.length === 0) return [];
+  const ordinals = new Map(
+    projection.visibleTurnItems.map((visible) => [visible.item.id as string, visible.item.ordinal]),
+  );
+  const endOrdinal = (row: ThreadRow) =>
+    row._tag === "WorkGroup"
+      ? row.entries.map((entry) => ordinals.get(entry.id)).findLast((o) => o !== undefined)
+      : ordinals.get(row.id);
+  return [...historyGapSeamsByRow(gaps, rows, endOrdinal)].flatMap(([rowId, seams]) =>
+    seams.map((seamItemId) => ({ seamItemId, rowId })),
+  );
 }
 
 function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<QueuedMessage> {
@@ -1881,6 +1926,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         pushRow(
           ThreadRow.UserMessage({
             id,
+            messageId: id,
             runId: null,
             text,
             createdAt,
@@ -1898,6 +1944,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
         pushRow(
           ThreadRow.AssistantMessage({
             id,
+            messageId: id,
             foldId: null,
             runId: null,
             text,

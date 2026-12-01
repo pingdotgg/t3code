@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
@@ -455,6 +456,7 @@ it("finds matches in rows the virtual list has not rendered", () => {
   const rows = [
     ThreadRow.UserMessage({
       id: "u1",
+      messageId: "u1",
       runId: null,
       text: "Add clamp",
       createdAt: "",
@@ -469,6 +471,7 @@ it("finds matches in rows the virtual list has not rendered", () => {
     }),
     ThreadRow.AssistantMessage({
       id: "a1",
+      messageId: "a1",
       foldId: null,
       runId: null,
       text: "clamp(1); Clamp(2)",
@@ -557,6 +560,55 @@ it.effect("answers a secret request and loads earlier history", () =>
           answer: { type: "save", secret: "sk-test" },
         },
       },
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("jumps find straight to an old match and loads turns a jump skipped", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+    const snapshot = projectThreadSnapshot(
+      projection as unknown as OrchestrationV2ThreadProjection,
+      {
+        hasEarlier: true,
+        loadingEarlier: false,
+        earlierError: null,
+        gaps: [{ seamItemId: "user-1", ordinal: 0 }],
+      },
+    );
+    const play = yield* HtmlPlay.make(HostedThreadView, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      projectTitle: "codething-mvp",
+      cwd: "",
+      modelOptions: [],
+      diffPanelOpen: false,
+      terminalOpen: false,
+      theme: "dark",
+      findRequest: 1,
+    }).pipe(
+      Effect.provide(
+        ThreadApi.makeMemory({
+          snapshots: { [threadId]: snapshot },
+          calls,
+          search: {
+            snapshotSequence: 1,
+            totalMatches: 2,
+            activeIndex: 1,
+            match: { entryId: "msg-ancient", runId: null, occurrence: 0 },
+          },
+        }),
+      ),
+    );
+
+    yield* play.click(HtmlLocator.role("button", { name: "Load skipped turns" }));
+    yield* play.type(HtmlLocator.role("searchbox", { name: "Find in thread" }), "ancient");
+    yield* TestClock.adjust("300 millis");
+    yield* play.expect(Locator.text("2/2")).toExist();
+
+    assert.deepStrictEqual(yield* Ref.get(calls), [
+      { _tag: "loadEarlier", threadId, gapSeamItemId: "user-1" },
+      { _tag: "loadEarlier", threadId, throughEntryId: "msg-ancient" },
     ]);
   }).pipe(Effect.provide(testLayer)),
 );

@@ -22,6 +22,14 @@ import { ThreadSnapshot } from "./timeline.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
+/** A server find match: its entry (a message or item id), occurrence and index of all. */
+export const ServerFindMatch = Schema.Struct({
+  entryId: Schema.String,
+  occurrence: Schema.Number,
+  index: Schema.Number,
+});
+export type ServerFindMatch = typeof ServerFindMatch.Type;
+
 export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: { snapshot: ThreadSnapshot },
   FailedStream: { message: Schema.String },
@@ -76,6 +84,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   SucceededRewind: { text: Schema.String },
   PressedLoadEarlier: {},
+  PressedLoadGap: { seamItemId: Schema.String },
   OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },
   SelectedMinimapTurn: { rowId: Schema.String },
   HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
@@ -138,8 +147,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedOpenFavoriteEditor: {},
   /** The details card opened a server's preview: the right panel shows it. */
   RequestedShowPreview: { tabId: Schema.String },
-  /** The server's match count for a find query, over history this client has not loaded. */
-  ReceivedFindTotal: { query: Schema.String, total: Schema.Number },
+  /** The server's find over the whole thread: its count and selected match. */
+  ReceivedFindResult: {
+    query: Schema.String,
+    total: Schema.Number,
+    match: Schema.NullOr(ServerFindMatch),
+  },
   FailedFindSearch: { query: Schema.String },
   /** A markdown link asked for its file in the editor, or selected in the file manager. */
   RequestedOpenPath: {
