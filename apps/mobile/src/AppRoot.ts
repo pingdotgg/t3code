@@ -24,10 +24,10 @@ export function AppRoot() {
   const [shown, setShown] = useState(app);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- App loads in a later task than this first render
   useEffect(() => {
-    // A transition renders concurrently: when GTProvider suspends on its catalog, React yields
-    // for the promise instead of committing GT's fallback. A committed fallback reveals the tree
-    // in a retry, which never expires and restarts on every launch update for about 280 ms.
-    const show = () => startTransition(() => setShown(app));
+    // A transition yields while GTProvider suspends on its catalog; a committed fallback reveals
+    // the tree in a retry that restarts on every launch update for about 280 ms. Fast Refresh
+    // runs this module again and empties `app` until its timer runs, so keep the shown tree.
+    const show = () => startTransition(() => setShown((current) => app ?? current));
     show();
     appListeners.add(show);
     return () => {
