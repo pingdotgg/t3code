@@ -320,7 +320,20 @@ function hasImportantDisplayNone(style: string): boolean {
 
 type WordStyleRunHidden = (id: string | undefined, ancestors: readonly XmlNode[]) => boolean;
 
-const PARTIAL_DROPPED = new Set(["p", "h", "si", "row", "tr", "table-row"]);
+const PARTIAL_DROPPED = new Set([
+  "p",
+  "h",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "si",
+  "row",
+  "tr",
+  "table-row",
+]);
 
 function xml(
   source: string,

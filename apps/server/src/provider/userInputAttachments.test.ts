@@ -1072,6 +1072,18 @@ describe("question answer paths", () => {
           ],
           absent: ["Partial", "Lost"],
         })),
+        ...["p", "h2"].map((block) => ({
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><itemref idref="a"/><itemref idref="b"/></package>',
+            "a.xhtml": `<html><body><p>Kept</p><${block}>Partial${"<span/>".repeat(200_001)}Lost</${block}></body></html>`,
+            "b.xhtml": "<html><p>After</p></html>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
+        })),
         ...[false, true].map((sharedStrings) => ({
           ext: "xlsx",
           bounded: true,
