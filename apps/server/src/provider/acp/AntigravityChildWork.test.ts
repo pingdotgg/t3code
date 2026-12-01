@@ -687,6 +687,80 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           }),
         ).toEqual(["call_batch"]);
 
+        // Once shard-2 posts a board notification to the coordinator inbox, its live members.json
+        // state (`wake_mode: "working"`) must still take precedence over historical inbox messages,
+        // while a non-swarm `invoke_subagent` child that reported still drops out of atWork.
+        const classicChild = "44444444-4444-4000-8000-444444444444";
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${classicChild}.json`],
+          JSON.stringify({
+            conversationId: classicChild,
+            subagentDescriptor: { typeName: "research", role: "Classic" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeFile(
+          [classicChild, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Classic task",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_classic", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "board-1.json"],
+          JSON.stringify({
+            sender: workerTwo,
+            content: "[swarm] new board message #1",
+          }),
+        );
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "classic-report.json"],
+          JSON.stringify({
+            sender: classicChild,
+            content: "Finished classic task",
+          }),
+        );
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_batch", "call_retired", "call_classic"],
+          }),
+        ).toEqual(["call_batch"]);
+
+        // Parking shard-2 (`anything`) or killing it removes call_batch from atWork.
+        yield* writeFile(
+          [ROOT, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({
+            title: "Shard audit",
+            members: {
+              coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+              "shard-1": { conversation_id: workerOne, role: "worker", wake_mode: "mentions" },
+              "shard-2": { conversation_id: workerTwo, role: "worker", wake_mode: "anything" },
+              retired: {
+                conversation_id: workerKilled,
+                role: "worker",
+                desired_state: "KILLED",
+                phase: "KILLED",
+                wake_mode: "working",
+              },
+            },
+          }),
+        );
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_batch", "call_retired", "call_classic"],
+          }),
+        ).toEqual([]);
+
         const batchChildren = yield* read(profile, "call_batch");
         expect(batchChildren.map((child) => [child.role, child.prompt])).toEqual([
           ["@shard-1", "Inspect shard\n\nFirst shard"],
