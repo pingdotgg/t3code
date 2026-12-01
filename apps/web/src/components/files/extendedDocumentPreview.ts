@@ -109,24 +109,25 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
       found[key] ??= properties[key]?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
-  const position = found["style:text-position"] ?? "";
-  const raised = position.startsWith("super")
+  // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
+  const position = found["style:text-position"];
+  const raised = position?.startsWith("super")
     ? 1
-    : position.startsWith("sub")
+    : position?.startsWith("sub")
       ? -1
-      : Math.sign(parseFloat(position) || 0);
+      : Math.sign(parseFloat(position ?? "") || 0);
+  const script: "sup" | "sub" | null | undefined =
+    position === undefined ? undefined : raised > 0 ? "sup" : raised < 0 ? "sub" : null;
   const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
   const marks = [
     ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
     ...(on("fo:font-style") ? ["em"] : []),
     ...(on("style:text-underline-style") ? ["u"] : []),
     ...(on("style:text-line-through-style") ? ["s"] : []),
-    // Writer saves raised and lowered text as "super", "sub" or a signed percentage, like RTF's \super and \sub.
-    ...(raised > 0 ? ["sup"] : []),
-    ...(raised < 0 ? ["sub"] : []),
   ];
   return {
     marks,
+    script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
   };
@@ -152,6 +153,8 @@ async function odfHtml(
   inOrderedList = false,
   listEnds = new Map<string, number>(),
   hidden = false,
+  // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
+  script: "sup" | "sub" | null = null,
 ): Promise<string> {
   if (
     hidden &&
@@ -160,7 +163,13 @@ async function odfHtml(
     )
   )
     return "";
-  if (node.name === "#text") return pipe(text(node), escape, boundedMarkup);
+  if (node.name === "#text")
+    return pipe(
+      text(node),
+      escape,
+      (value) => (script && value ? `<${script}>${value}</${script}>` : value),
+      boundedMarkup,
+    );
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
       `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
@@ -268,6 +277,12 @@ async function odfHtml(
               !!level.attrs["style:num-format"],
           )
       : undefined;
+  const style =
+    node.name === "text:span" || paragraph
+      ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
+      : undefined;
+  // A paragraph in a frame inside raised text sits at its own style's position.
+  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   for (const child of node.children)
     children += await odfHtml(
       child,
@@ -279,6 +294,7 @@ async function odfHtml(
       numberingLevel !== undefined,
       listEnds,
       childHidden,
+      childScript,
     );
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
@@ -298,12 +314,8 @@ async function odfHtml(
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
   const { marks, normalWeight, normalStyle } =
-    node.name === "text:span" || node.name === "text:p"
-      ? odfStyleMarks(
-          listStyles,
-          node.name === "text:p" ? "paragraph" : "text",
-          node.attrs["text:style-name"],
-        )
+    style && node.name !== "text:h"
+      ? style
       : { marks: [], normalWeight: false, normalStyle: false };
   const content = marks.reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =

@@ -872,12 +872,12 @@ Third}`;
   it("keeps superscript and subscript from ODT character styles", async () => {
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="-8% 80%"/></style:style></office:automatic-styles><office:body><office:text><text:p>E=mc<text:span text:style-name="T1">2</text:span> H<text:span text:style-name="T2">2</text:span>O</text:p></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="-8% 80%"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-position="0% 100%"/></style:style></office:automatic-styles><office:body><office:text><text:p>E=mc<text:span text:style-name="T1">2</text:span> H<text:span text:style-name="T2">2</text:span>O <text:span text:style-name="T1">up<text:span text:style-name="T3">base</text:span></text:span></text:p></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p>E=mc<span><sup>2</sup></span> H<span><sub>2</sub></span>O</p>",
+      "<p>E=mc<span><sup>2</sup></span> H<span><sub>2</sub></span>O <span><sup>up</sup><span>base</span></span></p>",
     );
   });
 
