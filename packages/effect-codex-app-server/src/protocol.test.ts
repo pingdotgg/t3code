@@ -795,6 +795,20 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
     }),
   );
 
+  it.effect("keeps numeric and string response ids apart", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+      const pending = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      yield* Queue.offer(input, encodeJsonl({ id: "1", result: { source: "string" } }));
+      yield* Queue.offer(input, encodeJsonl({ id: 1, result: { source: "number" } }));
+
+      assert.deepEqual(yield* Fiber.join(pending), { source: "number" });
+    }),
+  );
+
   it.effect("logs decode failures without copying the cause or wire payload", () =>
     Effect.gen(function* () {
       const secret = "codex-wire-secret-sentinel";

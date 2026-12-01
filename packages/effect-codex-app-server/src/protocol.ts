@@ -169,7 +169,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       yield* Queue.sliding<CodexAppServerIncomingNotification>(MAX_BUFFERED_RAW_MESSAGES);
     const incomingRequests =
       yield* Queue.sliding<CodexAppServerIncomingRequest>(MAX_BUFFERED_RAW_MESSAGES);
-    const pending = yield* Ref.make(new Map<string, CodexAppServerPendingRequest>());
+    const pending = yield* Ref.make(new Map<string | number, CodexAppServerPendingRequest>());
     const nextRequestId = yield* Ref.make(1);
     const maxIncomingMessageBytes = options.maxIncomingMessageBytes ?? MAX_INCOMING_MESSAGE_BYTES;
     const remainder: Array<string> = [];
@@ -276,7 +276,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         }
       });
 
-    const removePending = (requestId: string) =>
+    const removePending = (requestId: string | number) =>
       Ref.update(pending, (current) => {
         if (!current.has(requestId)) {
           return current;
@@ -287,7 +287,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       });
 
     const resolvePending = (
-      requestId: string,
+      requestId: string | number,
       handler: (pendingRequest: CodexAppServerPendingRequest) => Effect.Effect<void>,
     ) =>
       Ref.modify(pending, (current) => {
@@ -312,7 +312,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       const requestId = String(response.id);
       const protocolError = response.error;
       if (protocolError !== undefined) {
-        return resolvePending(requestId, ({ deferred, method }) =>
+        return resolvePending(response.id, ({ deferred, method }) =>
           Deferred.fail(
             deferred,
             CodexError.CodexAppServerRequestError.fromProtocolError(
@@ -323,7 +323,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           ),
         );
       }
-      return resolvePending(requestId, ({ deferred }) =>
+      return resolvePending(response.id, ({ deferred }) =>
         Deferred.succeed(deferred, response.result),
       );
     };
@@ -549,9 +549,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       yield* Effect.annotateCurrentSpan(attributes);
       const deferred = yield* Deferred.make<unknown, CodexError.CodexAppServerError>();
       return yield* Effect.acquireUseRelease(
-        Ref.update(pending, (current) =>
-          new Map(current).set(String(requestId), { deferred, method }),
-        ),
+        Ref.update(pending, (current) => new Map(current).set(requestId, { deferred, method })),
         () =>
           Effect.gen(function* () {
             yield* offerOutgoing({
@@ -564,7 +562,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
               Effect.withSpan("CodexAppServerProtocol.request.awaitResponse", { attributes }),
             );
           }),
-        () => removePending(String(requestId)),
+        () => removePending(requestId),
       );
     });
 
