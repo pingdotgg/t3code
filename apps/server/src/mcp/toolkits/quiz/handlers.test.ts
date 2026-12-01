@@ -591,11 +591,15 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
         readPublished: (attachmentId: string) =>
           Effect.succeed(
             attachmentId.startsWith("axis-")
-              ? "<svg><text>1 2 3</text></svg>"
-              : attachmentId.startsWith("canvas-")
-                ? "<canvas></canvas><script>ctx.fillText('20 N', 0, 0)</script>"
-                : '<script>(function(){var s=document.getElementById("t3-theme");})();</script>' +
-                  "<p>The split is 20 N along the slope.</p>",
+              ? '<svg><line marker-end="url(#arrow)"/><text>1 2 3</text></svg>'
+              : attachmentId.startsWith("image-")
+                ? '<img src="data:image/png;base64,AAAA" alt="">'
+                : attachmentId.startsWith("css-")
+                  ? '<div style="background:url(data:image/png;base64,AAAA)"></div>'
+                  : attachmentId.startsWith("canvas-")
+                    ? "<canvas></canvas><script>ctx.fillText('20 N', 0, 0)</script>"
+                    : '<script>(function(){var s=document.getElementById("t3-theme");})();</script>' +
+                      "<p>The split is 20 N along the slope.</p>",
           ),
         preview: () => Effect.die("unused"),
       } as never),
@@ -650,6 +654,16 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       })
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(axisLabels.at(-1)?.result).toMatchObject({ questionCard: { picturesChecked: true } });
+    // A one-digit answer the picture shows is too common to refuse on, but it isn't flagged.
+    const shortAnswer = yield* toolkit
+      .handle("question_card", {
+        ...card,
+        question: "How many forces act on the block?",
+        number: { answer: 2, tolerance: 0 },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(shortAnswer.at(-1)?.result).toHaveProperty("questionCard");
+    expect(shortAnswer.at(-1)?.result).not.toHaveProperty("questionCard.picturesChecked");
     turnItems = [answeredPicture];
     const owedResult = yield* toolkit
       .handle("question_card", card)
@@ -658,10 +672,10 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
     // Pictures this check can't read leave the card unflagged, so clients keep them hidden.
     for (const unread of [
       { ...picture, status: "running", output: null },
-      {
+      ...["canvas-0-html", "image-0-html", "css-0-html"].map((attachmentId) => ({
         ...picture,
-        output: { htmlRender: { ...picture.output.htmlRender, attachmentId: "canvas-0-html" } },
-      },
+        output: { htmlRender: { ...picture.output.htmlRender, attachmentId } },
+      })),
     ]) {
       turnItems = [unread];
       const result = yield* toolkit

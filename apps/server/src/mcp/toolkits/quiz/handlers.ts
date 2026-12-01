@@ -200,6 +200,21 @@ const pictureAnswers = (
 const THEME_BOOTSTRAP_SCRIPT =
   /<script>\(function\(\)\{var s=document\.getElementById\("t3-theme"\)[\s\S]*?<\/script>/u;
 
+const UNREADABLE_PICTURE_CONTENT =
+  /<(?:script|canvas|img|image|object|embed|iframe|video)\b|url\(\s*['"]?(?!#)/iu;
+
+const statesShortAnswer = (text: string, answer: string) => {
+  const wanted = answer.trim().replace(/[−–]/gu, "-");
+  return (
+    wanted.length > 0 &&
+    wanted.length < 3 &&
+    new RegExp(
+      `(?<![\\p{L}\\p{N}_])${wanted.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`,
+      "iu",
+    ).test(text.replace(/[−–]/gu, "-"))
+  );
+};
+
 const stripHtmlText = (html: string) =>
   html
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, " ")
@@ -255,11 +270,11 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
     const html = yield* htmlRender
       .readPublished(picture.attachmentId)
       .pipe(Effect.orElseSucceed(() => undefined));
-    // Script- or canvas-drawn labels never reach the markup this check reads; publish adds a
-    // theme bootstrap script to every page, which draws nothing.
+    // Script-, canvas- and image-drawn labels never reach the markup this check reads; publish
+    // adds a theme bootstrap script to every page, and SVG markers use url(#id), neither draws text.
     if (
       html === undefined ||
-      /<(?:script|canvas)\b/iu.test(html.replace(THEME_BOOTSTRAP_SCRIPT, ""))
+      UNREADABLE_PICTURE_CONTENT.test(html.replace(THEME_BOOTSTRAP_SCRIPT, ""))
     ) {
       checked = false;
       continue;
@@ -271,6 +286,14 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
         statesAnswer(html, candidate) ||
         (candidate.replace(/^-/u, "").length >= 2 && statesNumber(text, candidate)),
     );
+    // Too short to refuse on (ticks, step numbers, symbols), but not proven absent either.
+    if (
+      answer === undefined &&
+      lessonCardAnswers(card).some((candidate) => statesShortAnswer(text, candidate))
+    ) {
+      checked = false;
+      continue;
+    }
     if (answer !== undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
