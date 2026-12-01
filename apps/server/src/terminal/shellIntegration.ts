@@ -97,52 +97,32 @@ if [[ -n "$T3CODE_BASH_INJECT" ]]; then
   builtin unset __t3code_rc
 fi
 
-# Mark the prompt's last line with OSC 133, the only line bash draws again
-# after a resize, so the terminal clears it first. P starts the prompt; I
-# starts the input, which ends at the end of the line, where output starts.
-# OSC 133;A;redraw=1, printed before bash draws the prompt, says bash redraws
-# it, which libghostty-vt doesn't assume unless told. bash 3.2's readline
-# miscounts a wrapped prompt's marks, so its prompts stay unmarked.
+# Mark the prompt with OSC 133 so the terminal knows which rows bash draws
+# again after a resize and clears them first. OSC 133;A, printed before bash
+# draws the prompt, starts it, and redraw=1 says bash redraws it, which
+# libghostty-vt doesn't assume unless told. I starts the input, which ends at
+# the end of the line, where output starts. bash 3.2's readline miscounts a
+# wrapped prompt's marks, so its prompts get none.
 __t3code_mark_prompt() {
-  builtin local ret=$? head i c quote= depth=0 ticks=0
+  builtin local ret=$? redraw=1 head last
+  # bash redraws only the prompt's last line: the text after its last line
+  # break, written as \\n or as a newline. P marks where that line starts.
+  last="\${PS1##*'\\n'}"
+  last="\${last##*$'\\n'}"
+  head="\${PS1%"$last"}"
+  if [[ -n "$head" && "$last" != '\\[\\e]133;P;k=i\\a\\]'* ]]; then
+    case "$head" in
+      # The break may be inside a command the prompt runs, where a mark would
+      # change the command. The terminal then clears only the cursor's row.
+      *'$'* | *'\`'*) redraw=last ;;
+      *) PS1="$head"'\\[\\e]133;P;k=i\\a\\]'"$last" ;;
+    esac
+  fi
   case "$PS1" in
-    *'\\e]133;P;k=i\\a'*) ;;
-    # A literal newline may sit inside $(...), where a mark would break it.
-    *$'\\n'*) return $ret ;;
-    *'\\n'*)
-      # So may the last \\n. The text before it then leaves a $(...), a backquote
-      # or a quote inside one open, and the prompt stays unmarked.
-      head="\${PS1%'\\n'*}"
-      case "$head" in
-        *'$('* | *'\`'*)
-          for (( i = 0; i < \${#head}; i++ )); do
-            c="\${head:i:1}"
-            if [[ -n "$quote" ]]; then
-              if [[ "$c" == "$quote" ]]; then
-                quote=
-              elif [[ "$quote" == '"' && "$c" == '\\' ]]; then
-                i=$((i + 1))
-              # A substitution nested in double quotes is too much to follow here.
-              elif [[ "$quote" == '"' && ( "$c" == '\`' || "\${head:i:2}" == '$(' ) ]]; then
-                return $ret
-              fi
-              continue
-            fi
-            case "$c" in
-              '\`') ticks=$((ticks ^ 1)) ;;
-              '(') if (( depth )) || [[ $i -gt 0 && "\${head:i-1:1}" == '$' ]]; then depth=$((depth + 1)); fi ;;
-              ')') if (( depth )); then depth=$((depth - 1)); fi ;;
-              "'" | '"') if (( depth || ticks )); then quote="$c"; fi ;;
-              '\\') if (( depth || ticks )); then i=$((i + 1)); fi ;;
-            esac
-          done
-          ;;
-      esac
-      if (( depth || ticks )) || [[ -n "$quote" ]]; then return $ret; fi
-      PS1="$head"'\\n\\[\\e]133;P;k=i\\a\\]'"\${PS1##*'\\n'}"'\\[\\e]133;I\\a\\]' ;;
-    *) PS1='\\[\\e]133;P;k=i\\a\\]'"$PS1"'\\[\\e]133;I\\a\\]' ;;
+    *'\\[\\e]133;I\\a\\]') ;;
+    *) PS1="$PS1"'\\[\\e]133;I\\a\\]' ;;
   esac
-  builtin printf '\\e]133;A;redraw=1\\a' >&2
+  builtin printf '\\e]133;A;redraw=%s\\a' "$redraw" >&2
   return $ret
 }
 if (( BASH_VERSINFO[0] >= 4 )); then

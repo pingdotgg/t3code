@@ -634,48 +634,68 @@ describe("GhosttyTerminalCore scrollback", () => {
 });
 
 describe("GhosttyTerminalCore prompt redraw", () => {
-  // Bytes bash 5.3 wrote in a real PTY with T3 Code's shell integration: the
-  // integration's OSC 133;A;redraw=1, the prompt with its last line marked, and,
-  // after the PTY narrowed from 44 to 23 columns, bash's redraw of that last line.
+  // Bytes bash 5.3 wrote in a real PTY with T3 Code's shell integration: OSC 133;A
+  // with its redraw request, the prompt, and bash's redraw of the prompt's last
+  // line after the PTY narrowed.
   const prompt = "user@workstation:~/projects/a-rather-long-folder $ ";
-  const last = `\x1b]133;P;k=i\x07${prompt}\x1b]133;I\x07`;
-  const redraw = `\r\x1b[K\r\x1b[A\x1b[K\r${last}`;
+  const input = "\x1b]133;I\x07";
+  const lastLine = "\x1b]133;P;k=i\x07";
 
   it.each([
-    { lines: "one line", before: "", kept: [] },
-    { lines: "two lines", before: "first-line\r\r\n", kept: ["first-line"] },
-  ])("leaves one copy of a bash prompt of $lines after narrowing", async ({ before, kept }) => {
-    const core = await GhosttyTerminalCore.create(
-      44,
-      10,
-      8,
-      16,
-      {
-        foreground: { r: 255, g: 255, b: 255 },
-        background: { r: 0, g: 0, b: 0 },
-        cursor: { r: 255, g: 255, b: 255 },
-      },
-      () => {},
-    );
-    try {
-      core.write(`out\r\n\x1b]133;A;redraw=1\x07\x1b[?2004h${before}${last}`);
-      core.resize(23, 10, 8, 16);
-      core.write(redraw);
-      const rows = core
-        .snapshot()
-        .rowData.map((row) => row.text.trimEnd())
-        .filter(Boolean);
-      expect(rows).toEqual([
-        "out",
-        ...kept,
-        "user@workstation:~/proj",
-        "ects/a-rather-long-fold",
-        "er $",
-      ]);
-    } finally {
-      core.dispose();
-    }
-  });
+    {
+      lines: "one line",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004h${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${prompt}${input}`,
+      rows: ["user@workstation:~/proj", "ects/a-rather-long-fold", "er $"],
+    },
+    {
+      lines: "two lines",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004hfirst-line\r\r\n${lastLine}${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${lastLine}${prompt}${input}`,
+      rows: ["first-line", "user@workstation:~/proj", "ects/a-rather-long-fold", "er $"],
+    },
+    {
+      // The first line comes from a command, so the last line has no mark of its own.
+      lines: "two lines that asks for its last line",
+      from: 60,
+      to: 30,
+      drawn: `\x1b]133;A;redraw=last\x07\x1b[?2004hmain\r\r\n${prompt}${input}`,
+      redrawn: `\r\x1b[K\r${prompt}${input}`,
+      rows: ["main", "user@workstation:~/projects/a-", "rather-long-folder $"],
+    },
+  ])(
+    "leaves one copy of a bash prompt of $lines after narrowing",
+    async ({ from, to, drawn, redrawn, rows }) => {
+      const core = await GhosttyTerminalCore.create(
+        from,
+        10,
+        8,
+        16,
+        {
+          foreground: { r: 255, g: 255, b: 255 },
+          background: { r: 0, g: 0, b: 0 },
+          cursor: { r: 255, g: 255, b: 255 },
+        },
+        () => {},
+      );
+      try {
+        core.write(`out\r\n${drawn}`);
+        core.resize(to, 10, 8, 16);
+        core.write(redrawn);
+        const text = core
+          .snapshot()
+          .rowData.map((row) => row.text.trimEnd())
+          .filter(Boolean);
+        expect(text).toEqual(["out", ...rows]);
+      } finally {
+        core.dispose();
+      }
+    },
+  );
 });
 
 describe("GhosttyTerminalCore mouse encoding", () => {

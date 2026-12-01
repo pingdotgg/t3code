@@ -391,10 +391,15 @@ export function readTerminalOutputUpdate(
 export { appendOutput, clearOutput, resetOutput };
 
 // OSC 133;A;redraw=1 asks a renderer to clear the prompt on resize because the
-// shell redraws it, but only a resize of the PTY makes it redraw. A read-only
-// viewer never resizes the PTY, so it turns the request off and keeps the prompt.
-const SHELL_REDRAWS_PROMPT = "\x1b]133;A;redraw=1";
+// shell redraws it, and redraw=last asks for its last line alone. Only a resize of
+// the PTY makes the shell redraw, and a read-only viewer never resizes the PTY, so
+// it turns the request off and keeps the prompt.
+const SHELL_REDRAWS_PROMPT = ["\x1b]133;A;redraw=1", "\x1b]133;A;redraw=last"];
 const SHELL_KEEPS_PROMPT = "\x1b]133;A;redraw=0";
+const LONGEST_REDRAW_MARK = Math.max(...SHELL_REDRAWS_PROMPT.map((mark) => mark.length));
+
+const startsRedrawMark = (text: string) =>
+  SHELL_REDRAWS_PROMPT.some((mark) => mark.length > text.length && mark.startsWith(text));
 
 /** One per renderer: rewrites prompt marks for a read-only viewer, across chunk boundaries. */
 export function createReadOnlyPromptFilter() {
@@ -403,11 +408,15 @@ export function createReadOnlyPromptFilter() {
     filter(data: string, readOnly: boolean): string {
       const text = held + data;
       // Hold a mark's start in either mode: the viewer can turn read-only before it ends.
-      let keep = Math.min(text.length, SHELL_REDRAWS_PROMPT.length - 1);
-      while (keep > 0 && !SHELL_REDRAWS_PROMPT.startsWith(text.slice(-keep))) keep -= 1;
+      let keep = Math.min(text.length, LONGEST_REDRAW_MARK - 1);
+      while (keep > 0 && !startsRedrawMark(text.slice(-keep))) keep -= 1;
       held = text.slice(text.length - keep);
       const ready = text.slice(0, text.length - keep);
-      return readOnly ? ready.replaceAll(SHELL_REDRAWS_PROMPT, SHELL_KEEPS_PROMPT) : ready;
+      if (!readOnly) return ready;
+      return SHELL_REDRAWS_PROMPT.reduce(
+        (kept, mark) => kept.replaceAll(mark, SHELL_KEEPS_PROMPT),
+        ready,
+      );
     },
     reset() {
       held = "";
