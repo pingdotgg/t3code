@@ -237,10 +237,11 @@ test(
           localStorage.setItem(hostedKey, JSON.stringify(checkoutMerged ? open : merged));
           localStorage.setItem(checkoutKey, JSON.stringify(checkoutMerged ? merged : open));
           sessionStorage.setItem("hold-merge-request-details", "true");
-          setTimeout(() => location.reload(), 0);
+          return null;
         },
         { host: key.host, openAt, checkoutMerged },
       );
+      await browser.reload();
       await screen.getByText("Merged", { exact: true }).waitFor();
       await browser.locator('[data-active-tab="false"] svg.lucide-git-merge').waitFor();
       await mergedIcon.waitFor();
