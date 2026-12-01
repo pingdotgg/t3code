@@ -4709,6 +4709,85 @@ describe("WakeupRunner", () => {
     });
   });
 
+  it.effect(
+    "after a forked outside wake, idle compaction and the next wake cost no more than today",
+    () => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          const [first] = yield* carryRows;
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+            WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+          yield* Fiber.join(yield* run());
+          const outside = (yield* carryRows).at(-1)!;
+          // Whichever turn the chat's saved session now names is the one compaction may summarize.
+          const fingerprint = "fixed-part";
+          const [seen] = yield* sql<{ wakeupId: string }>`SELECT wakeup_id AS "wakeupId"
+            FROM kin_session_seen`;
+          const [latest] = yield* sql<{ last: number }>`SELECT last_request_at AS last
+            FROM kin_wakeups WHERE wakeup_id = ${seen!.wakeupId}`;
+          yield* sql`INSERT INTO kin_cache_parts VALUES (${fingerprint}, ${orgId}, 'owner', ${agentId},
+            ${selection.model}, ${latest!.last}, ${latest!.last})`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = ${fingerprint}
+            WHERE wakeup_id = ${seen!.wakeupId}`;
+          yield* TestClock.adjust("52 minutes");
+          let requests = 0;
+          const compact = SessionCompaction.check({
+            now: Clock.currentTimeMillis,
+            settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+            roster: () => "a".repeat(64),
+            request: Effect.fn("test.compact")(function* (_candidate, _session, stillDue) {
+              assert.isTrue(yield* stillDue);
+              requests++;
+              return {
+                status: "completed" as const,
+                summary: "PROBE-SUMMARY dispatch has an open rate question.",
+                usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+              };
+            }),
+          });
+          yield* compact;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-two"));
+          yield* Fiber.join(yield* run());
+          const second = (yield* carryRows).at(-1)!;
+          return {
+            forked: outside.threadId.startsWith(forkPrefix),
+            compactions: requests,
+            second: {
+              sent: second.sent,
+              summary: carriedSend(yield* carryProjection).text?.includes("PROBE-SUMMARY") ?? false,
+            },
+          };
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: fixture.prepare,
+              settings: { kinSessionFork: fork, kinSessionUpkeep: true },
+              toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+              beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+            }),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        assert.isFalse(today.forked);
+        assert.isTrue(forked.forked);
+        // Same events: X may not add a maintenance request, nor a summary to the next send. The
+        // next send is today's, or a copy of the still-warm parent, which reads what today writes.
+        assert.strictEqual(forked.compactions, today.compactions);
+        assert.strictEqual(forked.second.summary, today.second.summary);
+        assert.include([today.second.sent, "fork"], forked.second.sent);
+      });
+    },
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {

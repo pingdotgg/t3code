@@ -26,6 +26,7 @@ import {
 } from "../lead/sessionCarry.ts";
 import {
   OWNER_CHAT_THREAD_PREFIX,
+  OWNER_FORK_THREAD_PREFIX,
   ownerSessionAudience,
   ownerSessionWake,
 } from "../lead/sessionAudience.ts";
@@ -74,6 +75,8 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
   const settings = yield* input.settings;
   if (!settings.kinSessionUpkeep || !settings.kinSessionCarry) return;
   const now = yield* input.now;
+  // A session that an outside wake on a copy left clean is skipped: today's road would have
+  // marked it, and a marked session is never summarized.
   const candidates = yield* sql<Candidate>`
     SELECT s.org_id AS "orgId", s.agent_id AS "agentId", s.thread_id AS "threadId",
       w.wakeup_id AS "wakeupId", p.fingerprint, p.seat, p.model, l.models_json AS "modelsJson",
@@ -86,6 +89,12 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
       AND s.compaction_started_at IS NULL AND p.seat = 'owner'  AND w.status = 'completed'
       AND w.last_request_at > ${now - WARM_SESSION_MS} AND w.last_request_at <= ${now - COMPACT_AT_MS}
       AND w.context_tokens > ${SMALL_CONVERSATION_TOKENS}
+      AND NOT EXISTS (SELECT 1 FROM kin_wakeups f
+        JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id
+        JOIN kin_agent_threads pt ON pt.org_id = s.org_id AND pt.thread_id = s.thread_id
+        WHERE f.org_id = s.org_id AND f.agent_id = s.agent_id AND f.kind = 'turn'
+          AND substr(f.thread_id, 1, ${OWNER_FORK_THREAD_PREFIX.length}) = ${OWNER_FORK_THREAD_PREFIX}
+          AND ft.chat_id IS pt.chat_id AND f.started_at > w.started_at)
     ORDER BY w.last_request_at, s.thread_id`;
   for (const candidate of candidates) {
     const { orgId, agentId, threadId } = candidate;
