@@ -225,8 +225,9 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
+// CI runs .github/scripts and nodes-relay panel tests with `node --test`; vitest passes a failing node:test file.
+const NODE_TEST =
+  /^(?:\.github[/\\]scripts|apps[/\\]conn-gpui[/\\]panels[/\\]nodes-relay[/\\]tests)[/\\]/;
 const API_PANEL_TEST = /^apps[/\\]conn-gpui[/\\]panels[/\\]api[/\\]tests[/\\]/;
 const PANEL_STARTER_TEST = /^tools[/\\]panel-starter[/\\]tests[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
