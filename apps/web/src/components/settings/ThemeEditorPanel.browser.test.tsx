@@ -4,6 +4,16 @@ import { page, userEvent } from "vite-plus/test/browser";
 import type { ReactNode } from "react";
 
 import { act, render } from "../../../test/render";
+import {
+  applyThemePalette,
+  getAppliedThemeSyntax,
+  getCustomThemes,
+  installCustomTheme,
+  parseThemeFile,
+  removeCustomTheme,
+  THEME_FILE_VERSION,
+  themeIdFromName,
+} from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
 
@@ -147,6 +157,110 @@ async function editorElement(selector: string) {
 }
 
 describe("ThemeEditorPanel", () => {
+  it.each(["light", "dark"] as const)(
+    "previews and saves matching light syntax when copying a %s-only theme",
+    async (seedAppearance) => {
+      const copyName = "Draft preview copy";
+      const active = installCustomTheme(
+        parseThemeFile({
+          version: THEME_FILE_VERSION,
+          name: "Active preview theme",
+          appearance: "light",
+          colors: { canvas: "#ffffff" },
+          syntax: { light: { keyword: { color: "#aa2266" } } },
+        }),
+      );
+      using _active = {
+        [Symbol.dispose]() {
+          removeCustomTheme(themeIdFromName(copyName));
+          removeCustomTheme(active.id);
+          applyThemePalette("light");
+        },
+      };
+      const syntax = { keyword: { color: "#4422cc" } };
+      const draft = parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Draft preview theme",
+        appearance: seedAppearance,
+        colors: { canvas: seedAppearance === "light" ? "#fafafa" : "#101010" },
+        syntax: { light: syntax },
+      });
+      const restoreTheme = () => applyThemePalette(active.id);
+      restoreTheme();
+
+      {
+        await using screen = await render(
+          <ThemeEditorPanel
+            open
+            onOpenChange={() => {}}
+            onSaved={() => true}
+            editingTheme={null}
+            seedTheme={draft}
+            seedName={copyName}
+            initialAppearance="light"
+            restoreTheme={restoreTheme}
+          />,
+        );
+        if (seedAppearance === "dark") {
+          await userEvent.click(screen.getByRole("button", { name: "Light", exact: true }));
+        }
+        const expectedSyntax = seedAppearance === "light" ? syntax : undefined;
+        expect(getAppliedThemeSyntax("light")).toEqual(expectedSyntax);
+
+        await userEvent.click(screen.getByRole("button", { name: "Create theme", exact: true }));
+        const copy = getCustomThemes().find((theme) => theme.label === copyName);
+        expect(copy?.appearance).toBe("light");
+        expect(copy?.syntax?.light).toEqual(expectedSyntax);
+      }
+
+      expect(getAppliedThemeSyntax("light")).toEqual(active.syntax?.light);
+    },
+  );
+
+  it("keeps syntax colors for the existing appearance when merging themes", async () => {
+    const target = installCustomTheme(
+      parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Merge target",
+        appearance: "light",
+        colors: { canvas: "#ffffff" },
+        syntax: { light: { keyword: { color: "#111111" } } },
+      }),
+    );
+    using _target = { [Symbol.dispose]: () => removeCustomTheme(target.id) };
+    const source = installCustomTheme(
+      parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Merge source",
+        appearance: "dark",
+        colors: { canvas: "#101010" },
+        syntax: {
+          dark: { keyword: { color: "#eeeeee" } },
+          light: { keyword: { color: "#ff0000" } },
+        },
+      }),
+    );
+    using _source = { [Symbol.dispose]: () => removeCustomTheme(source.id) };
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={() => {}}
+        onSaved={() => true}
+        editingTheme={source}
+        initialAppearance="dark"
+        restoreTheme={() => applyThemePalette("light")}
+      />,
+    );
+
+    await userEvent.fill(screen.getByRole("textbox", { name: "Theme name" }), target.label);
+    await userEvent.click(screen.getByRole("button", { name: /Merge into/ }));
+
+    expect(getCustomThemes().find((theme) => theme.id === target.id)?.syntax).toEqual({
+      light: { keyword: { color: "#111111" } },
+      dark: { keyword: { color: "#eeeeee" } },
+    });
+  });
+
   it("keeps its left edge when resized after the window shrank", async () => {
     await using view = await renderPanel();
     dragHeader(view.panel, 700, 40);
