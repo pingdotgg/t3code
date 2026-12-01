@@ -13,6 +13,27 @@ import { HostResourcesSnapshot } from "./resourceTelemetry.ts";
 export const CLUSTER_REPORT_KIND = "t3" as const;
 export const CLUSTER_REPORT_VERSION = 1 as const;
 
+/**
+ * Starts the id of the first message of a thread that a surviving host resumed for a lost one:
+ * `<prefix><from environment id>:<from thread id>` (older resumes: `<prefix><from thread id>`).
+ */
+export const CLUSTER_RESUME_MESSAGE_PREFIX = "cluster-resume-message:";
+
+const RESUME_ORIGIN = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(.+)$/i;
+
+/** Where a resumed thread came from, read from its first message's id; null for other messages. */
+export function parseClusterResumeMessageId(
+  messageId: string,
+): { readonly fromEnvironmentId: string | null; readonly fromThreadId: string } | null {
+  if (!messageId.startsWith(CLUSTER_RESUME_MESSAGE_PREFIX)) return null;
+  const rest = messageId.slice(CLUSTER_RESUME_MESSAGE_PREFIX.length);
+  if (rest === "") return null;
+  const origin = RESUME_ORIGIN.exec(rest);
+  return origin
+    ? { fromEnvironmentId: origin[1]!, fromThreadId: origin[2]! }
+    : { fromEnvironmentId: null, fromThreadId: rest };
+}
+
 export const ClusterLoadSkipReason = Schema.Literals([
   "no-sample",
   "stale-sample",

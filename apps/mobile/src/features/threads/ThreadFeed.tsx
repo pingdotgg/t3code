@@ -62,6 +62,7 @@ import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
+  type HostSwitch,
   resolveUserMessagePresentation,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -75,7 +76,7 @@ import {
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
+  EnvironmentId,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
@@ -1705,6 +1706,98 @@ function OpenSenderThreadButton(props: {
   );
 }
 
+/**
+ * A thread another host resumed when its own stopped answering: one chat that went on elsewhere,
+ * drawn as a divider. The handoff the agent got folds out under it.
+ */
+function ThreadHostSwitchRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly hostSwitch: HostSwitch;
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly contentMaxWidth: number;
+  readonly iconSubtleColor: ColorValue;
+  readonly markdownStyles: MarkdownStyleSet;
+  readonly reviewCommentColors: ReviewCommentColors;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  readonly linkHandlers: MarkdownLinkHandlers;
+  readonly renderImage: MarkdownImageRenderer;
+}) {
+  const gt = useGT();
+  const openLinkedThread = useOpenLinkedThread();
+  const here = useEnvironmentPresentation(props.environmentId).presentation?.entry.target.label;
+  const { fromLabel: from, fromEnvironmentId, fromThreadId } = props.hostSwitch;
+  // Only an environment this client is connected to can open the earlier chat.
+  const fromEnvironment = useEnvironmentPresentation(
+    fromEnvironmentId === null ? null : EnvironmentId.make(fromEnvironmentId),
+  ).presentation;
+  const label = here
+    ? gt("Moved from {from} to {here}", { from, here })
+    : gt("Moved from {from}", { from });
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}. ${gt("{from} stopped answering", { from })}`}
+        accessibilityHint={
+          props.expanded
+            ? gt("Double tap to hide the handoff.")
+            : gt("Double tap to show the handoff.")
+        }
+        accessibilityState={{ expanded: props.expanded }}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+      >
+        <ThreadContextDivider label={label} icon="server.rack" iconColor={props.iconSubtleColor}>
+          <ThreadDisclosureChevron
+            expanded={props.expanded}
+            collapsedDirection="down"
+            size={11}
+            tintColor={props.iconSubtleColor}
+          />
+        </ThreadContextDivider>
+      </Pressable>
+      {props.expanded ? (
+        <View className="mb-3 rounded-[20px] border border-separator px-3.5 py-2.5">
+          <Text className="mb-1 font-t3-medium text-xs text-foreground-muted">
+            {gt("{from} stopped answering", { from })}
+          </Text>
+          <MarkdownImageAvailableWidthContext value={props.contentMaxWidth}>
+            <UserMessageContent
+              text={props.text}
+              environmentId={props.environmentId}
+              context={props.context}
+              markdownStyles={props.markdownStyles}
+              reviewCommentColors={props.reviewCommentColors}
+              skills={props.skills}
+              linkHandlers={props.linkHandlers}
+              renderImage={props.renderImage}
+            />
+          </MarkdownImageAvailableWidthContext>
+          {fromEnvironmentId !== null && fromEnvironment !== null ? (
+            <Pressable
+              accessibilityRole="link"
+              hitSlop={6}
+              className="mt-2 min-h-8 justify-center"
+              onPress={() =>
+                openLinkedThread({ environmentId: fromEnvironmentId, threadId: fromThreadId })
+              }
+            >
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
+                {gt("Open the earlier chat on {from}", { from })}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
@@ -2315,6 +2408,26 @@ function renderFeedEntry(
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
           active={active}
+        />
+      );
+    }
+    if (isUser && presentation.hostSwitch !== undefined) {
+      const rowId = `host-switch:${message.id}`;
+      return (
+        <ThreadHostSwitchRow
+          environmentId={props.environmentId}
+          hostSwitch={presentation.hostSwitch}
+          text={presentation.text}
+          context={message.context}
+          expanded={props.expandedWorkRows[rowId] ?? false}
+          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+          iconSubtleColor={iconSubtleColor}
+          markdownStyles={markdownStyles.assistant}
+          reviewCommentColors={props.reviewCommentColors}
+          skills={props.skills}
+          linkHandlers={props.markdownLinkHandlers}
+          renderImage={props.renderMarkdownImage}
         />
       );
     }
@@ -4389,7 +4502,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
+              return attribution === "automation" ||
+                attribution === "agent" ||
+                attribution === "host-switch"
                 ? `message:${attribution}`
                 : `message:${entry.message.role}`;
             }}

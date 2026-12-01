@@ -1,5 +1,6 @@
 import {
   CLUSTER_REPORT_KIND,
+  CLUSTER_RESUME_MESSAGE_PREFIX,
   ClusterHostReport,
   type ClusterMove,
   type ClusterThreadReport,
@@ -59,6 +60,14 @@ export const RESUME_FALLBACK_DELAY_MS = 90_000;
  * (gils-studio/home#644).
  */
 export const CLUSTER_ALIVE_MS = 5 * 60_000;
+/** While the registry fails, a host's ticks back off by doubling up to this. */
+export const MAX_TICK_BACKOFF_MS = 30 * 60_000;
+/**
+ * After the registry failed for this host, it failed for the others too, and they may still be
+ * backing off: their silence proves nothing until a full backoff plus the resume wait has passed
+ * (on 2026-11-30 a paused registry made pop-os take over five threads of a working gerrit-pc).
+ */
+export const REGISTRY_RECOVERY_MS = MAX_TICK_BACKOFF_MS + RESUME_MIN_GONE_MS;
 
 export const registryHostKey = (environmentId: string) => `t3:${environmentId}`;
 export const resumeLeaseName = (threadId: string) => `resume:${threadId}`;
@@ -188,10 +197,13 @@ export function resumeCandidates(input: {
   readonly leases: ReadonlyArray<RegistryLease>;
   readonly handled: ReadonlySet<string>;
   readonly now: number;
+  /** When the registry last came back after failing for this host; null if it has not failed. */
+  readonly registryBackAt: number | null;
 }): ReadonlyArray<ResumeCandidate> {
   const { hosts, selfEnvironmentId, now } = input;
   const self = hosts.find((host) => host.report.environmentId === selfEnvironmentId);
   if (!self) return [];
+  if (input.registryBackAt !== null && now - input.registryBackAt < REGISTRY_RECOVERY_MS) return [];
   const activeLease = new Set(
     input.leases.filter((lease) => lease.expiresAt > now).map((lease) => lease.name),
   );
@@ -307,6 +319,32 @@ export function resumePrompt(input: {
     ...(thread.latestMessage ? ["", "Its latest message there:", "", thread.latestMessage] : []),
   ].join("\n");
 }
+
+/**
+ * Whether `fleet ls --json` reached the machine behind a host: a silent registry entry is no
+ * proof of a dead machine, and every resume duplicates a chat. Null when fleet does not know it.
+ */
+export function fleetReachesHost(fleetLsJson: string, host: ClusterHost): boolean | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fleetLsJson);
+  } catch {
+    return null;
+  }
+  const nodes = (parsed as { readonly nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes)) return null;
+  const fleetNode = host.report.resources?.fleetNode?.toLowerCase();
+  const label = host.report.label.toLowerCase();
+  const named = (value: unknown) => (typeof value === "string" ? value.toLowerCase() : undefined);
+  const node =
+    nodes.find((candidate) => fleetNode !== undefined && named(candidate?.name) === fleetNode) ??
+    nodes.find((candidate) => named(candidate?.name) === label || named(candidate?.host) === label);
+  return node === undefined ? null : node.ok === true;
+}
+
+/** The resume message's id names where the thread came from, so clients can draw the switch. */
+export const resumeMessageId = (fromEnvironmentId: string, threadId: string) =>
+  `${CLUSTER_RESUME_MESSAGE_PREFIX}${fromEnvironmentId}:${threadId}`;
 
 export const addMove = (moves: ReadonlyArray<ClusterMove>, move: ClusterMove) =>
   [move, ...moves.filter((existing) => existing.threadId !== move.threadId)].slice(0, MAX_MOVES);
