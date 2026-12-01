@@ -318,7 +318,11 @@ const make = Effect.gen(function* () {
     const outside = yield* storedStamp(row.orgId, askStampKey(row.askId));
     const privatePerson = yield* storedStamp(row.orgId, privateStampKey(row.askId));
     // Each row may be claimed separately; mark the exact event that will reach its lane.
-    const publish = Effect.fnUntraced(function* (chatId: KinChatId, receipt = false) {
+    const publish = Effect.fnUntraced(function* (
+      chatId: KinChatId,
+      receipt = false,
+      quiet = receipt,
+    ) {
       const dedupeKey = `ask:${row.askId}:${ending}${receipt ? ":receipt" : ""}`;
       const eventId = hashedEventId("ask", `${row.orgId}\0${dedupeKey}`);
       yield* stampEvent(row.orgId, eventId, outside);
@@ -332,14 +336,15 @@ const make = Effect.gen(function* () {
         provenance: { _tag: "system" },
         dedupeKey,
         chatId,
-        subject: { type: "ask", askId: row.askId, ending, ...(receipt ? { receipt: true } : {}) },
+        // `receipt` is the flag `passiveAsk` reads: this event never starts a turn.
+        subject: { type: "ask", askId: row.askId, ending, ...(quiet ? { receipt: true } : {}) },
         lateByMs: 0,
       });
     });
     if (ending === "withdrawn" || ending === "replaced") {
       yield* publish(row.askerChatId);
     } else {
-      yield* publish(row.chatId, passive);
+      yield* publish(row.chatId, false, passive);
       if (row.chatId !== row.askerChatId) yield* publish(row.askerChatId, true);
     }
   });
