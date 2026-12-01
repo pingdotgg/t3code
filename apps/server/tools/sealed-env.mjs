@@ -225,6 +225,8 @@ export const RUN_DROPPED = [
   "CONN_SCRATCH_DIR",
   // preview_run's TypeSafe Jev API (conn-mcp): a real credential and endpoint of this machine.
   "TYPESAFE_API_KEY", "TYPESAFE_API_URL", "TYPESAFE_MODEL",
+  // Host TLS trust override: never passed to tests; managed/notices sets its own in a child process.
+  "SSL_CERT_FILE",
 ];
 
 /** The prefix of the cargo runner's temp folders: `conn-run-<runner pid>-XXXXXX`. */

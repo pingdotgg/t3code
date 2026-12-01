@@ -12,7 +12,8 @@
 //!
 //! - [`authority`]: the state and its rules, without I/O.
 //! - [`gateway`]: the Gateway's target routes over HTTPS with the lab CA.
-//! - [`notices`]: the Reverb subscription that wakes the target on a removal.
+//! - [`notices`]: the Orbit Relay (NATS) or Reverb subscription that wakes the target on a
+//!   removal.
 //! - [`ingress`]: the managed HTTP and WebSocket routes.
 
 pub mod authority;

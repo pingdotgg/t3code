@@ -336,6 +336,11 @@ impl Authority {
         self.open
     }
 
+    /// Whether the notice subscription is live.
+    pub fn notice_link(&self) -> bool {
+        self.notice_link
+    }
+
     pub fn lease_until(&self) -> Option<Instant> {
         self.lease_until
     }

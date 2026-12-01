@@ -74,6 +74,10 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # The main `/ws` socket with permessage-deflate (RFC 7692), which tungstenite lacks. No TLS
 # features; deflate through flate2's miniz_oxide, already in the tree.
 yawc = { version = "0.5", default-features = false, features = ["axum"] }
+# Orbit Relay: when the Gateway's `/realtime` names a `relay_url`, the managed notices come
+# from NATS `TARGET_NOTICES` over WSS instead of Reverb (`managed/notices.rs`).
+orbit-relay.workspace = true
+async-nats.workspace = true
 
 [dev-dependencies]
 conn-support = { workspace = true, features = ["test-util"] }
