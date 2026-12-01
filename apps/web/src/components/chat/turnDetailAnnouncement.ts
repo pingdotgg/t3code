@@ -42,14 +42,9 @@ const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grap
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
   let length = 0;
-  let offset = 0;
-  for (const character of text) {
-    if (length === maxLength) {
-      const grapheme = announcementGraphemes.segment(text).containing(offset);
-      return text.slice(0, grapheme?.index ?? offset);
-    }
-    length += 1;
-    offset += character.length;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
   }
   return null;
 }
