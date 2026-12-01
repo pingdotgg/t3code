@@ -384,7 +384,9 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        (draftNow?.images.length ?? 0) + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) +
+          composerFilesNow.length +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
@@ -449,7 +451,10 @@ export function useComposerStash(input: {
       // pushing a genuinely unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
       const capacity = remainingComposerAttachmentSlots(
-        attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
+        attachmentDraft.images.length +
+          attachmentDraft.files.length +
+          restoredFileCount +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const pending = hydrateImagesFromPersisted(entry.attachments).filter(
