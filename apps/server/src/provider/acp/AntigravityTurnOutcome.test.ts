@@ -395,6 +395,64 @@ describe("watchAntigravityPromptOutcome", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("resumes a follow-up turn whose first model call 404s after earlier replies", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "0b3f6d2e-46672-follow-up-404";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      let nextIndex = 0;
+      const appendSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          for (const [type, payload] of steps) insert.run(nextIndex++, type, payload);
+        } finally {
+          database.close();
+        }
+      };
+      const turn = (steps: ReadonlyArray<readonly [number, Uint8Array]>) =>
+        Effect.gen(function* () {
+          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          appendSteps(steps);
+          return failureOf(yield* check({ stopReason: "end_turn" }));
+        });
+      const input = Buffer.from("Run the fixture.");
+      const reply = Buffer.from("FIXTURE_OK");
+
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [TOOL, reply],
+          [PLANNER_RESPONSE, reply],
+        ]),
+      );
+      for (const error of [NOT_FOUND_ERROR, STATUS_NOT_FOUND_ERROR]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, error],
+          ]),
+          {
+            ...reusable({
+              class: "provider_error",
+              message: "Requested entity was not found.",
+              code: "NOT_FOUND",
+              retryable: true,
+            }),
+            resumeWith: "continue",
+          },
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reads only this session's own unlinked log, and keeps a typed refusal", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
