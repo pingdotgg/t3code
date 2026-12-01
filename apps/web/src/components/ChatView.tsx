@@ -2652,7 +2652,7 @@ export default function ChatView(props: ChatViewProps) {
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
     serverConfig,
-    providerDriver: activeProviderStatus?.driver ?? null,
+    supportsGoalResume: activeProviderStatus?.supportsGoalResume === true,
     runtimeMode,
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.

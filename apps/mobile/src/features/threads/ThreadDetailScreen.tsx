@@ -916,9 +916,10 @@ function ThreadDetailBody(
     }
     if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
       const goal = presentProviderGoal(props.selectedThread.goal, false, messages);
-      const goalDriver = props.serverConfig?.providers.find(
+      const goalProvider = props.serverConfig?.providers.find(
         (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-      )?.driver;
+      );
+      const goalDriver = goalProvider?.driver;
       const goalAction = (
         label: string,
         accessibilityLabel: string,
@@ -929,13 +930,15 @@ function ThreadDetailBody(
         disabled: !props.canOperateThread || goalCommandPending,
         onPress: () => void runGoalCommand(command),
       });
-      // The server rejects Antigravity goal controls and Claude resume. Resume would stop
-      // unrelated work, so it waits for the thread to go idle.
+      // The server rejects Antigravity goal controls. Resume would stop unrelated work, so it
+      // waits for the thread to go idle.
       const goalActions =
         goalDriver === "antigravity"
           ? []
           : [
-              ...(goal.canResume && goalDriver !== "claudeAgent" && !props.activeThreadBusy
+              ...(goal.canResume &&
+              goalProvider?.supportsGoalResume === true &&
+              !props.activeThreadBusy
                 ? [goalAction(gt("Resume"), gt("Resume goal"), "/goal resume")]
                 : []),
               goalAction(gt("Clear"), gt("Clear goal"), "/goal clear"),
