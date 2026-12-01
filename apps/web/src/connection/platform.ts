@@ -252,6 +252,43 @@ const ensureDesktopSshEnvironment = (
     catch: sshPreparationError,
   });
 
+// The desktop's CLI refused to issue a credential against an older running server.
+const isOlderServerPairingError = (error: ReturnType<typeof sshPreparationError>) =>
+  error._tag === "ConnectionTransientError" && error.detail.includes("[ssh_pairing:server_older]");
+
+// The tunnel is already up; read the running server's label and version through it.
+const olderServerPairingError = (
+  bridge: DesktopBridge,
+  target: DesktopSshEnvironmentTarget,
+  original: ReturnType<typeof sshPreparationError>,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      const bootstrap = await bridge.ensureSshEnvironment(target, { issuePairingToken: false });
+      return bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl);
+    },
+    catch: () => original,
+  }).pipe(
+    Effect.flatMap((descriptor) =>
+      Effect.fail(
+        // Dev and nightly builds can share a version number, so this names the older build, not a version gap.
+        new ConnectionBlockedError({
+          reason: "configuration",
+          detail: m(
+            msg(
+              "{label} runs an older build of T3 Code than this desktop (server {serverVersion}, desktop {appVersion}), so it cannot pair with this desktop. Update T3 Code on {label} to this desktop's build and restart its server, then retry.",
+              {
+                label: descriptor.label,
+                serverVersion: descriptor.serverVersion,
+                appVersion: APP_VERSION,
+              },
+            ),
+          ),
+        }),
+      ),
+    ),
+  );
+
 export const provisionDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.provisionDesktop",
 )(function* (
@@ -262,7 +299,13 @@ export const provisionDesktopSshEnvironment = Effect.fn(
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel).pipe(
+          Effect.catchIf(isOlderServerPairingError, (error) =>
+            olderServerPairingError(bridge, target, error),
+          ),
+        ),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),

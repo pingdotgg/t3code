@@ -2872,6 +2872,7 @@
   "e0465384c9425d24": "Środowisko SSH nie wydało poświadczenia parowania.",
   "69c97cece949d88c": "Ten host dociera do {label}, innego komputera. Dodaj go zamiast tego jako osobne środowisko.",
   "2e79897eb713ed26": "{label} uruchamia T3 Code {serverVersion}, ale ten desktop to {appVersion} i tamten serwer nie mógł przyjąć parowania. Uruchom ponownie serwer T3 na {label}, aby działał w wersji {appVersion}, a następnie ponów.",
+  "915206daf7d56db6": "{label} używa starszej kompilacji T3 Code niż ten komputer (serwer {serverVersion}, komputer {appVersion}), więc nie może się z nim sparować. Zaktualizuj T3 Code na {label} do kompilacji tego komputera, uruchom ponownie jego serwer i spróbuj jeszcze raz.",
   "e6d4dfcbbe956abf": "Zaloguj się do T3 Connect, aby połączyć to środowisko.",
   "e28e8b992d54132a": "Sesja T3 Connect jest niedostępna.",
   "4701a911bb621b61": "Nie udało się wczytać podstawowego poświadczenia desktopa: {cause}",
