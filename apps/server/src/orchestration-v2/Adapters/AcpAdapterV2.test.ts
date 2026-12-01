@@ -16,6 +16,7 @@ import {
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -484,6 +485,7 @@ function makeMockRuntime(input: {
   readonly ownDetachedProcessGroup?: boolean;
   readonly processGroupPlatform?: NodeJS.Platform;
   readonly processGroupTerminationGrace?: Duration.Input;
+  readonly agentTerminationGrace?: Duration.Input;
   readonly linuxCgroupController?: AcpSessionRuntime.AcpSessionRuntimeOptions["linuxCgroupController"];
   readonly posixProcessTreeController?: AcpSessionRuntime.AcpSessionRuntimeOptions["posixProcessTreeController"];
   readonly windowsProcessTreeTerminator?: AcpSessionRuntime.AcpSessionRuntimeOptions["windowsProcessTreeTerminator"];
@@ -535,6 +537,9 @@ function makeMockRuntime(input: {
           ...(input.ownDetachedProcessGroup === true
             ? { processGroupPlatform: input.processGroupPlatform ?? "linux" }
             : {}),
+          ...(input.agentTerminationGrace === undefined
+            ? {}
+            : { agentTerminationGrace: input.agentTerminationGrace }),
           ...(input.processGroupTerminationGrace === undefined
             ? {}
             : { processGroupTerminationGrace: input.processGroupTerminationGrace }),
@@ -8831,6 +8836,92 @@ describe("AcpAdapterV2", () => {
       );
       assert.isTrue(Option.isSome(closed));
       assert.isTrue(runtimeClosed);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Devin never answered session/new for a workspace rooted at the home directory, and ignored
+  // the SIGTERM sent when its failed session closed. The process outlived the session for hours.
+  it.effect("kills an agent that ignores SIGTERM after session/new times out", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const protocolEvents = yield* Queue.bounded<EffectAcpProtocol.AcpProtocolLogEvent>(256);
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-sigterm-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
+      );
+      const pidPath = NodePath.join(tempDir, "agent.pid");
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            protocolEvents,
+            environment: {
+              T3_ACP_NEW_SESSION_NEVER_REPLIES: "1",
+              T3_ACP_IGNORE_SIGTERM: "1",
+              T3_ACP_PID_PATH: pidPath,
+            },
+            agentTerminationGrace: "100 millis",
+          }),
+        },
+        selfInvocation,
+      });
+      const sessionScope = yield* Scope.make();
+      const opening = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-sigterm"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-sigterm"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        })
+        .pipe(Effect.provideService(Scope.Scope, sessionScope), Effect.forkDetach);
+      yield* Stream.fromQueue(protocolEvents).pipe(
+        Stream.filter(
+          (event) => event.direction === "outgoing" && rawProtocolMethod(event) === "session/new",
+        ),
+        Stream.runHead,
+      );
+      const pid = Number(NodeFS.readFileSync(pidPath, "utf8"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }),
+      );
+      yield* TestClock.adjust("91 seconds");
+      const opened = yield* Fiber.await(opening).pipe(
+        Effect.timeoutOption("5 seconds"),
+        TestClock.withLive,
+      );
+      assert.isTrue(Option.isSome(opened) && Exit.isFailure(opened.value));
+
+      const closed = yield* Scope.close(sessionScope, Exit.void).pipe(
+        Effect.timeoutOption("5 seconds"),
+        TestClock.withLive,
+      );
+      assert.isTrue(Option.isSome(closed));
+      const alive = (() => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      assert.isFalse(alive);
     }).pipe(Effect.provide(layerTest)),
   );
 
