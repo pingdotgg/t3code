@@ -602,6 +602,14 @@ export function markdownWithNativeAutolinks(markdown: string): string {
       }
       return;
     }
+    // md4c may read `$` as math when math rendering is on, and a URL inside math is not a link.
+    const inlineBlock =
+      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
+    if (
+      inlineBlock &&
+      source.slice(node.position?.start.offset, node.position?.end.offset).includes("$")
+    )
+      return;
     if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
   };
   visit(autolinkParser.runSync(autolinkParser.parse(source), source));
