@@ -842,6 +842,18 @@ Third}`;
     );
   });
 
+  it("keeps bold, italic, underline and strikethrough from ODT character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold" fo:font-style="italic" style:text-underline-style="solid" style:text-line-through-style="solid"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p>A <text:span text:style-name="T1">styled</text:span> <text:span text:style-name="T2">plain</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>A <span><strong><em><u><s>styled</s></u></em></strong></span> <span>plain</span></p>",
+    );
+  });
+
   it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
     const archive = new JSZip().file(
       "content.xml",

@@ -499,6 +499,31 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
+  it("keeps both items when copying a list that starts at the nine-digit marker limit", () => {
+    const rendered = readBack("999999999. first\n1. second");
+    expect(rendered.properties.start).toBe("999999999");
+    expect(elementsOf(rendered).map(textOf)).toEqual(["first", "second"]);
+    const list = new FakeElement("OL", [], { start: "999999999" }).append(
+      new FakeElement("LI").append(new FakeText("first")),
+      new FakeElement("LI").append(new FakeText("second")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    const reread = readBack(copied);
+    expect(reread.tagName).toBe("ol");
+    expect(reread.properties.start).toBe("999999999");
+    expect(elementsOf(reread).map(textOf)).toEqual(["first", "second"]);
+  });
+
+  it("keeps the shown numbers when copying items past the nine-digit marker limit", () => {
+    const list = new FakeElement("OL", [], { start: "1000000000" }).append(
+      new FakeElement("LI").append(new FakeText("second")),
+      new FakeElement("LI").append(new FakeText("third")),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
+      "1000000000. second\n1000000001. third",
+    );
+  });
+
   it("keeps a bare list item that sits alongside the code block", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("UL").append(new FakeElement("LI")),
