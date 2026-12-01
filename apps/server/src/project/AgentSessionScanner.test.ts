@@ -3812,6 +3812,18 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
+  it.each([
+    ["a flag", "\u{1F1FA}\u{1F1F8}", 98],
+    ["a joined emoji", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", 97],
+  ])(
+    "never cuts %s in half when it names a thread after a long first line",
+    (_name, emoji, pad) => {
+      const prompt = `${"a".repeat(pad)}${emoji} and the rest of a long first line`;
+
+      expect(parseClaudeUserTurns([prompt])?.title).toBe("a".repeat(pad));
+    },
+  );
+
   it("keeps a Claude question after quoted output full of shell closing tags", () => {
     const prompt = `<bash-stdout>${"</bash-stdout><bash-stderr>".repeat(16_000)}</bash-stdout><bash-stderr></bash-stderr>\nWhy did this change?`;
 
