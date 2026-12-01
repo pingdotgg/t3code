@@ -1,4 +1,5 @@
 import {
+  COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
   COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   type PickedElementPayload,
   type PickedElementStackFrame,
@@ -30,6 +31,12 @@ export function clampPageUrl(pageUrl: string): string {
   return truncateString(pageUrl, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS);
 }
 
+export function clampPageTitle(pageTitle: string | null): string | null {
+  return pageTitle === null
+    ? null
+    : truncateString(pageTitle, COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS);
+}
+
 function normalizeText(value: string): string {
   return value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 }
@@ -46,7 +53,7 @@ export function normalizeElementContextSelection(
   const stackFrame = raw.source ?? raw.stack[0] ?? null;
   return {
     pageUrl: clampPageUrl(pageUrl),
-    pageTitle: raw.pageTitle?.trim() ?? null,
+    pageTitle: clampPageTitle(raw.pageTitle?.trim() ?? null),
     tagName,
     selector: raw.selector?.trim() || null,
     htmlPreview: truncateString(normalizeText(raw.htmlPreview), ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT),
