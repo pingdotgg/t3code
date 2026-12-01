@@ -103,6 +103,71 @@ const failureOf = <A>(outcome: A | "completed") =>
   outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
 
 describe("watchAntigravityPromptOutcome", () => {
+  it.effect("resumes a follow-up 404 only when the prior reply used the same model", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const previousModel = "gemini-4-neon-xhigh";
+
+      for (const [sessionId, model, hasPriorReply] of [
+        ["follow-up", previousModel, true],
+        ["switched-model", "gemini-4-flash-high", true],
+        ["new-session", previousModel, false],
+      ] as const) {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+        try {
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          if (hasPriorReply) {
+            const logs = path.join(
+              profile,
+              "antigravity-acp",
+              "brain",
+              sessionId,
+              ".system_generated",
+              "logs",
+            );
+            yield* fs.makeDirectory(logs, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(logs, "transcript.jsonl"),
+              [
+                { step_index: 0, type: "USER_INPUT" },
+                { step_index: 1, type: "PLANNER_RESPONSE", model: previousModel },
+                { step_index: 2, type: "USER_INPUT" },
+                { step_index: 3, type: "ERROR_MESSAGE" },
+              ]
+                .map((step) => JSON.stringify(step))
+                .join("\n"),
+            );
+            insert.run(0, USER_INPUT, Buffer.from("First prompt"));
+            insert.run(1, PLANNER_RESPONSE, Buffer.from("First reply"));
+          }
+          const check = yield* watchAntigravityPromptOutcome(
+            profile,
+            sessionId,
+            undefined,
+            (prior) => prior === model,
+          );
+          insert.run(2, USER_INPUT, Buffer.from("New prompt"));
+          insert.run(3, ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR);
+
+          const outcome = failureOf(yield* check({ stopReason: "end_turn" }));
+          const shouldResume = hasPriorReply && model === previousModel;
+          assert.equal(outcome?.failure.code, "NOT_FOUND", sessionId);
+          assert.equal(outcome?.failure.retryable, shouldResume, sessionId);
+          assert.equal(outcome?.resumeWith, shouldResume ? "continue" : undefined, sessionId);
+        } finally {
+          database.close();
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails only turns whose own steps end in an upstream error", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { readAntigravityExecutedModel } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
@@ -205,17 +206,18 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
-function turnFailure(
+interface TurnFailure {
+  readonly failure: OrchestrationV2ProviderFailure;
+  readonly threadDisposition: "reusable" | "broken";
+  readonly resumeWith?: string;
+}
+
+const turnFailure = Effect.fnUntraced(function* (
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
-):
-  | {
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-      readonly resumeWith?: string;
-    }
-  | undefined {
+  priorReplyMatchesModel: Effect.Effect<boolean> = Effect.succeed(false),
+): Effect.fn.Return<TurnFailure | undefined> {
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
@@ -271,8 +273,9 @@ function turnFailure(
   }
   const [, httpStatus, message, status] = apiError;
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
-  // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-  const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  // A prior reply from this model lets a follow-up recover even if its first request failed.
+  const transientNotFound =
+    httpStatus === "404" && (step?.reachedModel === true || (yield* priorReplyMatchesModel));
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
@@ -283,14 +286,14 @@ function turnFailure(
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);
-}
+});
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+) => Effect.Effect<TurnFailure | "completed" | undefined>;
 
 interface PromptBaseline {
   readonly root: string;
@@ -312,9 +315,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  matchesModel?: (model: string) => boolean,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+    DateTime.now.pipe(Effect.flatMap((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -388,7 +392,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    const priorReplyMatchesModel =
+      matchesModel !== undefined && !retired && sameFile && turnStartIndex >= 0
+        ? readAntigravityExecutedModel({
+            profileDirectory,
+            sessionId,
+            throughStep: turnStartIndex,
+          }).pipe(Effect.map((model) => model !== undefined && matchesModel(model)))
+        : undefined;
+    const failure = yield* turnFailure(result.stopReason, step, now, priorReplyMatchesModel);
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&

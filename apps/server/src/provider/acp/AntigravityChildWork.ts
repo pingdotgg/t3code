@@ -1506,11 +1506,14 @@ async function readLastTranscriptLine(
 }
 
 /**
- * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
- * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
+ * The latest model in the `transcript.jsonl` tail, bounded by the given step or the current prompt.
  */
 export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly throughStep?: number;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
     const read = async (): Promise<string | undefined> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
@@ -1541,8 +1544,12 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
         const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
         for (let index = lines.length - 1; index >= 0; index -= 1) {
           const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
-          if (step === undefined) continue;
-          if (step.type === "USER_INPUT") return undefined;
+          if (
+            step === undefined ||
+            (input.throughStep !== undefined && step.step_index > input.throughStep)
+          )
+            continue;
+          if (input.throughStep === undefined && step.type === "USER_INPUT") return undefined;
           const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
           if (model) return model;
         }

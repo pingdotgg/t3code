@@ -25,6 +25,7 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
@@ -321,8 +322,23 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptOutcome: (sessionId, turnStart, getConfigOptions) =>
+            getConfigOptions.pipe(
+              Effect.flatMap((configOptions) => {
+                const model = configOptions.find((option) => option.id === "model");
+                const thinking = antigravityThinkingConfig(configOptions)?.currentValue;
+                return watchAntigravityPromptOutcome(
+                  profileDirectory,
+                  sessionId,
+                  turnStart,
+                  model?.type === "select"
+                    ? (previous) =>
+                        previous === model.currentValue ||
+                        (thinking !== undefined && previous === `${model.currentValue}-${thinking}`)
+                    : undefined,
+                );
+              }),
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
