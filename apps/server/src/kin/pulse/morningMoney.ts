@@ -5,11 +5,13 @@ import {
   type KinOrgId,
   type KinPersonId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { proposalWaits } from "../connections/ConnectionRows.ts";
 import { MAIL_TOOL } from "../connections/MailProvider.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { formatMoneyPlain } from "../work/money.ts";
@@ -99,6 +101,7 @@ const reminderClauses = Effect.fn("KinMorningMoney.reminders")(function* (input:
   readonly noun: "reminder" | "follow-up";
 }) {
   const sql = yield* SqlClient.SqlClient;
+  const now = yield* Clock.currentTimeMillis;
   const since = new Map(input.entries.map((one) => [one.recordId, one.since]));
   if (since.size === 0) return new Map<string, string>();
   const rows = (yield* sql<{
@@ -114,7 +117,7 @@ const reminderClauses = Effect.fn("KinMorningMoney.reminders")(function* (input:
     LEFT JOIN kin_agents a ON a.org_id = k.org_id AND a.agent_id = k.agent_id
     WHERE k.org_id = ${input.orgId} AND k.entry_record_id IN ${sql.in([...since.keys()])}
       AND c.person_id IS NULL AND k.tool_name IN ${sql.in([MAIL_TOOL.send, MAIL_TOOL.reply])}
-      AND (k.state = 'sent' AND k.done_at IS NOT NULL ${input.cards ? sql`OR k.state = 'open'` : sql``})
+      AND (k.state = 'sent' AND k.done_at IS NOT NULL ${input.cards ? sql`OR ${proposalWaits(sql, "k", now)}` : sql``})
     ORDER BY at DESC, k.rowid DESC`).filter((row) => row.at > since.get(row.recordId)!);
   const card = new Map<string, (typeof rows)[number]>();
   const sent = new Map<string, number>();

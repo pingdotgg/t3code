@@ -61,6 +61,11 @@ import {
   followsCodingAgent,
 } from "../lead/OutsideContent.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
+import * as BillFiles from "../chat/KinAttachmentStore.ts";
+import * as Chat from "../chat/KinChatRepository.ts";
+import * as ChatHub from "../chat/KinChatHub.ts";
+import * as ChatService from "../chat/KinChatService.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
 import { readProfile } from "../work/companyProfile.ts";
 import { presetDefinition } from "../work/registers.ts";
 import * as ConnectionSecrets from "./ConnectionSecrets.ts";
@@ -379,6 +384,45 @@ const gateFor = (cards: Array<Card>, hooks: Hooks) =>
     closeReplaced: () => Effect.void,
   });
 
+/**
+ * The chat as it is, keeping each ask card it posts beside the gate's: a company connection's
+ * Confirm card is an ask to the owners, posted by the ask record, not through the gate.
+ */
+const chatKeeping = (cards: Array<Card>) =>
+  Layer.effect(
+    ChatService.KinChatService,
+    Effect.map(ChatService.KinChatService, (chat) =>
+      ChatService.KinChatService.of({
+        ...chat,
+        postAsk: (identity, input) =>
+          chat.postAsk(identity, input).pipe(
+            Effect.tap((widget) =>
+              Effect.sync(() => {
+                const state = input.state;
+                cards.push({
+                  chatId: widget.chatId,
+                  clientMessageId: input.clientMessageId,
+                  question: state.question,
+                  ...(state.detail === null ? {} : { detail: state.detail }),
+                  options: state.options.map((one) => ({ label: one.label, kind: one.kind })),
+                  ...(state.send === undefined ? {} : { send: state.send }),
+                  widgetId: widget.widgetId,
+                });
+              }),
+            ),
+          ),
+      }),
+    ),
+  ).pipe(
+    Layer.provideMerge(ChatService.layer),
+    Layer.provide(
+      BillFiles.layer.pipe(
+        Layer.provide(Layer.succeed(DocumentText.DocumentText, { ensure: () => Effect.undefined })),
+      ),
+    ),
+    Layer.provideMerge(ChatHub.layer.pipe(Layer.provideMerge(Chat.layer))),
+  );
+
 const layerWithRefreshes = <R>(
   fake: Pick<Fake, "fetch">,
   refreshes: Layer.Layer<R, never, SqlClient.SqlClient>,
@@ -387,6 +431,7 @@ const layerWithRefreshes = <R>(
 ) =>
   Connections.layer.pipe(
     Layer.provide(gateFor(cards, hooks)),
+    Layer.provide(chatKeeping(cards)),
     Layer.provide(secretsFor(hooks)),
     Layer.provide(McpGateway.layer),
     Layer.provide(
@@ -437,6 +482,9 @@ const seed = Effect.gen(function* () {
   yield* sql`INSERT INTO kin_leads (agent_id, org_id, name, level_since, thread_id, models_json,
       worker_projects_json, owner_chat_id)
     VALUES (${lead}, ${orgId}, 'Lead', 0, 'lead-thread', '{}', '[]', 'lead-chat')`;
+  // The lead's thread: a card it asks the owners is posted as it.
+  yield* sql`INSERT INTO kin_agent_threads (org_id, thread_id, agent_id, started_at, chat_id)
+    VALUES (${orgId}, 'lead-thread', ${lead}, ${at}, 'lead-chat')`;
   yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind, author_person_id,
       author_member_id, author_role, kind, body, mentions_json, status, created_at)
     VALUES ('ask', ${orgId}, 'lead-chat', 1, 'human', ${ownerId}, 'lead-chat-owner', 'owner',
@@ -500,7 +548,15 @@ const answer = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql.withTransaction(
-      (yield* KinConnections).answerAsk({ orgId, widgetId, personId, confirmed, via, now: 1 }),
+      (yield* KinConnections).answerAsk({ orgId, widgetId, personId, confirmed, via, now: 1 }).pipe(
+        // The card's ask ends with the tap, as the chat's own tap on it ends it.
+        Effect.tap((done) =>
+          done === undefined
+            ? Effect.void
+            : sql`UPDATE kin_asks SET ending = 'answered', ended_at = 1
+                  WHERE widget_id = ${widgetId} AND ending IS NULL`.pipe(Effect.orDie),
+        ),
+      ),
     );
   });
 
@@ -794,7 +850,7 @@ describe("KinConnections", () => {
   it.effect(
     "runs an Ask me tool only on the owner's Confirm, and gives agents no way to manage",
     () =>
-      withAsks(BASE, (fake, cards, hooks) =>
+      withAsks(BASE, (fake, cards) =>
         Effect.gen(function* () {
           const connections = yield* KinConnections;
           const id = (yield* addPosthog).connection.connectionId;
@@ -851,50 +907,24 @@ describe("KinConnections", () => {
           yield* answer(delta, ownerId, false);
           assert.strictEqual((yield* flagged("delta")).note, Connections.ASK_CLOSED.declined);
           assert.lengthOf(cards, 4);
-          // A tap after the repeat began but before its card is bound finds the older replaced.
-          const context = yield* Effect.context<KinConnections | SqlClient.SqlClient>();
-          const raced: Array<string> = [];
-          const tap = (widgetId: string, confirmed: boolean) =>
-            answer(widgetId, ownerId, confirmed).pipe(
-              Effect.flatMap((tapped) =>
-                tapped?._tag === "send"
-                  ? connections.sendAsk(orgId, tapped.askId).pipe(Effect.as("sent"))
-                  : Effect.succeed(tapped?._tag ?? "none"),
-              ),
-              Effect.catchTags({ KinChatError: (error) => Effect.succeed(error.reason) }),
-              Effect.map((outcome) => void raced.push(outcome)),
-              Effect.orDie,
-              Effect.provide(context),
-            );
-          hooks.beforeCard = tap(beta, true);
-          const replaced = `${withButtons(Connections.DRAFTED)} ${Connections.REPLACED(1)}`;
-          assert.strictEqual((yield* flag()).note, replaced);
-          hooks.beforeCard = tap(gamma, false);
-          assert.strictEqual((yield* flagged("gamma")).note, replaced);
-          assert.deepStrictEqual(raced, ["widget_changed", "widget_changed"]);
-          assert.strictEqual((yield* flag()).note, withButtons(Connections.DRAFTED));
-          assert.lengthOf(cards, 6);
-          assert.include(cards[4]!.question, "Drafted after reading text from PostHog");
+          // A turn that read outside text replaces no card: the same call names the one up.
+          const up =
+            "That card is already up, unchanged: in Lead. Its buttons are Confirm, Cancel. Tell them where it is in one line; don't draw another.";
+          assert.strictEqual((yield* flag()).note, up);
+          assert.strictEqual((yield* flagged("gamma")).note, up);
+          assert.lengthOf(cards, 4);
           const sql = yield* SqlClient.SqlClient;
           assert.deepStrictEqual(
             yield* sql<{ widget: string; state: string; reason: string | null }>`SELECT
                 widget_id AS widget, state, reason FROM kin_connection_asks ORDER BY rowid`,
             [
-              { widget: beta, state: "stale", reason: "Replaced by a newer card." },
-              { widget: gamma, state: "stale", reason: "Replaced by a newer card." },
+              { widget: beta, state: "open", reason: null },
+              { widget: gamma, state: "open", reason: null },
               { widget: delta, state: "declined", reason: null },
               { widget: epsilon, state: "sent", reason: null },
-              { widget: cards[4]!.widgetId, state: "open", reason: null },
-              { widget: cards[5]!.widgetId, state: "open", reason: null },
             ],
           );
-          assert.strictEqual(
-            (yield* answer(beta, ownerId, true).pipe(Effect.flip)).reason,
-            "widget_changed",
-          );
-
-          const widgetId = cards[4]!.widgetId;
-          const answered = yield* answer(widgetId, ownerId, true);
+          const answered = yield* answer(beta, ownerId, true);
           assert.strictEqual(answered?._tag, "send");
           assert.strictEqual(yield* dispatched(), 1);
           const done = yield* connections.sendAsk(orgId, answered!.askId);
@@ -903,7 +933,7 @@ describe("KinConnections", () => {
           assert.strictEqual(yield* dispatched(), 2);
           // Asked again once it went: the agent is told so, and no card is drawn.
           assert.strictEqual((yield* flag()).note, Connections.ASK_CLOSED.sent);
-          assert.lengthOf(cards, 6);
+          assert.lengthOf(cards, 4);
           assert.sameMembers(Object.keys(KinConnectionsToolkit.tools), [
             "kin_connection_tools",
             "kin_connection_call",
@@ -1013,11 +1043,15 @@ describe("KinConnections", () => {
           );
           const before = yield* toolCalls(fake);
           // Marked Read, but open-world: one card with exactly its arguments, and nothing runs.
-          for (const _ of [1, 2])
-            assert.strictEqual(
-              (yield* search(posthog, { q: "Ambermill" })).note,
-              withButtons(Connections.DRAFTED),
-            );
+          assert.strictEqual(
+            (yield* search(posthog, { q: "Ambermill" })).note,
+            withButtons(Connections.DRAFTED),
+          );
+          // The same call again names the card that is up, and draws none.
+          assert.strictEqual(
+            (yield* search(posthog, { q: "Ambermill" })).note,
+            "That card is already up, unchanged: in Lead. Its buttons are Confirm, Cancel. Tell them where it is in one line; don't draw another.",
+          );
           assert.strictEqual(
             (yield* call("Notes", "query")).note,
             withButtons(Connections.DRAFTED),
@@ -1054,10 +1088,14 @@ describe("KinConnections", () => {
           const posthog = (yield* addPosthog).connection.connectionId;
           yield* markRead(posthog, ["query", "search_web"]);
           yield* call(posthog, "query");
-          const qs = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-          for (const q of qs) yield* search(posthog, { q });
+          // Each is drafted when it is first needed: an agent has at most five asks open at once.
+          for (const q of ["one", "two", "three", "four"]) yield* search(posthog, { q });
           const card = (q: string) =>
             cards.find((one) => one.send?.body.includes(`"${q}"`))!.widgetId;
+          const drafted = (q: string) =>
+            cards.some((one) => one.send?.body.includes(`"${q}"`))
+              ? Effect.void
+              : search(posthog, { q }).pipe(Effect.asVoid);
           const ran = () =>
             toolCalls(fake).pipe(
               Effect.map((calls) =>
@@ -1065,7 +1103,10 @@ describe("KinConnections", () => {
               ),
             );
           const confirm = (q: string, person = ownerId) =>
-            answer(card(q), person, true).pipe(Effect.map((asked) => asked?.askId ?? ""));
+            drafted(q).pipe(
+              Effect.andThen(Effect.suspend(() => answer(card(q), person, true))),
+              Effect.map((asked) => asked?.askId ?? ""),
+            );
 
           // A teammate's tap sends nothing; two dispatches of one Confirm run it once.
           assert.strictEqual(
@@ -1097,12 +1138,13 @@ describe("KinConnections", () => {
             (yield* search(posthog, { q: "one" })).note,
             Connections.ASK_CLOSED.sent,
           );
+          yield* drafted("seven");
           yield* answer(card("seven"), ownerId, false);
           assert.strictEqual(
             (yield* search(posthog, { q: "seven" })).note,
             Connections.ASK_CLOSED.declined,
           );
-          assert.lengthOf(cards, qs.length);
+          assert.lengthOf(cards, 5);
 
           // A co-owner's Confirm, dispatched after they stopped being one, sends nothing.
           yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
@@ -1165,10 +1207,10 @@ describe("KinConnections", () => {
           const five = yield* confirm("five");
           const six = yield* confirm("six");
           yield* sql`UPDATE kin_connection_asks SET dispatched_at = 1 WHERE ask_id = ${six}`;
-          yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class,
-              type, revision, state_json, awaiting_json, updated_at)
-            VALUES (${card("one")}, ${orgId}, 'lead-chat', 'ask', 'native', 'choice', 1,
-              ${JSON.stringify({ send: { outcome: { state: "sending" } } })}, '[]', '')`;
+          // Its card says sending, as a restart left it.
+          yield* sql`UPDATE kin_widgets
+            SET state_json = ${JSON.stringify({ send: { outcome: { state: "sending" } } })}
+            WHERE widget_id = ${card("one")}`;
           const restarted = yield* connections.interruptedSends(orgId, 10);
           assert.deepStrictEqual(
             restarted.map((done) => [done.widgetId, done.state, done.reason]).toSorted(),
@@ -2793,14 +2835,18 @@ describe("KinConnections sending", () => {
           const count = cards.length;
           const singleTo = yield* sendCall(tool, { ...draft, to, cc: [cc] });
           const singleCc = yield* sendCall(tool, { ...draft, to: [to], cc });
-          assert.deepStrictEqual([singleTo, singleCc], [list, list]);
+          // The same action: the card that is up is named, and none is drawn.
+          const up = {
+            note: "That card is already up, unchanged: in Lead. Its buttons are Confirm, Edit, Cancel. Tell them where it is in one line; don't draw another.",
+          };
+          assert.deepStrictEqual([singleTo, singleCc], [up, up]);
           assert.lengthOf(cards, count);
           assert.strictEqual(JSON.stringify(cards.at(-1)), before);
           assert.deepStrictEqual([card.send?.to, card.send?.cc], [[to], [cc]]);
 
           // A reply goes to the thread's sender: what `to` holds is never read.
           if (tool === "mail_reply") {
-            assert.deepStrictEqual(yield* sendCall(tool, { ...draft, to: [], cc: [cc] }), list);
+            assert.deepStrictEqual(yield* sendCall(tool, { ...draft, to: [], cc: [cc] }), up);
             assert.lengthOf(cards, count);
             continue;
           }
@@ -3101,7 +3147,10 @@ describe("KinConnections sending", () => {
           assert.strictEqual((yield* rename).note, withButtons(ASKED));
           const drawn = cards.length;
           vendor.vendor.e1 = { ...vendor.vendor.e1, summary: "Board prep (Meera's copy)" };
-          assert.strictEqual((yield* rename).note, withButtons(ASKED));
+          assert.strictEqual(
+            (yield* rename).note,
+            "That card is already up, unchanged: in Lead. Its buttons are Confirm, Cancel. Tell them where it is in one line; don't draw another.",
+          );
           assert.lengthOf(cards, drawn);
           assert.strictEqual(patches(), 1);
 
@@ -3134,7 +3183,11 @@ describe("KinConnections sending", () => {
             withButtons(Connections.DRAFTED),
           );
           read.resolve();
-          assert.strictEqual((yield* Fiber.join(plain)).note, withButtons(Connections.DRAFTED));
+          // The first call finds the marked card the second drew for the same change, and names it.
+          assert.strictEqual(
+            (yield* Fiber.join(plain)).note,
+            "That card is already up, unchanged: in Lead. Its buttons are Confirm, Cancel. Tell them where it is in one line; don't draw another.",
+          );
           assert.deepStrictEqual(
             yield* (yield* SqlClient.SqlClient)`SELECT outside_from AS outside
               FROM kin_connection_asks WHERE state = 'open' AND payload_json LIKE '%Board sync%'
@@ -3417,12 +3470,13 @@ describe("KinConnections sending", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* connectGoogle(vendor);
         yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+        const mail = (body: string) => ({ to: ["ana@client.example"], subject: "Invoice", body });
+        // Drafted while the chat is the owner's alone: an ask's card goes only to one person's.
+        yield* sendCall("mail_send", mail("Waiting on Confirm."));
+        yield* sendCall("mail_send", mail("Already confirmed."));
         yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
             person_id, role, joined_at)
           VALUES ('lead-chat-mate', ${orgId}, 'lead-chat', 'person', ${mateId}, 'member', ${at})`;
-        const mail = (body: string) => ({ to: ["ana@client.example"], subject: "Invoice", body });
-        yield* sendCall("mail_send", mail("Waiting on Confirm."));
-        yield* sendCall("mail_send", mail("Already confirmed."));
         const [waiting, confirmed] = cards.map((card) => card.widgetId);
         const going = yield* answer(confirmed!, ownerId, true);
         assert.strictEqual(going?._tag, "send");
@@ -3439,7 +3493,7 @@ describe("KinConnections sending", () => {
         assert.deepStrictEqual(yield* strand(mateId), [waiting]);
         assert.deepStrictEqual(
           yield* sql`SELECT widget_id AS "widgetId", state, reason FROM kin_connection_asks
-            ORDER BY widget_id`,
+            ORDER BY rowid`,
           [
             { widgetId: waiting, state: "stale", reason: why },
             { widgetId: confirmed, state: "sending", reason: null },
@@ -3770,11 +3824,13 @@ describe("KinConnections accounts", () => {
           arguments: { threadId: "t2", body: "Resent." },
         });
         assert.strictEqual(cards.at(-1)!.send?.account, WORK_MAIL);
-        yield* connections.call(scope, {
+        // A turn that read outside text replaces no card: the first reply's card stands.
+        const corrected = yield* connections.call(scope, {
           connection: WORK_MAIL,
           tool: "mail_reply",
           arguments: { threadId: "t2", body: "Resent, with the invoice." },
         });
+        assert.strictEqual(corrected.note, Connections.KEPT_FOR_OUTSIDE);
         const reply = cards.at(-1)!;
         assert.deepStrictEqual(
           [reply.send?.from, reply.send?.fromName, reply.send?.account, reply.send?.to],
@@ -3847,7 +3903,7 @@ describe("KinConnections accounts", () => {
         assert.strictEqual(header(replyMail.message, "Subject"), "Re: PO 77");
         assert.strictEqual(
           replyMail.text,
-          "Resent, with the invoice.\n\nOn Mon, 16 Nov 2026 10:00:00 +0000, Raj <raj@client2.example> wrote:\n> Can you resend the invoice?\n> Thanks",
+          "Resent.\n\nOn Mon, 16 Nov 2026 10:00:00 +0000, Raj <raj@client2.example> wrote:\n> Can you resend the invoice?\n> Thanks",
         );
 
         // A new email: the agent's From goes, unless the owner switches it on the card.
@@ -3897,7 +3953,8 @@ describe("KinConnections accounts", () => {
           rewrite,
         );
         assert.strictEqual(switched.revision, 2);
-        assert.deepStrictEqual(rewrites, [1]);
+        // An ask's card is revised by the ask record, its Confirm sealed again with it.
+        assert.deepStrictEqual(rewrites, []);
         const sent = yield* answer(email.widgetId, ownerId, true);
         yield* connections.sendAsk(orgId, sent!.askId);
         const sentEmail = vendor.vendor.sent.at(-1)!;

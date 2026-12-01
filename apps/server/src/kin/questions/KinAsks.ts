@@ -660,6 +660,9 @@ const make = Effect.gen(function* () {
         entry?.tapper === "owner_level"
       );
     });
+  /** A connection's Confirm card: only its host-sealed send plan carries what it sends. */
+  const sendsMail = (card: CardContent) =>
+    (card.plans ?? []).some((one) => one?.plan.kind === "mail_send");
   /**
    * Whether each action on the card may run from it. An agent's ask keeps its own drawn kinds; the
    * host may seal any catalogue action, with no draw, and one drawn only by this card's agent.
@@ -744,7 +747,7 @@ const make = Effect.gen(function* () {
       (owner &&
         input.source === "agent" &&
         !plans.some((one) => one !== undefined && isCompanyAskPlan(one.plan))) ||
-      card.extras?.send !== undefined
+      (card.extras?.send !== undefined && !(input.source === "host" && sendsMail(card)))
     )
       return yield* invalid("This action can't run from an ask.");
     if (protectedAsk && !(yield* ownerLevel(orgId, personId))) return yield* notAllowed;
@@ -755,8 +758,10 @@ const make = Effect.gen(function* () {
     // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
     const confined = outside !== undefined || privatePerson !== null;
     const seen = confined ? sql`AND chat_id = ${asked}` : sql``;
-    // Kin's own cards never count against an agent's five.
-    const counted = sql`AND ${sql.literal(agentsOwn)}`;
+    // Kin's own cards never count against an agent's five, nor a connection's Confirm card.
+    const counted = sql`AND ${sql.literal(agentsOwn)} AND NOT EXISTS (SELECT 1 FROM kin_card_plans p
+      WHERE p.org_id = kin_asks.org_id AND p.widget_id = kin_asks.widget_id
+        AND json_extract(p.plan_json, '$.kind') = 'mail_send')`;
     // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
     const sameMaker = kin
       ? sql`AND json_extract(request_key, '$[0]') IN ('kin', 'kin-told')`
@@ -775,9 +780,10 @@ const make = Effect.gen(function* () {
           `This ask was dismissed. Ask again on or after ${day(dismissed.until)}.`,
         );
     }
-    const existing = kin
-      ? []
-      : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+    const existing =
+      kin || sendsMail(card)
+        ? []
+        : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
         AND person_id = ${personId} ${seen} ${counted} AND ending IS NULL ORDER BY serial`;
     const openOn = (list: ReadonlyArray<string>) =>
@@ -949,7 +955,10 @@ const make = Effect.gen(function* () {
     const card = input.render();
     const owner = row.recipient === "owner_level";
     const { entryFor } = yield* catalogue;
-    if (!plansFit(card, row.agentId, "host", entryFor) || card.extras?.send !== undefined)
+    if (
+      !plansFit(card, row.agentId, "host", entryFor) ||
+      (card.extras?.send !== undefined && !sendsMail(card))
+    )
       return yield* invalid("This action can't run from an ask.");
     if ((protects(card, owner, entryFor) ? 1 : 0) !== row.protected)
       return yield* invalid("A revised card keeps who may answer it.");
