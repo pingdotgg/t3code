@@ -1,5 +1,7 @@
 import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts";
 
+import { parseUrl } from "./url.ts";
+
 /** Tombstones prevent sync from re-adding hidden members. */
 export function visibleThreadPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
@@ -45,9 +47,18 @@ export function threadSearchPullRequests(thread: {
     );
     // The synced link carries the title, so the same PR from the branch would only shadow it.
     // Only the URL names the host; another forge can share the repository path and number.
-    const branchUrl = thread.branchPullRequest?.url.toLowerCase();
-    const branchIsLinked = newestFirst.some((link) => link.url.toLowerCase() === branchUrl);
-    return (branchIsLinked ? [] : branch).concat(
+    const branchPullRequest = thread.branchPullRequest;
+    const branchUrl = branchPullRequest?.url.toLowerCase();
+    // A tombstone keeps the link the PR was linked through, such as a comment or files-tab URL,
+    // so it matches the branch PR by identity rather than by URL.
+    const branchIsListed = thread.pullRequests.some((link) =>
+      link.source === "stack-dismissed" && branchPullRequest
+        ? link.number === branchPullRequest.number &&
+          link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+          parseUrl(link.url)?.host === parseUrl(branchPullRequest.url)?.host
+        : link.url.toLowerCase() === branchUrl,
+    );
+    return (branchIsListed ? [] : branch).concat(
       newestFirst.map((link, index) =>
         entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
       ),
