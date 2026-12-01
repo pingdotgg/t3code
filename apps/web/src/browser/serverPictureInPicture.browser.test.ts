@@ -20,6 +20,7 @@ function setup() {
 
 it("cancels pending playback without reporting a failed popout", async () => {
   using _cleanup = setup();
+  using requestPictureInPicture = vi.spyOn(HTMLVideoElement.prototype, "requestPictureInPicture");
   const opening = openServerPictureInPicture({
     environmentId: EnvironmentId.make("environment"),
     threadId: ThreadId.make("thread"),
@@ -34,6 +35,7 @@ it("cancels pending playback without reporting a failed popout", async () => {
   expect(tracks.length).toBeGreaterThan(0);
   expect(tracks.every((track) => track.readyState === "ended")).toBe(true);
   expect(mocks.readAccess).not.toHaveBeenCalled();
+  expect(requestPictureInPicture).not.toHaveBeenCalled();
 });
 
 it("still reports playback failures for an active popout", async () => {

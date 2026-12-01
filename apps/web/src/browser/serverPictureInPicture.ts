@@ -163,10 +163,12 @@ export async function openServerPictureInPicture(input: {
 
   try {
     await video.play();
+    if (stopped) return;
     if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
       await new Promise((resolve) =>
         video.addEventListener("loadedmetadata", resolve, { once: true }),
       );
+      if (stopped) return;
     }
     if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function") {
       video.addEventListener("leavepictureinpicture", onLeave);
