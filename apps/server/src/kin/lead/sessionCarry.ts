@@ -47,6 +47,8 @@ export interface CarryFacts {
   readonly compactedSince?: boolean;
   readonly conversationTokens?: number | null;
   readonly summaryAvailable?: boolean;
+  /** An outside wake on a copy came after the session's last turn, and the session is now cold. */
+  readonly copiedCold?: boolean;
   readonly sameModel: boolean;
   readonly sameInstructions: boolean;
   readonly sameToolList: boolean;
@@ -109,6 +111,8 @@ export function decideCarry(facts: CarryFacts) {
                                         ? "unseen"
                                         : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
+  // Today that outside read would have marked the session; cold, it sends the fresh briefing.
+  if (facts.copiedCold) return { carry: false as const, reason: "copied_cold" as const };
   if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
   if (
     !warmSession(facts.gapMs) &&
@@ -393,6 +397,20 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
+  // A copy's request reads this session's prefix, so it stays warm from the later of the two.
+  const [copied] =
+    previous === undefined || chat === null
+      ? []
+      : yield* sql<{ last: number | null }>`
+        SELECT MAX(COALESCE(f.last_request_at, f.started_at)) AS last FROM kin_wakeups f
+        JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id
+        WHERE f.org_id = ${orgId} AND f.agent_id = ${agentId} AND f.kind = 'turn'
+          AND f.wakeup_id <> ${wakeupId} AND ft.chat_id = ${chat}
+          AND substr(f.thread_id, 1, ${OWNER_FORK_THREAD_PREFIX.length}) = ${OWNER_FORK_THREAD_PREFIX}
+          AND f.started_at > ${previous.startedAt}`;
+  const copiedCold =
+    copied?.last != null &&
+    !warmSession(input.wallNow - Math.max(copied.last, last?.lastRequest ?? copied.last));
   const companyGapMs =
     prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
   const ownerThread =
@@ -494,6 +512,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     compactedSince,
     conversationTokens,
     ...(input.summaryAvailable === undefined ? {} : { summaryAvailable: input.summaryAvailable }),
+    copiedCold,
     sameModel: fingerprint.model === priorFingerprint?.model,
     sameInstructions:
       fingerprint.instructions !== null &&

@@ -4884,6 +4884,137 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect.each(["a person's wake", "an outside wake"] as const)(
+    "%s hours after a forked outside wake costs no more than today",
+    (late) => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          const [first, work] = yield* carryRows;
+          // A small conversation: 3,000 tokens past the session's first request.
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+            WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 36000 WHERE wakeup_id = ${work!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+          yield* Fiber.join(yield* run());
+          const outside = (yield* carryRows).at(-1)!;
+          if (fork) assert.strictEqual(outside.sent, "fork");
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 36000 WHERE wakeup_id = ${outside.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          yield* TestClock.adjust("2 hours");
+          if (late === "a person's wake") yield* wake("tidewater-later");
+          else {
+            yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-later"));
+            yield* Fiber.join(yield* run());
+          }
+          const later = (yield* carryRows).at(-1)!;
+          return {
+            forked: outside.threadId.startsWith(forkPrefix),
+            later: { sent: later.sent, reason: later.reason, gapMs: later.gapMs },
+          };
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: fixture.prepare,
+              settings: { kinSessionFork: fork },
+              toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+            }),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        assert.isFalse(today.forked);
+        assert.isTrue(forked.forked);
+        // Today the outside read resets the chat, so the late turn sends the fresh briefing. A cold
+        // carry re-writes that briefing plus the whole old conversation, which today never sends.
+        assert.strictEqual(forked.later.sent, today.later.sent, JSON.stringify({ today, forked }));
+      });
+    },
+  );
+
+  it.effect(
+    "a clean turn on the parent after a forked outside wake restores idle compaction",
+    () => {
+      const fixture = outsideFixture();
+      let sessions: KinSessionContext["Service"];
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        sessions = yield* KinSessionContext;
+        yield* wake("tidewater-first");
+        yield* wake("tidewater-work");
+        const [first] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+          WHERE wakeup_id = ${first!.wakeupId}`;
+        yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+        yield* Fiber.join(yield* run());
+        assert.include(
+          (yield* carryRows).at(-1)!,
+          { sent: "fork" },
+          JSON.stringify(yield* carryRows),
+        );
+        yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+        yield* wake("tidewater-after");
+        const after = (yield* carryRows).at(-1)!;
+        assert.strictEqual(after.sent, "carried", JSON.stringify(yield* carryRows));
+        const [seen] = yield* sql<{ wakeupId: string }>`SELECT wakeup_id AS "wakeupId"
+          FROM kin_session_seen`;
+        assert.strictEqual(seen!.wakeupId, after.wakeupId);
+        yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+        const [latest] = yield* sql<{ last: number }>`SELECT last_request_at AS last
+          FROM kin_wakeups WHERE wakeup_id = ${seen!.wakeupId}`;
+        yield* sql`INSERT INTO kin_cache_parts VALUES ('fixed-part', ${orgId}, 'owner', ${agentId},
+          ${selection.model}, ${latest!.last}, ${latest!.last})`;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = 'fixed-part'
+          WHERE wakeup_id = ${seen!.wakeupId}`;
+        yield* TestClock.adjust("52 minutes");
+        let requests = 0;
+        yield* SessionCompaction.check({
+          now: Clock.currentTimeMillis,
+          settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+          roster: () => "a".repeat(64),
+          request: Effect.fn("test.compact")(function* (_candidate, _session, stillDue) {
+            assert.isTrue(yield* stillDue);
+            requests++;
+            return {
+              status: "completed" as const,
+              summary: "PROBE-SUMMARY dispatch has an open rate question.",
+              usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+            };
+          }),
+        });
+        assert.strictEqual(requests, 1);
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            prepare: fixture.prepare,
+            settings: { kinSessionFork: true, kinSessionUpkeep: true },
+            toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+            beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {
@@ -5222,7 +5353,14 @@ describe("WakeupRunner", () => {
             WHERE org_id = ${orgId} AND agent_id = ${agentId} AND json_extract(carry_json, '$.sent') = 'fork'`;
         }
         const shouldPause = scenario === "two misses";
-        if (scenario === "24 hours later") yield* TestClock.adjust("24 hours");
+        if (scenario === "24 hours later") {
+          yield* TestClock.adjust("24 hours");
+          // Only the streak's clock is under test: the clean session reads warm again, as if
+          // read a minute ago, so a cold parent's fresh start doesn't stand in for the pause.
+          const at = yield* Clock.currentTimeMillis;
+          yield* sql`UPDATE kin_wakeups SET last_request_at = ${at - 60_000},
+            last_request_kin_at = ${at - 60_000} WHERE wakeup_id = ${clean!.wakeupId}`;
+        }
         firstRead = 1000;
         const next = yield* outside("probe");
         if (shouldPause) {
