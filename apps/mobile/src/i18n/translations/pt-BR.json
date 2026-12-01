@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} executa uma versão do T3 Code que não consegue abrir as páginas de localhost dele neste dispositivo. Atualize-o lá e tente novamente.",
   "69e9c247d0266e9f": "As páginas do localhost de {environment} carregam pela conexão dele. Tente novamente quando ela se reconectar.",
   "301045c720839f4d": "Nada está escutando na porta {port} de {environment}. Inicie o servidor lá e tente novamente.",
+  "a92e2c4e2db9b7a1": "A página nunca saiu deste dispositivo, então {environment} não a recebeu. Tente novamente.",
+  "3daef0e088da6425": "A página não carregou de {environment}. Tente novamente.",
   "0b16434dff468d30": "O envio foi recusado.",
   "bbcd3776bcd3e2c5": "{fileName} baixado",
   "f746b1e0bfb2ec4a": "Agora não",

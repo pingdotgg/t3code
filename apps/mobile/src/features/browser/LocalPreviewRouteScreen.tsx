@@ -15,7 +15,12 @@ import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
-import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
+import {
+  TunnelWebView,
+  type TunnelFailureCause,
+  type TunnelNavigation,
+  type TunnelWebViewRef,
+} from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -56,7 +61,8 @@ export function LocalPreviewScreen(props: {
   const [page, setPage] = useState<TunnelNavigation | null>(null);
   const [failed, setFailed] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
-  const [outdated, setOutdated] = useState(false);
+  const [cause, setCause] = useState<TunnelFailureCause | undefined>(undefined);
+  const outdated = cause === "outdated";
   const [debug, setDebug] = useState<string | undefined>(undefined);
   const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
@@ -125,7 +131,7 @@ export function LocalPreviewScreen(props: {
                 setDebug(failure.debug);
                 // Without a cause, a refused tunnel request reported through onAccess stands in.
                 if (failure.cause) setDisconnected(failure.cause === "environment");
-                setOutdated(failure.cause === "outdated");
+                setCause(failure.cause);
                 setFailed(true);
               }}
             />
@@ -188,10 +194,19 @@ export function LocalPreviewScreen(props: {
                               "Pages on {environment}’s localhost load through its connection. Try again once it reconnects.",
                               { environment: environmentLabel },
                             )
-                          : gt(
-                              "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
-                              { port: portOf(current), environment: environmentLabel },
-                            )
+                          : cause === "port"
+                            ? gt(
+                                "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
+                                { port: portOf(current), environment: environmentLabel },
+                              )
+                            : cause === "device"
+                              ? gt(
+                                  "The page never left this device, so {environment} didn't see it. Try again.",
+                                  { environment: environmentLabel },
+                                )
+                              : gt("The page didn't load from {environment}. Try again.", {
+                                  environment: environmentLabel,
+                                })
                     }
                     actionLabel={gt("Try again")}
                     onAction={retry}

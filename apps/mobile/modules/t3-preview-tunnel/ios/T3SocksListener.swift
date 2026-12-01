@@ -378,6 +378,7 @@ final class T3TunnelDiagnostics {
   private var counts = Counts()
 
   func note(_ update: (inout Counts) -> Void) { lock.withLock { update(&counts) } }
+  var accepted: Int { lock.withLock { counts.accepted } }
   var summary: String {
     lock.withLock {
       "accepted \(counts.accepted), asked \(counts.asked), granted \(counts.granted), denied \(counts.denied), refused \(counts.refused), tunnel \(counts.tunnelError)"

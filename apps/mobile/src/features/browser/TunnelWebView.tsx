@@ -21,8 +21,8 @@ export interface TunnelNavigation {
   readonly pageColor?: string;
 }
 
-const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated"] as const;
-type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
+const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated", "device"] as const;
+export type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
 
 export interface TunnelWebViewRef {
   readonly loadUrl: (url: string) => Promise<void>;
@@ -84,7 +84,8 @@ export function TunnelWebView({
     readonly debug?: string;
     /**
      * Whether the environment itself was out of reach (`environment`), answered that nothing
-     * listens on the port (`port`), or runs a T3 Code server without the tunnel (`outdated`).
+     * listens on the port (`port`), or runs a T3 Code server without the tunnel (`outdated`);
+     * `device` means the request never left this device. None: no tunnel failure was recorded.
      */
     readonly cause?: TunnelFailureCause;
   }) => void;
