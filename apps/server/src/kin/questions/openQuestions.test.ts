@@ -1654,6 +1654,15 @@ it.effect(
             [
               "kin_ask_person, direct",
               askFor("chief", rhea, { to: "Dev", intent: `direct ${n}`, about: [] }).pipe(
+                // Posted either way; to someone away the agent hears it didn't ring, and no time.
+                Effect.tap((asked) =>
+                  Effect.sync(() =>
+                    assert.strictEqual(
+                      asked.note,
+                      `Posted in Dev Malhotra's chat with you, waiting on them.${n === "held" ? " It didn't ring, as they are away." : ""} Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
+                    ),
+                  ),
+                ),
                 Effect.flatMap((asked) => cardOf(asked.questionId)),
                 Effect.map((row) => row.widgetId!),
               ),

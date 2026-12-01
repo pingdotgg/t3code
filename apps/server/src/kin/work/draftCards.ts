@@ -278,17 +278,13 @@ export const sendUp = Effect.fn("KinDraftCards.sendUp")(
           ),
       }),
     );
-    const held = asked.state === "held";
     yield* chat.setDocCardSent({
       orgId: input.orgId,
       widgetId: input.widgetId,
-      sent: {
-        name: asked.to,
-        at: iso(yield* Clock.currentTimeMillis),
-        ...(held ? { held: true as const } : {}),
-      },
+      sent: { name: asked.to, at: iso(yield* Clock.currentTimeMillis) },
     });
-    return { to: asked.to, held };
+    // Its card posts now, quiet for someone off: it is never held unposted.
+    return { to: asked.to, held: false };
   },
   // The card, the doc and the ask are read and written in one transaction.
   (effect) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(effect)),

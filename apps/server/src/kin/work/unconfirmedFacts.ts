@@ -1,5 +1,4 @@
 import {
-  formatKinWhen,
   KinAgentId,
   KinChatError,
   KinWidgetId,
@@ -32,7 +31,7 @@ import { signedIn } from "../people/signedIn.ts";
 import { choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
 import { dayWord } from "../questions/rules.ts";
 import { directChatWith } from "../triggers/deferralOrigin.ts";
-import { companyMoney, textLocale } from "./companyProfile.ts";
+import { companyMoney } from "./companyProfile.ts";
 import { KinRecords } from "./KinRecords.ts";
 import type { Lead } from "./leadWork.ts";
 import { fieldText, parseFields } from "./lists.ts";
@@ -660,20 +659,6 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
             ? "the ask limit for this turn"
             : posted.failure.message,
         );
-      if ("_tag" in posted.success) {
-        const { at, zone, why } = posted.success;
-        const time = formatKinWhen(at, why === "quiet" ? "time" : "dayTime", {
-          zone,
-          locale: yield* textLocale(orgId),
-        });
-        return yield* keepWithoutCard(
-          why === "quiet"
-            ? `held for ${name}'s quiet hours until ${time}`
-            : why === "away"
-              ? `held while ${name} is away until ${time}`
-              : `held outside ${name}'s working hours until ${time}`,
-        );
-      }
       // Keep other clients on an older batch when this client's new card supersedes its part.
       for (const row of carded) {
         if (row.changeId === (open?.changeId ?? changeId)) continue;

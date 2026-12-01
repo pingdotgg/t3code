@@ -147,7 +147,7 @@ export class KinLevelGate extends Context.Service<
       personId: KinPersonId,
       input: AskToInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
-    ) => Effect.Effect<KinWidget | HeldPost, KinChatError>;
+    ) => Effect.Effect<KinWidget, KinChatError>;
     /**
      * `askTo` for a person's own press on a card in their chat with the lead (`draftCards`): no
      * turn of the lead's is running or borrowed, so the caller has checked the press itself.
@@ -159,7 +159,7 @@ export class KinLevelGate extends Context.Service<
       personId: KinPersonId,
       input: AskInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
-    ) => Effect.Effect<KinWidget | HeldPost, KinChatError>;
+    ) => Effect.Effect<KinWidget, KinChatError>;
     /** A doc card, gated like a post. */
     /** Closes the agent's own unanswered choice cards that a newer card replaced. */
     readonly closeReplaced: (

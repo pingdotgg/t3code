@@ -32,7 +32,7 @@ import {
   turnAsker,
   turnPeople,
 } from "../lead/Audience.ts";
-import { arrivesNote } from "../lead/Handoff.ts";
+import { holdFor } from "../triggers/quietHold.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { directKey } from "../lead/LeadAccess.ts";
 import type { KinLevelGate } from "../lead/LevelGate.ts";
@@ -165,7 +165,7 @@ export const askPerson = Effect.fn("KinQuestions.askPerson")(function* (
         );
   if (of !== undefined)
     return yield* redo(lead, of, input.detail ?? "", deps).pipe(
-      Effect.map((asked) => ({ ...asked, note: `This is ${redoRaised(of, asked.state)}` })),
+      Effect.map((asked) => ({ ...asked, note: `This is ${redoRaised(of, asked.off)}` })),
       Effect.catchTags({
         KinChatError: (error) =>
           Effect.fail(new KinChatError({ reason: error.reason, message: redoRefused(of, error) })),
@@ -221,10 +221,14 @@ const sentBack = Effect.fn("KinQuestions.sentBack")(function* (
 const backFrom = (of: Redraft) =>
   `${of.draft.names.asker}'s ${DRAFT_WORDS[of.draft.kind]} back from ${of.draft.names.owner}'s Changes first`;
 /** What the agent is told of its redraft that went back up (`redo`). */
-export const redoRaised = (of: Redraft, state: "posted" | "held") => {
+export const redoRaised = (of: Redraft, off: OffAtPost) => {
   const { owner, asker } = of.draft.names;
-  return `${backFrom(of)}, so Kin put it to ${owner} again with Approve and Changes first and told ${asker}.${state === "held" ? ` It reaches ${owner} once their quiet hours or time away end.` : ""} Say in one line that it is back with ${owner} to approve; don't repeat the draft.`;
+  return `${backFrom(of)}, so Kin put it to ${owner} again with Approve and Changes first and told ${asker}.${off === undefined ? "" : ` ${didntRing(off)}`} Say in one line that it is back with ${owner} to approve; don't repeat the draft.`;
 };
+/** Why a card to someone off posted quiet (`holdFor`, as `KinChatService` posts it): no time. */
+type OffAtPost = "quiet" | "off" | "away" | undefined;
+const didntRing = (off: NonNullable<OffAtPost>) =>
+  `It didn't ring, as they are ${off === "away" ? "away" : off === "quiet" ? "in quiet hours" : "outside their working hours"}.`;
 /** What the agent is told when its redraft couldn't go back up, and why. */
 export const redoRefused = (of: Redraft, error: KinChatError) =>
   `This is ${backFrom(of)}, but Kin couldn't put it to ${of.draft.names.owner} again: ${error.message}`;
@@ -701,7 +705,8 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         return {
           questionId,
           to: target.name,
-          state: seen.widgetId === null ? ("held" as const) : ("posted" as const),
+          state: "posted" as const,
+          off: undefined,
           dueAt: seen.dueAt,
           retry: true,
           note: `Already asked: it waits on ${target.name}. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
@@ -818,7 +823,8 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
             ${here.chatId}, ${asker},
             ${widgetId === null ? heldCard : null}, ${draft})
           ON CONFLICT (question_id) DO NOTHING`.pipe(Effect.asVoid);
-      const posted = yield* askTo(
+      const off = (yield* holdFor({ orgId, personId: target.id, chatId: direct.chatId }))?.why;
+      yield* askTo(
         lead,
         target.id,
         {
@@ -839,7 +845,6 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           sent: {
             name: target.name,
             at: DateTime.formatIso(DateTime.makeUnsafe(now)),
-            ...("_tag" in posted ? { held: true as const } : {}),
           },
         });
       // Kin shows her the draft she sent up, unless her own card already holds that text, as the
@@ -875,41 +880,17 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         redone === null && turn !== null && sentUp !== undefined
           ? ` Kin showed ${askerName ?? "them"} the draft here; say in one line it is with ${target.name}.`
           : "";
-      if ("_tag" in posted) {
-        if (turn !== null && redone === null)
-          yield* arrivesNote(
-            chat,
-            turn,
-            target.name,
-            posted,
-            questionId,
-            ownerTurn ? "owner" : "chat",
-          );
-        return {
-          questionId,
-          to: target.name,
-          state: "held" as const,
-          at: posted.at,
-          dueAt,
-          retry: false,
-          signedIn: joined,
-          note: `${
-            joined
-              ? `Not posted yet: Kin posts it in ${target.name}'s chat with you when they're free. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
-              : notSignedIn(target.name)
-          }${showed}`,
-        };
-      }
       return {
         questionId,
         to: target.name,
         state: "posted" as const,
+        off,
         dueAt,
         retry: false,
         signedIn: joined,
         note: `${
           joined
-            ? `Posted in ${target.name}'s chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
+            ? `Posted in ${target.name}'s chat with you, waiting on them.${off === undefined ? "" : ` ${didntRing(off)}`} Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
             : notSignedIn(target.name)
         }${showed}`,
       };

@@ -75,24 +75,12 @@ const identity = Layer.mock(KinIdentity)({
       threadId: ThreadId.make("lead-thread"),
     }),
 });
-// Kin's card for one person, stored and bound in one transaction, as the chat service does; held
-// with nothing posted while the company has quiet hours set.
+// Kin's card for one person, stored and bound in one transaction, as the chat service does.
 const gate = Layer.unwrap(
   Effect.map(Effect.all([SqlClient.SqlClient, ChatService.KinChatService]), ([sql, chat]) =>
     Layer.mock(KinLevelGate)({
       askTo: (_agent, personId, input, bind) =>
         Effect.gen(function* () {
-          const [quiet] = yield* sql<{ on: number }>`SELECT quiet_hours_json != '{}' AS "on"
-            FROM kin_trigger_settings WHERE org_id = ${orgId}`;
-          if (quiet?.on === 1) {
-            yield* bind(null);
-            return {
-              _tag: "held" as const,
-              why: "quiet" as const,
-              at: NOW + 3600_000,
-              zone: "UTC",
-            };
-          }
           if (input.revise !== undefined)
             return yield* chat.reviseChoice({
               orgId,
@@ -289,102 +277,80 @@ const answer = (widgetId: string, personId: KinPersonId, confirmed: boolean) =>
     answerUnconfirmed({ orgId, widgetId, personId, confirmed, via: "tap", now }),
   );
 
-it.effect(
-  "ten clients in one wake share a revisioned card and a held batch names every unposted key",
-  () =>
-    Effect.gen(function* () {
-      yield* seed;
-      const records = yield* KinRecords.KinRecords;
-      const sql = yield* SqlClient.SqlClient;
-      const chat = yield* ChatService.KinChatService;
-      const clients = yield* Effect.forEach(
-        Array.from({ length: 10 }, (_, i) => i + 1),
-        (i) =>
-          records.create(
-            orgId,
-            { actor: { _tag: "person", personId: ownerId }, via: "owner" },
-            {
-              list: "clients",
-              originKey: `batch-${i}`,
-              owner: { _tag: "person", personId: ownerId },
-              title: `Invented Client ${i}`,
-            },
-          ),
-      );
-      const sourceEventId = yield* turn(null);
-      for (const [
-        index,
-        {
-          row: { key },
-        },
-      ] of clients.entries())
-        yield* LeadWork.update(scope, { key, sourceEventId, terms: `Net ${index + 10}` });
-      const [batch, ...otherCards] = yield* sql<{
-        widgetId: string;
-        revision: number;
-        detail: string;
-      }>`
+it.effect("ten clients in one wake share a revisioned card", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const records = yield* KinRecords.KinRecords;
+    const sql = yield* SqlClient.SqlClient;
+    const chat = yield* ChatService.KinChatService;
+    const clients = yield* Effect.forEach(
+      Array.from({ length: 10 }, (_, i) => i + 1),
+      (i) =>
+        records.create(
+          orgId,
+          { actor: { _tag: "person", personId: ownerId }, via: "owner" },
+          {
+            list: "clients",
+            originKey: `batch-${i}`,
+            owner: { _tag: "person", personId: ownerId },
+            title: `Invented Client ${i}`,
+          },
+        ),
+    );
+    const sourceEventId = yield* turn(null);
+    for (const [
+      index,
+      {
+        row: { key },
+      },
+    ] of clients.entries())
+      yield* LeadWork.update(scope, { key, sourceEventId, terms: `Net ${index + 10}` });
+    const [batch, ...otherCards] = yield* sql<{
+      widgetId: string;
+      revision: number;
+      detail: string;
+    }>`
       SELECT widget_id AS "widgetId", revision, json_extract(state_json, '$.detail') AS detail
       FROM kin_widgets WHERE type = 'choice' AND closed_at IS NULL`;
-      assert.lengthOf(otherCards, 0);
-      assert.lengthOf(
-        yield* sql<{ revision: number }>`SELECT base_rev AS revision
+    assert.lengthOf(otherCards, 0);
+    assert.lengthOf(
+      yield* sql<{ revision: number }>`SELECT base_rev AS revision
           FROM kin_profile_changes, json_each(patch_json, '$.entries')
           WHERE widget_id = ${batch!.widgetId} AND base_rev = ${batch!.revision}`,
-        10,
-      );
-      for (const [
-        index,
-        {
-          row: { key },
-        },
-      ] of clients.entries()) {
-        assert.include(batch!.detail, key);
-        assert.include(batch!.detail, `Terms: Net ${index + 10}`);
-      }
-      const old = yield* chat
-        .act([{ _tag: "person", orgId, personId: ownerId }], {
-          widgetId: KinWidgetId.make(batch!.widgetId),
-          revision: 1,
-          clientActionId: "stale-use-it",
-          actionId: KIN_CHOICE_CARD_ACTION,
-          value: "option-1",
-        })
-        .pipe(Effect.flip);
-      assert.isTrue(isChatError(old) && old.reason === "widget_changed");
-      for (const {
+      10,
+    );
+    for (const [
+      index,
+      {
         row: { key },
-      } of clients)
-        assert.isNull((yield* stored(key)).field("terms"));
-      assert.strictEqual((yield* answer(batch!.widgetId, ownerId, true))?.title, "Saved");
-      for (const [
-        index,
-        {
-          row: { key },
-        },
-      ] of clients.entries())
-        assert.strictEqual((yield* stored(key)).field("terms"), `Net ${index + 10}`);
-
-      yield* sql`UPDATE kin_trigger_settings SET quiet_hours_json = '{"weekdays":"22:00-07:00"}'`;
-      const keys = clients.slice(0, 2).map(({ row }) => row.key);
-      const held = yield* LeadWork.updateMany(scope, {
-        keys,
-        sourceEventId: yield* turn(null),
-        terms: "Net 60",
-      });
-      for (const [index, key] of keys.entries()) {
-        assert.include(
-          held.entries?.[index]?.unconfirmed,
-          `Not on a card: ${key} (held for Rhea's quiet hours until 7:00 am)`,
-        );
-        assert.include(held.entries?.[index]?.unconfirmed, "when you next call record_update");
-        assert.notInclude(held.entries?.[index]?.unconfirmed, "check-in");
-      }
-      assert.lengthOf(
-        yield* sql`SELECT 1 FROM kin_profile_changes WHERE widget_id IS NULL AND declined_at IS NULL`,
-        2,
-      );
-    }).pipe(Effect.provide(layer)),
+      },
+    ] of clients.entries()) {
+      assert.include(batch!.detail, key);
+      assert.include(batch!.detail, `Terms: Net ${index + 10}`);
+    }
+    const old = yield* chat
+      .act([{ _tag: "person", orgId, personId: ownerId }], {
+        widgetId: KinWidgetId.make(batch!.widgetId),
+        revision: 1,
+        clientActionId: "stale-use-it",
+        actionId: KIN_CHOICE_CARD_ACTION,
+        value: "option-1",
+      })
+      .pipe(Effect.flip);
+    assert.isTrue(isChatError(old) && old.reason === "widget_changed");
+    for (const {
+      row: { key },
+    } of clients)
+      assert.isNull((yield* stored(key)).field("terms"));
+    assert.strictEqual((yield* answer(batch!.widgetId, ownerId, true))?.title, "Saved");
+    for (const [
+      index,
+      {
+        row: { key },
+      },
+    ] of clients.entries())
+      assert.strictEqual((yield* stored(key)).field("terms"), `Net ${index + 10}`);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("an agent's printed client detail goes straight in only as a person typed it", () =>
@@ -714,20 +680,6 @@ it.effect(
         assert.notStrictEqual(anew?.widgetId, gone?.widgetId);
         assert.deepStrictEqual(JSON.parse(anew!.awaiting), [ownerId]);
       }
-      // A newer value that can't be shown now waits with no card; the person keeps the card they had.
-      const [shown] = yield* open;
-      yield* sql`UPDATE kin_trigger_settings SET quiet_hours_json = '{"weekdays":"22:00-07:00"}'`;
-      yield* LeadWork.update(scope, {
-        key: "C-3",
-        sourceEventId: yield* turn(null),
-        terms: "Net 60",
-      });
-      yield* sql`UPDATE kin_trigger_settings SET quiet_hours_json = '{}'`;
-      assert.deepStrictEqual(
-        (yield* open).map((one) => one.widgetId),
-        [shown!.widgetId],
-      );
-      assert.include((yield* LeadWork.get(scope, { key: "C-3" })).unconfirmed?.[0], '"Net 60"');
       // Only the exact value is the card's: 15% since 1.5% was asked is a change, so it refuses.
       yield* LeadWork.update(scope, {
         key: "C-2",

@@ -320,7 +320,7 @@ export class KinHandoff extends Context.Service<
  * A held relay's or question's arrival, said by Kin in the asking chat: every reader's client shows the time
  * on their own clock, naming the receiver's when it differs. Silent: they just asked.
  */
-export const arrivesNote = Effect.fn("KinHandoff.arrivesNote")(function* (
+const arrivesNote = Effect.fn("KinHandoff.arrivesNote")(function* (
   chat: Pick<KinChatService["Service"], "notice">,
   ctx: { readonly orgId: KinOrgId; readonly agentId: KinAgentId; readonly wakeupId: string },
   name: string,
