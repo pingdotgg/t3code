@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   LABSERVANT_SOURCE_TARGET,
@@ -71,8 +72,10 @@ export function LabServantPanel(props: {
   readonly onOpenTerminal: (() => void) | null;
 }) {
   const gt = useGT();
-  const stored = useLabServantPanelStore((state) => state.search);
-  const navigate = useLabServantPanelStore((state) => state.navigate);
+  const threadKey = scopedThreadKey(props.threadRef);
+  const stored = useLabServantPanelStore((state) => state.locations.get(threadKey));
+  const navigate = (next: LabServantSearch) =>
+    useLabServantPanelStore.getState().navigate(props.threadRef, next);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const enabledIds = useLabServantEnvironmentIds();

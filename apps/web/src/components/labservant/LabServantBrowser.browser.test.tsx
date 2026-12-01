@@ -1,8 +1,10 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type LabServantAction,
   type LabServantEnabledSnapshot,
+  ThreadId,
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -36,6 +38,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 vi.mock(import("./labservantState"), async (original) => ({
   ...(await original()),
+  useLabServantEnvironmentIds: () => [serverId],
   useLabServantSnapshot: () => ({
     data: state.snapshot,
     dataUpdatedAt: 0,
@@ -60,11 +63,11 @@ vi.mock(import("../settings/settingsLayout"), async (original) => ({
 }));
 
 import { LabServantEnvironmentSections } from "./environment/LabServantEnvironmentSections";
+import { LabServantPanel } from "./LabServantPanel";
 import { LabServantPreferences } from "./LabServantPreferences";
 
-it("opens the selected environment's site and login page in the configured browser", async () => {
-  state.act.mockReset().mockResolvedValue(null);
-  state.snapshot = {
+function makeSnapshot() {
+  return {
     enabled: true,
     configured: { ok: true },
     capabilities: {
@@ -97,7 +100,12 @@ it("opens the selected environment's site and login page in the configured brows
     ],
     jobs: [],
     tasks: [],
-  };
+  } satisfies LabServantEnabledSnapshot;
+}
+
+it("opens the selected environment's site and login page in the configured browser", async () => {
+  state.act.mockReset().mockResolvedValue(null);
+  state.snapshot = makeSnapshot();
   await using screen = await render(
     <LabServantEnvironmentSections environmentId={serverId} target="ghent" />,
   );
@@ -113,6 +121,37 @@ it("opens the selected environment's site and login page in the configured brows
     environmentId: "ghent",
     login: true,
   });
+});
+
+it("starts on each chat's own checkout and keeps navigation local to that chat", async () => {
+  const snapshot = makeSnapshot();
+  const ghent = snapshot.environments[0]!;
+  const kyoto = {
+    ...ghent,
+    id: "kyoto",
+    name: "labservant.kyoto",
+    path: "/work/labservant.kyoto",
+    siteUrl: "https://labservant.kyoto.test",
+  };
+  state.snapshot = { ...snapshot, environments: [ghent, kyoto] };
+  const panel = (checkout: typeof ghent) => (
+    <LabServantPanel
+      threadRef={scopeThreadRef(serverId, ThreadId.make(`chat-${checkout.id}`))}
+      workspaceRoot={checkout.path}
+      visible
+      onOpenTerminal={null}
+    />
+  );
+  await using screen = await render(panel(ghent));
+  await expect.element(screen.getByRole("heading", { name: ghent.name })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "LabServant preferences" }));
+  await expect.element(screen.getByRole("combobox", { name: "Browser" })).toBeVisible();
+
+  await screen.rerender(panel(kyoto));
+  await expect.element(screen.getByRole("heading", { name: kyoto.name })).toBeVisible();
+
+  await screen.rerender(panel(ghent));
+  await expect.element(screen.getByRole("combobox", { name: "Browser" })).toBeVisible();
 });
 
 it("saves the browser selected in LabServant preferences", async () => {

@@ -2589,11 +2589,11 @@ export default function ChatView(props: ChatViewProps) {
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const labservantOffered = useLabServantEnvironmentIds().length > 0;
-  const labservantOpenRequested = useLabServantPanelStore((state) => state.openRequested);
+  const labservantOpenRequested = useLabServantPanelStore((state) => state.openRequest !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes an Open LabServant request from the palette or a notification once a chat can show the panel
   useEffect(() => {
     if (!labservantOpenRequested || embedded || !activeThreadRef) return;
-    if (useLabServantPanelStore.getState().consumeOpenRequest()) {
+    if (useLabServantPanelStore.getState().consumeOpenRequest(activeThreadRef)) {
       useRightPanelStore.getState().open(activeThreadRef, "labservant");
     }
   }, [labservantOpenRequested, embedded, activeThreadRef]);
