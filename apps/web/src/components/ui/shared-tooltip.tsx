@@ -16,7 +16,13 @@ import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 
-import { Tooltip, TooltipPopup, TooltipTrigger, useTooltipScrollTracker } from "./tooltip";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+  useTooltipHoldPositionOnExit,
+  useTooltipScrollTracker,
+} from "./tooltip";
 
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 const OPEN_DELAY_MS = 600;
@@ -280,11 +286,16 @@ export interface SharedTooltipTriggerProps {
  * A disabled trigger opens nothing, and closes the tooltip if it was showing.
  */
 export function useSharedTooltip(
-  content: SharedTooltipContent,
+  ownContent: SharedTooltipContent,
   enabled = true,
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
+  // The popup renders outside the scroll area, so it takes the area's choice through its content.
+  const content =
+    useTooltipHoldPositionOnExit() && !ownContent.holdPositionOnExit
+      ? { ...ownContent, holdPositionOnExit: true }
+      : ownContent;
   const anchorRef = useRef<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, and closes it when the trigger is disabled
   useEffect(() => {
