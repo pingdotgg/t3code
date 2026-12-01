@@ -19,8 +19,10 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { KeyValues, layerKeyValues } from "./stepServices.ts";
 
 const sender = { answeredBy: "t3 CLI", answeredAt: "2026-01-01T00:00:00.000Z" };
 
@@ -43,6 +45,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowMailSenderMigration),
         Effect.andThen(WorkflowPoolsMigration),
         Effect.andThen(WorkflowRunSubjectMigration),
+        Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       ),
     );
     return yield* Effect.provide(
@@ -386,6 +389,33 @@ it.effect("a long run title is cut without leaving half an emoji", () =>
   ),
 );
 
+it.effect("a long reference title is cut without leaving half an emoji", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const issue = { kind: "issue", address: { scope: "me/app", key: "1" } };
+      const split = { ...issue, key: "split", title: `${"a".repeat(299)}\u{1F680}tail` };
+      yield* store.referenceNoted("r1", "read", split);
+      yield* store.referenceNoted("r1", "read", {
+        ...issue,
+        key: "whole",
+        title: `${"a".repeat(298)}\u{1F680}tail`,
+      });
+      assert.deepStrictEqual(
+        (yield* store.references("r1")).map((reference) => reference.title),
+        ["a".repeat(299), `${"a".repeat(298)}\u{1F680}`],
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const told = yield* PubSub.subscribe(store.changes);
+          yield* store.referenceNoted("r1", "read", split);
+          assert.equal(yield* PubSub.remaining(told), 0);
+        }),
+      );
+    }),
+  ),
+);
+
 it.effect("one buffered signal goes to one wait, and a claimed wait keeps what woke it", () =>
   withStore(
     Effect.gen(function* () {
@@ -493,6 +523,14 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
       const address = { workflow: "gate", channel: "ready" };
+      yield* store.runStarted({
+        runId: "r1",
+        workflow: address.workflow,
+        version: 1,
+        engineTag: `${address.workflow}@1`,
+        idempotencyKey: "r1",
+        input: {},
+      });
       yield* store.waitOpened({
         runId: "r1",
         name: "go",
@@ -601,6 +639,9 @@ it.effect("tells the milestone hub of each run and question transition once", ()
       });
       yield* store.runEnded("r1", "cancelled", "stopped by a person", null);
       yield* store.runEnded("r1", "completed", null, null);
+      // An ended run opens no wait: it would claim channel mail meant for a live run.
+      yield* ask("too late", { title: "Still there?" });
+      assert.isUndefined(yield* store.waitAt({ runId: "r1", wait: "too late" }));
 
       assert.notInclude(
         (yield* hub.recent()).events.map((event) => event.workflowRunId),
@@ -771,6 +812,31 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   ),
 );
 
+it.effect("pruning keeps the keys of runs opened issues and pull requests started", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const keys = [
+        'trigger:intake/["issues","app",[],""]:https://tracker.example/issues/1',
+        'trigger:intake/["pullRequests","app",[],""]:https://forge.example/pull/1',
+        "trigger:intake/every:60000:1970-01-01T00:01:00.000Z",
+        "hook:intake/push:first",
+      ];
+      for (const key of keys) {
+        yield* started(store, key);
+        yield* store.runEnded(key, "skipped", "only a ping", null);
+        yield* store.enginePruned(key);
+      }
+      assert.equal(yield* store.pruneSkipped(0, 100), keys.length);
+      assert.deepStrictEqual(yield* store.runs(undefined), []);
+      assert.deepStrictEqual(
+        yield* Effect.forEach(keys, (key) => store.openedRunSeen("intake", key)),
+        [true, true, false, false],
+      );
+    }),
+  ),
+);
+
 it.effect("tells watchers of the deletions that committed when a later workflow's fails", () =>
   withStore(
     Effect.gen(function* () {
@@ -873,6 +939,37 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         ),
         ["r1", "r0"],
       );
+    }),
+  ),
+);
+
+it.effect("runsWhere keyPrefix matches keys whose next character is the highest code point", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const start = (runId: string, idempotencyKey: string) =>
+        store.runStarted({
+          runId,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey,
+          input: {},
+        });
+      const maxScalar = String.fromCodePoint(0x10ffff);
+      yield* start("a", "case/abc");
+      yield* start("b", `case/${maxScalar}tail`);
+      yield* start("c", "case0");
+      yield* start("max-hit", `${maxScalar}x`);
+      yield* start("bmp-hit", `a\uD7FF${maxScalar}`);
+      yield* start("bmp-next", "a\uE000");
+
+      const ids = (keyPrefix: string) =>
+        Effect.map(store.runsWhere({ keyPrefix }), (rows) => rows.map((row) => row.run_id));
+
+      assert.deepStrictEqual(yield* ids("case/"), ["b", "a"]);
+      assert.deepStrictEqual(yield* ids(maxScalar), ["max-hit"]);
+      assert.deepStrictEqual(yield* ids("a\uD7FF"), ["bmp-hit"]);
     }),
   ),
 );
@@ -997,6 +1094,37 @@ const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
   };
 });
 
+it.effect("queue positions count older sibling steps but skip paused runs", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const { ask, pause, leave } = yield* pools(["holder", "queued", "later"]);
+      assert.isTrue(yield* ask("holder", "slot", 1, "builders"));
+      for (const [runId, name] of [
+        ["queued", "left"],
+        ["queued", "right"],
+        ["later", "slot"],
+      ] as const) {
+        yield* store.stepStarted(runId, name, "queue");
+        assert.isFalse(yield* ask(runId, name, 1, "builders"));
+      }
+
+      const siblings = yield* store.steps("queued");
+      yield* pause("queued");
+      const later = yield* store.steps("later");
+      assert.deepStrictEqual(yield* leave("holder", "slot"), ["later/slot"]);
+      assert.deepStrictEqual(
+        [...siblings, ...later].map((step) => [step.name, Number(step.ahead)]),
+        [
+          ["left", 0],
+          ["right", 1],
+          ["slot", 0],
+        ],
+      );
+    }),
+  ),
+);
+
 it.effect("two paused runs that asked for different limits both get back in", () =>
   withStore(
     Effect.gen(function* () {
@@ -1019,9 +1147,13 @@ it.effect("two paused runs that asked for different limits both get back in", ()
 it.effect("resumed the other way round, the lock goes first and the other run after it", () =>
   withStore(
     Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
-      yield* ask("a", "one", 2);
-      yield* ask("a", "two", 2);
+      for (const name of ["one", "two"]) {
+        yield* store.stepStarted("a", name, "queue");
+        yield* ask("a", name, 2);
+        yield* store.stepEnded("a", name, "completed", null);
+      }
       yield* pause("a");
       yield* ask("b", "lock", 1);
       yield* pause("b");
@@ -1029,7 +1161,47 @@ it.effect("resumed the other way round, the lock goes first and the other run af
       // Not one of its two beside the lock: all of them, once the lock is out.
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* held, ["b/lock"]);
+      assert.deepStrictEqual(
+        (yield* store.steps("a")).map((step) => step.ahead),
+        [0, 0],
+      );
       assert.deepStrictEqual(yield* leave("b", "lock"), ["a/one", "a/two"]);
+    }),
+  ),
+);
+
+it.effect("resumed runs show queue positions in the order they get their places back", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const { ask, pause, resume, leave } = yield* pools(["a", "b", "blocker"]);
+      for (const [runId, name, size, pool] of [
+        ["a", "first", 1, "first"],
+        ["b", "shared", 2, "shared"],
+        ["a", "shared", 2, "shared"],
+      ] as const) {
+        yield* store.stepStarted(runId, name, "queue");
+        assert.isTrue(yield* ask(runId, name, size, pool));
+        yield* store.stepEnded(runId, name, "completed", null);
+      }
+      yield* pause("a");
+      yield* pause("b");
+      assert.isTrue(yield* ask("blocker", "shared", 1, "shared"));
+      assert.deepStrictEqual(yield* resume("a"), []);
+      assert.deepStrictEqual(yield* resume("b"), []);
+      const ahead = (runId: string) =>
+        Effect.map(store.steps(runId), (steps) =>
+          steps.map((step) => `${runId}/${step.name}:${Number(step.ahead)}`),
+        );
+      assert.deepStrictEqual(
+        [...(yield* ahead("a")), ...(yield* ahead("b"))],
+        ["a/first:0", "a/shared:0", "b/shared:1"],
+      );
+      assert.deepStrictEqual(yield* leave("blocker", "shared"), [
+        "a/first",
+        "a/shared",
+        "b/shared",
+      ]);
     }),
   ),
 );
@@ -1159,5 +1331,23 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* leave("z", "lock"), ["a/lock"]);
     }),
+  ),
+);
+
+it.effect("store key prefixes match keys whose next character is the highest code point", () =>
+  withStore(
+    Effect.gen(function* () {
+      const keyValues = yield* KeyValues;
+      const maxScalar = String.fromCodePoint(0x10ffff);
+      for (const key of ["case/abc", `case/${maxScalar}tail`, "case0", `${maxScalar}x`]) {
+        yield* keyValues.set(key, "1");
+      }
+      const keys = (prefix: string) =>
+        Effect.map(keyValues.list(prefix), (rows) => rows.map((row) => row.key));
+
+      assert.deepStrictEqual(yield* keys("case/"), ["case/abc", `case/${maxScalar}tail`]);
+      assert.deepStrictEqual(yield* keys(maxScalar), [`${maxScalar}x`]);
+      assert.include(yield* keys(""), `${maxScalar}x`);
+    }).pipe(Effect.provide(layerKeyValues)),
   ),
 );
