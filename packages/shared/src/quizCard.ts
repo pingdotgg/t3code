@@ -23,6 +23,8 @@ export function cardReplyProblem(input: {
   /** What would give the card away (`lessonCardAnswers`); a quiz's right option comes first. */
   readonly answers?: ReadonlyArray<string>;
   readonly quiz?: { readonly question: string; readonly wrongOptions: ReadonlyArray<string> };
+  /** A blank card's accepted answers: checked at any length, unlike short quiz options. */
+  readonly blankAnswers?: ReadonlyArray<string>;
   /** The learner's last message answered an explain-back card and nothing was saved since. */
   readonly checksExplainBack?: boolean;
 }): string | undefined {
@@ -52,7 +54,8 @@ export function cardReplyProblem(input: {
   const answerAppears = answers.some((answer) =>
     /\d/u.test(answer)
       ? statesAnswer(`${shown}\n${input.previousText ?? ""}`, answer)
-      : answer.trim().split(/\s+/u).length >= 3 && statesAnswer(shown, answer),
+      : (answer.trim().split(/\s+/u).length >= 3 || input.blankAnswers?.includes(answer)) &&
+        statesAnswer(shown, answer),
   );
   if (answerAppears || answers.some((answer) => answerIsRestated(shown, answer)))
     return "The answer is stated just above; pose a new case that needs one more step.";

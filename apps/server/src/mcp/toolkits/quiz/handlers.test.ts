@@ -573,6 +573,14 @@ it.effect(
       const copied = yield* ask({ number: { answer: 0.248, tolerance: 0.002 } });
       yield* TestClock.adjust("1 second");
       expect((yield* Fiber.join(copied)).at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      // A one-word blank printed in the correction is a copy too.
+      const blank = yield* ask({
+        question: "A failed dead check puts the run in the ___ band.",
+        blanks: [{ answers: ["bottom"] }],
+        reply: `The bottom band holds dead failures. ${"x".repeat(250)}`,
+      });
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(blank)).at(-1)?.result).toMatchObject({ code: "invalid_request" });
       const newCase = yield* ask({ number: { answer: 0.4975, tolerance: 0.002 } });
       expect((yield* Fiber.join(newCase)).at(-1)?.result).toMatchObject({ questionCard: {} });
       // Saved this turn: the next card is a choice, not a check.

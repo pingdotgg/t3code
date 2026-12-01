@@ -403,6 +403,15 @@ describe("quiz cards", () => {
     expect(
       cardReplyProblem({ reply: "Slowing down", answers: ["Slowing down"], shownBefore: 250 }),
     ).toBeUndefined();
+    // A blank's one-word answer counts, unlike a short quiz option.
+    expect(
+      cardReplyProblem({
+        reply: "The rubbing force that opposes sliding is friction.",
+        answers: ["friction"],
+        blankAnswers: ["friction"],
+        shownBefore: 250,
+      }),
+    ).toMatch(/stated/u);
   });
   it("refuses a rule copied from the reply, but not one sharing only repeated words", () => {
     expect(

@@ -1933,6 +1933,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
+        blankAnswers: question?.blanks?.flatMap((blank) => blank.answers) ?? [],
         ...(quiz === undefined
           ? {}
           : {
