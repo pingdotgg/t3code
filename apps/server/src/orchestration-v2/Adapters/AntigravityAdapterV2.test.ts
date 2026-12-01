@@ -2194,6 +2194,48 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // The reply that ended the prompt is the answer; a wake that runs a tool and adds a short
+  // follow-up must not leave it as the only reply the run's fold hides.
+  it.effect("keeps the reply that ended the prompt as a final answer after a wake runs tools", () =>
+    Effect.gen(function* () {
+      const { command, usage, send, startTurn, until, throughPromptSettled } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* startTurn(1, false);
+      const prompt = yield* throughPromptSettled;
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        ...command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_check",
+        kind: "read",
+        title: "Read AGENTS.md",
+        status: "completed",
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Confirmed the reminder is saved." },
+      });
+      yield* send(usage);
+      yield* TestClock.adjust("3 seconds");
+      const run = yield* until((event) => event.type === "turn.terminal");
+      const phases = new Map<string, unknown>();
+      for (const event of [...prompt, ...run]) {
+        if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+          phases.set(event.turnItem.text, event.turnItem.phase);
+        }
+      }
+      assert.deepEqual(
+        [...phases.keys()],
+        ["I'll render once the fetch finishes.", "Confirmed the reminder is saved."],
+      );
+      assert.equal(phases.get("I'll render once the fetch finishes."), "final_answer");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.

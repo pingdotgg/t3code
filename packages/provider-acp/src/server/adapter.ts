@@ -4124,10 +4124,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           stream.current = null;
         });
 
-        // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
-        // still an answer; only the run's last reply would survive the fold otherwise.
-        const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          for (const segment of context.closingAssistantSegments.slice(0, -1)) {
+        // A reply the agent continues past (after a Stop hook, or a wake once the prompt
+        // ended) is still an answer; only the run's last reply would survive the fold otherwise.
+        const markClosingAssistantSegments = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          options?: { readonly includeLast?: boolean },
+        ) {
+          const closing = context.closingAssistantSegments;
+          for (const segment of options?.includeLast === true ? closing : closing.slice(0, -1)) {
             if (segment.finalAnswer === true) continue;
             segment.finalAnswer = true;
             yield* textEmissionPermit.withPermit(
@@ -10982,6 +10986,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
                     yield* closeTextStreams(context);
+                    if (status === "completed") {
+                      yield* markClosingAssistantSegments(context, { includeLast: true });
+                    }
                     yield* schedulePostSettleHoldExpiry(context);
                     if (pendingReply) {
                       context.replyOpen = true;
