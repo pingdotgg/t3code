@@ -368,6 +368,10 @@ function SidebarStatusLabel(props: {
   );
 }
 
+// The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
+// A clipped line ending in it keeps that much room past its right edge without moving its items.
+const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
@@ -703,18 +707,18 @@ export function sidebarCardShape(layout: SidebarRowLayout, isCard: boolean): Sid
 /**
  * Matches the rendered height so content-visibility reserves the right space before a card paints.
  * A growing title is hinted at one line: a card that has not painted yet can be one line short.
+ * In rem, so the card grows with the interface font size like its contents do.
  */
 export function sidebarCardHeight(
   shape: SidebarCardShape,
   lines: Readonly<Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken> | null>>,
 ) {
-  return (
-    16 +
-    20 +
-    (lines.middle === null ? 0 : 24) +
-    (lines.bottom === null ? 0 : shape.titleLine === "bottom" ? 22 : 18) +
-    (shape.titleWraps && !shape.titleGrows ? 20 : 0)
-  );
+  return `${sidebarCardHeightRem({
+    middleFolds: lines.middle === null,
+    bottomFolds: lines.bottom === null,
+    titleLine: shape.titleLine,
+    reservesWrappedTitle: shape.titleWraps && !shape.titleGrows,
+  })}rem`;
 }
 
 /** Set through a class, not an inline height: without app CSS (browser tests), the unstyled
@@ -741,6 +745,7 @@ export function sidebarCardLineClassName(
   if (line === "middle") {
     return cn(
       "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+      LINE_BADGE_ROOM_CLASS_NAME,
       titleWraps && titleLine === "middle"
         ? titleGrows
           ? "min-h-5 items-start"
@@ -753,7 +758,9 @@ export function sidebarCardLineClassName(
     // so its line holds the text's own line height (15.96px), not a rounded 16px.
     SIDEBAR_CARD_META_LINE_CLASS_NAME,
     inFolder ? "min-h-lh" : "min-h-4",
-    "overflow-hidden",
+    // Clipped across only: the line can be shorter than the badge's reach below the icon.
+    "overflow-x-clip",
+    LINE_BADGE_ROOM_CLASS_NAME,
     titleLine === "bottom" &&
       !inFolder &&
       (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
@@ -851,6 +858,23 @@ export function sidebarCardSharedItem(
     default:
       return null;
   }
+}
+
+/** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
+export function sidebarCardHeightRem(input: {
+  middleFolds: boolean;
+  bottomFolds: boolean;
+  titleLine: Exclude<SidebarRowLine, "hidden">;
+  reservesWrappedTitle: boolean;
+}): number {
+  return (
+    (16 +
+      20 +
+      (input.middleFolds ? 0 : 24) +
+      (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
+      (input.reservesWrappedTitle ? 20 : 0)) /
+    16
+  );
 }
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
@@ -1564,7 +1588,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       }
       Icon={issueStatus?.Icon ?? IssueGlyph.issue}
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
-      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : issueCount}
+      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
       appearance="number"
       textClassName="text-secondary-label"
       side="right"
@@ -2103,7 +2127,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}px` }}
+      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
@@ -2134,12 +2158,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       >
         <div
           className={sidebarCardBodyClassName(cardShape)}
-          style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
+          style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div className={sidebarCardLineClassName("top", cardShape)}>
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
+                LINE_BADGE_ROOM_CLASS_NAME,
+              )}
+            >
               {draftIndicator}
               {renderLine(topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the

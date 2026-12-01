@@ -122,6 +122,7 @@ vi.mock(import("~/hooks/useSidebarProjectGroups"), () => ({
   ]) as never,
 }));
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 import { PullRequestsPage } from "./PullRequestsPage";
 import { SidebarProvider } from "../ui/sidebar";
@@ -188,11 +189,12 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
-const panel = (attach = false, shortcutsEnabled = false, reference = detail) => (
+const panel = (attach = false, shortcutsEnabled = false, reference = detail, tabOnPage = false) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
     reference={reference}
     context="page"
+    tabOnPage={tabOnPage}
     shortcutsEnabled={shortcutsEnabled}
     getShortcutContext={() => ({
       terminalFocus: false,
@@ -214,6 +216,7 @@ function setup() {
   command.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useRightPanelStore.setState({ byThreadKey: {} });
+  useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
@@ -498,4 +501,32 @@ it("leaves the copy-number shortcut alone in background threads and keybinding c
   await userEvent.keyboard(shortcut);
   expect(write).not.toHaveBeenCalled();
   expect(received).toEqual([false, false]);
+});
+
+it("keeps each pull request's selected detail tab when switching pull requests on the page", async () => {
+  setup();
+  const pr1: PullRequestDetailView = { ...detail, number: 101 };
+  const pr2: PullRequestDetailView = { ...detail, number: 102 };
+  const show = (pr: PullRequestDetailView) => {
+    shown.detail = pr;
+    return <div key={pr.number}>{panel(false, false, pr, true)}</div>;
+  };
+
+  await using screen = await render(show(pr1));
+  const tabButton = (name: "Summary" | "Timeline" | "Code") =>
+    screen.getByRole("button", { name, exact: true });
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Code").click();
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Timeline").click();
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr1));
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
 });

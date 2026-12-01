@@ -74,6 +74,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useThreadRelationshipShells,
+  useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
@@ -747,10 +748,16 @@ function useThreadLineage(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
+  const reopened = useReopenedRemoteTasks(ref);
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      .map((remote) => ({ remote })),
+      // A reopened task runs again; its recorded times belong to the earlier run.
+      .map((remote) => ({
+        remote: reopened.has(remote.id)
+          ? { ...remote, status: "running" as const, startedAt: null }
+          : remote,
+      })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{

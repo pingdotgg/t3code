@@ -316,7 +316,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         running: isRunning,
         activeTurnDefault: followUpBehavior,
         canSteer,
-        alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
+        alternateModifier: isMacPlatform(navigator.platform)
+          ? shortcutModifiers.metaKey
+          : shortcutModifiers.ctrlKey,
       }) === "queue",
   );
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);

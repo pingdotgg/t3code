@@ -9,9 +9,11 @@ import { BackgroundThreadContext } from "./backgroundThread";
 
 function Composer({
   dialog = false,
+  disabled = false,
   initialOpen = true,
 }: {
   dialog?: boolean;
+  disabled?: boolean;
   initialOpen?: boolean;
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
@@ -30,9 +32,11 @@ function Composer({
   const [answer, setAnswer] = useState<string | null>(null);
   return (
     <>
+      <div tabIndex={-1} role="region" aria-label="Message timeline" />
       <form ref={composerFormRef}>
         <textarea
           aria-label="Message"
+          disabled={disabled}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -46,6 +50,7 @@ function Composer({
         type="button"
         data-prompt-stash-badge="true"
         aria-label={`Stashed prompts: ${entries.length}. Open stash.`}
+        onPointerDown={(event) => event.preventDefault()}
         onClick={() => setOpen((current) => !current)}
       >
         Open stash
@@ -201,3 +206,26 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(stash()).not.toBeInTheDocument();
   await expect.element(editor()).toHaveValue("second prompt");
 });
+
+it.each([false, true])(
+  "takes stash keys after opening from the timeline or a button (disabled composer: %s)",
+  async (disabled) => {
+    await using _screen = await render(<Composer initialOpen={false} disabled={disabled} />);
+    const timeline = page.getByRole("region", { name: "Message timeline" }).element();
+    const badge = page.getByRole("button", { name: /Open stash/ });
+
+    await focus(timeline);
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{Escape}");
+    await expect.element(stash()).not.toBeInTheDocument();
+
+    await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{ArrowDown}{Enter}");
+    await expect.element(editor()).toHaveValue("second prompt");
+    await expect.element(stash()).not.toBeInTheDocument();
+    expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
+  },
+);

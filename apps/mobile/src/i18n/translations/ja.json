@@ -374,6 +374,8 @@
   "c74296822829ad9d": "{count, plural, other {{count} 件のプルリクエストの読み取りを試みました}}",
   "833fc9b60bf40749": "{count, plural, other {プルリクエストを {count} 回一覧表示しました}}",
   "ccae2617d4c92f7d": "{count, plural, other {プルリクエストの一覧表示を {count} 回試みました}}",
+  "47d674b1232b75b5": "{count, plural, =1 {プルリクエストを検索しました} other {プルリクエストを{count}回検索しました}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {プルリクエストの検索を試みました} other {プルリクエストの検索を{count}回試みました}}",
   "630a8e9a6597b5de": "{count, plural, other {{count} 件のプルリクエストの作成を試みました}}",
   "af6bb8e1d69c255f": "{count, plural, other {オープンなプルリクエストが {count} 件見つかりました}}",
   "c1751c0d62ccacb0": "{count, plural, other {{count} 件のプルリクエストを作成しました}}",
@@ -531,7 +533,7 @@
   "f5bf314f4bd18441": "このデバイスはホストでの承認を待っています。",
   "94c2caab0a9d17a6": "環境が接続を認可できませんでした。",
   "d084f7f88e5bf041": "{host} が {seconds} 秒間フリーズしました",
-  "ca97b6934f016952": "CPU が過負荷です ({cpuCount} コアで負荷 {load})。",
+  "08b9f06856f3c309": "CPU が過負荷です ({cpuCount} コアで負荷 {load})。",
   "93e37fedae7eaa5b": "{host} の T3 Code はビジー状態で応答できませんでした。",
   "5c5941732d5dfac6": "ペアリングの詳細が無効です。",
   "b8ca23ad7dda376e": "そのアドレスは別のマシンである {host} につながります。代わりに独立した環境として追加してください。",
@@ -1002,6 +1004,7 @@
   "466ac7fcdb97bb76": "{count, plural, other {{count} 個のファイルを変更しました}}",
   "85e7e6dd7b82b428": "{count, plural, other {{count} 個のコマンドを実行しました}}",
   "2f32bc94342dfe05": "{count, plural, other {Web を {count} 回検索しました}}",
+  "2347343505185c49": "ファイルを検索しました",
   "7e912e12cb98dc12": "{count, plural, other {コードを {count} 回検索しました}}",
   "caf1f6469208ea0d": "{count, plural, other {{count} 個のツールを使用しました}}",
   "8607edc6cc0ea393": "{count, plural, other {{count} 件の更新を受信しました}}",
@@ -1026,6 +1029,7 @@
   "df27c56c829d5571": "{status, select, inProgress {{changeRequest} #{number} のウォッチを解除しています} completed {{changeRequest} #{number} のウォッチを解除しました} failed {{changeRequest} #{number} のウォッチを解除できませんでした} declined {{changeRequest} #{number} のウォッチ解除は拒否されました} stopped {{changeRequest} #{number} のウォッチ解除を中止しました} other {{changeRequest} #{number} のウォッチを解除しています}}",
   "5c5950e4810eee12": "{status, select, inProgress {レビューガイドを作成しています} completed {レビューガイドの作成を開始しました} failed {レビューガイドを作成できませんでした} declined {レビューガイドの作成は拒否されました} stopped {レビューガイドの作成を中止しました} other {レビューガイドを作成しています}}",
   "fffd51054a4240ab": "{status, select, inProgress {レビューガイドを読み取っています} completed {レビューガイドを読み取りました} failed {レビューガイドを読み取れませんでした} declined {レビューガイドの読み取りは拒否されました} stopped {レビューガイドの読み取りを中止しました} other {レビューガイドを読み取っています}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {プルリクエストを検索中} completed {プルリクエストを検索しました} failed {プルリクエストの検索に失敗しました} declined {プルリクエストの検索が拒否されました} stopped {プルリクエストの検索を停止しました} other {プルリクエストを検索中}}",
   "7d5c3318ee189f43": "{status, select, inProgress {Issue を一覧表示しています} completed {Issue を一覧表示しました} failed {Issue を一覧表示できませんでした} declined {Issue の一覧表示は拒否されました} stopped {Issue の一覧表示を中止しました} other {Issue を一覧表示しています}}",
   "6c1281a3cfade2ce": "{status, select, inProgress {Issue を読み取っています} completed {Issue を読み取りました} failed {Issue を読み取れませんでした} declined {Issue の読み取りは拒否されました} stopped {Issue の読み取りを中止しました} other {Issue を読み取っています}}",
   "28cddfd86d9c8ff5": "{status, select, inProgress {Issue を作成しています} completed {Issue を作成しました} failed {Issue を作成できませんでした} declined {Issue の作成は拒否されました} stopped {Issue の作成を中止しました} other {Issue を作成しています}}",
@@ -1210,6 +1214,7 @@
   "722d3fd5ecc61ff3": "レビューガイドを読み取る",
   "96d54fd56d8b65ce": "プルリクエストを読む",
   "1af212db47b37813": "プルリクエストを一覧表示",
+  "484cd83bb303bab8": "プルリクエストを検索",
   "a01b71c7c36d05f5": "プルリクエストを作成",
   "5ddfea667ccceecf": "プルリクエストを更新",
   "c87d85c418b791a5": "プルリクエストに返信",
@@ -1595,7 +1600,6 @@
   "a06eb47a82969918": "サブエージェント",
   "f72e78f3cb4463f0": "コマンド",
   "fc933cf9b3edd743": "{fileName} を変更しました",
-  "2347343505185c49": "ファイルを検索しました",
   "bfdcde44fbbbb6b0": "Web を検索しました",
   "add64ee99ad07f1d": "承認がリクエストされました",
   "67a9640050c45ddc": "入力がリクエストされました",
@@ -1978,8 +1982,8 @@
   "c2f0e285ba21bf0f": "フローティングプレビューを閉じる",
   "2f38f2e60ed18790": "{count, plural, =1 {ブラウザーを表示} other {{count} 個のブラウザータブを表示}}",
   "50abaf3c0482c1fb": "このスレッドで開いているブラウザータブを表示して操作します",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1997,7 +2001,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "新しいタブ",
@@ -2210,8 +2214,8 @@
   "2301668017451371": "デバイスに接続しています...",
   "763b01de7b957db6": "{count, plural, =1 {デバイスを表示} other {{count} 台のデバイスを表示}}",
   "1fce83f5af71f632": "このスレッドで開いているデバイスを表示して操作します",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2229,7 +2233,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "起動時のクラッシュ",
@@ -2586,6 +2590,7 @@
   "0cfebee8b40cdf6e": "アーカイブ済みのスレッド",
   "ab8222ce9132da09": "説明",
   "051acc34eaf9d1df": "アクティビティ",
+  "a315f1af55e1949b": "コメントを読み込めませんでした。",
   "9d82ebf35bfb4043": "まだアクティビティはありません。",
   "6a717189b43e9f0e": "オープン",
   "f8700aef3eb2cf71": "クローズ",
@@ -4915,7 +4920,17 @@
   "62180f6d3648fd2f": "このキューで待機中のメッセージはありません。",
   "d506b798402041ab": "今すぐ送信",
   "9a62f694ba5c35c5": "スレッドを開いています…",
-  "bb24a2960c689a20": "このスレッドは現在のモバイルのスナップショットでは利用できません。",
+  "8b07116d3502d01d": "環境が追加されていません",
+  "01b15b01b63e66c4": "追加するとこのスレッドが開きます。",
+  "8a9fd44539c96376": "{environment} はオフです",
+  "cc4f72bc59354e2e": "スレッドが見つかりません",
+  "ef9ea9003dc0a8db": "オンにするとこのスレッドが開きます。",
+  "7016fc23e61e3575": "削除されたか、{environment} にない可能性があります。",
+  "1acc1aa4f6d58bd2": "オンにする",
+  "64f95b70a04aef95": "{environment} に接続しています",
+  "d1c609a7014144ce": "{environment} に接続できません",
+  "e23ad820b25becae": "接続されるとスレッドが開きます。",
+  "c8d660336f72b272": "再試行しています…",
   "41ca8f475c481866": "{title} のサブエージェント",
   "f3e00e6c416eab38": "{origin} から",
   "bdfb9e7660ab25d3": "スレッドを再開できませんでした",
@@ -4931,6 +4946,7 @@
   "cbc2606e931511dd": "{provider}、{count, plural, other {{count} 個のモデル}}",
   "15033b76c4b20e76": "モデルを利用できません",
   "ed063bb30064ac7e": "Web またはデスクトップでこのプロバイダーをセットアップするか、別のモデルを選択してください。",
+  "f8cfb0a4af931a49": "お気に入り",
   "440285ac659c7832": "ランタイム",
   "a83559c38e1cd470": "カタログ",
   "16839051320ad525": "非表示のモデルを管理",
@@ -4995,7 +5011,7 @@
   "c6339e4d34ec73c1": "Pi のステータス全体を表示します",
   "18c6460bce3132af": "エージェントを開く、{agents}",
   "5e3c9bba8874ee07": "このターンのサブエージェントを開きます",
-  "033b171a794d21df": "{count, plural, other {キューを開く、{count} 件のメッセージ}}",
+  "ef04b61d1fb828c5": "{count, plural, other {キューを開く、{count} 件のメッセージ}}",
   "8b860386e64fd37e": "キュー内のメッセージを開いて、今すぐ送信、編集、削除できます",
   "9d95dabc4cf982ea": "{count, plural, other {{count} 件をキューに追加済み}}",
   "9073907c0a93baa1": "末尾までスクロール",
@@ -5364,7 +5380,7 @@
   "ea4beda46b22b8b0": "処理トークン",
   "212d974007cacf3f": "* API の正規料金で請求された場合",
   "45340a7dc1f89d51": "{count, plural, other {{sessions} セッションの合計}}",
-  "2a57181a9d128463": "コストの {share} · {tokens} トークン",
+  "1f72a25fddc7ab59": "コストの {share} · {tokens} トークン",
   "d8a6a99fbdda0d3e": "トークンの {share} · {cost}",
   "19a3f4f2ba09e787": "合計",
   "fcc03ac164ca00af": "アクティブな 1 時間あたり {tokens}",
@@ -5393,7 +5409,7 @@
   "acdde9c11660b3e7": "プレミアム {cost}",
   "52eb4ae22e3de46b": "モデル別",
   "0f806caee7d50d39": "トークンの {share} · 単価不明",
-  "fa8c94215417c702": "単価不明 · {tokens} トークン",
+  "dcd7939cdfa2b1d1": "単価不明 · {tokens} トークン",
   "77798cfa0f392e89": "価格不明",
   "ab4208cfa3aa2c7c": [
     "文字起こしディレクトリを共有する環境間では 1 回だけカウントされます:",
@@ -5553,7 +5569,6 @@
   "45a94c724845ec1d": "その他",
   "fceb81aa6685fb47": "チャット",
   "86798f07ba2d7f4d": "Issue を検索",
-  "484cd83bb303bab8": "プルリクエストを検索",
   "75ed31fcea4f741a": "Issue を絞り込む",
   "cf53f68b6139955b": "プルリクエストを絞り込む",
   "872d420b3ec7b32e": "{list, select, pullRequest {PR ビューを適用できませんでした} other {Issue ビューを適用できませんでした}}",
@@ -5782,7 +5797,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {URL または番号でマージリクエストを添付} cr {URL または番号で変更リクエストを添付} other {URL または番号でプルリクエストを添付}}",
   "a7ae53d702ca2548": "このスレッドから削除",
   "ae76dd262f9f5a43": "リポジトリは引き続きプロジェクトで追跡されます",
-  "518ca475a032d313": "リンクされた {terms}",
   "28dd3410a8843fed": "ワークツリー",
   "a46d99e72af41cd4": "リポジトリのステータスを更新",
   "94662355bd93e456": "Git リポジトリではありません",
