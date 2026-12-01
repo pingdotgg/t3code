@@ -33,6 +33,13 @@ Core wire invariants:
 - **Bounded windows.** Cold opens, history pages, and resume catch-ups enforce byte and row bounds
   before decoding full payloads, and exclude finished runs and duplicate message tables outside the
   active window.
+- **A jump far back leaves a gap.** Reaching an old entry by loading every row after it costs
+  seconds on a long thread, so a client that sends `detach` gets the page around the entry and
+  records the rows it skipped as a gap
+  ([`threadHistoryMerge.ts`](../../packages/client-runtime/src/state/threadHistoryMerge.ts)). Only a
+  timeline that draws gaps may ask: the web chat view and the mobile thread feed do. Pages beside a
+  gap are placed by turn-item ordinal, so the server never detaches a thread that shows a fork's
+  ancestry. Rows below a gap can start mid-run, with their prompt unloaded.
 - **No raw tool bodies on thread snapshots.** Raw command output, dynamic-tool result bodies, and
   inline file-change bodies are omitted at the wire boundary (diffs and explicit transcript exports
   fetch full data on demand).
@@ -121,12 +128,25 @@ thread's rows, composer keys, and JS and UI frames.
   client ([release-bytecode.ts](../../scripts/mobile-behavior/release-bytecode.ts)), with the
   probe kept by its env flag rather than `__DEV__`. It has no commit ms (React's profiling
   fields), no `--renders`, and minified component names in soak retention.
+- `--device-target` accepts the `command` and `targetArgs` returned by `device_open` for an iOS
+  simulator with no saved connections. Install the dev client first and pass its model to
+  `--device`. Both A/B checkouts must match the installed native fingerprint. The caller owns the
+  device session. An attached Android emulator takes `--platform android --build dev` and defaults
+  to `fling-home`, which also measures rendered-frame deadline misses from Android's native
+  counters. `UI dropped %` estimates dropped frames from Reanimated UI-worklet callbacks.
+- `scroll-home` seeds 60 additional chats and measures scrolling the populated list. `fling-home`
+  uses the same fixture and sends four swipes in one device command, so gaps between host
+  commands do not dominate the frame sample. It checks that the visible rows advanced.
 - `compare` gates like the web one: each app launch's median is one sample, so gate only with `--ab-rounds 2` or more, on one
   simulator model. `noise` calibrates floors from A/A runs.
 - Latency counts from the touch's end as JS sees it, so a JS thread too busy to take the touch
   hides part of the delay. A tap on a native menu item (the Git controls' Review changes, the
   list switcher's Issues) never reaches JS as a touch, so it counts from the item's JS handler,
   which the shared `Menu` and native header menu report to the probe: later than the finger.
+- iOS XCTest can snapshot the accessibility tree around coordinate gestures. Those snapshots run on
+  the app's main thread and can delay UI frame callbacks even before touch-down. Disabling
+  post-gesture stabilization reduces this overhead, and Instruments stacks can identify the
+  snapshots that remain. Treat simulator frame gaps around automated gestures accordingly.
 - A side chat is seeded with one exchange, since an empty one shows a placeholder rather than a
   timeline and would never count as content.
 - `--soak <n>` repeats the switch cases and samples the Hermes heap after each one, with growth

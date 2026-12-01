@@ -1,20 +1,23 @@
-import type { RuntimeMode } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type RuntimeMode } from "@t3tools/contracts";
 import { type ReactNode, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   focusRequestedPermission,
+  markOpenToEffort,
   markOpenToPermissions,
   useComposerMenuProps,
 } from "./composerEventScope";
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
 const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
@@ -217,4 +220,73 @@ it("opens permissions directly from the context strip and applies a supported mo
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
+});
+
+it("closes the nested Permissions menu when composer.effort moves focus to effort", async () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const modelOptions = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+
+  function Picker() {
+    const [mode, setMode] = useState<RuntimeMode>("full-access");
+    return (
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="model-a"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={modelOptions}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+        effortColumn={
+          <button type="button" role="radio" aria-checked="true" data-effort-row data-effort-level>
+            Medium
+          </button>
+        }
+        footer={
+          <ComposerPickerFooter
+            traits={null}
+            runtimeMode={mode}
+            runtimeModeOptions={options}
+            onRuntimeModeChange={setMode}
+          />
+        }
+      />
+    );
+  }
+
+  await using screen = await render(<Picker />);
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  await userEvent.click(trigger);
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+
+  const triggerElement = trigger.element() as HTMLButtonElement;
+  triggerElement.focus({ preventScroll: true });
+  markOpenToPermissions(triggerElement);
+  triggerElement.click();
+
+  const fullAccess = page.getByRole("menuitemradio", { name: "Full access" });
+  await expect.element(fullAccess).toHaveFocus();
+
+  triggerElement.focus({ preventScroll: true });
+  markOpenToEffort(triggerElement);
+  triggerElement.click();
+
+  await expect.element(fullAccess).not.toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
 });

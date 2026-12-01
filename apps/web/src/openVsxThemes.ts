@@ -26,6 +26,7 @@ const MAX_THEMES_PER_EXTENSION = 40;
 const MAX_INCLUDE_DEPTH = 8;
 const MAX_PACKAGE_PATH_LENGTH = 1_024;
 const MAX_COLOR_VALUE_LENGTH = 128;
+const MAX_TOKEN_COLOR_RULES = 2_000;
 const MAX_RESOLVED_THEME_FILES = MAX_THEMES_PER_EXTENSION * MAX_INCLUDE_DEPTH;
 const SUPPORTED_LICENSES = new Set([
   "0BSD",
@@ -349,6 +350,9 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
   return {
     ...(typeof value.include === "string" ? { include: value.include } : {}),
     colors,
+    ...(Array.isArray(value.tokenColors)
+      ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
+      : {}),
   };
 }
 
@@ -588,6 +592,10 @@ async function loadThemeObject(
       ...(isRecord(base.colors) ? base.colors : {}),
       ...(isRecord(value.colors) ? value.colors : {}),
     },
+    // Later rules win ties, so the including theme's rules follow its base's.
+    tokenColors: [base.tokenColors, value.tokenColors].flatMap((rules) =>
+      Array.isArray(rules) ? rules : [],
+    ),
   };
   cache.set(path, resolved);
   return resolved;
