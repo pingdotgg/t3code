@@ -1234,3 +1234,78 @@ it.effect(
       assert.isNotEmpty(yield* told([own.askId]));
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a host-made ask may go to the owners with no money plan: Meera answers as herself, Zoya finds nothing, words never answer",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, sql } = yield* seed();
+      const teammate = yield* chat.createDirect(zoya, { orgId, agentId });
+      // Kin's own card to the owners, and one an agent asked from Zoya's chat (a draft review).
+      const kin = yield* kinCard(asks, { to: { level: "owner" }, question: "Keep the P-9 quote?" });
+      const review = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: teammate.chatId,
+        to: { level: "owner" },
+        about: [],
+        clientId: "review",
+        render: () => ({
+          question: "Approve Zoya's Tidewater Freight proposal?",
+          options: [{ label: "Approve" }, { label: "Changes first" }],
+          extras: { draft: "Two shoots, net 30." },
+        }),
+      });
+      for (const askId of [kin.askId, review.askId]) {
+        const { widget } = yield* asks.read(askId, [meera]);
+        assert.deepStrictEqual(decode(widget.state).addressedTo, { kind: "owner_level" });
+        assert.propertyVal(yield* Effect.flip(chat.readAsk([zoya], askId)), "reason", "not_found");
+        assert.propertyVal(
+          yield* Effect.flip(chat.act([zoya], tap(widget))),
+          "reason",
+          "not_found",
+        );
+        assert.propertyVal(
+          yield* Effect.flip(
+            asks.answer({
+              orgId,
+              agentId,
+              askId,
+              personId: rhea.personId,
+              button: "words",
+              via: "words",
+              wakeupId: "no-turn",
+              words: "Yes",
+            }),
+          ),
+          "reason",
+          "not_allowed",
+        );
+      }
+      assert.deepStrictEqual(
+        yield* sql`SELECT ask_id AS "askId", protected FROM kin_asks ORDER BY serial`,
+        [
+          { askId: kin.askId, protected: 1 },
+          { askId: review.askId, protected: 1 },
+        ],
+      );
+      // The asking agent's own words route is refused too, in Rhea's own chat with her reply.
+      const lead = yield* askTurn(
+        "Approve it.",
+        (yield* asks.read(review.askId, [rhea])).chatId,
+        rhea,
+      );
+      assert.strictEqual(
+        (yield* inAskTurn(lead, "kin_ask", {}, (turn, here) =>
+          askQuestion(turn, here, { close: review.askId, answer: "Approve it." }),
+        ).pipe(Effect.flip)).reason,
+        "not_allowed",
+      );
+      const { widget } = yield* asks.read(review.askId, [meera]);
+      yield* chat.act([meera], tap(widget));
+      const settled = decode((yield* asks.read(review.askId, [rhea])).widget.state);
+      assert.deepStrictEqual(settled.decidedBy, { personId: meera.personId, name: "Meera" });
+      assert.strictEqual(settled.answer?.personId, meera.personId);
+    }).pipe(Effect.provide(layer)),
+);

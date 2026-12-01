@@ -534,9 +534,15 @@ const make = Effect.gen(function* () {
     const name = yield* personName(orgId, personId);
     if (name === undefined) return yield* invalid(notAPerson);
     const person = { _tag: "person", orgId, personId } as const;
-    const protectedAsk = plans.some(
-      (one) => one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
-    );
+    // The owners' decisions and a draft review are tapped by an owner or co-owner, never in words.
+    const protectedAsk =
+      owner ||
+      card.extras?.draft !== undefined ||
+      card.extras?.draftDoc !== undefined ||
+      plans.some(
+        (one) =>
+          one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
+      );
     const supportedPlan = (plan: CardPlan) =>
       isCompanyAskPlan(plan) || Object.values(ASK_ACTIONS).some((kind) => kind === plan.kind);
     if (
@@ -548,7 +554,10 @@ const make = Effect.gen(function* () {
             !("draw" in one.plan) ||
             one.plan.draw.agentId !== agentId),
       ) ||
-      (owner && !plans.some((one) => one !== undefined && isCompanyAskPlan(one.plan))) ||
+      // Only the host asks the owners without a company plan (a draft review, Kin's own card).
+      (owner &&
+        input.source === "agent" &&
+        !plans.some((one) => one !== undefined && isCompanyAskPlan(one.plan))) ||
       card.extras?.send !== undefined
     )
       return yield* invalid("This action can't run from an ask.");
