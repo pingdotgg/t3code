@@ -352,6 +352,41 @@ describe("thread execution presentation", () => {
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
   });
 
+  it("offers Resume after the provider stream closes mid-turn", () => {
+    const failed = {
+      ...run("stream-closed", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const item = {
+      id: TurnItemId.make("stream-closed-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Provider error",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "unknown" as const,
+        message:
+          "The provider event stream closed unexpectedly. Retry the turn; if it keeps failing, check the provider and server logs.",
+        code: null,
+        retryable: null,
+      },
+    };
+    const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
+
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+  });
+
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
     const runningRun = run("run-running", 1, "running");
     const queuedRun = run("run-queued", 2, "queued");
@@ -998,6 +1033,12 @@ describe("presentProviderGoal", () => {
         false,
       ).usage,
     ).toBe("1m / 1m tokens");
+  });
+
+  it("offers Resume for an active goal once its thread is idle", () => {
+    expect(
+      presentProviderGoal({ objective: "Ship the feature", status: "active" }, false).canResume,
+    ).toBe(true);
   });
 });
 
