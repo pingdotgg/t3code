@@ -86,6 +86,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     'error: "something went wrong"',
     'error: "something went wrong."',
+    '  File "<stdin>", line 1, in <module>',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "README.md(42,7): see details",
     "main.cs(42,7): error CS1002: expected semicolon",
@@ -281,6 +282,22 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it("keeps the position a quoted traceback path already carries", () => {
+    expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
+      { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
+    ]);
+  });
 
   it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
