@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
+import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   EnvironmentId,
@@ -95,10 +96,7 @@ export const SidebarProjectGroupingMode = Schema.Literals([
   "separate",
 ]);
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
-const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
-export const SidebarLayout = Schema.Literals(["list", "projects"]);
-export type SidebarLayout = typeof SidebarLayout.Type;
-const DEFAULT_SIDEBAR_LAYOUT: SidebarLayout = "projects";
+const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "separate";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
@@ -425,7 +423,7 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
-export const ClientSettingsSchema = Schema.Struct({
+const ClientSettingsStruct = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -557,10 +555,6 @@ export const ClientSettingsSchema = Schema.Struct({
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  sidebarLayout: SidebarLayout.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_LAYOUT)),
-  ),
-  sidebarNeedsYouFirst: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -644,6 +638,25 @@ export const ClientSettingsSchema = Schema.Struct({
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
+
+/**
+ * Stored settings may still carry the retired `sidebarLayout` and `sidebarNeedsYouFirst` keys. A
+ * layout of "projects" with no stored folders choice becomes `boringSidebarEnabled: true`; neither
+ * key is decoded or encoded, so the next write drops them.
+ */
+export const ClientSettingsSchema = Object.assign(
+  Schema.Record(Schema.String, Schema.Unknown).pipe(
+    Schema.decodeTo(ClientSettingsStruct, {
+      decode: SchemaGetter.transform((stored) =>
+        stored.sidebarLayout === "projects" && !Object.hasOwn(stored, "boringSidebarEnabled")
+          ? ({ ...stored, boringSidebarEnabled: true } as typeof ClientSettingsStruct.Encoded)
+          : (stored as typeof ClientSettingsStruct.Encoded),
+      ),
+      encode: SchemaGetter.transform((encoded) => encoded),
+    }),
+  ),
+  { fields: ClientSettingsStruct.fields },
+);
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
@@ -2248,8 +2261,6 @@ export const ClientSettingsPatch = Schema.Struct({
   proactivePanelsEnabled: Schema.optionalKey(Schema.Boolean),
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
-  sidebarLayout: Schema.optionalKey(SidebarLayout),
-  sidebarNeedsYouFirst: Schema.optionalKey(Schema.Boolean),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
   screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),

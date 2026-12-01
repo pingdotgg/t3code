@@ -6,7 +6,7 @@ import {
   type ScopedProjectRef,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -221,10 +221,7 @@ export function resolveScratchProjectScopeKey(
       "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
     >
   >,
-  settings: ProjectGroupingSettings = {
-    sidebarProjectGroupingMode: "repository",
-    sidebarProjectGroupingOverrides: {},
-  },
+  settings: ProjectGroupingSettings = selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
 ): string | null {
   if (key === null || key === SCRATCH_PROJECT_SCOPE_KEY) return key;
   if (

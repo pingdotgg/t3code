@@ -193,6 +193,21 @@ describe("buildProjectGroups", () => {
     expect(resolveScratchProjectScopeKey(key, [scratch, ordinary])).toBe(key);
   });
 
+  it("groups by the contract default, separate, when no settings are passed", () => {
+    const scratch = makeProject("scratch", "/local/repo/scratch", {
+      isScratch: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/local/repo" },
+    });
+    const repositoryKey = deriveLogicalProjectKeyFromSettings(scratch, settings("repository"));
+    expect(resolveScratchProjectScopeKey(repositoryKey, [scratch], settings("repository"))).toBe(
+      "\0no-project",
+    );
+    expect(resolveScratchProjectScopeKey(repositoryKey, [scratch])).toBe(repositoryKey);
+    expect(resolveScratchProjectScopeKey(repositoryKey, [scratch], settings("separate"))).toBe(
+      repositoryKey,
+    );
+  });
+
   it.each(["repository", "repository_path", "separate"] as const)(
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {

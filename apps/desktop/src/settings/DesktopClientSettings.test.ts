@@ -63,8 +63,6 @@ const clientSettings: ClientSettings = {
   sidebarProjectSortOrder: "manual",
   sidebarThreadSortOrder: "created_at",
   boringSidebarEnabled: false,
-  sidebarLayout: "list",
-  sidebarNeedsYouFirst: false,
   boringSidebarMultilineRows: false,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
@@ -270,20 +268,22 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-  it.effect("keeps a stored boringSidebarEnabled and defaults the RuCode sidebar keys", () =>
+  it.effect.each([
+    { label: "maps a stored projects layout to folders on", keep: undefined, folders: true },
+    { label: "keeps a stored folders choice over the layout", keep: false, folders: false },
+  ])("$label and drops the retired layout keys on write", ({ keep, folders }) =>
     withClientSettings(
       Effect.gen(function* () {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        const encoded = yield* encodeClientSettings(clientSettings);
+        const { boringSidebarEnabled: _unstored, ...encoded } =
+          yield* encodeClientSettings(clientSettings);
         const stored = {
-          ...Object.fromEntries(
-            Object.entries(encoded).filter(
-              ([key]) => key !== "sidebarLayout" && key !== "sidebarNeedsYouFirst",
-            ),
-          ),
-          boringSidebarEnabled: true,
+          ...encoded,
+          ...(keep === undefined ? {} : { boringSidebarEnabled: keep }),
+          sidebarLayout: "projects",
+          sidebarNeedsYouFirst: true,
         };
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
         yield* fileSystem.writeFileString(environment.clientSettingsPath, JSON.stringify(stored));
@@ -291,9 +291,9 @@ describe("DesktopClientSettings", () => {
         const persisted = yield* settings.get;
         assert.isTrue(Option.isSome(persisted));
         if (Option.isNone(persisted)) return;
-        assert.equal(persisted.value.boringSidebarEnabled, true);
-        assert.equal(persisted.value.sidebarLayout, "projects");
-        assert.equal(persisted.value.sidebarNeedsYouFirst, true);
+        assert.equal(persisted.value.boringSidebarEnabled, folders);
+        assert.notProperty(persisted.value, "sidebarLayout");
+        assert.notProperty(persisted.value, "sidebarNeedsYouFirst");
         assert.equal(persisted.value.timestampFormat, "24-hour");
         assert.equal(persisted.value.sidebarThreadSortOrder, "created_at");
 
@@ -301,8 +301,9 @@ describe("DesktopClientSettings", () => {
         const rewritten: Record<string, unknown> = JSON.parse(
           yield* fileSystem.readFileString(environment.clientSettingsPath),
         );
-        assert.equal(rewritten.boringSidebarEnabled, true);
-        assert.equal(rewritten.sidebarLayout, "projects");
+        assert.equal(rewritten.boringSidebarEnabled, folders);
+        assert.notProperty(rewritten, "sidebarLayout");
+        assert.notProperty(rewritten, "sidebarNeedsYouFirst");
         assert.equal(rewritten.timestampFormat, "24-hour");
       }),
     ),

@@ -159,11 +159,12 @@ describe("ClientSettings sidebar layout", () => {
     Schema.fromJsonString(ClientSettingsSchema),
   );
 
-  it("defaults to the Projects layout with Needs you first and sidebar folders disabled", () => {
+  it("defaults to separate grouping and sidebar folders disabled", () => {
     const settings = decodeClientSettings({});
-    expect(settings.sidebarLayout).toBe("projects");
-    expect(settings.sidebarNeedsYouFirst).toBe(true);
+    expect(settings.sidebarProjectGroupingMode).toBe("separate");
     expect(settings).toHaveProperty("boringSidebarEnabled", false);
+    expect(settings).not.toHaveProperty("sidebarLayout");
+    expect(settings).not.toHaveProperty("sidebarNeedsYouFirst");
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("boringSidebarEnabled");
   });
 
@@ -173,8 +174,6 @@ describe("ClientSettings sidebar layout", () => {
       decodeClientSettings(stored),
       decodeStoredClientSettingsJson(JSON.stringify(stored)),
     ]) {
-      expect(settings.sidebarLayout).toBe("projects");
-      expect(settings.sidebarNeedsYouFirst).toBe(true);
       expect(settings.boringSidebarMultilineRows).toBe(true);
       expect(settings).toHaveProperty("boringSidebarEnabled", boringSidebarEnabled);
       expect(encodeClientSettings(settings)).toHaveProperty(
@@ -185,18 +184,44 @@ describe("ClientSettings sidebar layout", () => {
     expect(decodeClientSettingsPatch({ boringSidebarEnabled })).toEqual({ boringSidebarEnabled });
   });
 
-  it.each(["list", "projects"] as const)("keeps the saved %s layout", (sidebarLayout) => {
-    const saved = { sidebarLayout, sidebarNeedsYouFirst: false };
-    const decoded = decodeClientSettings(saved);
-    expect(decoded).toMatchObject(saved);
-    expect(decodeStoredClientSettingsJson(JSON.stringify(saved))).toMatchObject(saved);
-    expect(decodeClientSettings(encodeClientSettings(decoded))).toMatchObject(saved);
-    expect(decodeClientSettingsPatch(saved)).toEqual(saved);
+  it.each([
+    { stored: { sidebarLayout: "projects" }, folders: true },
+    { stored: { sidebarLayout: "projects", boringSidebarEnabled: false }, folders: false },
+    { stored: { sidebarLayout: "projects", boringSidebarEnabled: true }, folders: true },
+    { stored: { sidebarLayout: "list" }, folders: false },
+    { stored: { sidebarLayout: "list", boringSidebarEnabled: true }, folders: true },
+    { stored: { sidebarLayout: "grid" }, folders: false },
+    { stored: { sidebarLayout: null }, folders: false },
+    { stored: { sidebarLayout: 0 }, folders: false },
+    { stored: { sidebarNeedsYouFirst: false }, folders: false },
+  ])("decodes $stored to boringSidebarEnabled $folders", ({ stored, folders }) => {
+    for (const settings of [
+      decodeClientSettings(stored),
+      decodeStoredClientSettingsJson(JSON.stringify(stored)),
+    ]) {
+      expect(settings.boringSidebarEnabled).toBe(folders);
+      expect(settings).not.toHaveProperty("sidebarLayout");
+      expect(settings).not.toHaveProperty("sidebarNeedsYouFirst");
+    }
   });
 
-  it.each(["", "grid", 0, null])("rejects an invalid sidebar layout of %j", (sidebarLayout) => {
-    expect(() => decodeClientSettings({ sidebarLayout })).toThrow();
-    expect(() => decodeClientSettingsPatch({ sidebarLayout })).toThrow();
+  it("encodes neither retired key and keeps the mapped value on a round trip", () => {
+    const decoded = decodeClientSettings({ sidebarLayout: "projects", sidebarNeedsYouFirst: true });
+    const encoded = encodeClientSettings(decoded);
+    expect(encoded).not.toHaveProperty("sidebarLayout");
+    expect(encoded).not.toHaveProperty("sidebarNeedsYouFirst");
+    expect(encoded).toHaveProperty("boringSidebarEnabled", true);
+    expect(decodeClientSettings(encoded).boringSidebarEnabled).toBe(true);
+  });
+
+  it("ignores a retired sidebar layout in a client settings patch", () => {
+    expect(decodeClientSettingsPatch({ sidebarLayout: "projects" })).toEqual({});
+  });
+
+  it("keeps the struct fields on the schema", () => {
+    expect(Object.keys(ClientSettingsSchema.fields)).toContain("boringSidebarEnabled");
+    expect(Object.keys(ClientSettingsSchema.fields)).not.toContain("sidebarLayout");
+    expect(Object.keys(ClientSettingsSchema.fields)).not.toContain("sidebarNeedsYouFirst");
   });
 
   it("rejects a non-boolean sidebar folders setting", () => {

@@ -39,6 +39,10 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
+  resolveSidebarDecisionRowKeys,
+  filterSidebarSectionsToWaiting,
+  sidebarStatusCountsAsWaiting,
+  type SidebarThreadStatus,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -265,6 +269,42 @@ describe("resolveSidebarThreadStatus", () => {
         pendingGuestMessageCount: 1,
       }),
     ).toBe("input");
+  });
+
+  it("shows a dispatch decision as Decision, below approval and input and above everything else", () => {
+    const decided = { ...idle, hasDispatchDecision: true };
+    expect(resolveSidebarThreadStatus(decided)).toBe("decision");
+    expect(resolveSidebarThreadStatus({ ...idle, hasDispatchDecision: false })).toBe("ready");
+    expect(resolveSidebarThreadStatus(idle)).toBe("ready");
+    expect(resolveSidebarThreadStatus({ ...decided, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveSidebarThreadStatus({ ...decided, hasPendingUserInput: true })).toBe("input");
+    expect(resolveSidebarThreadStatus({ ...decided, pendingSubagentRequest: "approval" })).toBe(
+      "approval",
+    );
+    expect(resolveSidebarThreadStatus({ ...decided, pendingSubagentRequest: "user_input" })).toBe(
+      "input",
+    );
+    expect(resolveSidebarThreadStatus({ ...decided, pendingGuestMessageCount: 1 })).toBe(
+      "decision",
+    );
+    expect(resolveSidebarThreadStatus({ ...decided, runtime })).toBe("decision");
+    expect(
+      resolveSidebarThreadStatus({
+        ...decided,
+        runtime: { ...runtime, status: "failed" as const, lastError: "boom" },
+      }),
+    ).toBe("decision");
+    expect(
+      resolveSidebarThreadStatus({
+        ...decided,
+        runtime: {
+          ...runtime,
+          status: "failed" as const,
+          lastError: "Plan limit reached",
+          lastErrorClass: "usage_limit" as const,
+        },
+      }),
+    ).toBe("decision");
   });
 
   it("keeps usage-limit stops Limited and visible until the thread recovers", () => {
@@ -1806,6 +1846,120 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([idle, working])).toBe("working");
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
+    expect(resolveSidebarFolderDot([working, { ...idle, hasDispatchDecision: true }])).toBe(
+      "attention",
+    );
+  });
+});
+
+describe("sidebarStatusCountsAsWaiting", () => {
+  it.each<[SidebarThreadStatus, boolean]>([
+    ["approval", true],
+    ["input", true],
+    ["request", true],
+    ["decision", true],
+    ["failed", true],
+    ["limited", false],
+    ["ready", false],
+    ["working", false],
+    ["preparing", false],
+    ["waiting", false],
+    ["connecting", false],
+    ["reconnecting", false],
+    ["offline", false],
+  ])("%s counts as waiting: %s", (status, counts) => {
+    expect(sidebarStatusCountsAsWaiting(status)).toBe(counts);
+  });
+});
+
+describe("filterSidebarSectionsToWaiting", () => {
+  const waiting = (thread: { readonly waits: boolean }) => thread.waits;
+  const t = (id: string, waits: boolean) => ({ id, waits });
+
+  it("keeps each waiting thread in its own section and order", () => {
+    const filtered = filterSidebarSectionsToWaiting(
+      {
+        pinned: [t("p1", false), t("p2", true)],
+        active: [t("a1", true), t("a2", false), t("a3", true)],
+        working: [t("w1", false)],
+        snoozed: [t("s1", true)],
+        settled: [t("d1", false), t("d2", true), t("d3", true)],
+      },
+      waiting,
+    );
+    expect(filtered.pinned.map((x) => x.id)).toEqual(["p2"]);
+    expect(filtered.active.map((x) => x.id)).toEqual(["a1", "a3"]);
+    expect(filtered.working).toEqual([]);
+    expect(filtered.snoozed.map((x) => x.id)).toEqual(["s1"]);
+    expect(filtered.settled.map((x) => x.id)).toEqual(["d2", "d3"]);
+  });
+
+  it("returns empty sections when nothing waits or nothing is listed", () => {
+    const none = { pinned: [], active: [], working: [], snoozed: [], settled: [] };
+    expect(filterSidebarSectionsToWaiting(none, waiting)).toEqual(none);
+    expect(
+      filterSidebarSectionsToWaiting(
+        { ...none, active: [t("a", false)], settled: [t("d", false)] },
+        waiting,
+      ),
+    ).toEqual(none);
+  });
+});
+
+describe("resolveSidebarDecisionRowKeys", () => {
+  const threads = [
+    { key: "root", parentKey: null },
+    { key: "child", parentKey: "root" },
+    { key: "grandchild", parentKey: "child" },
+    { key: "other", parentKey: null },
+    { key: "orphan", parentKey: "missing" },
+    { key: "cycle-a", parentKey: "cycle-b" },
+    { key: "cycle-b", parentKey: "cycle-a" },
+  ];
+  const listedKeys = new Set(["root", "other", "orphan"]);
+  const resolve = (decisionKeys: ReadonlyArray<string>, listed: ReadonlySet<string> = listedKeys) =>
+    [
+      ...resolveSidebarDecisionRowKeys({
+        threads,
+        decisionThreadKeys: new Set(decisionKeys),
+        isListed: (key) => listed.has(key),
+      }),
+    ].toSorted();
+
+  it("keeps a decision on a listed thread on that thread", () => {
+    expect(resolve(["root"])).toEqual(["root"]);
+    expect(resolve(["root", "other"])).toEqual(["other", "root"]);
+  });
+
+  it("shows a hidden child's decision on its listed parent", () => {
+    expect(resolve(["child"])).toEqual(["root"]);
+  });
+
+  it("shows a hidden grandchild's decision on the nearest listed ancestor", () => {
+    expect(resolve(["grandchild"])).toEqual(["root"]);
+    expect(resolve(["grandchild"], new Set(["root", "child"]))).toEqual(["child"]);
+  });
+
+  it("stops at a listed thread rather than rolling past it", () => {
+    expect(resolve(["child"], new Set(["root", "child"]))).toEqual(["child"]);
+  });
+
+  it("attributes a decision to no row when the thread is unknown", () => {
+    expect(resolve(["nobody"])).toEqual([]);
+    expect(resolve(["nobody"], new Set(["nobody", "root"]))).toEqual([]);
+  });
+
+  it("attributes nothing when the chain reaches no listed thread", () => {
+    expect(resolve(["grandchild"], new Set())).toEqual([]);
+    expect(resolve([])).toEqual([]);
+  });
+
+  it("stops at a missing parent without adding a row", () => {
+    expect(resolve(["orphan"], new Set())).toEqual([]);
+  });
+
+  it("terminates on a parent cycle with no listed member", () => {
+    expect(resolve(["cycle-a"])).toEqual([]);
   });
 });
 

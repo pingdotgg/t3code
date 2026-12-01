@@ -22,7 +22,13 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { useUnthreadedDispatchDecisionTotal } from "../../pluginCards/live/liveAtoms";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  useIssuesSupported,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import { slackEnvironment } from "../../state/slack";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -218,18 +224,20 @@ function SidebarUtilityItem({
   label,
   onClick,
   count,
+  indicator,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
   count?: { text: string; accessibleLabel: string } | undefined;
+  indicator?: { accessibleLabel: string } | undefined;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
-            aria-label={count?.accessibleLabel ?? label}
+            aria-label={count?.accessibleLabel ?? indicator?.accessibleLabel ?? label}
             onClick={onClick}
             size={count ? "default" : "icon"}
           >
@@ -243,6 +251,15 @@ function SidebarUtilityItem({
         }
         label={label}
       />
+      {/* A sibling of the button: its direct-child selectors size and tint the icon. */}
+      {indicator ? (
+        <span aria-hidden className="pointer-events-none absolute top-1.5 right-1.5">
+          <span
+            data-testid="sidebar-utility-indicator"
+            className="block size-1.5 rounded-full bg-warning"
+          />
+        </span>
+      ) : null}
     </SidebarMenuItem>
   );
 }
@@ -282,6 +299,42 @@ const SidebarSlackItem = memo(function SidebarSlackItem({
   );
 });
 
+const SidebarBoardItem = memo(function SidebarBoardItem({
+  closeMobileSidebar,
+}: {
+  closeMobileSidebar: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const identities = useEnvironmentIdentities();
+  const connected = useConnectedEnvironmentIds();
+  // The Board page reads every known environment, so a disconnected one keeps its last decisions here.
+  const count = useUnthreadedDispatchDecisionTotal([
+    ...new Set([...identities.map(({ environmentId }) => environmentId), ...connected]),
+  ]);
+
+  return (
+    <SidebarUtilityItem
+      icon={<LayoutDashboardIcon />}
+      label={gt("Board")}
+      indicator={
+        count > 0
+          ? {
+              accessibleLabel: gt(
+                "Board, {count, plural, one {# decision waiting} other {# decisions waiting}}",
+                { count },
+              ),
+            }
+          : undefined
+      }
+      onClick={() => {
+        closeMobileSidebar();
+        void navigate({ to: "/board" });
+      }}
+    />
+  );
+});
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -307,10 +360,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
-  };
-  const handleBoardClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/board" });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -362,11 +411,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
-          <SidebarUtilityItem
-            icon={<LayoutDashboardIcon />}
-            label={gt("Board")}
-            onClick={handleBoardClick}
-          />
+          <SidebarBoardItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}

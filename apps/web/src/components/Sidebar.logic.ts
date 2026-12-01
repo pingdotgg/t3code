@@ -937,6 +937,7 @@ export type SidebarThreadStatus =
   | "approval"
   | "input"
   | "request"
+  | "decision"
   | "preparing"
   | "working"
   | "waiting"
@@ -979,6 +980,7 @@ type SidebarThreadStatusInput = Pick<
   | "connectionPhase"
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
+  readonly hasDispatchDecision?: boolean;
 };
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
@@ -987,6 +989,9 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return "input";
+  }
+  if (thread.hasDispatchDecision === true) {
+    return "decision";
   }
   // A guest is waiting on the owner; the agent's own requests come first.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
@@ -1058,6 +1063,7 @@ export function resolveSidebarFolderDot(
   if (
     statuses.has("input") ||
     statuses.has("approval") ||
+    statuses.has("decision") ||
     statuses.has("request") ||
     statuses.has("limited")
   ) {
@@ -1071,6 +1077,71 @@ export function resolveSidebarFolderDot(
   if (hasUnread) return "unread";
   if (statuses.has("working") || statuses.has("preparing")) return "working";
   return null;
+}
+
+/**
+ * Whether a row status counts toward the header count and the waiting filter.
+ * Limited is shown on its row but never counted: it clears by itself when the plan resets.
+ */
+export function sidebarStatusCountsAsWaiting(status: SidebarThreadStatus): boolean {
+  switch (status) {
+    case "approval":
+    case "input":
+    case "request":
+    case "decision":
+    case "failed":
+      return true;
+    default:
+      return false;
+  }
+}
+
+export interface SidebarSectionLists<T> {
+  readonly pinned: ReadonlyArray<T>;
+  readonly active: ReadonlyArray<T>;
+  readonly working: ReadonlyArray<T>;
+  readonly snoozed: ReadonlyArray<T>;
+  readonly settled: ReadonlyArray<T>;
+}
+
+/** Narrows every section to its waiting threads in place; a thread never changes section. */
+export function filterSidebarSectionsToWaiting<T>(
+  sections: SidebarSectionLists<T>,
+  isWaiting: (thread: T) => boolean,
+): SidebarSectionLists<T> {
+  return {
+    pinned: sections.pinned.filter(isWaiting),
+    active: sections.active.filter(isWaiting),
+    working: sections.working.filter(isWaiting),
+    snoozed: sections.snoozed.filter(isWaiting),
+    settled: sections.settled.filter(isWaiting),
+  };
+}
+
+/**
+ * The listed rows that carry a dispatch decision. A decision on a thread the sidebar does not
+ * list (a delegated child) belongs to its nearest listed ancestor, found through `parentKey`.
+ */
+export function resolveSidebarDecisionRowKeys(input: {
+  readonly threads: ReadonlyArray<{ readonly key: string; readonly parentKey: string | null }>;
+  readonly decisionThreadKeys: ReadonlySet<string>;
+  readonly isListed: (key: string) => boolean;
+}): ReadonlySet<string> {
+  const parentByKey = new Map(input.threads.map((thread) => [thread.key, thread.parentKey]));
+  const rows = new Set<string>();
+  for (const decisionKey of input.decisionThreadKeys) {
+    const visited = new Set<string>();
+    let key: string | null = decisionKey;
+    while (key !== null && parentByKey.has(key) && !visited.has(key)) {
+      if (input.isListed(key)) {
+        rows.add(key);
+        break;
+      }
+      visited.add(key);
+      key = parentByKey.get(key) ?? null;
+    }
+  }
+  return rows;
 }
 
 /**
