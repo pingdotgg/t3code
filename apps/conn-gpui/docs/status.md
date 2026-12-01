@@ -4,6 +4,10 @@
 
 Keep this file accurate. Update it whenever a milestone lands, a proof passes, or a blocker is found.
 
+## Orbit Panel development relay on panel-dev
+
+The mounted Orbit Panel can select project 89 / instance 4197 through its authenticated desktop bridge. The selection binds one browser to a fixed Nodes read and expires after 120 seconds if no browser pairs. Explicitly closing the Orbit tab revokes its Nodes session even while the shared web host stays mounted; switching tabs keeps the session alive. Native input, the panel origin and its existing device grant authorize the operation. On nick, an HTTPS probe in the mounted panel selected and paired in one gesture. The 4197 browser rendered 16 rows with a matching receipt, then refused a new read after detach. Suspending the native process with a read pending expired the lease and cleared the screen. The standalone Nodes Relay add-on is a test fixture. The embedded target picker belongs to the Orbit Panel project.
+
 ## Approved desktop panel reference, 25 November 2026
 
 The desktop reference is `apps/lab-gpui` at `b4f0ac5512b823431dea8cca12eb84ace6502e21`. The native VM captured MCP and Database at 1440 × 900. Both search controls line up with their 32px list rows, with 6px below search and 2px between rows. Database result rows and MCP log entries use 10px vertical padding. A real SQLite query returned 23. A stdio MCP tool read the same database. Overview displayed its declared field and whole-input examples. A second stdio session verified all four hint pills.

@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  font: 13px/1.5 system-ui;
+  background: var(--background, Canvas);
+  color: var(--foreground, CanvasText);
+}
+body {
+  margin: 16px;
+}
+h1 {
+  font-size: 15px;
+}
+label,
+output {
+  display: block;
+}
+input,
+button {
+  font: inherit;
+  border: 1px solid var(--border, ButtonBorder);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0 12px;
+}
+output {
+  overflow-wrap: anywhere;
+  user-select: all;
+}

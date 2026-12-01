@@ -224,6 +224,7 @@ impl WebPanelConfig {
             self.requests_store.clone()
         };
         WebBridgeConfig {
+            orbit_panel: self.id == "orbit",
             static_roots,
             capabilities,
             allowed_origins: self.remote_bridge_origin().into_iter().collect(),
@@ -676,23 +677,33 @@ impl WebPanelHost {
             surface.set_navigation_origin(super::addons::origin_of_url(&surface_url_origin));
             surface
         });
-        let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| match event {
-            SurfaceEvent::PageLoaded { url } => {
-                this.page_loaded = true;
-                this.address = Some(url.clone());
-                this.push_bridge(url, cx);
-                this.push_theme(cx);
-                this.push_context(cx);
-                this.flush_pending_tool_calls(cx);
-                this.sync_preview_handles(cx);
-                cx.emit(WebPanelEvent::PageChanged);
+        let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| {
+            #[cfg(feature = "panel-api")]
+            if let Some(nodes) = this.bridge.as_ref().and_then(|b| b.nodes.as_ref()) {
+                match event {
+                    SurfaceEvent::UserInput => nodes.user_input(),
+                    SurfaceEvent::PageLoaded { .. } => nodes.revoke("Panel navigated"),
+                    _ => {}
+                }
             }
-            SurfaceEvent::AddressChanged { url } => this.address_changed(url, cx),
-            SurfaceEvent::OpenTab(request) => cx.emit(WebPanelEvent::OpenTab {
-                url: request.url.clone(),
-                background: request.background,
-            }),
-            SurfaceEvent::Message(_) | SurfaceEvent::UserInput => {}
+            match event {
+                SurfaceEvent::PageLoaded { url } => {
+                    this.page_loaded = true;
+                    this.address = Some(url.clone());
+                    this.push_bridge(url, cx);
+                    this.push_theme(cx);
+                    this.push_context(cx);
+                    this.flush_pending_tool_calls(cx);
+                    this.sync_preview_handles(cx);
+                    cx.emit(WebPanelEvent::PageChanged);
+                }
+                SurfaceEvent::AddressChanged { url } => this.address_changed(url, cx),
+                SurfaceEvent::OpenTab(request) => cx.emit(WebPanelEvent::OpenTab {
+                    url: request.url.clone(),
+                    background: request.background,
+                }),
+                SurfaceEvent::Message(_) | SurfaceEvent::UserInput => {}
+            }
         });
 
         Self {
@@ -857,12 +868,27 @@ impl WebPanelHost {
         if self.context == context {
             return;
         }
+        #[cfg(feature = "panel-api")]
+        if let Some(nodes) = self.bridge.as_ref().and_then(|b| b.nodes.as_ref()) {
+            nodes.revoke("Panel context changed");
+        }
         if let Some(bridge) = &self.bridge {
             bridge.set_requests_scope(context.project_id.as_deref());
         }
         self.context = context;
         if self.page_loaded {
             self.push_context(cx);
+        }
+    }
+
+    pub(super) fn tab_closed(&self) {
+        #[cfg(feature = "panel-api")]
+        if let Some(nodes) = self
+            .bridge
+            .as_ref()
+            .and_then(|bridge| bridge.nodes.as_ref())
+        {
+            nodes.revoke("Panel closed");
         }
     }
 
@@ -1002,6 +1028,95 @@ impl Render for WebPanelHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "panel-api")]
+    #[gpui_kit::test]
+    fn closing_orbit_revokes_nodes_but_switching_tabs_preserves_selection(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::super::RightPanel;
+        use conn_state::{PanelSurface, RightPanelTab};
+
+        let tokens = Tokens::derive(&conn_theme::theme_by_id("dark-ocean").unwrap());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_kit_theme(&tokens, cx);
+        });
+        let (panel, _) = cx.add_window_view(|window, cx| {
+            let mut panel = RightPanel::new(tokens.clone(), None, window, cx);
+            let context = panel.web_panel_context();
+            let host = cx.new(|cx| {
+                WebPanelHost::new(
+                    WebPanelConfig {
+                        id: "orbit".into(),
+                        label: "Orbit".into(),
+                        external_url: Some("https://panel-dev.orbit-panel.test:5173".into()),
+                        static_root: None,
+                        capabilities: vec![CAPABILITY_ORBIT_GATEWAY.into()],
+                        requests_store: None,
+                    },
+                    tokens.clone(),
+                    context,
+                    window,
+                    cx,
+                )
+            });
+            panel.addon_hosts.insert("orbit".into(), host);
+            panel
+        });
+        let relay = panel.read_with(cx, |panel, cx| {
+            panel.addon_hosts["orbit"]
+                .read(cx)
+                .bridge
+                .as_ref()
+                .unwrap()
+                .nodes
+                .as_ref()
+                .unwrap()
+                .clone()
+        });
+        let orbit = PanelSurface::Kind(RightPanelTab::Addon("orbit".into()));
+        for shell_close in [false, true] {
+            panel.update(cx, |panel, cx| panel.set_surface(&orbit, cx));
+            relay.user_input();
+            let selected = relay
+                .command(
+                    "/api/desktop-nodes/select",
+                    br#"{"projectId":89,"instanceId":4197}"#,
+                    "http://127.0.0.1:12345",
+                )
+                .unwrap();
+            panel.update(cx, |panel, cx| panel.set_tab(RightPanelTab::Files, cx));
+            assert_eq!(
+                serde_json::to_value(relay.status()).unwrap()["state"],
+                "awaitingBrowser"
+            );
+            panel.update(cx, |panel, cx| {
+                if shell_close {
+                    panel.close_surface(&orbit, cx);
+                } else {
+                    panel.close_tab(&orbit, cx);
+                }
+                assert!(panel.addon_hosts.contains_key("orbit"));
+            });
+            let status = serde_json::to_value(relay.status()).unwrap();
+            assert_eq!(status["state"], "detached");
+            assert_eq!(status["reason"], "Panel closed");
+            let pair = serde_json::to_vec(&json!({
+                "selectionId": serde_json::to_value(selected).unwrap()["selectionId"],
+                "browserId": uuid::Uuid::new_v4()
+            }))
+            .unwrap();
+            assert_eq!(
+                relay
+                    .command("/api/desktop-nodes/pair", &pair, "http://127.0.0.1:12345")
+                    .err()
+                    .unwrap()
+                    .0,
+                409
+            );
+        }
+    }
 
     #[test]
     fn theme_payload_includes_all_required_conn_css_variables() {
@@ -1261,6 +1376,39 @@ mod tests {
         let bundled = config(None).bridge_config();
         assert!(bundled.static_roots.contains_key("orbit"));
         assert!(bundled.allowed_origins.is_empty());
+    }
+
+    #[test]
+    fn bridge_config_scopes_nodes_by_id_and_preserves_saved_requests() {
+        let store = std::path::PathBuf::from("/tmp/requests.json");
+        for id in ["orbit", "api", "other", "orbit-other", "Orbit"] {
+            for (url, requests, origin) in [
+                (None, Some(store.clone()), None),
+                (
+                    Some("http://127.0.0.1:5173/panel"),
+                    Some(store.clone()),
+                    Some("http://127.0.0.1:5173"),
+                ),
+                (
+                    Some("https://orbit-panel.test/panel"),
+                    None,
+                    Some("https://orbit-panel.test"),
+                ),
+            ] {
+                let bridge = WebPanelConfig {
+                    id: id.into(),
+                    label: id.into(),
+                    external_url: url.map(str::to_owned),
+                    static_root: None,
+                    capabilities: vec![CAPABILITY_ORBIT_GATEWAY.into()],
+                    requests_store: Some(store.clone()),
+                }
+                .bridge_config();
+                assert_eq!(bridge.orbit_panel, id == "orbit");
+                assert_eq!(bridge.requests_store, requests);
+                assert_eq!(bridge.requests_origin.as_deref(), origin);
+            }
+        }
     }
 
     #[test]

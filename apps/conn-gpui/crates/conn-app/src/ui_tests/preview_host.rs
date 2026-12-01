@@ -290,6 +290,7 @@ fn a_threads_web_panel_registers_as_a_desktop_tab(cx: &mut TestAppContext) {
         root_dir: None,
         entry_rel_path: None,
         synced: false,
+        bundled: false,
     };
     let tab = conn_state::RightPanelTab::Addon("gateway-demo".to_owned());
     cx.update(|cx| {

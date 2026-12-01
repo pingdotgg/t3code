@@ -1,0 +1,30 @@
+{
+  "id": "nodes-relay",
+  "name": "Nodes Relay",
+  "icon": "plug",
+  "needsProject": false,
+  "entry": "panel/index.html",
+  "capabilities": ["orbit.gateway"],
+  "tools": [
+    {
+      "name": "nodes_attach",
+      "description": "Offer this desktop's Nodes read to the panel-dev browser ID. Give the desktop ID from nodes_status to the inner agent to confirm.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "browser": { "type": "string", "format": "uuid" } },
+        "required": ["browser"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "nodes_status",
+      "description": "Read pairing status and redacted receipt for this desktop session.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "nodes_detach",
+      "description": "Revoke the current offer or attachment immediately.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ]
+}

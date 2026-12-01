@@ -30,6 +30,8 @@ This repo is cleared to build, test, and run locally on this Mac (or in `nick-vm
 4. **One GUI verification at a time.** Only the orchestrator launches `conn-app` windows or captures screenshots, so concurrent sub-agents do not fight over window focus.
 5. **Never touch live `~/.t3/userdata`.** Always run `conn-server` (or the TS server) against a disposable temp `--state-dir` (or a read-only copied/migrated dev DB). Never connect tests to Nick's live server or credentials.
 
+Web-panel hosts can outlive closed tabs. Revoke their Nodes sessions on explicit tab close; switching tabs alone keeps them alive.
+
 ## Workspace boundaries (multi-agent safe)
 
 Keep crate boundaries strict so parallel sub-agents do not collide. The GPUI-free shared core (`conn-client`, `conn-orbit`, `conn-state`, `conn-theme`, `conn-ffi`) lives in the repo-root `crates/` workspace, which the iPhone app (`apps/ios`) also builds on; this workspace keeps the desktop-only crates (`apps/conn-gpui/crates/`). Paths below are repo-relative.

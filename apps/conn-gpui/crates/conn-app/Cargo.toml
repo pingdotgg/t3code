@@ -54,6 +54,9 @@ serde_json.workspace = true
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 tokio.workspace = true
 url.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+sha2.workspace = true
+uuid = { version = "=1.18.1", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Font weight axes and the weights a family has, read from CoreText (`fonts/axes.rs`). Already in
@@ -75,11 +78,11 @@ objc2-core-video = { version = "=0.3.2", default-features = false, features = ["
 libc = "0.2"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 conn-state = { workspace = true, features = ["testkit"] }
 conn-ui = { workspace = true, features = ["test-support"] }
 conn-wire.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
-tokio-tungstenite.workspace = true
 
 # The `#[ignore]`d screenshot tests build their own text system: libtest runs a test off the main
 # thread, and `current_platform(true)` needs the main thread on macOS.

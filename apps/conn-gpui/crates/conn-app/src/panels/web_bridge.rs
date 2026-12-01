@@ -53,6 +53,11 @@ pub(crate) struct StaticAddonRoot {
 /// Configuration for a [`WebBridge`] instance.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WebBridgeConfig {
+    #[cfg_attr(
+        all(not(feature = "panel-api"), not(test)),
+        expect(dead_code, reason = "Nodes sessions require panel-api")
+    )]
+    pub(crate) orbit_panel: bool,
     /// Registered add-on static roots keyed by add-on id.
     pub(crate) static_roots: HashMap<String, StaticAddonRoot>,
     /// Capabilities granted to callers holding this bridge's bearer token.
@@ -76,7 +81,10 @@ struct RequestsScope {
     held: HashSet<String>,
 }
 
-#[cfg_attr(not(feature = "panel-api"), allow(dead_code))]
+#[cfg_attr(
+    not(feature = "panel-api"),
+    expect(dead_code, reason = "Saved-request routes require panel-api")
+)]
 struct RequestsAccess {
     path: PathBuf,
     origin: String,
@@ -84,15 +92,23 @@ struct RequestsAccess {
 }
 
 struct BridgeState {
+    #[cfg(feature = "panel-api")]
+    nodes: Option<(super::nodes_relay::Relay, String)>,
     expected_token: Arc<str>,
     static_roots: HashMap<String, StaticAddonRoot>,
     capabilities: HashSet<String>,
     allowed_origins: HashSet<String>,
+    #[cfg_attr(
+        not(feature = "panel-api"),
+        expect(dead_code, reason = "Saved-request routes require panel-api")
+    )]
     requests: Option<RequestsAccess>,
 }
 
 /// Loopback HTTP bridge bound to `127.0.0.1:0`. Dropping it signals clean shutdown.
 pub(crate) struct WebBridge {
+    #[cfg(feature = "panel-api")]
+    pub(super) nodes: Option<super::nodes_relay::Relay>,
     port: u16,
     token: String,
     shutdown: Option<watch::Sender<bool>>,
@@ -114,6 +130,7 @@ impl WebBridge {
         let mut capabilities = HashSet::new();
         capabilities.insert(CAPABILITY_API_SEND.to_owned());
         Self::start_with_config(WebBridgeConfig {
+            orbit_panel: false,
             static_roots: HashMap::new(),
             capabilities,
             allowed_origins: HashSet::new(),
@@ -135,6 +152,9 @@ impl WebBridge {
             let _guard = crate::live::RT.enter();
             TcpListener::from_std(std_listener)?
         };
+        #[cfg(feature = "panel-api")]
+        let nodes = (config.orbit_panel && config.capabilities.contains(CAPABILITY_ORBIT_GATEWAY))
+            .then(super::nodes_relay::Relay::default);
         let own_origin = format!("http://127.0.0.1:{port}");
         let requests = config.requests_store.map(|path| RequestsAccess {
             path,
@@ -143,6 +163,10 @@ impl WebBridge {
         });
         let requests_scope = requests.as_ref().map(|access| Arc::clone(&access.scope));
         let state = Arc::new(BridgeState {
+            #[cfg(feature = "panel-api")]
+            nodes: nodes
+                .clone()
+                .map(|relay| (relay, format!("http://127.0.0.1:{port}"))),
             expected_token: Arc::from(token.as_str()),
             static_roots: config.static_roots,
             capabilities: config.capabilities,
@@ -170,6 +194,8 @@ impl WebBridge {
         });
 
         Ok(Self {
+            #[cfg(feature = "panel-api")]
+            nodes,
             port,
             token,
             shutdown: Some(shutdown_tx),
@@ -205,6 +231,10 @@ impl WebBridge {
 
 impl Drop for WebBridge {
     fn drop(&mut self) {
+        #[cfg(feature = "panel-api")]
+        if let Some(nodes) = &self.nodes {
+            nodes.revoke("Panel closed");
+        }
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(true);
         }
@@ -740,6 +770,51 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
     }
 
     let response = match (head.method.as_str(), head.path.as_str()) {
+        #[cfg(feature = "panel-api")]
+        (method, path) if path.starts_with("/api/desktop-nodes/") => {
+            let result = async {
+                let (relay, local) = state
+                    .nodes
+                    .as_ref()
+                    .ok_or((403, "Orbit Panel capability required"))?;
+                if !origin_ref.is_some_and(|o| {
+                    state.allowed_origins.contains(o)
+                        || (state.allowed_origins.is_empty() && o == local)
+                }) {
+                    return Err((403, "Mounted Orbit Panel origin required"));
+                }
+                match (method, path) {
+                    ("GET", "/api/desktop-nodes/status") => Ok(relay.status()),
+                    ("POST", _) if head.content_length <= 512 => {
+                        let body =
+                            read_exact_body(&mut stream, head.body_prefix, head.content_length)
+                                .await
+                                .ok_or((400, "Incomplete request"))?;
+                        relay.command(path, &body, local)
+                    }
+                    ("POST", _) => Err((413, "Request too large")),
+                    _ => Err((404, "Unknown Nodes relay control")),
+                }
+            }
+            .await;
+            match result {
+                Ok(status) => build_http_response(
+                    200,
+                    "OK",
+                    Some("application/json"),
+                    &cors,
+                    &serde_json::to_vec(&status)
+                        .unwrap_or_else(|_| json_error_body("Failed to serialize status")),
+                ),
+                Err((code, message)) => build_http_response(
+                    code,
+                    "Rejected",
+                    Some("application/json"),
+                    &cors,
+                    &json_error_body(message),
+                ),
+            }
+        }
         ("GET", "/health") => {
             let body = serde_json::to_vec(&serde_json::json!({
                 "ok": true,
@@ -1187,6 +1262,7 @@ mod tests {
             },
         );
         let bridge = WebBridge::start_with_config(WebBridgeConfig {
+            orbit_panel: false,
             static_roots,
             capabilities: HashSet::new(), // no api.send capability
             allowed_origins: HashSet::new(),
@@ -1464,6 +1540,124 @@ mod tests {
 
     #[cfg(feature = "panel-api")]
     #[test]
+    fn nodes_relay_requires_the_mounted_orbit_panel_bearer_origin_and_capability() {
+        let origin = "https://panel-dev.orbit-panel.test:5173";
+        for (is_orbit, has_grant, permitted) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let bridge = WebBridge::start_with_config(WebBridgeConfig {
+                orbit_panel: is_orbit,
+                static_roots: HashMap::new(),
+                capabilities: if has_grant {
+                    HashSet::from([CAPABILITY_ORBIT_GATEWAY.to_owned()])
+                } else {
+                    HashSet::new()
+                },
+                allowed_origins: HashSet::from([origin.to_owned()]),
+                requests_store: None,
+                requests_origin: None,
+            })
+            .unwrap();
+            crate::live::RT.block_on(async {
+                let client = reqwest::Client::new();
+                let url = format!("{}/api/desktop-nodes", bridge.url());
+                let get =
+                    |origin: &str| client.get(format!("{url}/status")).header("Origin", origin);
+                assert_eq!(get(origin).send().await.unwrap().status(), 401);
+                assert_eq!(
+                    get("https://elsewhere.test")
+                        .bearer_auth(bridge.token())
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    403
+                );
+                assert_eq!(
+                    client
+                        .get(format!("{url}/status"))
+                        .bearer_auth(bridge.token())
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    403
+                );
+                let r = get(origin)
+                    .bearer_auth(bridge.token())
+                    .send()
+                    .await
+                    .unwrap();
+                if !permitted {
+                    assert_eq!(r.status(), 403);
+                    return;
+                }
+                assert_eq!(
+                    r.json::<serde_json::Value>().await.unwrap()["state"],
+                    "detached"
+                );
+                let select = || {
+                    client
+                        .post(format!("{url}/select"))
+                        .header("Origin", origin)
+                        .bearer_auth(bridge.token())
+                        .json(&serde_json::json!({"projectId":89,"instanceId":4197}))
+                };
+                assert_eq!(select().send().await.unwrap().status(), 403);
+                bridge.nodes.as_ref().unwrap().user_input();
+                assert_eq!(
+                    select()
+                        .send()
+                        .await
+                        .unwrap()
+                        .json::<serde_json::Value>()
+                        .await
+                        .unwrap()["state"],
+                    "awaitingBrowser"
+                );
+                let detach = || {
+                    client
+                        .post(format!("{url}/detach"))
+                        .header("Origin", origin)
+                        .bearer_auth(bridge.token())
+                };
+                for invalid in ["", "null", "[]", r#"{"extra":true}"#, "{broken"] {
+                    assert_eq!(detach().body(invalid).send().await.unwrap().status(), 400);
+                }
+                assert_eq!(
+                    detach()
+                        .body(" ".repeat(513))
+                        .send()
+                        .await
+                        .unwrap()
+                        .status(),
+                    413
+                );
+                assert_eq!(
+                    get(origin)
+                        .bearer_auth(bridge.token())
+                        .send()
+                        .await
+                        .unwrap()
+                        .json::<serde_json::Value>()
+                        .await
+                        .unwrap()["state"],
+                    "awaitingBrowser"
+                );
+                let detached = detach().body("{}").send().await.unwrap();
+                assert_eq!(detached.status(), 200);
+                let status = detached.json::<serde_json::Value>().await.unwrap();
+                assert_eq!(status["state"], "detached");
+                assert_eq!(status["reason"], "Detached");
+                assert!(status["selectionId"].is_null());
+            });
+        }
+    }
+
+    #[cfg(feature = "panel-api")]
+    #[test]
     fn orbit_gateway_capability_restricts_targets_and_allows_panel_cors_origin() {
         let mut capabilities = HashSet::new();
         capabilities.insert(CAPABILITY_ORBIT_GATEWAY.to_owned());
@@ -1471,6 +1665,7 @@ mod tests {
         allowed_origins.insert("https://orbit-panel.test".to_owned());
 
         let bridge = WebBridge::start_with_config(WebBridgeConfig {
+            orbit_panel: false,
             static_roots: HashMap::new(),
             capabilities,
             allowed_origins,
