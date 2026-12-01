@@ -1,4 +1,4 @@
-import { AuthFilesystemReadScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
   sessionAtom: {},
   searchEntriesAtom: {},
   pendingSearchAtom: {},
+  pullRequestListAtom: {},
   searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
+  pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
   listRefs: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -24,7 +26,9 @@ vi.mock("./presentation", () => ({
     presentation: { connection: { phase: "connected", error: null } },
   }),
 }));
-vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
+vi.mock("./pull-requests", () => ({
+  composerPullRequests: { list: mocks.pullRequestList },
+}));
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
@@ -39,7 +43,9 @@ vi.mock("./query", () => ({
         ? sessionData
         : atom === mocks.searchEntriesAtom
           ? searchEntriesData
-          : null,
+          : atom === mocks.pullRequestListAtom
+            ? pullRequestListData
+            : null,
     error: null,
     isPending: atom === mocks.pendingSearchAtom,
     refresh: () => {},
@@ -48,9 +54,41 @@ vi.mock("./query", () => ({
 
 const sessionData = { authenticated: true, scopes: [AuthFilesystemReadScope] };
 const searchEntriesData = { entries: [{ path: "src/only-in-original.ts", kind: "file" }] };
+const pullRequestListData = {
+  entries: [
+    {
+      projectId: ProjectId.make("project-1"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 7,
+      url: "https://github.com/owner/repo/pull/7",
+      title: "Fix caf\u00e9",
+      headBranch: "fix/cafe",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      updatedAt: "2026-07-02T00:00:00Z",
+    },
+    {
+      projectId: ProjectId.make("project-1"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 8,
+      url: "https://github.com/owner/repo/pull/8",
+      title: "Έλεγχος σύνδεσης",
+      headBranch: "fix/connection",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      updatedAt: "2026-07-02T00:00:00Z",
+    },
+  ],
+  errors: [],
+};
 
 import {
   useComposerPathSearch,
+  useComposerPullRequestSearch,
   usePaginatedBranches,
   type ComposerPathSearchTarget,
 } from "./queries";
@@ -315,4 +353,32 @@ it("keeps the shown branches while a new search is pending, but not for another 
   expect(current!.refs.map((ref) => ref.name)).toEqual(["/repo-all"]);
   render("/other", "fe");
   expect(current!.data).toBeNull();
+});
+
+it.each([
+  ["cafe\u0301", 7],
+  ["έλεγχοσ", 8],
+])("matches project pull requests in the composer for query %s", (query, number) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  const root = createRoot(document.createElement("div"));
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    },
+  };
+  let latest: ReturnType<typeof useComposerPullRequestSearch> | null = null;
+  function Probe({ query }: { readonly query: string }) {
+    latest = useComposerPullRequestSearch({
+      environmentId: target.environmentId,
+      projectId: ProjectId.make("project-1"),
+      repository: "owner/repo",
+      query,
+    });
+    return null;
+  }
+  act(() => root.render(<Probe query={query} />));
+  act(() => vi.advanceTimersByTime(180));
+  expect(latest!.entries.map((entry) => entry.number)).toEqual([number]);
 });

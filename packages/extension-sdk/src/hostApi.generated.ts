@@ -357,6 +357,7 @@ export type Wire41 = {
     | "usage_limited"
     | "budget_limited"
     | "complete";
+  readonly resumeOnWake?: true | undefined;
   readonly tokensUsed?: Wire20;
   readonly tokenBudget?: number | null | undefined;
   readonly timeUsedSeconds?: Wire20;
@@ -1912,6 +1913,15 @@ export type Wire176 = {
         readonly type: "http";
         readonly url: string;
         readonly headers?: globalThis.ReadonlyArray<Wire177> | undefined;
+        readonly oauth?: {
+          readonly clientId: string;
+          readonly clientSecret?: {
+            readonly value?: Wire33;
+            readonly sensitive?: Wire7;
+            readonly valueRedacted?: boolean;
+            readonly storedAs?: { readonly server: string };
+          };
+        };
       };
 };
 
