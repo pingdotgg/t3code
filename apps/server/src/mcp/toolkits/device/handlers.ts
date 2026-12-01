@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
@@ -246,9 +247,7 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
           (!thread ||
             // Work the thread resumes after keeps the device; a dev server left running does not.
             (thread.activeRunId === null &&
-              !thread.pendingBackgroundTasks?.some(
-                (task) => task.kind === "subagent" || task.awaited,
-              )))
+              !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])))
         );
       }),
     );

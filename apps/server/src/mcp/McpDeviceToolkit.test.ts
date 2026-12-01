@@ -537,6 +537,7 @@ describe("device targeting across hosts", () => {
       const idle = ThreadId.make("thread-idle");
       const gone = ThreadId.make("thread-deleted");
       const running = ThreadId.make("thread-running");
+      const waking = ThreadId.make("thread-waking");
       const released: Array<string> = [];
       return run(
         [],
@@ -547,13 +548,13 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Thread 'Fix login' (thread-running) also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
             );
           }),
         {
           agentClaims: (opened) =>
             Effect.succeed(
-              [idle, gone, running].map((holder) => ({
+              [idle, gone, running, waking].map((holder) => ({
                 ...session(opened.hostId, opened.deviceId, "ios"),
                 threadId: holder,
               })),
@@ -579,7 +580,17 @@ describe("device targeting across hosts", () => {
                     { kind: "command" as const, taskId: "task-1", description: "vp run dev" },
                   ],
                 }
-              : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
+              : id === waking
+                ? {
+                    ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+                    status: "idle" as const,
+                    title: "Nightly check",
+                    // A scheduled wakeup resumes the thread, so it keeps the device.
+                    pendingBackgroundTasks: [
+                      { kind: "background_task" as const, taskId: "claude-scheduled-wakeup" },
+                    ],
+                  }
+                : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
       );
     },
   );
