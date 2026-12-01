@@ -21,6 +21,7 @@ import {
   KinMemberId,
   KinMessageId,
   KinFinanceRpcs,
+  type KinListDefinition,
   KinOrgId,
   KinPersonId,
   KinRecordId,
@@ -5815,6 +5816,31 @@ it.effect("K251 marks a renamed list by the bank rows it holds, so a lead reads 
       ],
       ["not_found", 0, []],
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("only the current bank register carries the marker, not Kin's archived own list", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const definition = JSON.stringify(presetDefinition("expenses", "GBP"));
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+      created_at, archived_at, definition_json, bank_register)
+      VALUES (${orgId}, 'bank_transactions', 'Archived canonical', 'BNK', 0, 0, 1, ${definition}, 0),
+        (${orgId}, 'ledger', 'Active register', 'LDG', 0, 0, NULL, ${definition}, 1)`;
+    assert.strictEqual((yield* findBankList(orgId))?.id, "ledger");
+    const marked = (read: { readonly lists: ReadonlyArray<KinListDefinition> }) =>
+      read.lists.filter((one) => one.bankRegister === true).map((one) => one.list);
+    assert.deepStrictEqual(marked(yield* OwnerMoney.lists([owner], { orgId, archived: true })), [
+      "ledger",
+    ]);
+    for (const list of ["bank_transactions", "ledger"]) {
+      const def = (yield* OwnerMoney.lists([owner], { orgId, archived: true })).lists.find(
+        (one) => one.list === list,
+      )!;
+      const stored = yield* OwnerMoney.updateList([owner], { orgId, list, rev: def.rev });
+      assert.strictEqual(stored.bankRegister, list === "ledger" ? true : undefined);
+    }
   }).pipe(Effect.provide(layer)),
 );
 

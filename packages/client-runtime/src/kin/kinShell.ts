@@ -245,6 +245,10 @@ export function kinSectionOf(of: KinListOf | { readonly key: string }) {
   return id ?? null;
 }
 
+/** A list's section, opened by a link: by its definition once the page has it, else by its id. */
+export const kinListSectionOf = (list: string, defs: ReadonlyArray<KinListOf>) =>
+  kinSectionOf(defs.find((def) => def.list === list) ?? { list });
+
 /** Whether a list shows while its section is off: a list that belongs to none always does. */
 export function kinSectionListed(shell: KinShell | null | undefined, list: string | KinListOf) {
   const id = kinSectionOf(typeof list === "string" ? { list } : list);

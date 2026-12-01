@@ -71,24 +71,24 @@ const definition = (currency: string): StoredDefinition => ({
 const PREFIXES = ["BNK", "BTX", "BANK", "BKTX"];
 
 /**
- * The company's bank register: the list Kin marked as it (`ensureBankList`), else Kin's own id.
- * Read only, so there may be none yet. Its name is just a name: renamed, it is still the bank.
- */
-export const findBankList = Effect.fn("KinBankList.find")(function* (orgId: KinOrgId) {
-  const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
-    WHERE org_id = ${orgId} AND built_in = 0
-      AND (bank_register = 1 OR register_id = ${BANK_LIST_ID})
-    ORDER BY bank_register DESC LIMIT 1`;
-  return row === undefined ? undefined : yield* listDef(orgId, row.id);
-});
-
-/**
  * A list Kin may take as the bank: the company's own, never a team list, which is the team's.
  * K251 repeats this in its own SQL; a migration test runs the same lists through both.
  */
 const bankCandidate = (sql: SqlClient.SqlClient) =>
   sql`built_in = 0 AND json_type(definition_json, '$.team') IS NOT 'true'`;
+
+/**
+ * The company's bank register: the list Kin marked as it (`ensureBankList`), else Kin's own id
+ * when Kin may take it. Read only, so there may be none yet. Renamed, it is still the bank.
+ */
+export const findBankList = Effect.fn("KinBankList.find")(function* (orgId: KinOrgId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
+    WHERE org_id = ${orgId} AND built_in = 0
+      AND (bank_register = 1 OR (register_id = ${BANK_LIST_ID} AND ${bankCandidate(sql)}))
+    ORDER BY bank_register DESC LIMIT 1`;
+  return row === undefined ? undefined : yield* listDef(orgId, row.id);
+});
 
 /**
  * With nothing marked yet, the owner's own list by the bank's name that Kin takes as it: live

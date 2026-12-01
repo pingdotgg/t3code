@@ -14,7 +14,7 @@ import { kinTaskProjectsAllowed } from "@t3tools/client-runtime/kin/kinWorkClien
 import {
   kinSectionNamed,
   kinSectionNamedWords,
-  kinSectionOf,
+  kinListSectionOf,
   kinSectionOffLine,
 } from "@t3tools/client-runtime/kin/kinShell";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -513,7 +513,7 @@ function KinWorkItemBody(props: ItemTarget) {
   if (item.list !== undefined) {
     const read = kinWorkItemView(item, names, now, KIN_RECORD_CHANGES_CAP, place);
     // A record of a section that is off, opened by its link, says so.
-    const section = kinSectionOf({ list: item.list });
+    const section = kinListSectionOf(item.list, kinListsOf(lists));
     const offLine = section === null ? null : kinSectionOffLine(shell, section, ownerLevel);
     return (
       <KinWorkFrame title={listName} onBack={back} scrollRef={scrollRef}>

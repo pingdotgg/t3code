@@ -46,9 +46,9 @@ import { KinRecords } from "./KinRecords.ts";
 import { dates as datesView, moneySummary } from "./moneyViews.ts";
 import { found, ownerWriter, placeRefusals, theOwner } from "./ownerWork.ts";
 import { chatLinksFor, iso, workFailure } from "./recordRows.ts";
+import { findBankList } from "./statements/bankList.ts";
 import {
   allLists,
-  bankRegisters,
   checkWatch,
   encodeDefinition,
   type FieldDef,
@@ -83,8 +83,8 @@ export const lists = Effect.fn("KinMoney.lists")(function* (
   const shared = team === undefined ? new Set<string>() : yield* teamLists(input.orgId);
   if (refused.money && shared.size === 0) return yield* noMoney;
   const all = yield* allLists(input.orgId);
-  // Only owner-level readers learn which list is the bank's; a teammate never gets that list.
-  const banks = team === undefined ? yield* bankRegisters(input.orgId) : new Set<string>();
+  // Only owner-level readers learn which list statements go to; a teammate never gets that list.
+  const bank = team === undefined ? (yield* findBankList(input.orgId))?.id : undefined;
   const open = yield* openCounts(
     input.orgId,
     team === undefined ? KIN_OWNER_LEVEL : viewerOfPeople([team]),
@@ -104,7 +104,7 @@ export const lists = Effect.fn("KinMoney.lists")(function* (
           shared.has(def.id) ||
           (!refused.money && def.builtIn === null && open.has(def.id)),
       )
-      .map((def) => toDefinition(def, open.get(def.id) ?? 0, input.accept, banks.has(def.id))),
+      .map((def) => toDefinition(def, open.get(def.id) ?? 0, input.accept, def.id === bank)),
     billToByName: true,
   };
 }, workFailure);
@@ -271,7 +271,7 @@ export const updateList = Effect.fn("KinMoney.updateList")(function* (
         stored,
         (yield* openCounts(input.orgId, KIN_OWNER_LEVEL)).get(def.id) ?? 0,
         input.accept,
-        yield* isBankRegister(input.orgId, def.id),
+        (yield* findBankList(input.orgId))?.id === def.id,
       );
     }),
   );

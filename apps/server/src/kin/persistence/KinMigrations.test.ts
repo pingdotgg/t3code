@@ -3166,7 +3166,11 @@ describe("Kin migrations", () => {
       const { presetDefinition } = yield* Effect.promise(() => import("../work/registers.ts"));
       const preset = presetDefinition("expenses", "INR");
       const shapes: ReadonlyArray<
-        readonly [string, { builtIn?: number; archived?: number; team?: boolean }, boolean]
+        readonly [
+          string,
+          { builtIn?: number; archived?: number; team?: boolean; kinsTeam?: true },
+          boolean,
+        ]
       > = [
         ["plain", {}, true],
         ["archived", { archived: 5 }, true],
@@ -3174,6 +3178,8 @@ describe("Kin migrations", () => {
         ["team", { team: true }, false],
         ["archived-team", { team: true, archived: 5 }, false],
         ["built-in", { builtIn: 1 }, false],
+        // A team-shaped list with Kin's own id is no more the bank than any team list.
+        ["beside-kins-team", { kinsTeam: true }, true],
       ];
       for (const [org, shape] of shapes) {
         yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES (${org}, ${org}, 1)`;
@@ -3183,6 +3189,10 @@ describe("Kin migrations", () => {
         yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
           created_at, archived_at, definition_json) VALUES (${org}, 'ledger', 'Bank transactions',
           'LDG', ${shape.builtIn ?? 0}, 1, ${shape.archived ?? null}, ${definition})`;
+        if (shape.kinsTeam)
+          yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+            created_at, definition_json) VALUES (${org}, 'bank_transactions', 'Kin ledger', 'BNK',
+            0, 1, ${JSON.stringify({ ...preset, team: true, teamSince: 0 })})`;
       }
       const runtime: Array<boolean> = [];
       for (const [org] of shapes)
@@ -3194,8 +3204,8 @@ describe("Kin migrations", () => {
       const migrated: Array<boolean> = [];
       for (const [org] of shapes)
         migrated.push(
-          (yield* sql`SELECT 1 FROM kin_registers WHERE org_id = ${org} AND bank_register = 1`)
-            .length === 1,
+          (yield* sql`SELECT 1 FROM kin_registers WHERE org_id = ${org}
+            AND register_id = 'ledger' AND bank_register = 1`).length === 1,
         );
       const expected = shapes.map(([, , taken]) => taken);
       assert.deepStrictEqual([runtime, migrated], [expected, expected]);
