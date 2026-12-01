@@ -1129,9 +1129,9 @@ export function terminalOutputCollapseRedraws(text: string): string {
     : text;
 }
 
-const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
-const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
-const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
+const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
@@ -1240,9 +1240,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
         if (!replayEdits) continue;
-        const [, params, intermediates, command] = csi;
-        if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
-        const [first, second] = params!.split(";", 2).map(Number);
+        const [, rawParams, intermediates, command] = csi;
+        const params = rawParams!.replaceAll("\0", "");
+        if (intermediates || !/^[\d;]*$/u.test(params)) continue;
+        const [first, second] = params.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
@@ -1264,7 +1265,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         continue;
       }
       const esc = point === 0x1b;
-      const introducer = line[index + 1] ?? "";
+      let introducerIndex = index + 1;
+      while (esc && line[introducerIndex] === "\0") introducerIndex += 1;
+      const introducer = line[introducerIndex] ?? "";
       const osc = point === 0x9d || (esc && introducer === "]");
       if (
         osc ||
@@ -1275,7 +1278,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
       ) {
         const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
-        end.lastIndex = index + (esc ? 2 : 1);
+        end.lastIndex = esc ? introducerIndex + 1 : index + 1;
         const terminator = end.exec(line);
         // A bare ESC interrupts the string and begins the next command.
         index =
@@ -1283,8 +1286,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
         else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
-        const size = escapeLength(line, index);
-        index = size === -1 ? line.length : index + size;
+        const escapeStart = introducerIndex - 1;
+        const size = escapeLength(line, escapeStart);
+        index = size === -1 ? line.length : escapeStart + size;
       } else index += 1;
       skipControl(start, index);
       continue;
