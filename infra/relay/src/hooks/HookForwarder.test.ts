@@ -498,6 +498,28 @@ describe("HookForwarder", () => {
       const server = spans.find((span) => span.kind === "server");
       expect(server?.attributes.get("url.path")).toBe(`/v1/hooks/${endpointKey}/hook-1/redacted`);
 
+      // The router matches the static path in any case, so the redaction does too.
+      spans.length = 0;
+      const recased = yield* traceRelayHttpRequestWith(
+        handler,
+        Layer.succeed(Tracer.Tracer, tracer),
+      ).pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request(`https://relay.test/V1/Hooks/${endpointKey}/hook-1/super-secret-token`, {
+              method: "POST",
+              body: "{}",
+            }),
+          ),
+        ),
+      );
+      expect(recased.status).toBe(200);
+      yield* Effect.yieldNow;
+      expect(
+        spans.flatMap((span) => Array.from(span.attributes.values(), String)).join("\n"),
+      ).not.toContain("super-secret-token");
+
       spans.length = 0;
       const failing = makeHarness({
         execute: (request) =>

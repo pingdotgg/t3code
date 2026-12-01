@@ -61,7 +61,9 @@ const DROPPED_REQUEST_HEADERS = new Set([
 ]);
 const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-"];
 
-export const isRelayHookPath = (url: string): boolean => url.startsWith(RELAY_HOOK_PATH_PREFIX);
+// The router matches static path segments case-insensitively.
+export const isRelayHookPath = (url: string): boolean =>
+  url.slice(0, RELAY_HOOK_PATH_PREFIX.length).toLowerCase() === RELAY_HOOK_PATH_PREFIX;
 
 export const redactRelayHookUrl = (url: string): string => {
   const path = url.split("?", 1)[0] ?? url;
