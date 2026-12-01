@@ -233,7 +233,7 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
-import { FORK_QUESTIONS_PROMPT, ForkQuestionsButton } from "./ForkQuestionsButton"; // fork: questions-button
+import { ForkQuestionsButton, forkQuestionsPrompt } from "./ForkQuestionsButton"; // fork: questions-button
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -2569,8 +2569,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const submitCitationAndSendStable = useStableCallback(submitCitationAndSend);
   // fork: questions-button
   const sendQuestionsPrompt = () => {
-    promptRef.current = FORK_QUESTIONS_PROMPT;
-    setPrompt(FORK_QUESTIONS_PROMPT);
+    const questionsPrompt = forkQuestionsPrompt(activeThread?.botId);
+    promptRef.current = questionsPrompt;
+    setPrompt(questionsPrompt);
     submitCitationAndSend();
   };
   // A question took the editor while a citation comment was
@@ -4230,6 +4231,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {!activePendingProgress && !dictationTakesFooter ? (
                   <div className="me-2">
                     <ForkQuestionsButton
+                      bot={Boolean(activeThread?.botId)}
                       disabled={composerSendState.hasSendableContent || isSendBusy}
                       onSend={sendQuestionsPrompt}
                     />
