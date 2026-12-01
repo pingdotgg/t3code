@@ -342,7 +342,8 @@ describe("ExpandedImageDialog", () => {
         buttons: type === "mouseReleased" ? 0 : 1,
         clickCount: 1,
       });
-    const next = screen.getByRole("button", { name: "Next media" });
+    // The redesign moves between media with its thumbnail strip.
+    const next = screen.getByRole("option", { name: "other.png (2/2)" });
     let pointerId = -1;
     svg.addEventListener(
       "gotpointercapture",
