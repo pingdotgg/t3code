@@ -2072,6 +2072,61 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
     }),
 );
 
+it.effect.each(["departing", "departed"] as const)("keeps setup stopped when %s", (state) =>
+  Effect.gen(function* () {
+    const fetchEntered = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      fetchWorktreeBaseCommit: () =>
+        Deferred.succeed(fetchEntered, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId, projection } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:moved-setup",
+          thread: "thread:launch:moved-setup",
+          message: "First message",
+          workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+        }),
+      );
+      const runId = projection.runs[0]!.id;
+      yield* Deferred.await(fetchEntered);
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:moved-setup:stop"),
+        threadId,
+      });
+      yield* threads.dispatch({
+        type: "thread.handoff.update",
+        threadId,
+        commandId: CommandId.make("command:moved-setup:handoff"),
+        expected: null,
+        handoff: {
+          handoffId: "test-move",
+          environmentId: EnvironmentId.make("box"),
+          label: "Box",
+          ...(state === "departed"
+            ? { state, threadId: ThreadId.make("thread:destination") }
+            : { state, projectId }),
+        },
+      });
+
+      const error = yield* launches
+        .retryPreparation({
+          commandId: CommandId.make("command:moved-setup:retry"),
+          threadId,
+          runId,
+        })
+        .pipe(Effect.flip);
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      assert.equal(runs[0]?.status, "interrupted");
+      assert.equal(error._tag, "OrchestratorThreadMovedError");
+      assert.include(error, { state, label: "Box" });
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("returns from prepareRun without retrying a scheduling failure", () =>
   Effect.gen(function* () {
     const rejected = yield* Deferred.make<void>();

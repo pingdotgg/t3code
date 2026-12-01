@@ -292,6 +292,85 @@ describe("ExpandedImageDialog", () => {
   });
 
   it.each([
+    { moves: false, strokes: 0 },
+    { moves: true, strokes: 1 },
+  ])("finishes a stroke on capture release with movement: $moves", async ({ moves, strokes }) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 120;
+    canvas.height = 80;
+    const src = canvas.toDataURL();
+    const file = new File([], "shot.png", { type: "image/png" });
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          images: [
+            {
+              src,
+              name: file.name,
+              edit: { file, name: file.name, mimeType: file.type, save: async () => null },
+            },
+            { src: PIXEL, name: "other.png" },
+          ],
+          index: 0,
+        }}
+        onClose={() => {}}
+      />,
+      { router: false },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
+    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await expect.element(overlay).toBeVisible();
+    const svg = overlay.element();
+    if (!(svg instanceof SVGSVGElement)) throw new Error("Expected a drawing surface");
+    const box = svg.getBoundingClientRect();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + x,
+        y: frame.top + box.top + 20,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const next = screen.getByRole("button", { name: "Next media" });
+    let pointerId = -1;
+    svg.addEventListener(
+      "gotpointercapture",
+      (event) => {
+        if (event.target === svg) pointerId = event.pointerId;
+      },
+      { once: true },
+    );
+    const strokeCount = () => svg.querySelectorAll(":scope > path").length;
+    await mouse("mousePressed", box.left + 10);
+    try {
+      await expect.element(next).toBeDisabled();
+      if (!moves) {
+        // The next native move activates capture. Keep it out of the one-point stroke.
+        svg.addEventListener("pointermove", (event) => event.stopPropagation(), { once: true });
+      }
+      await mouse("mouseMoved", box.left + 40);
+      expect(pointerId).not.toBe(-1);
+      if (moves) {
+        const path = svg.querySelector("g path");
+        if (!path) throw new Error("Expected a stroke in progress");
+        // A descendant can lose capture when it transfers to the drawing surface.
+        path.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId }));
+        expect(path.isConnected).toBe(true);
+      }
+      svg.releasePointerCapture(pointerId);
+      await mouse("mouseMoved", box.right + 10);
+      await vi.waitFor(() => expect(strokeCount()).toBe(strokes));
+      if (moves) await expect.element(next).toBeDisabled();
+      else await expect.element(next).toBeEnabled();
+    } finally {
+      await mouse("mouseReleased", box.right + 10);
+    }
+    expect(strokeCount()).toBe(strokes);
+  });
+
+  it.each([
     { gesture: "backdrop to image", closes: false },
     { gesture: "image to backdrop", closes: false },
     { gesture: "backdrop to backdrop", closes: true },

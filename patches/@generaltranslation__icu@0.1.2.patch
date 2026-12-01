@@ -2,7 +2,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
 index 1d257228877aeab6a04ee143c0aad5a209d3e6a5..7e68214329cb18e59fab0580df35d04da0522b7d 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -750,11 +750,40 @@ const TIME_STYLES = {
+@@ -750,11 +750,43 @@ const TIME_STYLES = {
  	long: LONG_TIME_STYLE,
  	full: LONG_TIME_STYLE
  };
@@ -33,6 +33,9 @@ index 1d257228877aeab6a04ee143c0aad5a209d3e6a5..7e68214329cb18e59fab0580df35d04d
 +}
  function formatMessage(message, locales = "en", variables = {}) {
 -	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	if (typeof message === "string" && message.indexOf("{") === -1 && message.indexOf("}") === -1 && message.indexOf("'") === -1 && message.indexOf("<") === -1) {
++		return message;
++	}
 +	const cache = localeCacheFor(locales);
 +	const parts = formatElements(parseCached(cache, message), {
  		message,
@@ -49,7 +52,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 index a54f2235227290efe761215b30da542562b2e77f..db5bcf2592340e7e9e96d26f89e3437018cfcd0f 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -749,11 +749,40 @@ const TIME_STYLES = {
+@@ -749,11 +749,43 @@ const TIME_STYLES = {
  	long: LONG_TIME_STYLE,
  	full: LONG_TIME_STYLE
  };
@@ -80,6 +83,9 @@ index a54f2235227290efe761215b30da542562b2e77f..db5bcf2592340e7e9e96d26f89e34370
 +}
  function formatMessage(message, locales = "en", variables = {}) {
 -	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	if (typeof message === "string" && message.indexOf("{") === -1 && message.indexOf("}") === -1 && message.indexOf("'") === -1 && message.indexOf("<") === -1) {
++		return message;
++	}
 +	const cache = localeCacheFor(locales);
 +	const parts = formatElements(parseCached(cache, message), {
  		message,
