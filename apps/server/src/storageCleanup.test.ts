@@ -1630,6 +1630,69 @@ describe("subagent worktree ownership", () => {
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
+  it.effect(
+    "removes a squash-merged worktree whose head is contained in the merged pull request's final head",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: false,
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "feature work\n");
+        yield* command(worktree, ["commit", "-am", "feature work"]);
+        yield* command(worktree, ["push", "origin", "feature"]);
+        yield* fs.writeFileString(`${repo}/other.txt`, "main moved on\n");
+        yield* command(repo, ["add", "other.txt"]);
+        yield* command(repo, ["commit", "-m", "advance main"]);
+        // A maintainer updates the remote pull request branch; the worktree never pulls it.
+        yield* command(repo, ["branch", "pr-head", "feature"]);
+        yield* command(repo, ["checkout", "pr-head"]);
+        yield* command(repo, ["merge", "--no-ff", "-m", "merge main into pr", "main"]);
+        yield* command(repo, ["checkout", "main"]);
+        yield* command(repo, ["merge", "--squash", "pr-head"]);
+        yield* command(repo, ["commit", "-m", "squash pull request"]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const prHead = (yield* command(repo, ["rev-parse", "pr-head"])).stdout.trim();
+        fixture.setBranchPullRequests({
+          feature: {
+            number: 8,
+            title: "Feature work",
+            url: "https://github.com/example/repo/pull/8",
+            baseRef: "main",
+            headRef: "feature",
+            headSha: prHead,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        const thread = shell({
+          branch: "feature",
+          worktreePath: worktree,
+          status: "completed",
+          settledAt: at(-DAY_MS),
+          createdAt: at(-3 * DAY_MS),
+          updatedAt: at(-DAY_MS),
+        });
+        fixture.setThreads([thread]);
+
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.threadId === thread.id)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
   it.effect.each([
     "parent-unsettled",
     "parent-resettled",
