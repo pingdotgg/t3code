@@ -180,7 +180,7 @@ type Card = Parameters<LevelGate.KinLevelGate["Service"]["ask"]>[1] & {
 };
 const gateFor = (cards: Array<Card>) =>
   Layer.unwrap(
-    Effect.map(SqlClient.SqlClient, (sql) =>
+    Effect.map(Effect.all([SqlClient.SqlClient, ChatService.KinChatService]), ([sql, chat]) =>
       Layer.mock(LevelGate.KinLevelGate)({
         ask: (agent, input, bind) =>
           Effect.gen(function* () {
@@ -208,11 +208,24 @@ const gateFor = (cards: Array<Card>) =>
           FROM kin_connection_asks ORDER BY rowid`).map((one) => one.state);
             return widget;
           }).pipe(Effect.orDie),
-        closeReplaced: (_agent, widgetIds) =>
-          Effect.sync(() => {
-            for (const widgetId of widgetIds)
-              cards.push({ ...cards[0]!, widgetId: `closed:${widgetId}` });
-          }),
+        // A card the chat stores closes there, an ask's with its ask; the gate's own are noted.
+        closeReplaced: (agent, widgetIds, by) =>
+          Effect.forEach(
+            widgetIds,
+            (widgetId) =>
+              widgetId.startsWith("w-")
+                ? Effect.sync(
+                    () => void cards.push({ ...cards[0]!, widgetId: `closed:${widgetId}` }),
+                  )
+                : chat
+                    .closeReplaced({
+                      orgId: agent.orgId,
+                      widgetId: KinWidgetId.make(widgetId),
+                      ...(by === undefined ? {} : { by }),
+                    })
+                    .pipe(Effect.orDie),
+            { discard: true },
+          ),
       }),
     ),
   );
@@ -269,7 +282,11 @@ const sqlite = makeMigratedSqliteLayer();
 type GateLayer<R> = Layer.Layer<
   LevelGate.KinLevelGate | R,
   never,
-  SqlClient.SqlClient | KinEventQueue.KinEventQueue | Chat.KinChatRepository | ChatHub.KinChatHub
+  | SqlClient.SqlClient
+  | KinEventQueue.KinEventQueue
+  | Chat.KinChatRepository
+  | ChatHub.KinChatHub
+  | ChatService.KinChatService
 >;
 /**
  * The chat as it is, keeping each ask card it posts beside the gate's: a company mailbox's
@@ -7623,6 +7640,11 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             Effect.gen(function* () {
               assert.strictEqual(yield* stateOf(saved), "stale");
               assert.isTrue(yield* closed(saved.widgetId));
+              // Its ask ended with it, whichever agent's newer card replaced it.
+              assert.deepStrictEqual(
+                yield* sql`SELECT ending FROM kin_asks WHERE widget_id = ${saved.widgetId}`,
+                [{ ending: "replaced" }],
+              );
               assert.deepInclude(yield* shownOn(saved), {
                 body,
                 edited: { personId: owner, name: "Arjun" },

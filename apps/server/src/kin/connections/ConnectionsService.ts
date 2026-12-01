@@ -4071,14 +4071,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Of these cards, the ones that are open asks, with the agent each is from. */
-  const asksOn = Effect.fnUntraced(function* (orgId: KinOrgId, widgetIds: ReadonlyArray<string>) {
-    if (widgetIds.length === 0) return new Map<string, string>();
-    const rows = yield* sql<{ widgetId: string; agentId: string }>`SELECT widget_id AS "widgetId",
-        agent_id AS "agentId" FROM kin_asks
-      WHERE org_id = ${orgId} AND ending IS NULL AND widget_id IN ${sql.in(widgetIds)}`;
-    return new Map(rows.map((one) => [one.widgetId, one.agentId] as const));
-  });
   /** The ask on a card, while the card is an ask's: its id, and whether it still takes a tap. */
   const askOnCard = Effect.fnUntraced(function* (orgId: KinOrgId, widgetId: string) {
     const [ask] = yield* sql<{
@@ -4520,8 +4512,6 @@ const make = Effect.gen(function* () {
         ? yield* earlierGone(turn.orgId, { askId, payload, entry: entryRecordId, after: null })
         : undefined;
     const send = { ...card.send, ...goneOn(gone) };
-    // Older cards that were asks: the new ask's `about` or the ask record closes them.
-    const askReplaced = new Set<string>();
     const posted = yield* sql.withTransaction(
       Effect.gen(function* () {
         const older = yield* olderCards();
@@ -4554,32 +4544,22 @@ const make = Effect.gen(function* () {
           return "here" as const;
         }
         yield* replace(older);
-        const askCards = yield* asksOn(turn.orgId, replaced);
-        const elsewhere = older.filter((one) => askCards.get(one.widgetId) !== turn.agentId);
-        // Another agent's card for the mail: the ask record closes it, as no newer card of its own.
-        for (const one of elsewhere)
-          if (askCards.has(one.widgetId))
-            yield* asks.moot({
-              orgId: turn.orgId,
-              reason: { kind: "record", key: one.askId, state: "replaced by a newer card" },
-            });
+        // This agent's older asks for the mail end as replaced by the new one, in its transaction.
         const opened = yield* openSendCard({
           orgId: turn.orgId,
           agentId: KinAgentId.make(turn.agentId),
           askerChatId: KinChatId.make(chat.chatId),
           connectionAskId: askId,
-          about: older.filter((one) => !elsewhere.includes(one)).map((one) => one.askId),
+          about: older.map((one) => one.askId),
           card: { question: card.question, detail: card.detail, send },
         });
         newer = opened.widgetId;
-        for (const widgetId of askCards.keys()) askReplaced.add(widgetId);
         return opened.chatId === chat.chatId ? ("here" as const) : ("elsewhere" as const);
       }),
     );
     if (posted === "kept") return yield* answered({ note: KEPT_FOR_OUTSIDE });
-    // Today's cards for the mail, made before cards were asks, close as they always did.
-    const legacy = replaced.filter((widgetId) => !askReplaced.has(widgetId));
-    if (legacy.length > 0) yield* levelGate.closeReplaced(turn, legacy, newer);
+    // Any other card for the mail closes as replaced; another agent's ask ends with it, quietly.
+    if (replaced.length > 0) yield* levelGate.closeReplaced(turn, replaced, newer);
     // A mail filed under an entry shows on its Tasks row, in place of any card this replaced.
     if (entryRecordId !== null)
       yield* sql.afterCommit(
