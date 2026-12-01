@@ -204,15 +204,27 @@ export function useSshLinkPlan(): {
   );
 
   // Listing a holder's links asks every machine it links to whether it answers, so only the
-  // holders a route can pair are listed.
-  const holderIds = planEnvironments
-    .filter(
-      (environment) =>
-        environment.connected &&
-        environment.offersLinkedEnvironments &&
-        (environment.environmentId === localEnvironmentId || environment.sshTargetKey !== null),
-    )
-    .map((environment) => environment.environmentId);
+  // holders of a ready route are listed.
+  const readyTargetKeys = new Set(
+    state?.enabled
+      ? state.routes
+          .filter((route) => route.status === "ready")
+          .map((route) => sshTargetKey(route.target))
+      : [],
+  );
+  const holderIds =
+    readyTargetKeys.size === 0
+      ? []
+      : planEnvironments
+          .filter(
+            (environment) =>
+              environment.connected &&
+              environment.offersLinkedEnvironments &&
+              (environment.environmentId === localEnvironmentId ||
+                (environment.sshTargetKey !== null &&
+                  readyTargetKeys.has(environment.sshTargetKey))),
+          )
+          .map((environment) => environment.environmentId);
   const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(holderIds)));
   const links = new Map<EnvironmentId, ReadonlyArray<PeerLinkSummary> | "loading">();
   holderIds.forEach((holderId, index) => {
