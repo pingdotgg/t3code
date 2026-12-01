@@ -7055,6 +7055,74 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
+    ["finishes a rollback whose head read never answers after the cut", "head"],
+    ["fails a rollback whose prompt lookup never answers, before the cut", "lookup"],
+  ] as const)("%s, then starts the next turn", ([, stalled]) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...(stalled === "lookup"
+          ? [
+              out("session.message.get", { sessionID: SESSION, messageID: "msg_dropped" }),
+              reply("session.message.get", "<hang>"),
+            ]
+          : [
+              ...messageGet("msg_dropped"),
+              out("session.revert.stage", {
+                sessionID: SESSION,
+                messageID: "msg_dropped",
+                files: false,
+              }),
+              replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
+              out("session.revert.commit", { sessionID: SESSION }),
+              reply("session.revert.commit", null),
+              out("message.list", { sessionID: SESSION, type: "user", order: "desc", limit: "1" }),
+              reply("message.list", "<hang>"),
+            ]),
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-stall:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-stall:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-stall:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      }));
+      const rollback = yield* runtime
+        .rollbackThread({
+          providerThread: thread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint:rollback-stall"),
+            appRunOrdinal: 1,
+            providerTurn: turns[0]!,
+          },
+          providerThreadTurns: turns,
+        })
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* TestClock.adjust("11 seconds");
+      const exit = yield* Fiber.join(rollback);
+      if (stalled === "head") {
+        assert.isTrue(Exit.isSuccess(exit));
+        assert.isNull(
+          Exit.isSuccess(exit) ? exit.value.providerThread.nativeConversationHeadRef : 0,
+        );
+      } else {
+        assert.isTrue(Exit.isFailure(exit));
+      }
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* terminalOf(runtime))?.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each([
     ["is missing", "missing"],
     [
       "is not a user message",

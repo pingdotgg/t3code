@@ -4405,6 +4405,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .pipe(
           Effect.map((message) => message.type === "user" || message.type === "synthetic"),
           Effect.catchTags({ MessageNotFoundError: () => Effect.succeed(false) }),
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
         );
 
     const boundaryAfter = Effect.fnUntraced(function* (
