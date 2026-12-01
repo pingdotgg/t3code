@@ -13,6 +13,7 @@ import {
   composerFileAttachmentMimeType,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
+  imagesToAttachBesidePastedText,
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
@@ -103,6 +104,15 @@ describe("composer attachment files", () => {
     ]);
   });
 
+  it.each(["notes.constructor", "notes.__proto__"])(
+    "keeps %s with no MIME type on the file path",
+    (name) => {
+      const file = new File(["plain text"], name, { type: "" });
+      expect(classifyComposerAttachmentFile(file)).toBe("file");
+      expect(normalizeComposerImageFileMimeType(file)).toBe(file);
+    },
+  );
+
   it("preserves text paste when an application adds a synthetic generic file", () => {
     const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
 
@@ -141,6 +151,12 @@ describe("composer attachment files", () => {
     expect(shouldHandleComposerAttachmentPaste({ files: [image], plainText: "image.png" })).toBe(
       true,
     );
+    // A QQ or WeChat message has its text beside an <img> in the HTML: the image attaches too.
+    const message = { files: [image], plainText: "Look at this", htmlHasImageAndText: true };
+    expect(shouldHandleComposerAttachmentPaste(message)).toBe(false);
+    expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
+    expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
+    expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
   });
 
   it("preserves text when the clipboard also includes generic image files", () => {
