@@ -745,8 +745,10 @@ describe("KinRefreshHub", () => {
       kin_org_state: ["lead/KinStop.ts", "host/offlineCatchUp.ts"],
       // A zone change renames due-keyed facts; KinRoutines.configure touches pulse (pinned below).
       // An invoice choice marks the fact of a credit its own transaction explains, which no read senses.
+      // A stale card's close clears its fact's `woke_at`, which only the next Pulse pass reads.
       kin_pulse_facts: [
         "pulse/KinPulse.ts",
+        "pulse/retell.ts",
         "work/allDayZone.ts",
         "work/statements/invoiceCredits.ts",
       ],
