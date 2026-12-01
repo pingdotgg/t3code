@@ -458,6 +458,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
+  // The space-bar trackpad can move the caret; typing before the sentinel would send it to the PTY.
+  public func textFieldDidChangeSelection(_ textField: UITextField) {
+    guard textField.markedTextRange == nil,
+      textField.text?.hasPrefix(Self.inputSentinel) == true,
+      let selection = textField.selectedTextRange,
+      let afterSentinel = textField.position(from: textField.beginningOfDocument, offset: 1),
+      textField.compare(selection.start, to: afterSentinel) == .orderedAscending
+    else { return }
+    let end = textField.compare(selection.end, to: afterSentinel) == .orderedAscending ? afterSentinel : selection.end
+    textField.selectedTextRange = textField.textRange(from: afterSentinel, to: end)
+  }
+
   public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
     // Return during a composition commits it; that is not Enter.
     guard textField.markedTextRange == nil else { return false }
