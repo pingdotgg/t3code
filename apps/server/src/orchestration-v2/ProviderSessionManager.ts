@@ -69,6 +69,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -154,6 +155,26 @@ export const delegatedTaskWillWake = (records: {
       delivery !== "disposed"
     );
   });
+
+function pullRequestWatchWillWake(thread: OrchestrationV2AppThread): boolean {
+  return (
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    thread.settledAt === null &&
+    thread.settledOverride !== "settled" &&
+    thread.handoff?.state !== "departing" &&
+    thread.handoff?.state !== "departed" &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    threadPullRequestsOf(thread).some(
+      ({ source, watch }) =>
+        source !== "stack-dismissed" &&
+        watch !== undefined &&
+        // Hosts that don't always report checks may let this discovery window expire silently.
+        (watch.until === "merged" ||
+          (watch.checksPending === true && watch.checksAwaitedSince == null)),
+    )
+  );
+}
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
@@ -779,7 +800,11 @@ export const layerWithOptions = (
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
-                      Effect.map(delegatedTaskWillWake),
+                      Effect.map(
+                        (records) =>
+                          delegatedTaskWillWake(records) ||
+                          pullRequestWatchWillWake(records.thread),
+                      ),
                       Effect.orElseSucceed(() => false),
                     ),
                 });

@@ -2859,6 +2859,54 @@ it.effect(
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        const isoNow = DateTime.formatIso(now);
+        const watch = {
+          startedAt: isoNow,
+          headSha: "abc123",
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: isoNow,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        };
+        for (const { checks, shouldWake } of [
+          { checks: { checksPending: true }, shouldWake: true },
+          { checks: { checksPending: false }, shouldWake: false },
+          {
+            checks: { checksPending: true, checksAwaitedSince: isoNow },
+            shouldWake: false,
+          },
+        ]) {
+          yield* eventSink.write({
+            events: [
+              {
+                ...created,
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "thread.pull-request-synced",
+                payload: {
+                  ...created.payload,
+                  pullRequests: [
+                    {
+                      host: "github.com",
+                      repository: "example/project",
+                      number: 1,
+                      url: "https://github.com/example/project/pull/1",
+                      source: "agent",
+                      linkedAt: isoNow,
+                      snapshot: null,
+                      stack: null,
+                      watch: { ...watch, ...checks },
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+          assert.equal(yield* captured!.hasPendingWake!, shouldWake);
+        }
 
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));

@@ -2648,6 +2648,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
+        const automaticGoalPauses = new Map<
+          string,
+          { readonly hold: CodexGoalHold; stopped: boolean }
+        >();
         // The projected goal records this pause across provider process restarts.
         const goalsPausedForWake = new Set<string>();
         const recordNativeGoal = (
@@ -7358,14 +7362,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           goalHolds.delete(nativeThreadId);
           // Keeps a turn Codex starts before settlement an orphan once the goal reads paused.
           goalStops.set(nativeThreadId, (goalStops.get(nativeThreadId) ?? 0) + 1);
-          return hold;
+          const pause = { hold, stopped: false };
+          automaticGoalPauses.set(nativeThreadId, pause);
+          return pause;
         };
 
         const pauseClaimedGoal = Effect.fnUntraced(function* (
           nativeThreadId: string,
-          hold: CodexGoalHold,
+          pause: { readonly hold: CodexGoalHold; stopped: boolean },
           waitsForWake: boolean,
         ) {
+          const { hold } = pause;
           if (!waitsForWake) {
             yield* Effect.logWarning("orchestration-v2.codex-goal-continuation-expired", {
               nativeThreadId,
@@ -7378,7 +7385,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.timeout("10 seconds"),
               Effect.flatMap(({ goal }) => {
                 goalsByNativeThread.set(nativeThreadId, providerGoalFromCodex(goal));
-                if (waitsForWake && goal.status === "paused")
+                // The wake may already be queued and no longer show up as pending work.
+                if (!pause.stopped && goal.status === "paused")
                   goalsPausedForWake.add(nativeThreadId);
                 return emitGoalUpdate(nativeThreadId);
               }),
@@ -7386,10 +7394,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
               ),
               Effect.ensuring(
-                turnTerminalizationPermit.withPermits(1)(settleGoalHold(hold, "completed")),
+                turnTerminalizationPermit.withPermits(1)(
+                  Effect.suspend(() =>
+                    settleGoalHold(hold, pause.stopped ? "interrupted" : "completed"),
+                  ),
+                ),
               ),
               Effect.ensuring(
                 Effect.sync(() => {
+                  automaticGoalPauses.delete(nativeThreadId);
                   const stops = (goalStops.get(nativeThreadId) ?? 1) - 1;
                   if (stops > 0) goalStops.set(nativeThreadId, stops);
                   else goalStops.delete(nativeThreadId);
@@ -8248,6 +8261,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ];
             const activation = goalActivations.get(goalThreadId);
             if (activation !== undefined) activation.stopped = true;
+            const pause = automaticGoalPauses.get(goalThreadId);
+            if (pause !== undefined) pause.stopped = true;
+            if (goalsPausedForWake.delete(goalThreadId)) yield* emitGoalUpdate(goalThreadId);
+            if (pause?.hold.context.providerTurnId === requestedTurnId) {
+              yield* Deferred.await(pause.hold.next);
+              return {
+                turnInput: {
+                  ...turnInput,
+                  providerTurnId: requestedTurnId,
+                  requestRuntimeRestart: true,
+                },
+                goalTurns: [pause.hold.context],
+              };
+            }
             if (goalsByNativeThread.get(goalThreadId)?.status === "active") {
               yield* client
                 .request("thread/goal/set", { threadId: goalThreadId, status: "paused" })
@@ -9003,21 +9030,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           ),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
-          startTurn: (turnInput) => {
-            const continuation =
-              turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
-            if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
-            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
-            return Effect.gen(function* () {
+          startTurn: Effect.fn("CodexAdapterV2.startTurn")(
+            function* (turnInput) {
+              const restart = turnInput.restartContinuationOfRunId !== undefined;
+              const resume = turnInput.resume === true;
+              const goalCommand = !restart && !resume ? parseGoalCommand(turnInput.message) : null;
+              if (goalCommand !== null) return yield* runGoalCommand(turnInput, goalCommand);
+              const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
               yield* rejectIfRetired;
               const projectedGoal = turnInput.providerThread.goal;
               if (
-                !continuation &&
                 nativeThreadId != null &&
-                projectedGoal?.status === "paused" &&
-                projectedGoal.resumeOnWake === true &&
-                !goalsByNativeThread.has(nativeThreadId)
+                !goalsByNativeThread.has(nativeThreadId) &&
+                (projectedGoal?.status === "active" ||
+                  (!resume &&
+                    projectedGoal?.status === "paused" &&
+                    projectedGoal.resumeOnWake === true))
               ) {
                 const { goal } = yield* client
                   .request("thread/goal/get", { threadId: nativeThreadId })
@@ -9029,7 +9057,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               }
               if (
-                !continuation &&
+                !resume &&
                 nativeThreadId != null &&
                 goalsPausedForWake.has(nativeThreadId) &&
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
@@ -9040,23 +9068,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (nativeThreadId != null) {
                 yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
               }
-              yield* startNativeTurn(
-                turnInput,
-                !continuation ? yield* toCodexInput(turnInput) : [],
-              );
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
+              const codexInput = resume ? [] : yield* toCodexInput(turnInput);
+              yield* startNativeTurn(turnInput, codexInput);
+            },
+            (effect, turnInput) =>
+              effect.pipe(
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterTurnStartError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: CODEX_PROVIDER,
+                        threadId: turnInput.threadId,
+                        providerThreadId: turnInput.providerThread.id,
+                        runId: turnInput.runId,
+                        cause,
+                      }),
+                ),
               ),
-            );
-          },
+          ),
           steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
