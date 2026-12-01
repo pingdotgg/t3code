@@ -3136,6 +3136,18 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a long paste into the streamed browser never ends in half an emoji", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, evaluate } = yield* realSelectPage(`<textarea autofocus></textarea>`);
+      yield* evaluate(`document.querySelector("textarea").focus()`);
+      yield* viewer.input({ type: "text", text: `${"a".repeat(9_999)}😀` });
+      const typed = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
+      expect(typed).toBe("a".repeat(9_999));
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a relayed select press reaches page handlers, and a page can keep its own press", () =>
   Effect.scoped(
     Effect.gen(function* () {
