@@ -81,6 +81,7 @@ import {
   Dialog,
   Input,
   Settings,
+  Skeleton,
   Switch,
   inputClass,
 } from "../../ui/index.ts";
@@ -764,7 +765,46 @@ function RemoveThemeDialog(h: CoreFormH, m: MFunctionType, label: string) {
 function ThemeLibrary(h: CoreFormH, { m, model }: CoreFormContext) {
   const state = model.theme;
   if (state === null) {
-    return Settings.Note(h).children(m(msg("Loading themes…")));
+    // Same headings, mode cards (wireframe + label) and theme cards as the loaded library.
+    return h.div
+      .attr("role", "status")
+      .attr("aria-label", m(msg("Loading themes…")))
+      .class("space-y-3")
+      .children(
+        h.div
+          .class("flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4")
+          .children(settingTitle("color-scheme", m)),
+        h.div
+          .attr("aria-hidden", "true")
+          .class("grid w-full grid-cols-3 gap-3")
+          .children(
+            [0, 1, 2].map((index) =>
+              Skeleton(h, { shape: "card" }).key(String(index)).class("h-45 rounded-xl"),
+            ),
+          ),
+        h.div
+          .class("flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4")
+          .children(
+            h.div
+              .class("text-base font-semibold text-foreground")
+              .children(settingTitle("theme", m)),
+            h.div
+              .attr("aria-hidden", "true")
+              .class("flex items-center gap-2")
+              .children(Skeleton(h).class("h-7 w-28 sm:h-6"), Skeleton(h).class("h-7 w-24 sm:h-6")),
+          ),
+        h.div
+          .attr("aria-hidden", "true")
+          .class("grid w-full gap-2")
+          .style({ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" })
+          .children(
+            [0, 1, 2].map((index) =>
+              Skeleton(h, { shape: "card" })
+                .key(String(index))
+                .class("h-32.5 rounded-xl sm:h-31.5"),
+            ),
+          ),
+      );
   }
   const resolved = resolveCoreTheme(state, model.systemDark);
   const lightColors = previewColors(findTheme(state, themeIdForMode(state, "light")), "light");

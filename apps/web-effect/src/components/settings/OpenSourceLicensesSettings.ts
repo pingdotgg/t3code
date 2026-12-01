@@ -12,7 +12,15 @@ import { CoreLicenseEntry } from "./CoreSettingsDomain.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
-import { Button, inputClass, LinkButton, PlainButton, Settings, Tooltip } from "../../ui/index.ts";
+import {
+  Button,
+  inputClass,
+  LinkButton,
+  PlainButton,
+  Settings,
+  Skeleton,
+  Tooltip,
+} from "../../ui/index.ts";
 
 // Port of apps/web/src/components/settings/OpenSourceLicenses.tsx.
 
@@ -241,9 +249,26 @@ export const OpenSourceLicensesSettings = Html.component({
                       onPress: OpenSourceLicensesMessage.PressedRetry(),
                     }).children(m(msg("Try again"))),
                   )
-                : h.p
-                    .class("px-3 py-5 text-sm text-muted-foreground sm:px-4")
-                    .children(m(msg("Loading open-source notices…"))),
+                : h.div
+                    .attr("role", "status")
+                    .attr("aria-label", m(msg("Loading open-source notices…")))
+                    .children(
+                      [0, 1, 2, 3, 4, 5].map((index) =>
+                        h.div
+                          .key(String(index))
+                          .attr("aria-hidden", "true")
+                          .class("flex min-h-9 items-center gap-2.5 px-3 sm:px-4")
+                          .children(
+                            Skeleton(h).class("size-3 shrink-0"),
+                            h.div
+                              .class("min-w-0 flex-1")
+                              .children(
+                                Skeleton(h, { shape: "pill" }).class("h-3.5 w-40 max-w-full"),
+                              ),
+                            Skeleton(h, { shape: "pill" }).class("h-3 w-24"),
+                          ),
+                      ),
+                    ),
           ],
         }),
       );

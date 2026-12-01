@@ -69,6 +69,7 @@ import {
   Label,
   LucideIcon,
   Settings,
+  Skeleton,
   Switch,
   Textarea,
   inputClass,
@@ -1724,26 +1725,34 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
         ...(destination === "environment" && device.voiceEnvironmentId === server?.environmentId
           ? model.speech
             ? SpeechRows(h, context, model.speech)
-            : [
-                model.speechError
-                  ? SettingsRow(h, {
-                      m,
-                      id: "speech-models",
-                      description: Alert(h, { variant: "error", size: "sm" }).children(
-                        model.speechError,
-                      ),
-                      control: Button(h, {
-                        variant: "outline",
-                        size: "sm",
-                        onPress: CoreFormMessage.PressedRefreshSpeech(),
-                      }).children(m(msg("Try again"))),
-                    })
-                  : SettingsRow(h, {
-                      m,
-                      id: "speech-models",
-                      description: m(msg("Checking which models this environment has…")),
-                    }),
-              ]
+            : model.speechError
+              ? [
+                  SettingsRow(h, {
+                    m,
+                    id: "speech-models",
+                    description: Alert(h, { variant: "error", size: "sm" }).children(
+                      model.speechError,
+                    ),
+                    control: Button(h, {
+                      variant: "outline",
+                      size: "sm",
+                      onPress: CoreFormMessage.PressedRefreshSpeech(),
+                    }).children(m(msg("Try again"))),
+                  }),
+                ]
+              : [
+                  SettingsRow(h, {
+                    m,
+                    title: m(msg("Language")),
+                    description: m(msg("Checking which languages the model supports…")),
+                    control: Skeleton(h, { shape: "card" }).class("h-8 w-40 sm:h-7"),
+                  }),
+                  SettingsRow(h, {
+                    m,
+                    id: "speech-models",
+                    description: m(msg("Checking which models this environment has…")),
+                  }),
+                ]
           : []),
         model.speech && model.speechError
           ? h.div

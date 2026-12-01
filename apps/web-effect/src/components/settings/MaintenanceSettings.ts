@@ -329,9 +329,9 @@ export const MaintenanceSettings = Html.component({
           Settings.Section(h, {
             title: m(msg("Updates")),
             children: [
-              Settings.Row(h, {
-                title: m(msg("Loading maintenance settings")),
-                description: m(msg("Reading settings from the connected environment.")),
+              Settings.SkeletonRows(h, {
+                label: m(msg("Loading maintenance settings")),
+                controls: ["switch", "switch"],
               }),
             ],
           }),

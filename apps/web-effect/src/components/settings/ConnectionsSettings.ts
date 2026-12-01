@@ -2118,7 +2118,10 @@ export const ConnectionsSettings = Html.component({
                 ),
               children: AsyncResult.match(peerLinks, {
                 onInitial: () => [
-                  Settings.Row(h, { title: m(msg("Loading linked environments…")) }),
+                  Settings.SkeletonRows(h, {
+                    label: m(msg("Loading linked environments…")),
+                    controls: ["button"],
+                  }),
                 ],
                 onFailure: () => [Settings.Row(h, { title: m(msg("Links could not be loaded")) })],
                 onSuccess: ({ value: links }) =>

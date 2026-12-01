@@ -286,3 +286,18 @@ it.effect("moving between pages of different scopes paints each page whole", () 
     assert.isFalse(switched.some((frame) => frame.includes("Loading settings…")));
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("hovering a section warms its reads, so it opens whole", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("general"));
+    yield* play.fire(Locator.attr("data-settings-section", "providers"), "pointerenter");
+    const before = play.root.frames().length;
+    play.root.setProps(props("providers"));
+    yield* play.expect(Locator.text("Add provider")).toExist();
+    const opened = play.root
+      .frames()
+      .slice(before)
+      .filter((frame) => !frame.includes("Project grouping"));
+    assert.isTrue(opened[0]?.includes("Add provider"));
+  }).pipe(Effect.provide(testLayer)),
+);

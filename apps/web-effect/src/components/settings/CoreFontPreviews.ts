@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "../../lib/syntaxTheme.ts";
-import { fileTypeIconStyle, LucideIcon } from "../../ui/index.ts";
+import { fileTypeIconStyle, LucideIcon, Skeleton } from "../../ui/index.ts";
 
 // apps/web's SettingsFontPreviews: a prompt, a diff and a terminal transcript drawn in the fonts
 // the typography rows choose, so a change shows before the user leaves the page.
@@ -134,8 +134,13 @@ const DrawDiffPreview = Mount.make(
   },
 );
 
+// The skeleton is light DOM, so the shadow root hides it once the preview draws.
 export const CodeFontPreview = <M>(h: Html.H<M>, theme: "dark" | "light") =>
-  h.div.key("code-preview").class("mt-1 mb-2 min-h-32").onMount(DrawDiffPreview({ theme }));
+  h.div
+    .key("code-preview")
+    .class("mt-1 mb-2 min-h-32")
+    .onMount(DrawDiffPreview({ theme }))
+    .children(Skeleton(h, { shape: "card" }).class("h-32"));
 
 const TERMINAL_PROMPT =
   "\x1b[1;32m→\x1b[0m \x1b[1;36mt3code\x1b[0m \x1b[1;34mgit:(\x1b[1;31mmain\x1b[1;34m)\x1b[0m \x1b[1;33m✗\x1b[0m ";

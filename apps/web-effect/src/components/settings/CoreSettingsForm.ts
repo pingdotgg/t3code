@@ -47,7 +47,7 @@ import {
   CoreThemeSyntax,
 } from "./CoreThemes.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
-import { Alert, Settings } from "../../ui/index.ts";
+import { Alert, Settings, Skeleton } from "../../ui/index.ts";
 
 /**
  * One component shape for every core settings page: it follows the device client settings, the
@@ -994,7 +994,17 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         const m = messagesFor(h.reads.i18n?.locale);
         if (model.client === null || model.device === null) {
           return Settings.Page(h).children(
-            h.p.class("px-3 text-sm text-muted-foreground").children(m(msg("Loading settings…"))),
+            h.div.class("space-y-2.5").children(
+              h.div
+                .class("flex min-h-7 items-center px-3 sm:px-4")
+                .children(Skeleton(h, { shape: "pill" }).class("h-4 w-28")),
+              h.div.class("rounded-xl border border-border/60 bg-card/40 shadow-xs/5").children(
+                Settings.SkeletonRows(h, {
+                  label: m(msg("Loading settings…")),
+                  controls: ["select", "switch", "switch"],
+                }),
+              ),
+            ),
           );
         }
         return Settings.Page(h).children(

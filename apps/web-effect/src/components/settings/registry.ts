@@ -15,7 +15,7 @@ import { SnapShotSettings } from "./SnapShotSettings.ts";
 import { ThreadsSettings } from "./ThreadsSettings.ts";
 import { WorktreesSettings } from "./WorktreesSettings.ts";
 import { MaintenanceSettings } from "./MaintenanceSettings.ts";
-import { ProvidersSettings } from "./ProvidersSettings.ts";
+import { ProvidersSettingsNoDeps } from "./ProvidersSettings.ts";
 import { ProjectsSettings } from "./ProjectsSettings.ts";
 import { ArchivedSettings } from "./ArchivedSettings.ts";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings.ts";
@@ -59,7 +59,7 @@ export function renderRegisteredSettingsSection<Msg>(
     case "maintenance":
       return MaintenanceSettings(h, { props });
     case "providers":
-      return ProvidersSettings(h, { props });
+      return ProvidersSettingsNoDeps(h, { props });
     case "projects":
       return ProjectsSettings(h, { props });
     case "archived":

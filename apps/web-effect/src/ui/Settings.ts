@@ -6,6 +6,7 @@ import { Button as KitButton } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
 import { Button } from "./Button.ts";
+import { Skeleton } from "./Skeleton.ts";
 
 import { withBaseClass } from "./internal.ts";
 
@@ -166,6 +167,60 @@ export const Row = <M, C extends View.Children<M> = []>(
     hasChildren ? options.children : null,
   );
 };
+
+const SKELETON_CONTROLS = {
+  switch: { shape: "pill", class: "h-5 w-9" },
+  select: { shape: "card", class: "h-8 w-40 sm:h-7" },
+  button: { shape: "block", class: "h-7 w-16 sm:h-6" },
+} as const;
+
+/**
+ * Stand-ins for `Row`s that are still loading, one per entry in `controls`, laid out at a row's
+ * height so nothing moves when the real rows arrive. `label` is the loading copy screen readers get.
+ */
+export const SkeletonRows = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly label: string;
+    readonly controls: ReadonlyArray<keyof typeof SKELETON_CONTROLS | null>;
+  },
+) =>
+  h.div
+    .attr("role", "status")
+    .attr("aria-label", options.label)
+    .attr("data-slot", "settings-skeleton")
+    .class("divide-y divide-border/50")
+    .children(
+      options.controls.map((control, index) =>
+        h.div
+          .key(String(index))
+          .attr("aria-hidden", "true")
+          .class("@container/settings-row px-3 py-3 sm:px-4")
+          .children(
+            h.div
+              .class(
+                "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+              )
+              .children(
+                h.div
+                  .class("min-w-0 flex-1 space-y-1")
+                  .children(
+                    h.div
+                      .class("flex h-5 items-center")
+                      .children(Skeleton(h, { shape: "pill" }).class("h-4 w-40")),
+                    h.div
+                      .class("flex h-[18px] items-center")
+                      .children(Skeleton(h, { shape: "pill" }).class("h-3 w-full max-w-xs")),
+                  ),
+                control === null
+                  ? null
+                  : Skeleton(h, { shape: SKELETON_CONTROLS[control].shape }).class(
+                      SKELETON_CONTROLS[control].class,
+                    ),
+              ),
+          ),
+      ),
+    );
 
 /** A muted line inside a section card, such as "No projects yet". */
 export const Note = <M>(h: Html.H<M>) =>

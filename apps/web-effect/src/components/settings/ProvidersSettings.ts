@@ -125,6 +125,7 @@ import {
   Button,
   LucideIcon,
   Settings,
+  Skeleton,
   Switch,
   Tooltip,
   buttonClass,
@@ -276,6 +277,54 @@ const RowIcon = (h: H, row: AgentsProviderRow) =>
             .class("absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-card")
         : null,
     );
+
+const PROVIDER_LIST_CLASS =
+  "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem] @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]";
+const PROVIDER_RAIL_CLASS =
+  "border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0";
+const SKELETON_ROWS = [0, 1, 2] as const;
+
+/** The page's frame with rows standing in for the providers until the environment answers. */
+const ProvidersSkeleton = (h: H, m: MFunctionType) =>
+  Settings.Section(h, {
+    id: "providers",
+    title: m(msg("Providers")),
+    headerAction: Skeleton(h, { shape: "pill" }).class("h-3 w-24"),
+    children: [
+      h.div
+        .attr("role", "status")
+        .attr("aria-label", m(msg("Loading providers…")))
+        .class(PROVIDER_LIST_CLASS)
+        .children(
+          h.div.class(PROVIDER_RAIL_CLASS).children(
+            h.div.class("divide-y divide-border/50").children(
+              SKELETON_ROWS.map((row) =>
+                h.div
+                  .key(String(row))
+                  .class("flex min-h-18 items-center gap-3 px-3 py-3 sm:px-4")
+                  .children(
+                    Skeleton(h).class("size-5 shrink-0"),
+                    h.div
+                      .class("min-w-0 flex-1 space-y-2")
+                      .children(
+                        Skeleton(h, { shape: "pill" }).class("h-4 w-24"),
+                        Skeleton(h, { shape: "pill" }).class("h-3 w-36"),
+                      ),
+                    Skeleton(h, { shape: "pill" }).class("h-5 w-9 shrink-0"),
+                  ),
+              ),
+            ),
+          ),
+          h.div
+            .class("hidden space-y-4 p-4 @min-[48rem]/providers:block")
+            .children(
+              Skeleton(h, { shape: "pill" }).class("h-4 w-32"),
+              Skeleton(h, { shape: "card" }).class("h-40"),
+              Skeleton(h, { shape: "card" }).class("h-24"),
+            ),
+        ),
+    ],
+  });
 
 const ListRow = (
   h: H,
@@ -721,7 +770,32 @@ const withRow = <
   return row && environment ? next(row, environment) : $.model;
 };
 
-export const ProvidersSettings = ProvidersSettingsDefinition.make({
+/**
+ * The page's Layers. The settings content provides them, built before the page mounts, so a
+ * warm cache paints in the page's first frame instead of after the page's own Layer build.
+ */
+export const ProvidersSettingsLayers = [
+  GetAgentsEnvironment.layer,
+  GetAgentsProviderSettings.layer,
+  SearchAcpRegistry.layer,
+  MutateProviderInstance.layer,
+  RefreshProviders.layer,
+  UpdateProvider.layer,
+  RunProviderAuth.layer,
+  RunProviderAuthStep.layer,
+  RunProviderInstall.layer,
+  SaveAgentsSettings.layer,
+  SaveServerSettings.layer,
+  PrepareAcpAgent.layer,
+  UninstallAcpManagedBinary.layer,
+  GetTextGeneratorModels.layer,
+  CheckTextGenerator.layer,
+  GetAcpSessions.layer,
+  RunAcpSessionAction.layer,
+] as const;
+
+/** The page without its Layers, for the settings content that provides them. */
+export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
   init: () => ({
     selectedInstanceId: null,
     refreshing: false,
@@ -1546,11 +1620,7 @@ export const ProvidersSettings = ProvidersSettingsDefinition.make({
       .class("@container/providers")
       .children(
         AsyncResult.match(h.queries.environment, {
-          onInitial: () =>
-            Settings.Section(h, {
-              title: m(msg("Providers")),
-              children: [Settings.Note(h).children(m(msg("Loading providers…")))],
-            }),
+          onInitial: () => ProvidersSkeleton(h, m),
           onFailure: () =>
             Settings.Section(h, {
               title: m(msg("Providers")),
@@ -1622,67 +1692,58 @@ export const ProvidersSettings = ProvidersSettingsDefinition.make({
                       ),
                     )
                   : null,
-                h.div
-                  .class(
-                    "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem] @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
-                  )
-                  .children(
+                h.div.class(PROVIDER_LIST_CLASS).children(
+                  h.div.class(PROVIDER_RAIL_CLASS).children(
                     h.div
+                      .attr("data-provider-list", "")
                       .class(
-                        "border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0",
+                        "divide-y divide-border/50 overscroll-auto [scrollbar-width:none] @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
                       )
                       .children(
-                        h.div
-                          .attr("data-provider-list", "")
-                          .class(
-                            "divide-y divide-border/50 overscroll-auto [scrollbar-width:none] @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
-                          )
-                          .children(
-                            rows.map((row) =>
-                              ListRow(
-                                h,
-                                m,
-                                row,
-                                selected?.instanceId === row.instanceId,
-                                model.updating.includes(row.instanceId) ||
-                                  isProviderUpdateRunning(row),
-                                !row.enabled && !driverAllowed(policy, row.driver),
-                              ),
-                            ),
-                            !canAdd
-                              ? null
-                              : h.button
-                                  .attr("type", "button")
-                                  .class(
-                                    "flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4",
-                                  )
-                                  .on("click", Msg.PressedAddProvider())
-                                  .children(LucideIcon(h, Plus), m(msg("Add provider"))),
+                        rows.map((row) =>
+                          ListRow(
+                            h,
+                            m,
+                            row,
+                            selected?.instanceId === row.instanceId,
+                            model.updating.includes(row.instanceId) || isProviderUpdateRunning(row),
+                            !row.enabled && !driverAllowed(policy, row.driver),
                           ),
-                      ),
-                    // Sections sit flat in the card: apps/web's index.css drops the nested card look.
-                    h.div
-                      .attr("data-provider-detail", "")
-                      .class(
-                        "min-w-0 overscroll-auto [scrollbar-width:none] @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
-                        "[&_[data-slot=settings-section]>:last-child]:border-transparent [&_[data-slot=settings-section]>:last-child]:bg-transparent [&_[data-slot=settings-section]>:last-child]:shadow-none",
-                      )
-                      .children(
-                        selected
-                          ? Editor(h, m, selected, environment, settings, model, projects)
-                          : h.div
-                              .class("p-6 text-sm text-muted-foreground")
-                              .children(
-                                model.selectedInstanceId !== null
-                                  ? m(
-                                      msg(
-                                        "This provider instance is no longer available on this device.",
-                                      ),
-                                    )
-                                  : m(msg("No providers configured.")),
-                              ),
+                        ),
+                        !canAdd
+                          ? null
+                          : h.button
+                              .attr("type", "button")
+                              .class(
+                                "flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4",
+                              )
+                              .on("click", Msg.PressedAddProvider())
+                              .children(LucideIcon(h, Plus), m(msg("Add provider"))),
                       ),
                   ),
+                  // Sections sit flat in the card: apps/web's index.css drops the nested card look.
+                  h.div
+                    .attr("data-provider-detail", "")
+                    .class(
+                      "min-w-0 overscroll-auto [scrollbar-width:none] @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
+                      "[&_[data-slot=settings-section]>:last-child]:border-transparent [&_[data-slot=settings-section]>:last-child]:bg-transparent [&_[data-slot=settings-section]>:last-child]:shadow-none",
+                    )
+                    .children(
+                      selected
+                        ? Editor(h, m, selected, environment, settings, model, projects)
+                        : h.div
+                            .class("p-6 text-sm text-muted-foreground")
+                            .children(
+                              model.selectedInstanceId !== null
+                                ? m(
+                                    msg(
+                                      "This provider instance is no longer available on this device.",
+                                    ),
+                                  )
+                                : m(msg("No providers configured.")),
+                            ),
+                    ),
+                ),
                 model.adding && canAdd
                   ? AddProviderDialog(h, m, model, environment, settings, h.queries.acpResults)
                   : null,
@@ -1700,24 +1761,8 @@ export const ProvidersSettings = ProvidersSettingsDefinition.make({
         ProviderAdvancedSettings(h, { props: h.props }),
       );
   },
-}).pipe(
-  Component.provide([
-    GetAgentsEnvironment.layer,
-    GetAgentsProviderSettings.layer,
-    SearchAcpRegistry.layer,
-    MutateProviderInstance.layer,
-    RefreshProviders.layer,
-    UpdateProvider.layer,
-    RunProviderAuth.layer,
-    RunProviderAuthStep.layer,
-    RunProviderInstall.layer,
-    SaveAgentsSettings.layer,
-    SaveServerSettings.layer,
-    PrepareAcpAgent.layer,
-    UninstallAcpManagedBinary.layer,
-    GetTextGeneratorModels.layer,
-    CheckTextGenerator.layer,
-    GetAcpSessions.layer,
-    RunAcpSessionAction.layer,
-  ]),
+});
+
+export const ProvidersSettings = ProvidersSettingsNoDeps.pipe(
+  Component.provide([...ProvidersSettingsLayers]),
 );

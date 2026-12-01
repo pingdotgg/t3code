@@ -494,11 +494,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       return Settings.Page(h).children(
         model.error ? Alert(h, { variant: "error" }).children(model.error) : null,
         Settings.Section(h, {
-          title: m(msg("Threads")),
+          title: m(msg("New projects")),
           children: [
-            Settings.Row(h, {
-              title: m(msg("Loading thread settings")),
-              description: m(msg("Reading settings from the connected environment.")),
+            Settings.SkeletonRows(h, {
+              label: m(msg("Loading thread settings")),
+              controls: ["select", "switch"],
             }),
           ],
         }),

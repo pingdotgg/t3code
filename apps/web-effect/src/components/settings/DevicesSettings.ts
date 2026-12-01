@@ -229,7 +229,12 @@ export const DevicesSettings = Html.component({
           title: m(msg("Devices")),
           headerAction: null,
           children: AsyncResult.match(h.queries.environment, {
-            onInitial: () => [Settings.Note(h).children(m(msg("Loading…")))],
+            onInitial: () => [
+              Settings.SkeletonRows(h, {
+                label: m(msg("Loading…")),
+                controls: ["switch", "switch"],
+              }),
+            ],
             onFailure: () => [
               Settings.Note(h).children(m(msg("Connect an environment to set up devices."))),
             ],

@@ -1232,7 +1232,12 @@ export const AgentsDeviceSources = Html.component({
           Settings.Section(h, {
             id: "device-sources",
             title: m(msg("Device sources")),
-            children: [Settings.Note(h).children(m(msg("Loading device sources…")))],
+            children: [
+              Settings.SkeletonRows(h, {
+                label: m(msg("Loading device sources…")),
+                controls: ["button"],
+              }),
+            ],
           }),
         onFailure: () =>
           Settings.Section(h, {

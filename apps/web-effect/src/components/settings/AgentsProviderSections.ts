@@ -1435,7 +1435,12 @@ export const AcpSessionsSettings = Html.component({
               ),
             ]
           : AsyncResult.match(h.queries.sessions, {
-              onInitial: () => [Settings.Note(h).children(m(msg("Loading sessions…")))],
+              onInitial: () => [
+                Settings.SkeletonRows(h, {
+                  label: m(msg("Loading sessions…")),
+                  controls: ["button", "button"],
+                }),
+              ],
               onFailure: () => [
                 Settings.Note(h).children(m(msg("This agent can't list its sessions."))),
               ],

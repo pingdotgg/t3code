@@ -387,7 +387,9 @@ export const SecretsSettings = Html.component({
               id: "secret-providers",
               title: m(msg("Secret providers")),
               headerAction: null,
-              children: [Settings.Note(h).children(m(msg("Loading…")))],
+              children: [
+                Settings.SkeletonRows(h, { label: m(msg("Loading…")), controls: ["button"] }),
+              ],
             }),
           onFailure: () =>
             Settings.Section(h, {

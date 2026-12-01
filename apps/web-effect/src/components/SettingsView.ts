@@ -56,12 +56,15 @@ import {
   type CoreSettingsSearchEntry,
   NO_ENVIRONMENT_AVAILABILITY,
   RENAMED_SETTINGS_SECTIONS,
+  resolveSettingsSection,
   SETTINGS_BREADCRUMB_LABELS,
   SETTINGS_DETAIL_PAGE_PARENTS,
   SETTINGS_SECTION_LABELS,
   searchSettings,
   settingsNavGroups,
 } from "./settings/CoreSettingsSearch.ts";
+import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
+import { ProvidersSettingsLayers } from "./settings/ProvidersSettings.ts";
 import { DiffsSettings } from "./settings/DiffsSettings.ts";
 import { GeneralSettings } from "./settings/GeneralSettings.ts";
 import { KeybindingsSettings } from "./settings/KeybindingsSettings.ts";
@@ -116,21 +119,23 @@ const SINGLE_ENVIRONMENT_SECTIONS = new Set(["providers", "secrets", "access"]);
 const PRIMARY_SCOPE = "\u0000primary";
 type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
 
-/** The services a page reads: all environments (""), the primary alone, or another one. */
+/**
+ * The services a page reads: all environments (""), the primary alone, or another one. With no
+ * environment chosen, single-environment pages act on the primary through the parent's services,
+ * which are the primary's, so moving to them keeps the content mounted.
+ */
 function scopeKeyOf(props: SettingsProps): ScopeKey {
   const environments = props.environments ?? [];
   const chosen = environments.find((env) => env.environmentId === props.scope);
-  if (chosen === undefined) {
-    return SINGLE_ENVIRONMENT_SECTIONS.has(props.section) ? PRIMARY_SCOPE : "";
-  }
+  if (chosen === undefined) return "";
   return chosen.primary ? PRIMARY_SCOPE : chosen.environmentId;
 }
 
 /** The one environment a page acts on, or null when it spans all of them. */
 function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   const key = scopeKeyOf(props);
-  if (key === "") return null;
-  if (key !== PRIMARY_SCOPE) return key;
+  if (key === "" && !SINGLE_ENVIRONMENT_SECTIONS.has(props.section)) return null;
+  if (key !== "" && key !== PRIMARY_SCOPE) return key;
   return (props.environments ?? []).find((env) => env.primary)?.environmentId ?? null;
 }
 
@@ -216,6 +221,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   PressedClearSearch: {},
   PressedSearchShortcut: {},
   HoveredSearchResult: { index: Schema.Number },
+  /** The pointer entered, or focus reached, a section's nav item. */
+  IndicatedSection: { section: Schema.String },
   PickedSearchResult: { id: Schema.String },
   ReceivedClientSettings: { settings: ClientSettingsSchema },
   ReceivedServerSettings: { settings: ServerSettings },
@@ -378,6 +385,15 @@ const SettingsDef = Html.component({
   reads: { i18n: { owner: I18n, optional: true } },
 });
 
+/** Warms a section's reads; the section reads through this content's services. */
+const prefetchSection = (props: SettingsProps, section: string) => {
+  const target = { ...props, section: resolveSettingsSection(section) };
+  return PrefetchSettingsSection.make({
+    section: target.section,
+    environmentId: scopedEnvironmentOf(target),
+  });
+};
+
 const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
   SettingsDef.update(($) => {
     const step = $.evolve({
@@ -455,11 +471,11 @@ const SettingsViewBase = SettingsDef.make({
       if (key === "Escape") return $.evolve({ search: "", searchResultIndex: 0 });
       if (results.length === 0) return $;
       const index = Math.min($.model.searchResultIndex, results.length - 1);
-      if (key === "ArrowDown") {
-        return $.evolve({ searchResultIndex: (index + 1) % results.length });
-      }
-      if (key === "ArrowUp") {
-        return $.evolve({ searchResultIndex: (index - 1 + results.length) % results.length });
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        const next = (index + (key === "ArrowDown" ? 1 : results.length - 1)) % results.length;
+        return $.evolve({ searchResultIndex: next }).run(
+          prefetchSection($.props, results[next]!.to),
+        );
       }
       const picked = results[index];
       return key === "Enter" && picked ? $.combine(jumpToSearchResult(picked)) : $;
@@ -471,7 +487,16 @@ const SettingsViewBase = SettingsDef.make({
         searchFocusRequest: (request) => request + 1,
       }),
     PressedSearchShortcut: ($) => $.evolve({ searchFocusRequest: (request) => request + 1 }),
-    HoveredSearchResult: ($, { index }) => $.evolve({ searchResultIndex: index }),
+    HoveredSearchResult: ($, { index }) => {
+      const result = searchSettings(
+        $.model.search,
+        availableSettingsSearchItems($.model.availability),
+        messagesFor($.reads.i18n?.locale),
+      )[index];
+      const step = $.evolve({ searchResultIndex: index });
+      return result ? step.run(prefetchSection($.props, result.to)) : step;
+    },
+    IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
     PickedSearchResult: ($, { id }) => {
       const picked = searchSettings(
         $.model.search,
@@ -866,10 +891,13 @@ const SettingsViewBase = SettingsDef.make({
                               group.sections.map((section) => {
                                 const isActive = navSection === section;
                                 const label = sectionLabel(section, m, SETTINGS_NAV_LABELS);
+                                const indicated = SettingsMessage.IndicatedSection({ section });
                                 return PlainButton(h, {
                                   onPress: SettingsMessage.SelectedSection({ section }),
                                 })
                                   .key(section)
+                                  .on("pointerenter", indicated)
+                                  .on("focus", indicated)
                                   .attr("aria-current", isActive ? "page" : undefined)
                                   .attr("data-settings-section", section)
                                   .attr("title", label)
@@ -1062,7 +1090,13 @@ const SettingsViewBase = SettingsDef.make({
     );
     return body;
   },
-}).pipe(Component.provide(RestoreDeviceDefaults.layer));
+}).pipe(
+  Component.provide([
+    RestoreDeviceDefaults.layer,
+    PrefetchSettingsSection.layer,
+    ...ProvidersSettingsLayers,
+  ]),
+);
 
 /**
  * The server's settings pages read and write the chosen environment. Sections that act on one

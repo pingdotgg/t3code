@@ -299,9 +299,9 @@ export const WorktreesSettings = Html.component({
           Settings.Section(h, {
             title: m(msg("Creation")),
             children: [
-              Settings.Row(h, {
-                title: m(msg("Loading worktree settings")),
-                description: m(msg("Reading settings from the connected environment.")),
+              Settings.SkeletonRows(h, {
+                label: m(msg("Loading worktree settings")),
+                controls: ["select", "switch", "select"],
               }),
             ],
           }),

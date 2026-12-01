@@ -1090,9 +1090,10 @@ const AuthorizedClients = (
                 .children(
                   AsyncResult.match(access, {
                     onInitial: () => [
-                      h.p
-                        .class("px-4 py-3 text-xs text-muted-foreground")
-                        .children(m(msg("Loading access…"))),
+                      Settings.SkeletonRows(h, {
+                        label: m(msg("Loading access…")),
+                        controls: ["button", "button"],
+                      }),
                     ],
                     onFailure: () => [
                       h.p

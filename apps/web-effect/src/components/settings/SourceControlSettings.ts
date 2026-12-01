@@ -34,6 +34,7 @@ import {
   inlineButtonClass,
   LucideIcon,
   Settings,
+  Skeleton,
   Switch,
   Textarea,
   Tooltip,
@@ -331,6 +332,53 @@ const SourceControlMark = (h: H, item: AgentsSourceControlItem) => {
             ),
         );
 };
+
+/** apps/web's SourceControlSectionSkeleton rows, shaped like two `ItemRow`s. */
+const ItemRowsSkeleton = (h: H, label: string | null) =>
+  h.div
+    .attr("role", label === null ? undefined : "status")
+    .attr("aria-label", label ?? undefined)
+    .attr("aria-hidden", label === null ? "true" : undefined)
+    .class("divide-y divide-border/50")
+    .children(
+      ["primary", "secondary"].map((row) =>
+        h.div
+          .key(row)
+          .attr("aria-hidden", "true")
+          .class("px-3 py-3 sm:px-4")
+          .children(
+            h.div
+              .class("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between")
+              .children(
+                h.div
+                  .class("min-w-0 flex-1 space-y-2")
+                  .children(
+                    h.div
+                      .class("flex items-center gap-2")
+                      .children(
+                        h.span
+                          .class("relative inline-flex size-5 shrink-0 items-center justify-center")
+                          .children(
+                            Skeleton(h).class("size-4.5"),
+                            Skeleton(h, { shape: "pill" }).class(
+                              "pointer-events-none absolute -left-0.5 -top-0.5 size-2",
+                            ),
+                          ),
+                        Skeleton(h, { shape: "pill" }).class("h-4 w-28"),
+                        Skeleton(h, { shape: "pill" }).class("h-5 w-14"),
+                      ),
+                    Skeleton(h, { shape: "pill" }).class("h-3 w-full max-w-xs"),
+                  ),
+                h.div
+                  .class("flex shrink-0 items-center gap-2")
+                  .children(
+                    Skeleton(h).class("size-7"),
+                    Skeleton(h, { shape: "pill" }).class("h-5 w-9"),
+                  ),
+              ),
+          ),
+      ),
+    );
 
 const ItemRow = (
   h: H,
@@ -1530,7 +1578,13 @@ const IssueTrackersSection = (
       Settings.Section(h, {
         id: "issue-trackers",
         title: m(msg("Issue trackers")),
-        children: [Settings.Note(h).children(m(msg("Loading issue trackers…")))],
+        children: [
+          h.div
+            .attr("role", "status")
+            .attr("aria-label", m(msg("Loading issue trackers…")))
+            .class("grid gap-3 px-4 py-3")
+            .children(Skeleton(h).class("h-4 w-40"), Skeleton(h).class("h-8 w-full")),
+        ],
       }),
     onFailure: () =>
       Settings.Section(h, {
@@ -1927,12 +1981,17 @@ export const SourceControlSettings = Html.component({
       return Settings.Page(h).children(
         settings === null ? null : RepositoriesSection(h, m, settings, layers),
         AsyncResult.match(discovery, {
-          onInitial: () =>
+          onInitial: () => [
             Settings.Section(h, {
               title: m(msg("Version Control")),
               headerAction: scanButton,
-              children: [Settings.Note(h).children(m(msg("Scanning the server environment…")))],
+              children: [ItemRowsSkeleton(h, m(msg("Scanning the server environment…")))],
             }),
+            Settings.Section(h, {
+              title: m(msg("Source control providers")),
+              children: [ItemRowsSkeleton(h, null)],
+            }),
+          ],
           onFailure: () => emptyState(m(msg("Could not scan the server environment")), null),
           onSuccess: ({ value: result }) =>
             result.versionControlSystems.length === 0 && result.sourceControlProviders.length === 0

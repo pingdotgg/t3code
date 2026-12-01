@@ -441,7 +441,8 @@ export const BrowserSettings = Html.component({
           headerAction: null,
           children: [
             AsyncResult.match(h.queries.environment, {
-              onInitial: () => Settings.Note(h).children(m(msg("Loading…"))),
+              onInitial: () =>
+                Settings.SkeletonRows(h, { label: m(msg("Loading…")), controls: ["switch"] }),
               onFailure: () =>
                 Settings.Note(h).children(
                   m(msg("Connect an environment to change browser access.")),
