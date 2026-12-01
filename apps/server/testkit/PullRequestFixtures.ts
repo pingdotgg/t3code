@@ -123,6 +123,7 @@ export function pullRequestServiceTestLayer(
     summary: unused("PullRequestService.summary"),
     batchesReads: () => Effect.succeed(true),
     mergeLandsStack: () => Effect.succeed(false),
+    checksReviewLines: () => Effect.succeed(false),
     stack: () => Effect.succeed(null),
     linkStack: () => Effect.succeed(null),
     subscribeMerges: Effect.succeed(Stream.empty),

@@ -222,6 +222,8 @@ export class PullRequestService extends Context.Service<
     readonly batchesReads: (input: PullRequestRef) => Effect.Effect<boolean>;
     /** Whether the host's plain merge also lands every open stack layer below; false when unknown. */
     readonly mergeLandsStack: (input: PullRequestRef) => Effect.Effect<boolean>;
+    /** Whether the reference's host checks review comment lines itself; false when unresolved. */
+    readonly checksReviewLines: (input: PullRequestRef) => Effect.Effect<boolean>;
     readonly stack: (
       input: PullRequestRef,
       options?: {
@@ -3838,6 +3840,16 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const checksReviewLines: PullRequestService["Service"]["checksReviewLines"] = Effect.fn(
+    "PullRequestService.checksReviewLines",
+  )(
+    function* (input) {
+      const project = yield* requireProject(input);
+      return project.api.capabilities.review.checksLines === true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const stack: PullRequestService["Service"]["stack"] = (input, options) =>
     options?.bypassCache === true
       ? stackUncached(input, options)
@@ -5183,6 +5195,7 @@ const make = Effect.gen(function* () {
     summary: credentialCached(summary),
     batchesReads,
     mergeLandsStack,
+    checksReviewLines,
     stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
