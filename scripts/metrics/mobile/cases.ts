@@ -303,8 +303,15 @@ const reopen = (name: "reopen-cold" | "reopen-cold-thread") =>
       timeline = yield* read.pipe(Effect.orElseSucceed(() => timeline));
       result = timeline && measured(timeline);
       if (result && result.freshMs !== null) break;
-      // A phone opens Home after a cold start, so only its thread list can go live.
-      if (result && result.shellMs !== null && (yield* device.state).route?.name === "Home") break;
+      // A phone opens Home after a cold start, so only its thread list can go live. The thread
+      // case waits for its thread: a foldable mounts its columns after the list is live.
+      if (
+        sends &&
+        result &&
+        result.shellMs !== null &&
+        (yield* device.state).route?.name === "Home"
+      )
+        break;
       yield* Effect.sleep("500 millis");
     }
     const start = timeline?.marks.findLast((entry) => entry.mark === "js-start")?.at;
