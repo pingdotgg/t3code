@@ -9,7 +9,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
@@ -226,33 +226,6 @@ function defaultViewMode(path: string | null): FileViewMode {
     : "source";
 }
 
-// Android numbered rows are separate text views, so a long-press opens the whole file as one
-// selectable text at that line. Back returns to the numbered rows at the same line.
-function FileSourceSurface(props: ComponentProps<typeof SourceFileSurface>) {
-  const navigation = useNavigation();
-  const [selection, setSelection] = useState<{
-    readonly line: number;
-    readonly active: boolean;
-  } | null>(null);
-  usePreventRemove(selection?.active === true, ({ data }) => {
-    setSelection((value) => value && { ...value, active: false });
-    // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
-    if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
-      navigation.dispatch(data.action);
-    }
-  });
-  return (
-    <SourceFileSurface
-      {...props}
-      initialLine={selection?.line ?? props.initialLine}
-      selectable={props.selectable === true || selection?.active === true}
-      onLongPressLine={
-        Platform.OS === "android" ? (line) => setSelection({ line, active: true }) : undefined
-      }
-    />
-  );
-}
-
 function FileContent(props: {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
@@ -271,6 +244,10 @@ function FileContent(props: {
   readonly truncated: boolean;
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
+  /** Android numbered rows are separate text views, so a long-press selects the whole file. */
+  readonly onSelectLine?: (line: number) => void;
+  /** The line a long-press selected at; selection ends at the same line. */
+  readonly selectionLine: number | null;
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const gt = useGT();
@@ -376,13 +353,14 @@ function FileContent(props: {
           onRefresh={props.onRefresh}
         />
       ) : (
-        <FileSourceSurface
+        <SourceFileSurface
           key={props.initialLine}
           contents={props.fileContents}
           path={props.relativePath}
-          initialLine={props.initialLine}
+          initialLine={props.selectionLine ?? props.initialLine}
           headerInsetTop={props.truncated ? 0 : undefined}
           selectable={props.selectable}
+          onLongPressLine={props.onSelectLine}
           onRefresh={props.onRefresh}
         />
       )}
@@ -703,7 +681,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly path: string;
     readonly mode: FileViewMode;
   } | null>(null);
-  const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
+  // One owner for the menu and Android long-press, so "Done selecting" and Back end either.
+  const [textSelection, setTextSelection] = useState<{
+    readonly path: string;
+    readonly line: number | null;
+    readonly active: boolean;
+  } | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
@@ -855,14 +838,20 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
-  // iOS only: Android lays out a whole-file selectable TextView on the UI thread, which stalls.
+  // Android uses the sandboxed WebView selection surface in SourceFileSurface so large files
+  // don't stall the UI thread; both platforms cap selectable mode at the 1 MB preview.
   const canSelectText =
-    Platform.OS === "ios" &&
-    resolvedActiveMode === "source" &&
-    fileContents !== null &&
-    // One selectable view lays out the whole text; past the 1 MB preview that stalls.
-    fileContents.length <= 1024 * 1024;
-  const selectingText = canSelectText && textSelectionPath === relativePath;
+    resolvedActiveMode === "source" && fileContents !== null && fileContents.length <= 1024 * 1024;
+  const fileTextSelection = textSelection?.path === relativePath ? textSelection : null;
+  const selectingText = resolvedActiveMode === "source" && fileTextSelection?.active === true;
+  const endTextSelection = () => setTextSelection((value) => value && { ...value, active: false });
+  usePreventRemove(Platform.OS === "android" && selectingText, ({ data }) => {
+    endTextSelection();
+    // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
+    if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
+      navigation.dispatch(data.action);
+    }
+  });
 
   const handleSelectFile = (path: string) => {
     const targetPath =
@@ -953,13 +942,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
           } as const)
         : null,
-      canSelectText
+      canSelectText || selectingText
         ? ({
             id: "select-text",
             title: selectingText ? gt("Done selecting") : gt("Select text"),
             icon: "character.cursor.ibeam",
             inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+            onPress: () =>
+              selectingText
+                ? endTextSelection()
+                : setTextSelection({ path: relativePath, line: null, active: true }),
           } as const)
         : null,
       ...(mediaSource
@@ -1169,10 +1161,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           fileContents={fileContents}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}
+          selectionLine={fileTextSelection?.line ?? null}
           relativePath={relativePath}
           threadId={threadId}
           truncated={fileTruncated}
           selectable={selectingText}
+          onSelectLine={
+            Platform.OS === "android"
+              ? (line) => setTextSelection({ path: relativePath, line, active: true })
+              : undefined
+          }
           onRefresh={() => {
             setFileRefreshCount((count) => count + 1);
             return fileQuery.refresh();
