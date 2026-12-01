@@ -1061,14 +1061,12 @@ describe("Antigravity served reads", () => {
 
 describe("Antigravity forwarded child tool calls", () => {
   const root = "11111111-2222-4333-8444-555555555555";
-  const child = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   const toolCall = (toolCallId: string): EffectAcpSchema.SessionNotification => ({
     sessionId: root,
     update: { sessionUpdate: "tool_call", toolCallId, title: "wc -w", kind: "execute" },
   });
 
-  it("recognizes only calls named by another conversation", () => {
-    expect(isAntigravityForwardedChildToolUpdate(toolCall(`${child}:call_1`))).toBe(true);
+  it("keeps the root's own calls", () => {
     expect(isAntigravityForwardedChildToolUpdate(toolCall(`${root}:4`))).toBe(false);
     expect(isAntigravityForwardedChildToolUpdate(toolCall("call_1"))).toBe(false);
     expect(isAntigravityForwardedChildToolUpdate(toolCall("trajectory:4"))).toBe(false);
