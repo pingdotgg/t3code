@@ -155,6 +155,28 @@ describe("terminal shell integration", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live.skipIf(!bashIntegrated)(
+    "bash leaves a prompt unmarked when its last \\n is inside a substitution",
+    () =>
+      Effect.gen(function* () {
+        const { home, paths } = yield* bashFixture;
+        for (const prompt of ['$(printf "sub\\nst")\\$ ', 'q`printf "sub\\nst"`\\$ ']) {
+          const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
+          // Only the host's first prompt, drawn before PS1 changes, is marked.
+          expect.soft(stderr, prompt).toContain("sub\r\nst$ ");
+          expect.soft(stderr.split(PROMPT_LINE_START), prompt).toHaveLength(2);
+        }
+        // A substitution that closes before the last \n still gets the marks.
+        const marked = runBash({
+          paths,
+          home,
+          login: false,
+          commands: `PS1='$(printf "(%s)" main)\\n\\$ '\n`,
+        });
+        expect(marked.stderr).toContain(`(main)\r\n${PROMPT_LINE_START}$ ${INPUT_START}`);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("macOS starts /bin/bash and a bare bash as before", () => {
     const paths = { zdotdir: "/t3/zsh", bashRcfile: "/t3/bash/t3code.bash" };
     const env = { HOME: "/home/user" };

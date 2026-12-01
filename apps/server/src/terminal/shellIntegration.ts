@@ -104,12 +104,18 @@ fi
 # it, which libghostty-vt doesn't assume unless told. bash 3.2's readline
 # miscounts a wrapped prompt's marks, so its prompts stay unmarked.
 __t3code_mark_prompt() {
-  builtin local ret=$?
+  builtin local ret=$? last opened closed ticks
   case "$PS1" in
     *'\\e]133;P;k=i\\a'*) ;;
     # A literal newline may sit inside $(...), where a mark would break it.
     *$'\\n'*) return $ret ;;
-    *'\\n'*) PS1="\${PS1%'\\n'*}"'\\n\\[\\e]133;P;k=i\\a\\]'"\${PS1##*'\\n'}"'\\[\\e]133;I\\a\\]' ;;
+    *'\\n'*)
+      # So may the last \\n: then the text after it closes more parentheses than
+      # it opens, or holds an odd number of backquotes, and the prompt stays unmarked.
+      last="\${PS1##*'\\n'}"
+      opened="\${last//[^(]/}" closed="\${last//[^)]/}" ticks="\${last//[^\\\`]/}"
+      if (( \${#closed} > \${#opened} || \${#ticks} % 2 )); then return $ret; fi
+      PS1="\${PS1%'\\n'*}"'\\n\\[\\e]133;P;k=i\\a\\]'"$last"'\\[\\e]133;I\\a\\]' ;;
     *) PS1='\\[\\e]133;P;k=i\\a\\]'"$PS1"'\\[\\e]133;I\\a\\]' ;;
   esac
   builtin printf '\\e]133;A;redraw=1\\a' >&2
