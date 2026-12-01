@@ -98,6 +98,7 @@ export const KIN_MONEY_HOME = {
     apartLine: "Send the missing month's statement so the two link up",
     moneyIn: "Money in",
     moneyOut: "Money out",
+    refunded: "Refunded",
     entriesMore: (count: number) => `${count} more`,
     paid: "Paid personally",
     refund: "Refund received personally",
@@ -179,14 +180,14 @@ const named = (cash: KinCash, name: string) =>
 const currencyOf = (figure: KinNamedFigure) =>
   figure.values[0]?.currency ?? figure.parts?.[0]?.values[0]?.currency ?? "";
 
-/** "₹12,000 in", "₹3,200 out", leaving out a side where nothing moved. */
+/** Word the direction of each nonzero movement from the host. */
 const movedParts = (moneyIn: KinSignedMoney | undefined, moneyOut: KinSignedMoney | undefined) => [
   ...(moneyIn === undefined || moneyIn.minor === 0
     ? []
     : [`${kinMoneyText(positive(moneyIn))} in`]),
   ...(moneyOut === undefined || moneyOut.minor === 0
     ? []
-    : [`${kinMoneyText(positive(moneyOut))} out`]),
+    : [`${kinMoneyText(positive(moneyOut))} ${moneyOut.minor > 0 ? "refunded" : "out"}`]),
 ];
 const partValue = (figure: KinNamedFigure | undefined, label: string) =>
   figure?.parts?.find((part) => part.label === label)?.values[0];
@@ -434,7 +435,13 @@ export function kinBankDetail(
           : [row("in", { label: words.moneyIn, line: null, amount: signedLine(moneyIn) })]),
         ...(moneyOut === undefined || moneyOut.minor === 0
           ? []
-          : [row("out", { label: words.moneyOut, line: null, amount: signedLine(moneyOut) })]),
+          : [
+              row("out", {
+                label: moneyOut.minor > 0 ? words.refunded : words.moneyOut,
+                line: null,
+                amount: signedLine(moneyOut),
+              }),
+            ]),
         ...kinEntryRows(figure.behind, now, zone),
       ],
     };

@@ -96,6 +96,32 @@ describe("kinBankHero", () => {
     });
   });
 
+  it("words a positive expense movement as refunded, not out", () => {
+    const cashWithExpense = (minor: number) =>
+      withFigures([
+        balance(),
+        {
+          ...moved,
+          values: [inr(minor)],
+          parts: [
+            { label: "Money in", values: [inr(0)] },
+            { label: "Money out", values: [inr(minor)] },
+          ],
+        },
+      ]);
+    const refund = cashWithExpense(10_000);
+    expect(kinBankHero(refund, now)).toMatchObject({
+      figures: [{ since: "Since then: ₹100 refunded, recorded in Kin" }],
+    });
+    expect(kinBankDetail(refund, now).recorded[0]?.rows[0]).toMatchObject({
+      label: "Refunded",
+      amount: "+₹100.00",
+    });
+    expect(kinBankHero(cashWithExpense(-10_000), now)).toMatchObject({
+      figures: [{ since: "Since then: ₹100 out, recorded in Kin" }],
+    });
+  });
+
   it("gives an estimate only where the host names one, and says what it is made of", () => {
     const stale = balance({
       values: [inr(39_612_000)],
