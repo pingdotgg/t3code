@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Fechar a pré-visualização flutuante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} aba do navegador} other {Ver {count} abas do navegador}}",
   "50abaf3c0482c1fb": "Acompanhe e controle as abas do navegador abertas nesta thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nova aba",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando ao dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Acompanhe e controle os dispositivos abertos nesta thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
@@ -4828,7 +4828,17 @@
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
   "d506b798402041ab": "Enviar agora",
   "9a62f694ba5c35c5": "Abrindo thread…",
-  "bb24a2960c689a20": "Esta thread não está disponível no snapshot móvel atual.",
+  "8b07116d3502d01d": "Ambiente não adicionado",
+  "01b15b01b63e66c4": "Adicione-o para abrir esta thread.",
+  "8a9fd44539c96376": "{environment} está desativado",
+  "cc4f72bc59354e2e": "Thread não encontrada",
+  "ef9ea9003dc0a8db": "Ative-o para abrir esta thread.",
+  "7016fc23e61e3575": "Ela pode ter sido excluída ou não estar em {environment}.",
+  "1acc1aa4f6d58bd2": "Ativar",
+  "64f95b70a04aef95": "Conectando a {environment}",
+  "d1c609a7014144ce": "Não foi possível alcançar {environment}",
+  "e23ad820b25becae": "A thread abre quando a conexão for feita.",
+  "c8d660336f72b272": "Tentando novamente…",
   "41ca8f475c481866": "Subagente de {title}",
   "f3e00e6c416eab38": "De {origin}",
   "bdfb9e7660ab25d3": "Não foi possível retomar a thread",
@@ -4908,7 +4918,7 @@
   "c6339e4d34ec73c1": "Mostra o status completo do Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre os subagentes deste turno",
-  "033b171a794d21df": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
   "8b860386e64fd37e": "Abre as mensagens da fila para enviar agora, editar ou remover",
   "9d95dabc4cf982ea": "{count, plural, one {{count} na fila} other {{count} na fila}}",
   "9073907c0a93baa1": "Rolar até o fim",
@@ -5262,7 +5272,7 @@
   "ea4beda46b22b8b0": "Tokens processados",
   "212d974007cacf3f": "* se cobrado pela taxa cheia da API",
   "45340a7dc1f89d51": "{count, plural, one {Em {sessions} sessão} other {Em {sessions} sessões}}",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} do custo · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} dos tokens · {cost}",
   "19a3f4f2ba09e787": "Totais",
   "fcc03ac164ca00af": "{tokens} por hora ativa",
@@ -5291,7 +5301,7 @@
   "acdde9c11660b3e7": "{cost} de adicional",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} dos tokens · sem taxas conhecidas",
-  "fa8c94215417c702": "sem taxas conhecidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sem taxas conhecidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sem preço",
   "ab4208cfa3aa2c7c": [
     "Contado uma vez entre ambientes que compartilham um diretório de transcrições:",
@@ -5632,7 +5642,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Anexar um merge request por URL ou número} cr {Anexar uma solicitação de alteração por URL ou número} other {Anexar um pull request por URL ou número}}",
   "a7ae53d702ca2548": "Remover desta thread",
   "ae76dd262f9f5a43": "O repositório continua rastreado pelo projeto",
-  "518ca475a032d313": "{terms} vinculados",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Atualizar status do repositório",
   "94662355bd93e456": "Não é um repositório Git",

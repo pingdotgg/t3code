@@ -1952,8 +1952,8 @@
   "c2f0e285ba21bf0f": "关闭悬浮预览",
   "2f38f2e60ed18790": "{count, plural, =1 {查看浏览器} other {查看 {count} 个浏览器标签页}}",
   "50abaf3c0482c1fb": "查看和控制此会话中打开的浏览器标签页",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1972,7 +1972,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "新标签页",
@@ -2182,8 +2182,8 @@
   "2301668017451371": "正在连接设备...",
   "763b01de7b957db6": "{count, plural, =1 {查看设备} other {查看 {count} 台设备}}",
   "1fce83f5af71f632": "查看和控制此会话中打开的设备",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2202,7 +2202,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "启动崩溃",
@@ -4816,7 +4816,17 @@
   "62180f6d3648fd2f": "此队列中没有等待的消息。",
   "d506b798402041ab": "立即发送",
   "9a62f694ba5c35c5": "正在打开会话…",
-  "bb24a2960c689a20": "当前移动端快照中没有此会话。",
+  "8b07116d3502d01d": "未添加环境",
+  "01b15b01b63e66c4": "添加后即可打开此会话。",
+  "8a9fd44539c96376": "{environment} 已关闭",
+  "cc4f72bc59354e2e": "未找到会话",
+  "ef9ea9003dc0a8db": "开启后即可打开此会话。",
+  "7016fc23e61e3575": "它可能已被删除，或不在 {environment} 上。",
+  "1acc1aa4f6d58bd2": "开启",
+  "64f95b70a04aef95": "正在连接到 {environment}",
+  "d1c609a7014144ce": "无法连接到 {environment}",
+  "e23ad820b25becae": "连接成功后将打开该会话。",
+  "c8d660336f72b272": "正在重试…",
   "41ca8f475c481866": "{title} 的子智能体",
   "f3e00e6c416eab38": "来自 {origin}",
   "bdfb9e7660ab25d3": "无法继续会话",
@@ -4896,7 +4906,7 @@
   "c6339e4d34ec73c1": "显示完整的 Pi 状态",
   "18c6460bce3132af": "打开智能体，{agents}",
   "5e3c9bba8874ee07": "打开此轮次的子智能体",
-  "033b171a794d21df": "{count, plural, other {打开队列，{count} 条消息}}",
+  "ef04b61d1fb828c5": "{count, plural, other {打开队列，{count} 条消息}}",
   "8b860386e64fd37e": "打开排队消息，可立即发送、编辑或移除",
   "9d95dabc4cf982ea": "{count, plural, other {{count} 条已排队}}",
   "9073907c0a93baa1": "滚动到底部",
@@ -5251,7 +5261,7 @@
   "ea4beda46b22b8b0": "处理的 token",
   "212d974007cacf3f": "* 按完整 API 费率计费时",
   "45340a7dc1f89d51": "{count, plural, other {共 {sessions} 个会话}}",
-  "2a57181a9d128463": "占费用的 {share} · {tokens} token",
+  "1f72a25fddc7ab59": "占费用的 {share} · {tokens} token",
   "d8a6a99fbdda0d3e": "占 token 的 {share} · {cost}",
   "19a3f4f2ba09e787": "总计",
   "fcc03ac164ca00af": "每活跃小时 {tokens}",
@@ -5280,7 +5290,7 @@
   "acdde9c11660b3e7": "{cost} 溢价",
   "52eb4ae22e3de46b": "按模型",
   "0f806caee7d50d39": "占 token 的 {share} · 无已知费率",
-  "fa8c94215417c702": "无已知费率 · {tokens} token",
+  "dcd7939cdfa2b1d1": "无已知费率 · {tokens} token",
   "77798cfa0f392e89": "未定价",
   "ab4208cfa3aa2c7c": [
     "在共享同一转写目录的环境间只计一次：",
@@ -5621,7 +5631,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {通过 URL 或编号附加 MR} cr {通过 URL 或编号附加 change request} other {通过 URL 或编号附加 PR}}",
   "a7ae53d702ca2548": "从此会话中移除",
   "ae76dd262f9f5a43": "该仓库仍由项目跟踪",
-  "518ca475a032d313": "关联的 {terms}",
   "28dd3410a8843fed": "工作树",
   "a46d99e72af41cd4": "刷新仓库状态",
   "94662355bd93e456": "不是 Git 仓库",

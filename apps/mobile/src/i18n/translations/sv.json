@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Stäng svävande förhandsvisning",
   "2f38f2e60ed18790": "{count, plural, =1 {Visa webbläsaren} one {Visa {count} webbläsarflik} other {Visa {count} webbläsarflikar}}",
   "50abaf3c0482c1fb": "Följ och styr webbläsarflikar som är öppna i den här tråden",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Ny flik",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Ansluter till enheten...",
   "763b01de7b957db6": "{count, plural, =1 {Visa enheten} one {Visa {count} enhet} other {Visa {count} enheter}}",
   "1fce83f5af71f632": "Följ och styr enheter som är öppna i den här tråden",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Krascher vid start",
@@ -4834,7 +4834,17 @@
   "62180f6d3648fd2f": "Inga meddelanden väntar i kön.",
   "d506b798402041ab": "Skicka nu",
   "9a62f694ba5c35c5": "Öppnar tråden…",
-  "bb24a2960c689a20": "Tråden är inte tillgänglig i den aktuella mobilögonblicksbilden.",
+  "8b07116d3502d01d": "Miljön är inte tillagd",
+  "01b15b01b63e66c4": "Lägg till den för att öppna tråden.",
+  "8a9fd44539c96376": "{environment} är avstängd",
+  "cc4f72bc59354e2e": "Tråden hittades inte",
+  "ef9ea9003dc0a8db": "Slå på den för att öppna tråden.",
+  "7016fc23e61e3575": "Den kan vara borttagen eller inte finnas på {environment}.",
+  "1acc1aa4f6d58bd2": "Slå på",
+  "64f95b70a04aef95": "Ansluter till {environment}",
+  "d1c609a7014144ce": "Kan inte nå {environment}",
+  "e23ad820b25becae": "Tråden öppnas när anslutningen är klar.",
+  "c8d660336f72b272": "Försöker igen…",
   "41ca8f475c481866": "Subagent till {title}",
   "f3e00e6c416eab38": "Från {origin}",
   "bdfb9e7660ab25d3": "Kunde inte återuppta tråden",
@@ -4914,7 +4924,7 @@
   "c6339e4d34ec73c1": "Visar hela Pi-statusen",
   "18c6460bce3132af": "Öppna agenter, {agents}",
   "5e3c9bba8874ee07": "Öppnar omgångens subagenter",
-  "033b171a794d21df": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Öppna kön, {count} meddelande} other {Öppna kön, {count} meddelanden}}",
   "8b860386e64fd37e": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
   "9d95dabc4cf982ea": "{count, plural, one {{count} köad} other {{count} köade}}",
   "9073907c0a93baa1": "Rulla till slutet",
@@ -5268,7 +5278,7 @@
   "ea4beda46b22b8b0": "Bearbetade token",
   "212d974007cacf3f": "* om det debiterades till fullt API-pris",
   "45340a7dc1f89d51": "{count, plural, one {Över {sessions} session} other {Över {sessions} sessioner}}",
-  "2a57181a9d128463": "{share} av kostnaden · {tokens} token",
+  "1f72a25fddc7ab59": "{share} av kostnaden · {tokens} token",
   "d8a6a99fbdda0d3e": "{share} av token · {cost}",
   "19a3f4f2ba09e787": "Totalt",
   "fcc03ac164ca00af": "{tokens} per aktiv timme",
@@ -5297,7 +5307,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "Per modell",
   "0f806caee7d50d39": "{share} av token · inga kända priser",
-  "fa8c94215417c702": "inga kända priser · {tokens} token",
+  "dcd7939cdfa2b1d1": "inga kända priser · {tokens} token",
   "77798cfa0f392e89": "Utan pris",
   "ab4208cfa3aa2c7c": [
     "Räknas en gång för miljöer som delar en transkriptkatalog:",
@@ -5638,7 +5648,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Bifoga en merge request via URL eller nummer} cr {Bifoga en ändringsbegäran via URL eller nummer} other {Bifoga en pull request via URL eller nummer}}",
   "a7ae53d702ca2548": "Ta bort från den här tråden",
   "ae76dd262f9f5a43": "Repot spåras fortfarande av projektet",
-  "518ca475a032d313": "Länkade {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Uppdatera repots status",
   "94662355bd93e456": "Inte ett Git-repo",

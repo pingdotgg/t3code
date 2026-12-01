@@ -124,3 +124,10 @@ it("reads an underlined heading as the plan title", () => {
   expect(proposedPlanTitle("\u00a0\n\u00a0\n---\n\n# Real")).toBe("Real");
   expect(proposedPlanTitle("Run the checks.\n---\u00a0\n")).toBeNull();
 });
+
+it.each([
+  ["# Release plan\r\n\r\n  sUmMaRy\r\n  ---\r\n\r\n# Deploy\r\n\r\nRun", "# Deploy\n\nRun"],
+  ["Release plan\n============\n\nSummary\n=======", ""],
+])("strips an underlined Summary immediately after the plan title in %j", (plan, body) => {
+  expect(stripDisplayedPlanMarkdown(plan)).toBe(body);
+});

@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Schwebende Vorschau schließen",
   "2f38f2e60ed18790": "{count, plural, =1 {Browser ansehen} other {{count} Browser-Tabs ansehen}}",
   "50abaf3c0482c1fb": "In diesem Thread geöffnete Browser-Tabs ansehen und steuern",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Neuer Tab",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Verbindung zum Gerät wird hergestellt...",
   "763b01de7b957db6": "{count, plural, =1 {Gerät ansehen} other {{count} Geräte ansehen}}",
   "1fce83f5af71f632": "In diesem Thread geöffnete Geräte ansehen und steuern",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Abstürze beim Start",
@@ -4834,7 +4834,17 @@
   "62180f6d3648fd2f": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "d506b798402041ab": "Jetzt senden",
   "9a62f694ba5c35c5": "Thread wird geöffnet…",
-  "bb24a2960c689a20": "Dieser Thread ist im aktuellen mobilen Snapshot nicht verfügbar.",
+  "8b07116d3502d01d": "Umgebung nicht hinzugefügt",
+  "01b15b01b63e66c4": "Füge sie hinzu, um diesen Thread zu öffnen.",
+  "8a9fd44539c96376": "{environment} ist ausgeschaltet",
+  "cc4f72bc59354e2e": "Thread nicht gefunden",
+  "ef9ea9003dc0a8db": "Schalte sie ein, um diesen Thread zu öffnen.",
+  "7016fc23e61e3575": "Er wurde vielleicht gelöscht oder ist nicht auf {environment}.",
+  "1acc1aa4f6d58bd2": "Einschalten",
+  "64f95b70a04aef95": "Verbindung zu {environment} wird hergestellt",
+  "d1c609a7014144ce": "{environment} nicht erreichbar",
+  "e23ad820b25becae": "Der Thread wird geöffnet, sobald die Verbindung steht.",
+  "c8d660336f72b272": "Erneuter Versuch…",
   "41ca8f475c481866": "Subagent von {title}",
   "f3e00e6c416eab38": "Von {origin}",
   "bdfb9e7660ab25d3": "Thread konnte nicht fortgesetzt werden",
@@ -4914,7 +4924,7 @@
   "c6339e4d34ec73c1": "Zeigt den vollständigen Pi-Status",
   "18c6460bce3132af": "Agenten öffnen, {agents}",
   "5e3c9bba8874ee07": "Öffnet die Subagenten dieser Runde",
-  "033b171a794d21df": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
   "8b860386e64fd37e": "Öffnet eingereihte Nachrichten, um sie jetzt zu senden, zu bearbeiten oder zu entfernen",
   "9d95dabc4cf982ea": "{count, plural, one {{count} eingereiht} other {{count} eingereiht}}",
   "9073907c0a93baa1": "Zum Ende scrollen",
@@ -5268,7 +5278,7 @@
   "ea4beda46b22b8b0": "Verarbeitete Tokens",
   "212d974007cacf3f": "* bei Abrechnung zum vollen API-Preis",
   "45340a7dc1f89d51": "{count, plural, one {Über {sessions} Sitzung} other {Über {sessions} Sitzungen}}",
-  "2a57181a9d128463": "{share} der Kosten · {tokens} Tokens",
+  "1f72a25fddc7ab59": "{share} der Kosten · {tokens} {n, plural, one {Token} other {Tokens}}",
   "d8a6a99fbdda0d3e": "{share} der Tokens · {cost}",
   "19a3f4f2ba09e787": "Summen",
   "fcc03ac164ca00af": "{tokens} pro aktiver Stunde",
@@ -5297,7 +5307,7 @@
   "acdde9c11660b3e7": "{cost} Aufpreis",
   "52eb4ae22e3de46b": "Nach Modell",
   "0f806caee7d50d39": "{share} der Tokens · keine bekannten Preise",
-  "fa8c94215417c702": "keine bekannten Preise · {tokens} Tokens",
+  "dcd7939cdfa2b1d1": "keine bekannten Preise · {tokens} {n, plural, one {Token} other {Tokens}}",
   "77798cfa0f392e89": "Ohne Preis",
   "ab4208cfa3aa2c7c": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis:",
@@ -5638,7 +5648,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Einen Merge Request per URL oder Nummer anhängen} cr {Eine Änderungsanfrage per URL oder Nummer anhängen} other {Einen Pull Request per URL oder Nummer anhängen}}",
   "a7ae53d702ca2548": "Aus diesem Thread entfernen",
   "ae76dd262f9f5a43": "Das Repository wird weiterhin vom Projekt verfolgt",
-  "518ca475a032d313": "Verknüpfte {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Repository-Status aktualisieren",
   "94662355bd93e456": "Kein Git-Repository",
