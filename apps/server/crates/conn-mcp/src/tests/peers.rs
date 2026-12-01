@@ -400,6 +400,7 @@ async fn a_peer_links_work_stays_within_its_link() {
 
 /// Only a remote `delegate_task` names a parent there: a launch an agent forwards loses the
 /// `delegatedFrom` it passed, so its thread is a top-level one; the task's launch keeps it.
+/// Here an agent's launch keeps it only when it names the agent's own thread.
 #[tokio::test(flavor = "current_thread")]
 async fn only_a_remote_task_names_its_parent_there() {
     let peers = Arc::new(StandIn {
@@ -474,6 +475,95 @@ async fn only_a_remote_task_names_its_parent_there() {
             .is_null(),
         "an agent's own launch is top-level"
     );
+
+    // An agent that names its own thread here as the parent launches its subagent; a launch
+    // naming another thread here stays top-level.
+    let launch_from = |thread: &str| {
+        json!({"projectId": project_id(), "title": "sub", "modelSelection": model,
+            "delegatedFrom": {"environmentId": "env-test", "threadId": thread, "title": "P"}})
+    };
+    let sub = agent
+        .ok("conn_thread_launch", launch_from(parent.as_str()))
+        .await;
+    assert_eq!(
+        delegated_from(&f, sub["threadId"].as_str().unwrap()).await["threadId"],
+        parent.as_str()
+    );
+    let other = agent.ok("conn_thread_launch", launch_from(&task)).await;
+    assert!(
+        delegated_from(&f, other["threadId"].as_str().unwrap())
+            .await
+            .is_null(),
+        "only the calling thread can be the parent"
+    );
+
+    let mut foreign = launch_from(&parent);
+    foreign["delegatedFrom"]["environmentId"] = json!("env-peer");
+    let other = agent.ok("conn_thread_launch", foreign).await;
+    assert!(
+        delegated_from(&f, other["threadId"].as_str().unwrap())
+            .await
+            .is_null(),
+        "the calling thread id in another environment is not the parent"
+    );
+    let unlinked = swamp.ok("conn_thread_launch", launch_from(&parent)).await;
+    assert!(
+        delegated_from(&f, unlinked["threadId"].as_str().unwrap())
+            .await
+            .is_null(),
+        "an unlinked client cannot name a parent"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn malformed_delegated_from_does_not_break_launch_snapshots() {
+    let f = fixture("malformed-delegated-from");
+    let mut swamp = Client::open(&f.service, client(true)).await;
+    let parent = launch_as_swamp(&mut swamp, "Parent", "hang", "auto", "default").await;
+    until_provider_turn(&f, &parent).await;
+    let mut agent = Client::open(&f.service, agent_of(&f, &parent)).await;
+    let mut link = Client::open(&f.service, linked("full-access")).await;
+    for caller in [&mut agent, &mut link] {
+        for title in [
+            None,
+            Some(json!(42)),
+            Some(json!(null)),
+            Some(json!("Parent")),
+        ] {
+            let mut from = json!({"environmentId": "env-test", "threadId": parent, "extra": true});
+            if let Some(title) = &title {
+                from["title"] = title.clone();
+            }
+            let launched = caller
+                .ok(
+                    "conn_thread_launch",
+                    json!({
+                        "projectId": project_id(), "title": "Child", "delegatedFrom": from,
+                        "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"}
+                    }),
+                )
+                .await;
+            let child = launched["threadId"].as_str().unwrap();
+            let engine = &f.service.config.engine;
+            let mut shell = engine
+                .subscribe_shell(from_json(json!({})).unwrap())
+                .await
+                .unwrap();
+            let snapshot: conn_contract::ShellStreamItem = shell.recv().await.unwrap().unwrap();
+            assert_eq!(conn_contract::to_json(&snapshot)["kind"], "snapshot");
+            let mut thread = engine
+                .subscribe_thread(from_json(json!({"threadId": child})).unwrap())
+                .await
+                .unwrap();
+            assert!(thread.recv().await.unwrap().is_ok());
+            let expected = if title.as_ref().is_some_and(Value::is_string) {
+                json!({"environmentId": "env-test", "threadId": parent, "title": "Parent"})
+            } else {
+                Value::Null
+            };
+            assert_eq!(delegated_from(&f, child).await, expected);
+        }
+    }
 }
 
 /// The `delegatedFrom` the engine holds for `thread`.

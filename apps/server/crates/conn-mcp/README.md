@@ -255,6 +255,10 @@ port). Reference: `PeerForwarding.ts`, `McpToolAccess.routed`, the link handlers
   cut to 45 s. A mode above the link's access is refused here; attachments cannot go.
 - The peer's refusal keeps its own code; transport failures read "The linked environment
   stopped answering."
+- A local `conn_thread_launch` keeps `delegatedFrom` only for a linked client or an agent
+  naming its own thread in this environment. It requires string `environmentId`, `threadId`
+  and `title`, drops malformed metadata and removes extra fields. The engine validates the
+  same shape before persisting `thread.created`, so shell and thread streams stay readable.
 - The fence (`linkOrigin.ts`): a peer link's launches carry its session as `linkOrigin`;
   below full access it may change only threads with that origin, and may not change the
   environment's links, settings or scheduled tasks. Work a link started never uses this

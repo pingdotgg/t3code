@@ -272,8 +272,13 @@ pub(super) fn register(table: &mut MethodTable, deps: &Deps) {
         },
     );
     let e = with(&engine);
-    table.unary("orchestration.launchThread", move |_, input: Value| {
+    table.unary("orchestration.launchThread", move |_, mut input: Value| {
         let e = e.clone();
+        // Only the server stamps a link's origin or a parent, as for `thread.create`.
+        if let Some(map) = input.as_object_mut() {
+            map.remove("linkOrigin");
+            map.remove("delegatedFrom");
+        }
         async move { e.launch_thread(input).await.map_err(failure) }
     });
     let e = with(&engine);
@@ -363,6 +368,29 @@ mod tests {
         assert_eq!(p["messages"], json!([]), "{p}");
         assert_eq!(p["runs"], json!([]), "{p}");
         assert_eq!(fake.sessions.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A client's launch names no link and no parent.
+        let Some(Handler::Unary(launch)) = table.get("orchestration.launchThread") else {
+            panic!()
+        };
+        let launched = json!({
+            "commandId": "c-launch", "threadId": "t-launch",
+            "projectId": SqliteEngine::project_id_for("/tmp/p"), "title": "L",
+            "modelSelection": {"instanceId": "claudeAgent", "model": "m"},
+            "runtimeMode": "full-access", "interactionMode": "default",
+            "workspaceStrategy": {"type": "root"},
+            "linkOrigin": {"sessionId": "s-x", "label": "X", "access": "full-access"},
+            "delegatedFrom": {"environmentId": "env-x", "threadId": "t1", "title": "T"},
+        });
+        launch(CallContext::default(), launched).await.unwrap();
+        let p = to_json(
+            &engine
+                .get_thread_projection("t-launch".into())
+                .await
+                .unwrap(),
+        );
+        assert!(p["thread"]["linkOrigin"].is_null(), "{p}");
+        assert!(p["thread"]["delegatedFrom"].is_null(), "{p}");
 
         // A client's message is the user's: it cannot name an agent sender, a linked thread, a
         // notice, or a delegated result.

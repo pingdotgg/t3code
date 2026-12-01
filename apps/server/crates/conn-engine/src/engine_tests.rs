@@ -4097,6 +4097,48 @@ async fn without_recovery_an_active_run_stays_as_found() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn thread_create_normalizes_delegated_from_before_persisting() {
+    let db = TempDb::new("delegated-from-shape");
+    let (engine, _) = open(&db);
+    let valid = json!({"environmentId": "env", "threadId": "parent", "title": "Parent"});
+    let mut cases = vec![(valid.clone(), valid.clone()), (json!("bad"), Value::Null)];
+    let mut extra = valid.clone();
+    extra["extra"] = json!(true);
+    cases.push((extra, valid.clone()));
+    for field in ["environmentId", "threadId", "title"] {
+        let mut missing = valid.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        cases.push((missing, Value::Null));
+        for wrong in [json!(42), Value::Null] {
+            let mut malformed = valid.clone();
+            malformed[field] = wrong;
+            cases.push((malformed, Value::Null));
+        }
+    }
+    for (index, (from, expected)) in cases.into_iter().enumerate() {
+        let id = format!("delegated-{index}");
+        let mut input = launch_input(&id, &id, "hi");
+        input.as_object_mut().unwrap().remove("initialMessage");
+        input["delegatedFrom"] = from.clone();
+        let launched = engine.launch_thread(input).await.unwrap();
+        let mut shell = engine
+            .subscribe_shell(from_json(json!({})).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(next(&mut shell).await["kind"], "snapshot");
+        let mut thread = engine
+            .subscribe_thread(from_json(json!({"threadId": id})).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(next(&mut thread).await["kind"], "snapshot");
+        assert_eq!(
+            launched["projection"]["thread"]["delegatedFrom"], expected,
+            "input {from}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn launch_thread_creates_and_starts_in_one_call() {
     let db = TempDb::new("launch");
     let (engine, _) = open(&db);

@@ -734,7 +734,8 @@ An agent here can delegate to, and message, threads in another linked environmen
   finished task's thread becomes a new task here. The send returns its `taskId`, and the task
   is completed the same way.
 - **`delegatedFrom`**: a thread that a link launches keeps the parent named in the launch
-  (thread and shell row). Only stamped work gets it, as in T3.
+  (thread and shell row). Only stamped work gets it, as in T3. An agent's local launch keeps
+  it only when it names the agent's own thread on this server, so the child lists under it.
 - **Orbit link** (`conn-server/src/orbit_link.rs`): `conn-server environment link-orbit <id>
   [--access] [--gateway-url]`. As its own Node, the server asks the Gateway
   (`/api/v1/conn/environments`, the pairing and its Operation) for a one-time pairing link

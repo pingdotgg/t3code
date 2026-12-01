@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use conn_contract::from_json;
+use conn_contract::{OrchestrationV2LinkedSender, from_json};
 use conn_engine::EngineError;
 use serde_json::{Value, json};
 
@@ -791,10 +791,14 @@ pub(super) async fn launch(cx: &Cx<'_>, args: &Args) -> ToolResult {
     }
     if let Some(origin) = cx.link_origin().await? {
         input["linkOrigin"] = origin;
-        // Only stamped work names a remote parent, so a client cannot claim one.
-        if let Some(from) = args.get("delegatedFrom").filter(|d| d.is_object()) {
-            input["delegatedFrom"] = from.clone();
-        }
+    }
+    // `call` kept it only for a link's own client or an agent naming its own thread here.
+    if let Some(from) = args
+        .get("delegatedFrom")
+        .filter(|from| from.is_object())
+        .and_then(|from| from_json::<OrchestrationV2LinkedSender>(from.clone()).ok())
+    {
+        input["delegatedFrom"] = json!(from);
     }
     let projection = launch_thread(cx, input).await?;
     let thread = &projection["thread"];

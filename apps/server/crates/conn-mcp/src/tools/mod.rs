@@ -226,10 +226,11 @@ pub(crate) async fn call(
     if let Some(scope) = crate::peers::native_scope(name) {
         cx.require_scope(scope)?;
     }
-    // Only a remote `delegate_task` names a parent: its peer call arrives on a link's own client.
-    // A thread an agent launches, here or there, is a top-level thread of its own.
+    // A remote `delegate_task` names its parent through a link's own client. Otherwise an
+    // agent's launch is top-level, unless it names its own thread here as the parent.
     if name == "conn_thread_launch"
         && !matches!(caller, Caller::Client(ClientCaller { linked: true, .. }))
+        && !names_own_thread_here(service, caller, &args)
     {
         args.remove("delegatedFrom");
     }
@@ -270,6 +271,26 @@ pub(crate) async fn call(
         }
         other => other,
     }
+}
+
+/// Whether an agent's `conn_thread_launch` stays here and names the calling thread here as its
+/// `delegatedFrom`. A launch forwarded to a linked environment never does: there only
+/// `delegate_task` names a parent, so this side tracks the task.
+fn names_own_thread_here(service: &McpService, caller: &Caller, args: &Args) -> bool {
+    let Caller::Thread(thread) = caller else {
+        return false;
+    };
+    let here = service.config.environment_id.as_str();
+    let stays_here = args
+        .get("environmentId")
+        .is_none_or(|id| id.is_null() || id == here);
+    let from = args.get("delegatedFrom");
+    stays_here
+        && from.and_then(|f| f.get("environmentId")) == Some(&Value::from(here))
+        && from.and_then(|f| f.get("threadId")) == Some(&Value::from(thread.thread_id.as_str()))
+        && from
+            .and_then(|f| f.get("title"))
+            .is_some_and(Value::is_string)
 }
 
 async fn call_in(cx: &Cx<'_>, name: &str, args: Args) -> ToolResult {

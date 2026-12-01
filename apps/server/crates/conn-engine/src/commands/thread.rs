@@ -1,5 +1,6 @@
 //! Thread records: create, archive, delete, visit, metadata and title updates.
 
+use conn_contract::OrchestrationV2LinkedSender;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,7 +35,11 @@ struct ThreadCreate {
 pub(super) fn thread_create(tx: &mut Tx<'_>, command: Value) -> Outcome {
     let initial_message = command.get("initialMessage").cloned();
     let link_origin = command.get("linkOrigin").cloned();
-    let delegated_from = command.get("delegatedFrom").cloned();
+    // Malformed metadata must never enter the event log: both streams decode this shape.
+    let delegated_from = command
+        .get("delegatedFrom")
+        .filter(|from| from.is_object())
+        .and_then(|from| OrchestrationV2LinkedSender::deserialize(from).ok());
     let c: ThreadCreate = decode(command)?;
     if tx.thread(&c.thread_id)?.is_some() {
         return reject(format!("Thread {} already exists.", c.thread_id));
@@ -71,10 +76,10 @@ pub(super) fn thread_create(tx: &mut Tx<'_>, command: Value) -> Outcome {
     });
     if let Some(origin) = link_origin {
         thread["linkOrigin"] = origin;
-        // Only stamped work names a remote parent.
-        if let Some(from) = delegated_from.filter(Value::is_object) {
-            thread["delegatedFrom"] = from;
-        }
+    }
+    // Only the server names a parent: a client's create loses it (`withCreationProvenance`).
+    if let Some(from) = delegated_from {
+        thread["delegatedFrom"] = json!(from);
     }
     tx.append(
         Draft::new(&c.thread_id, "thread.created", thread)

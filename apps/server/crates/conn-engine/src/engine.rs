@@ -2131,9 +2131,10 @@ impl Inner {
             // The link a linked caller acts for: the thread carries it (`startsThreads`).
             if let Some(origin) = input.get("linkOrigin").filter(|o| o.is_object()) {
                 create["linkOrigin"] = origin.clone();
-                if let Some(from) = input.get("delegatedFrom").filter(|d| d.is_object()) {
-                    create["delegatedFrom"] = from.clone();
-                }
+            }
+            // A remote task's parent, or the local thread an agent launched it from.
+            if let Some(from) = input.get("delegatedFrom").filter(|d| d.is_object()) {
+                create["delegatedFrom"] = from.clone();
             }
             if let Some(first) = &first_message {
                 create["initialMessage"] = first.clone();
