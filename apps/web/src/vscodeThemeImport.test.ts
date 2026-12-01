@@ -451,6 +451,8 @@ describe("VS Code theme import", () => {
         { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
         { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
+        { scope: "variable", settings: { fontStyle: "italic bold" } },
+        { scope: "variable.parameter", settings: { fontStyle: "" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
@@ -461,6 +463,11 @@ describe("VS Code theme import", () => {
       foreground: { color: "#aabbcc" },
     });
     expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });
+    expect(theme.syntax?.dark?.variable).toEqual({ font_style: "italic", font_weight: 700 });
+    expect(theme.syntax?.dark?.["variable.parameter"]).toEqual({
+      font_style: "normal",
+      font_weight: 400,
+    });
     expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
   });
 

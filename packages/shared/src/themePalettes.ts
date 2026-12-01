@@ -96,7 +96,10 @@ export type ThemeColors = Readonly<Record<ThemeColorRole, string>>;
 export type ThemeVariants = Readonly<Partial<Record<ThemeAppearance, ThemeColors>>>;
 /** Code colors by Highlights token type, such as `keyword`; `foreground` is unscoped code. */
 export type ThemeSyntax = Readonly<
-  Record<string, Readonly<{ color?: string; font_style?: "italic"; font_weight?: 700 }>>
+  Record<
+    string,
+    Readonly<{ color?: string; font_style?: "italic" | "normal"; font_weight?: 400 | 700 }>
+  >
 >;
 export type ThemeDefinition = Readonly<{
   id: string;

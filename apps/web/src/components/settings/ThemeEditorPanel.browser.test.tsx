@@ -4,6 +4,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 import type { ReactNode } from "react";
 
 import { act, render } from "../../../test/render";
+import {
+  getCustomThemes,
+  installCustomTheme,
+  parseThemeFile,
+  removeCustomTheme,
+  THEME_FILE_VERSION,
+} from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
 
@@ -147,6 +154,50 @@ async function editorElement(selector: string) {
 }
 
 describe("ThemeEditorPanel", () => {
+  it("keeps syntax colors for the existing appearance when merging themes", async () => {
+    const target = installCustomTheme(
+      parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Merge target",
+        appearance: "light",
+        colors: { canvas: "#ffffff" },
+        syntax: { light: { keyword: { color: "#111111" } } },
+      }),
+    );
+    using _target = { [Symbol.dispose]: () => removeCustomTheme(target.id) };
+    const source = installCustomTheme(
+      parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Merge source",
+        appearance: "dark",
+        colors: { canvas: "#101010" },
+        syntax: {
+          dark: { keyword: { color: "#eeeeee" } },
+          light: { keyword: { color: "#ff0000" } },
+        },
+      }),
+    );
+    using _source = { [Symbol.dispose]: () => removeCustomTheme(source.id) };
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={() => {}}
+        onSaved={() => true}
+        editingTheme={source}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+    );
+
+    await userEvent.fill(screen.getByRole("textbox", { name: "Theme name" }), target.label);
+    await userEvent.click(screen.getByRole("button", { name: /Merge into/ }));
+
+    expect(getCustomThemes().find((theme) => theme.id === target.id)?.syntax).toEqual({
+      light: { keyword: { color: "#111111" } },
+      dark: { keyword: { color: "#eeeeee" } },
+    });
+  });
+
   it("keeps its left edge when resized after the window shrank", async () => {
     await using view = await renderPanel();
     dragHeader(view.panel, 700, 40);

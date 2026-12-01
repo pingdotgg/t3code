@@ -837,7 +837,10 @@ export function ThemeEditorPanel({
             },
             ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
             ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: { ...mergeTarget.syntax, ...editingTheme.syntax },
+            syntax: {
+              ...mergeTarget.syntax,
+              ...Object.fromEntries(editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]])),
+            },
           }),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
