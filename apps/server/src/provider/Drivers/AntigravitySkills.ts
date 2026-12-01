@@ -23,7 +23,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Link private GEMINI_HOME skills to ~/.gemini; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** The ~/.gemini skill folders a private GEMINI_HOME links to. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -275,6 +275,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     { directory: cliSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+    { directory: path.join(input.userHome, ".agents", "skills"), scope: "user", agentRoot: true },
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,

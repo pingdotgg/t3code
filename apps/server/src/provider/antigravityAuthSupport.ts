@@ -253,7 +253,7 @@ const antigravityUserConfigFiles = [
   ["config", "skills.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real home. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -268,6 +268,13 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    // agy reads ~/.agents/skills only beside a gemini dir named .gemini; it reads <gemini-dir>/skills
+    // at the same precedence instead.
+    [
+      path.join(input.profileDirectory, "skills"),
+      path.join(input.userHome, ".agents", "skills"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []

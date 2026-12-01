@@ -614,6 +614,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
         expect(yield* isLink(cliLink)).toBe(false);
+        expect(yield* isLink(path.join(profileDirectory, "skills"))).toBe(false);
         expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
           false,
@@ -640,6 +641,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.remove(cliSkills, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* isLink(cliLink)).toBe(false);
+
+        const agentsSkills = path.join(userHome, ".agents", "skills");
+        yield* fs.makeDirectory(agentsSkills, { recursive: true });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(path.join(profileDirectory, "skills"))).toBe(agentsSkills);
       }),
   );
 
