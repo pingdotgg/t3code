@@ -232,7 +232,6 @@ describe("parseElicitationForm", () => {
       "Who are you?",
     );
     assert(form !== undefined);
-    // The shared client answers an untouched optional text question with "".
     assert.deepStrictEqual(form.content({ nickname: "", note: "" }), { note: "" });
     assert.deepStrictEqual(form.content({ nickname: "sam", note: "" }), {
       nickname: "sam",
