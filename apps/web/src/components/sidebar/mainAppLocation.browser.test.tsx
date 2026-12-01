@@ -1,18 +1,51 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type AssistantCitation,
+  type PluginLiveDecision,
+  type PluginLiveState,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
 } from "../../lib/assistantCitationNavigation";
+import { SidebarProvider } from "../ui/sidebar";
 import {
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
 } from "./mainAppLocation";
+import { SidebarChromeFooter } from "./SidebarChrome";
+
+type LiveResult = AsyncResult.AsyncResult<PluginLiveState, string>;
+
+const liveSources = vi.hoisted(() => new Map<string, Atom.Writable<LiveResult>>());
+const knownEnvironments = vi.hoisted(() => ({
+  listed: [] as string[],
+  connected: [] as string[],
+}));
+
+vi.mock(import("~/rpc/pluginCards"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  pluginLiveStateAtomFamily: (({ environmentId }: { environmentId: string }) =>
+    liveSources.get(environmentId)!) as never,
+}));
+
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useConnectedEnvironmentIds: () => knownEnvironments.connected.map((id) => EnvironmentId.make(id)),
+  useEnvironmentIdentities: () =>
+    knownEnvironments.listed.map((id) => ({ environmentId: EnvironmentId.make(id), label: id })),
+}));
 
 const THREAD_PATH = "/environment-one/thread-one";
 
@@ -111,5 +144,245 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+  });
+});
+
+describe("sidebar Board entry", () => {
+  let environmentCount = 0;
+
+  function decision(id: string, overrides: Partial<PluginLiveDecision> = {}): PluginLiveDecision {
+    return {
+      cardId: `dispatch.decision:/repo#${id}`,
+      decisionId: id,
+      dir: "/repo",
+      kind: "choice",
+      question: `Question ${id}?`,
+      initiative: "alpha",
+      part: "core",
+      threadId: null,
+      needsPerson: true,
+      raisedAt: "2026-11-21T09:00:00Z",
+      applyAfter: null,
+      waitsOnPerson: true,
+      ...overrides,
+    };
+  }
+
+  function liveState(decisions: ReadonlyArray<PluginLiveDecision>): PluginLiveState {
+    return {
+      asOf: "2026-11-21T09:00:00Z",
+      initiatives: [],
+      children: [],
+      decisions,
+      waitingThreadIds: [],
+    };
+  }
+
+  function footer() {
+    knownEnvironments.listed = [];
+    knownEnvironments.connected = [];
+    const registry = AtomRegistry.make();
+    return {
+      [Symbol.dispose]: () => registry.dispose(),
+      environment({ listed = true, connected = true } = {}) {
+        const environmentId = `board-environment-${++environmentCount}`;
+        // Kept alive so a read delivered before the footer mounts is not reset.
+        const source = Atom.make<LiveResult>(AsyncResult.initial()).pipe(Atom.keepAlive);
+        liveSources.set(environmentId, source);
+        if (listed) knownEnvironments.listed.push(environmentId);
+        if (connected) knownEnvironments.connected.push(environmentId);
+        return {
+          deliver: (decisions: ReadonlyArray<PluginLiveDecision>) =>
+            act(() => registry.set(source, AsyncResult.success(liveState(decisions)))),
+          fail: (previous: ReadonlyArray<PluginLiveDecision> | null = null) =>
+            act(() =>
+              registry.set(
+                source,
+                AsyncResult.fail("stream dropped", {
+                  previousSuccess:
+                    previous === null
+                      ? Option.none()
+                      : Option.some(AsyncResult.success(liveState(previous))),
+                }),
+              ),
+            ),
+        };
+      },
+      show: () =>
+        render(
+          <RegistryContext.Provider value={registry}>
+            <SidebarProvider>
+              <SidebarChromeFooter />
+            </SidebarProvider>
+          </RegistryContext.Provider>,
+        ),
+    };
+  }
+
+  it.each([
+    { state: "no decisions", decisions: [], name: "Board", dot: false },
+    {
+      state: "one decision with no thread",
+      decisions: [decision("a")],
+      name: "Board, 1 decision waiting",
+      dot: true,
+    },
+    {
+      state: "two decisions with no thread",
+      decisions: [decision("a"), decision("b")],
+      name: "Board, 2 decisions waiting",
+      dot: true,
+    },
+    {
+      state: "only a decision a thread can answer",
+      decisions: [decision("a", { threadId: ThreadId.make("answering-thread") })],
+      name: "Board",
+      dot: false,
+    },
+    {
+      state: "a threaded decision beside one with no thread",
+      decisions: [decision("a", { threadId: ThreadId.make("answering-thread") }), decision("b")],
+      name: "Board, 1 decision waiting",
+      dot: true,
+    },
+    {
+      state: "a decision with no thread that does not wait on the person",
+      decisions: [decision("a", { waitsOnPerson: false })],
+      name: "Board",
+      dot: false,
+    },
+  ])("shows $name for $state", async ({ decisions, name, dot }) => {
+    using setup = footer();
+    await setup.environment().deliver(decisions);
+    await using screen = await setup.show();
+
+    await expect.element(screen.getByRole("button", { name, exact: true })).toBeVisible();
+    const indicator = screen.getByTestId("sidebar-utility-indicator");
+    if (dot) await expect.element(indicator).toBeInTheDocument();
+    else await expect.element(indicator).not.toBeInTheDocument();
+  });
+
+  it("adds up the decisions with no thread across environments", async () => {
+    using setup = footer();
+    await setup.environment().deliver([decision("a"), decision("b")]);
+    await setup.environment().deliver([decision("c")]);
+    await using screen = await setup.show();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 3 decisions waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("keeps the icon plain, with no count text beside it", async () => {
+    using setup = footer();
+    await setup.environment().deliver([decision("a"), decision("b")]);
+    await using screen = await setup.show();
+
+    const board = screen.getByRole("button", { name: "Board, 2 decisions waiting", exact: true });
+    await expect.element(board).toBeVisible();
+    expect(board.element().textContent).toBe("");
+  });
+
+  it.each([
+    { state: "without a dot", decisions: [] },
+    { state: "with a dot", decisions: [decision("a")] },
+  ])("opens the Board when clicked $state", async ({ decisions }) => {
+    using setup = footer();
+    await setup.environment().deliver(decisions);
+    await using screen = await setup.show();
+
+    await screen.getByRole("button", { name: /^Board/ }).click();
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/board"));
+  });
+
+  it("shows the dot as decisions arrive and takes it away as they clear", async () => {
+    using setup = footer();
+    const environment = setup.environment();
+    await environment.deliver([]);
+    await using screen = await setup.show();
+    const indicator = screen.getByTestId("sidebar-utility-indicator");
+
+    await expect.element(screen.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+    await environment.deliver([decision("a")]);
+    await expect.element(indicator).toBeInTheDocument();
+    await environment.deliver([decision("a"), decision("b")]);
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 2 decisions waiting", exact: true }))
+      .toBeVisible();
+    await environment.deliver([]);
+    await expect.element(indicator).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+  });
+
+  it.each([
+    { state: "still loading", settle: (e: { fail: () => Promise<void> }) => void e },
+    {
+      state: "missing the dispatch plugin",
+      settle: (e: { fail: () => Promise<void> }) => e.fail(),
+    },
+  ])("shows no dot from an environment $state and still opens the Board", async ({ settle }) => {
+    using setup = footer();
+    const environment = setup.environment();
+    await settle(environment);
+    await using screen = await setup.show();
+
+    await expect.element(screen.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+    await expect.element(screen.getByTestId("sidebar-utility-indicator")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Board", exact: true }).click();
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/board"));
+  });
+
+  it("counts only the environments that have answered", async () => {
+    using setup = footer();
+    setup.environment();
+    const failed = setup.environment();
+    await failed.fail();
+    await setup.environment().deliver([decision("a")]);
+    await using screen = await setup.show();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 1 decision waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("keeps an environment's last decisions while its read fails, until a fresh read replaces them", async () => {
+    using setup = footer();
+    const environment = setup.environment();
+    const waiting = [decision("a"), decision("b")];
+    await environment.deliver(waiting);
+    await using screen = await setup.show();
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 2 decisions waiting", exact: true }))
+      .toBeVisible();
+
+    await environment.fail(waiting);
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 2 decisions waiting", exact: true }))
+      .toBeVisible();
+
+    await environment.deliver([decision("c")]);
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 1 decision waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("keeps the decisions of an environment that is listed but disconnected", async () => {
+    using setup = footer();
+    await setup.environment({ connected: false }).deliver([decision("a"), decision("b")]);
+    await using screen = await setup.show();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 2 decisions waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("counts an environment that is connected before it is listed", async () => {
+    using setup = footer();
+    await setup.environment({ listed: false }).deliver([decision("a")]);
+    await using screen = await setup.show();
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 1 decision waiting", exact: true }))
+      .toBeVisible();
   });
 });
