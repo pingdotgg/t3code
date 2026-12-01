@@ -37,11 +37,14 @@ const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
 
-/** The first `maxLength` code points of `text`, or null when it has no more than that. */
+/** Up to `maxLength` code points of `text` without splitting combining marks, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
   const characters = Array.from(text);
-  return characters.length > maxLength ? characters.slice(0, maxLength).join("") : null;
+  if (characters.length <= maxLength) return null;
+  let end = maxLength;
+  while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) end -= 1;
+  return characters.slice(0, end).join("");
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search
@@ -96,7 +99,7 @@ function stepLabel(work: WorkLogEntry, workspaceRoot: string | undefined): strin
   if (label === "") return null;
   const spoken = withVerb(work, label);
   const cut = cutText(spoken, ACTIVITY_MAX_LENGTH);
-  return cut === null ? spoken : `${cut}…`;
+  return cut === null ? spoken : `${cut.trimEnd()}…`;
 }
 
 /**

@@ -66,6 +66,8 @@ import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -78,6 +80,7 @@ import {
 } from "./customModelSaves.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
 import {
+  getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
   PROVIDER_STATUS_STYLES,
   getProviderStatusKey,
@@ -126,6 +129,15 @@ function makeEnvironmentDraftRow(
     sensitive: variable.sensitive,
     ...(variable.valueRedacted !== undefined ? { valueRedacted: variable.valueRedacted } : {}),
   };
+}
+
+// A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
+function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+  const name = row.name.trim();
+  if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
+  return (
+    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
+  );
 }
 
 const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
@@ -216,6 +228,59 @@ function ProviderAuthEmail(props: { readonly email: string | undefined }) {
       hideTooltip={gt("Click to hide email")}
       className="max-w-full truncate"
     />
+  );
+}
+
+type ProviderVersionAdvisory = NonNullable<
+  ReturnType<typeof getProviderVersionAdvisoryPresentation>
+>;
+
+// The popover and the Status row both offer the same update action, so the
+// label, busy state and progress line live in one place.
+function ProviderVersionUpdateAction(props: {
+  readonly advisory: ProviderVersionAdvisory;
+  readonly isReinstall: boolean;
+  readonly isUpdating: boolean;
+  readonly progress: string | null;
+  readonly problem: string | null;
+  readonly stretch: boolean;
+  readonly onRun: () => void;
+}) {
+  const { advisory, isReinstall, isUpdating, progress, problem, stretch, onRun } = props;
+  const gt = useGT();
+  return (
+    <>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className={cn(stretch ? "w-full" : "w-fit")}
+        disabled={isUpdating}
+        onClick={onRun}
+      >
+        {isUpdating ? <Spinner /> : <DownloadIcon />}
+        {isUpdating
+          ? gt("Updating")
+          : advisory.targetVersion
+            ? gt("Install {version}", {
+                version: getProviderVersionLabel(advisory.targetVersion),
+              })
+            : isReinstall
+              ? gt("Reinstall")
+              : gt("Update now")}
+      </Button>
+      {progress || problem ? (
+        <p
+          aria-live="polite"
+          className={cn(
+            "text-xs leading-snug [overflow-wrap:anywhere]",
+            problem ? "text-warning" : "text-muted-foreground",
+          )}
+        >
+          {progress ?? problem}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -385,18 +450,9 @@ export function ProviderEnvironmentSection(props: {
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
     for (const row of nextRows) {
+      if (environmentRowBlocksPublish(row)) return;
       const name = row.name.trim();
-      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) {
-        if (
-          name.length > 0 ||
-          row.value !== "" ||
-          row.sensitive !== true ||
-          row.valueRedacted !== undefined
-        ) {
-          return;
-        }
-        continue;
-      }
+      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
       const { id: _id, ...rest } = row;
       published.push({ ...rest, name });
     }
@@ -482,6 +538,10 @@ export function ProviderEnvironmentSection(props: {
                 placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
                 spellCheck={false}
                 aria-label={gt("Environment variable name {number}", { number: index + 1 })}
+                aria-invalid={
+                  (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                  undefined
+                }
               />
             );
             const removeButton = (
@@ -816,12 +876,28 @@ export function ProviderInstanceCard({
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
-  const versionAdvisory = getProviderVersionAdvisoryPresentation(
+  const updateAdvisory = getProviderVersionAdvisoryPresentation(
     liveProvider?.versionAdvisory,
     liveProvider?.compatibilityAdvisory,
     enabled,
     m,
   );
+  const reinstallCommand =
+    enabled && !updateAdvisory ? getProviderReinstallCommand(liveProvider) : null;
+  const isReinstall = reinstallCommand !== null;
+  const versionAdvisory =
+    updateAdvisory ??
+    (isReinstall
+      ? {
+          title: gt("Reinstall needed"),
+          detail: gt(
+            "This installation is missing files it needs to start. Reinstall it to fix it.",
+          ),
+          updateCommand: reinstallCommand,
+          emphasis: "strong" as const,
+          targetVersion: null,
+        }
+      : null);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
   const updateState = liveProvider?.updateState;
   const updateProgress = isUpdating
@@ -839,7 +915,8 @@ export function ProviderInstanceCard({
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
-  const VersionAdvisoryIcon = hasCompatibilityWarning ? AlertTriangleIcon : ArrowUpCircleIcon;
+  const VersionAdvisoryIcon =
+    hasCompatibilityWarning || isReinstall ? AlertTriangleIcon : ArrowUpCircleIcon;
   const onRunVersionAction = readOnly
     ? undefined
     : versionAdvisory?.targetVersion
@@ -918,6 +995,12 @@ export function ProviderInstanceCard({
     }
     onUpdate({ ...instance, enabled: value });
   };
+
+  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
+    (presentation) => presentation.driverKind === instance.driver,
+  );
+  const updateUsageAccess = (allowed: boolean) =>
+    onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
@@ -1064,7 +1147,7 @@ export function ProviderInstanceCard({
                   <VersionAdvisoryIcon
                     className={cn(
                       mode === "list" && "size-3.5",
-                      hasCompatibilityWarning && "text-warning",
+                      (hasCompatibilityWarning || isReinstall) && "text-warning",
                     )}
                   />
                 )}
@@ -1090,34 +1173,15 @@ export function ProviderInstanceCard({
             </p>
           </div>
           {onRunVersionAction ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="w-full"
-              disabled={isUpdating}
-              onClick={onRunVersionAction}
-            >
-              {isUpdating ? <Spinner /> : <DownloadIcon />}
-              {isUpdating
-                ? gt("Updating")
-                : versionAdvisory.targetVersion
-                  ? gt("Install {version}", {
-                      version: getProviderVersionLabel(versionAdvisory.targetVersion),
-                    })
-                  : gt("Update now")}
-            </Button>
-          ) : null}
-          {updateProgress || updateProblem ? (
-            <p
-              aria-live="polite"
-              className={cn(
-                "text-xs leading-snug [overflow-wrap:anywhere]",
-                updateProblem ? "text-warning" : "text-muted-foreground",
-              )}
-            >
-              {updateProgress ?? updateProblem}
-            </p>
+            <ProviderVersionUpdateAction
+              advisory={versionAdvisory}
+              isReinstall={isReinstall}
+              isUpdating={isUpdating}
+              progress={updateProgress}
+              problem={updateProblem}
+              stretch
+              onRun={onRunVersionAction}
+            />
           ) : null}
           {onRunVersionAction && updateCommand ? (
             <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -1232,7 +1296,11 @@ export function ProviderInstanceCard({
           <ManagedControl reason={enabled ? undefined : managedDriverReason}>
             <Switch
               checked={enabled}
-              disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
+              disabled={
+                instance.driver === "grok" ||
+                readOnly ||
+                (projectOverride !== undefined && !canWriteSettings)
+              }
               onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
               aria-label={gt("Enable {provider}", { provider: displayName })}
             />
@@ -1290,6 +1358,19 @@ export function ProviderInstanceCard({
           {restartNotice}
         </p>
       ) : null}
+      {versionAdvisory && onRunVersionAction ? (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <ProviderVersionUpdateAction
+            advisory={versionAdvisory}
+            isReinstall={isReinstall}
+            isUpdating={isUpdating}
+            progress={updateProgress}
+            problem={updateProblem}
+            stretch={false}
+            onRun={onRunVersionAction}
+          />
+        </div>
+      ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
           <p>{urlAuthAction.message}</p>
@@ -1330,15 +1411,17 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt("Driver")}
       description={
-        <span>
-          <T>
-            This instance uses{" "}
-            <code className="text-foreground">
-              <Var>{String(instance.driver)}</Var>
-            </code>
-            , which is not available in this build. Its configuration is preserved.
-          </T>
-        </span>
+        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+          <span>
+            <T>
+              This instance uses{" "}
+              <code className="text-foreground">
+                <Var>{String(instance.driver)}</Var>
+              </code>
+              , which is not available in this build. Its configuration is preserved.
+            </T>
+          </span>
+        )
       }
     />
   );
@@ -1376,6 +1459,20 @@ export function ProviderInstanceCard({
             </div>
           }
         />
+        {readsUsage ? (
+          <SettingsRow
+            title={gt("Usage access")}
+            description={<UsageAccessReads driver={instance.driver} />}
+            control={
+              <Switch
+                checked={instance.usageAccess === "allowed"}
+                disabled={readOnly}
+                onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
+                aria-label={gt("Usage access for {provider}", { provider: displayName })}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
 import { sanitizeChatHast } from "./markdownHast.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   extractMarkdownLinkHrefs,
   isMarkdownFileLinkLabel,
@@ -176,5 +178,33 @@ describe("codexFileCitationMarkdown", () => {
     expect(citation && codexFileCitationMarkdown(citation)).toBe(
       "[\\*draft\\*\\_\\[copy\\]\\`\\~\\<\\&\\|.txt](<./reports/*draft*_[copy]`~%3C%26%7C.txt>)",
     );
+  });
+
+  it.each([
+    [
+      ':codex-file-citation{path="/tmp/first&#10;&#10;second.md"}',
+      "first\n\nsecond.md",
+      "/tmp/first%0A%0Asecond.md",
+    ],
+    [':codex-file-citation{path="/tmp/^x"}\n\n[^x]: details', "^x", "/tmp/^x"],
+  ])("keeps line breaks and carets in filenames inside one link: %s", (source, label, url) => {
+    const tree = parseMarkdownWithMath(renderCodexInlineDirectivesAsMarkdown(source));
+    const link = tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+    expect(link).toMatchObject({
+      type: "link",
+      url,
+      children: [{ type: "text", value: label }],
+    });
+  });
+
+  it("keeps dollar-delimited filename text literal when math is enabled", () => {
+    const citation = resolveCodexFileCitationLink({ path: "/tmp/$x$.txt" });
+    const tree = parseMarkdownWithMath(citation ? codexFileCitationMarkdown(citation) : "");
+    const link = tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+    expect(link).toMatchObject({
+      type: "link",
+      url: "/tmp/$x$.txt",
+      children: [{ type: "text", value: "$x$.txt" }],
+    });
   });
 });

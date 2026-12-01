@@ -57,6 +57,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
 }
@@ -275,6 +276,64 @@ describe("environment RPC", () => {
 
       expect(subscriptions).toEqual(["first", "second"]);
       expect(yield* Ref.get(retryCount)).toBe(0);
+    }),
+  );
+
+  it.effect("keeps durable subscriptions alive when a failed opening route closes its client", () =>
+    Effect.gen(function* () {
+      const subscriptions: string[] = [];
+      const subscriptionChanges = yield* Queue.make<void>();
+      // Stands in for the opening route's RpcClient, whose scope fails open stream queues with
+      // an interrupt when the route attempt fails.
+      const openingStream = yield* Queue.unbounded<never, Cause.NoSuchElementError>();
+      const openingClient = {
+        [WS_METHODS.subscribeTerminalMetadata]: () => {
+          subscriptions.push("opening");
+          Queue.offerUnsafe(subscriptionChanges, undefined);
+          return Stream.fromQueue(openingStream);
+        },
+      } as unknown as WsRpcProtocolClient;
+      const fallbackClient = {
+        [WS_METHODS.subscribeTerminalMetadata]: () => {
+          subscriptions.push("fallback");
+          Queue.offerUnsafe(subscriptionChanges, undefined);
+          return Stream.never;
+        },
+      } as unknown as WsRpcProtocolClient;
+      const { activeSession, supervisor } = yield* makeHarness();
+      const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+        Option.none(),
+      );
+
+      const subscriptionFiber = yield* subscribe(
+        WS_METHODS.subscribeTerminalMetadata,
+        {},
+        { includeOpeningSession: true },
+      ).pipe(
+        Stream.runDrain,
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+          ...supervisor,
+          openingSession,
+        }),
+        Effect.forkChild,
+      );
+      yield* SubscriptionRef.set(openingSession, Option.some(session(openingClient)));
+      while (subscriptions.length < 1) {
+        yield* Queue.take(subscriptionChanges);
+      }
+      // The route scope closes before the supervisor clears the opening session.
+      yield* Queue.failCause(openingStream, Cause.interrupt(1));
+      yield* Effect.yieldNow;
+      yield* SubscriptionRef.set(openingSession, Option.none());
+      yield* SubscriptionRef.set(activeSession, Option.some(session(fallbackClient)));
+      yield* Effect.yieldNow;
+
+      expect(
+        subscriptionFiber.pollUnsafe(),
+        "durable subscription ended when the failed opening route's client closed",
+      ).toBeUndefined();
+      expect(subscriptions).toEqual(["opening", "fallback"]);
+      yield* Fiber.interrupt(subscriptionFiber);
     }),
   );
 
