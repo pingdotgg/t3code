@@ -1643,3 +1643,39 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   },
 );
+
+/**
+ * True when `candidateId` is recorded under `rootSessionId` as a detached subagent or non-coordinator
+ * swarm member. Fails closed when records are missing, linked, or unreadable.
+ */
+export const isAntigravityChildConversation = Effect.fn("isAntigravityChildConversation")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly rootSessionId: string;
+    readonly candidateId: string;
+  }): Effect.fn.Return<boolean> {
+    if (
+      !NATIVE_ID.test(input.rootSessionId) ||
+      !NATIVE_ID.test(input.candidateId) ||
+      input.candidateId.toLowerCase() === input.rootSessionId.toLowerCase()
+    ) {
+      return false;
+    }
+    const read = async (): Promise<boolean> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return false;
+      if (
+        (await readDetachedSubagent(profileRoot, input.rootSessionId, input.candidateId)) !==
+        undefined
+      ) {
+        return true;
+      }
+      const members = await readDiskSwarmMembersByConversationId(profileRoot, input.rootSessionId);
+      return members.has(input.candidateId);
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => false));
+  },
+);
