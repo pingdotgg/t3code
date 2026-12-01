@@ -93,8 +93,18 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
     yield* play.keydown(allEnvironments, "Escape");
     yield* play.click(HtmlLocator.role("button", { name: "Add model price", hidden: true }));
     yield* play.type(HtmlLocator.label("New model ID"), "gpt-x");
+    yield* play
+      .expect(HtmlLocator.label("New model ID"))
+      .toHaveAttribute("list", "usage-price-models");
+    yield* play
+      .expect(
+        Locator.inside(
+          Locator.attr("id", "usage-price-models"),
+          Locator.attr("value", "claude-opus-4-5"),
+        ),
+      )
+      .toExist();
     yield* play.type(HtmlLocator.label("Input price for gpt-x"), "abc");
-    yield* play.click(HtmlLocator.role("button", { name: "Save changes", hidden: true }));
     yield* play.expect(Locator.text("Use non-negative numbers for prices.")).toExist();
     yield* play.type(HtmlLocator.label("Input price for gpt-x"), "1.5");
     yield* play.type(HtmlLocator.label("Output price for gpt-x"), "6");

@@ -39,3 +39,16 @@ export function preferredMicrophoneId(
       );
   return entry?.kind === "device" ? entry.deviceId : "";
 }
+
+const entryKey = (entry: VoiceMicrophoneEntry) =>
+  entry.kind === "default" ? "default" : `device:${entry.deviceId}`;
+
+/** apps/web's preferMicrophone: moves an entry to the top, adding it when it is not listed yet. */
+export function preferMicrophone(
+  order: ReadonlyArray<VoiceMicrophoneEntry>,
+  entry: VoiceMicrophoneEntry,
+): ReadonlyArray<VoiceMicrophoneEntry> {
+  const key = entryKey(entry);
+  const existing = order.find((candidate) => entryKey(candidate) === key);
+  return [existing ?? entry, ...order.filter((candidate) => entryKey(candidate) !== key)];
+}

@@ -12,7 +12,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, type LucideIconNode } from "../../ui/index.ts";
 import { SUBHEADER_CLASS } from "../panel/chrome.ts";
 import { mountSlides, mountWord, type Renderer } from "./openXml/pages.ts";
-import { mountSpreadsheet, type WorkbookView } from "./openXml/spreadsheet.ts";
+import type { WorkbookView } from "./openXml/spreadsheet.ts";
 import {
   NoPreview,
   PasswordPrompt,
@@ -146,9 +146,19 @@ function openEngine(
         emit(OpenXmlPreviewMessage.ChangedSlide({ index, count })),
       error: failure,
     };
-    renderer = result.view
-      ? mountSpreadsheet(node, result.bytes, result.view, m, callbacks)
-      : args.kind === "docx"
+    const view = result.view;
+    if (view) {
+      // The selection model ships with the spreadsheet, so Word and PowerPoint never load it.
+      void import("./openXml/spreadsheet.ts")
+        .then(({ mountSpreadsheet }) => {
+          if (!controller.signal.aborted)
+            renderer = mountSpreadsheet(node, result.bytes, view, m, callbacks);
+        })
+        .catch(failure);
+      return;
+    }
+    renderer =
+      args.kind === "docx"
         ? mountWord(node, result.bytes, m, callbacks)
         : mountSlides(node, result.bytes, m, callbacks);
   });

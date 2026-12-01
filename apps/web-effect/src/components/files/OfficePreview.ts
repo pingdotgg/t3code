@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from "lucide";
+import { ChevronLeft, ChevronRight, Headphones, Minus, Pause, Plus, RotateCcw } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -94,6 +94,12 @@ type RawEpubPage = {
   readonly bodyAttrs?: string | undefined;
   readonly fixed?: { readonly width: number; readonly height: number } | undefined;
   readonly imagePage?: boolean;
+  readonly narration?: ReadonlyArray<{
+    readonly src: string;
+    readonly begin: number;
+    readonly end?: number;
+    readonly anchor?: string;
+  }>;
 };
 
 type WorkerResult =
@@ -169,6 +175,12 @@ const OfficePreviewModel = Schema.Struct({
   page: Schema.Number,
   rowPage: Schema.Number,
   zoom: Schema.Number,
+  narration: Schema.Struct({
+    chapter: Schema.Number,
+    toggles: Schema.Number,
+    playing: Schema.Boolean,
+    failed: Schema.Boolean,
+  }),
   request: Schema.NullOr(WorkerRequest),
   requestId: Schema.Number,
 });
@@ -189,6 +201,8 @@ const OfficePreviewMessage = UiSchema.TaggedEnum({
   Navigated: { location: EpubLocation },
   PickedContents: { value: Schema.String },
   ChangedZoom: { zoom: Schema.Number },
+  ToggledNarration: {},
+  ChangedNarration: { chapter: Schema.Number, playing: Schema.Boolean, failed: Schema.Boolean },
 });
 type OfficePreviewMessage = typeof OfficePreviewMessage.Type;
 
@@ -204,6 +218,12 @@ const normalizePage = (page: RawEpubPage) => ({
   bodyAttrs: page.bodyAttrs ?? "",
   fixed: page.fixed === undefined ? null : { width: page.fixed.width, height: page.fixed.height },
   imagePage: page.imagePage === true,
+  narration: (page.narration ?? []).map((cue) => ({
+    src: cue.src,
+    begin: cue.begin,
+    end: fixedNull(cue.end),
+    anchor: fixedNull(cue.anchor),
+  })),
 });
 
 interface WorkerArgs {
@@ -390,7 +410,11 @@ const chapterRequest = (model: OfficePreviewModel, location: EpubLocation) => ({
   location,
   ...(location.index === model.location.index && model.chapter?.index === location.index
     ? {}
-    : send(model, { type: "epub-page", index: location.index })),
+    : {
+        // Leaving a chapter stops its narration with its frame.
+        narration: { ...model.narration, chapter: -1 },
+        ...send(model, { type: "epub-page", index: location.index }),
+      }),
 });
 
 const columnLabel = (index: number) => {
@@ -422,6 +446,7 @@ export const OfficePreview = Html.component({
       page: 0,
       rowPage: 0,
       zoom: 1,
+      narration: { chapter: -1, toggles: 0, playing: false, failed: false },
       request: null,
       requestId: 0,
     }),
@@ -460,6 +485,10 @@ export const OfficePreview = Html.component({
       );
     },
     ChangedZoom: ($, { zoom }) => $.evolve({ zoom: Math.min(2, Math.max(0.5, zoom)) }),
+    ToggledNarration: ($) =>
+      $.evolve({ narration: (narration) => ({ ...narration, toggles: narration.toggles + 1 }) }),
+    ChangedNarration: ($, { chapter, playing, failed }) =>
+      $.evolve({ narration: (narration) => ({ ...narration, chapter, playing, failed }) }),
   },
   view: (h, model) => {
     const props = h.props;
@@ -560,6 +589,8 @@ export const OfficePreview = Html.component({
       );
       const previous = book.chapters.findLastIndex((item, i) => i < index && item.linear);
       const next = book.chapters.findIndex((item, i) => i > index && item.linear);
+      const narration =
+        model.narration.chapter === index ? model.narration : { playing: false, failed: false };
       const navigate = (target: number) =>
         OfficePreviewMessage.Navigated({ location: { index: target, anchor: null } });
       return h.div.class("flex min-h-0 flex-1 flex-col").children(
@@ -609,6 +640,29 @@ export const OfficePreview = Html.component({
             }),
           )}${model.sizeBytes ? ` · ${formatAttachmentSize(model.sizeBytes, m)}` : ""}`,
         ),
+        chapter?.page && chapter.page.narration.length > 0
+          ? h.div
+              .key("narration")
+              .class(
+                "flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1",
+              )
+              .children(
+                Button(h, {
+                  variant: "outline",
+                  size: "sm-touch",
+                  onPress: OfficePreviewMessage.ToggledNarration(),
+                }).children(
+                  icon(narration.playing ? Pause : Headphones),
+                  narration.playing ? m(msg("Pause narration")) : m(msg("Read aloud")),
+                ),
+                narration.failed
+                  ? h.span
+                      .attr("role", "status")
+                      .class("text-xs")
+                      .children(m(msg("Could not play narration.")))
+                  : null,
+              )
+          : null,
         chapter?.page
           ? h.div
               .key(`chapter:${index}`)
@@ -620,7 +674,14 @@ export const OfficePreview = Html.component({
                   location: model.location,
                   zoom: model.zoom,
                   dark: props.theme === "dark",
-                }).pipe(Mount.map((location) => OfficePreviewMessage.Navigated({ location }))),
+                  narrate: model.narration.toggles,
+                }).pipe(
+                  Mount.map((event) =>
+                    event._tag === "Navigated"
+                      ? OfficePreviewMessage.Navigated({ location: event.location })
+                      : OfficePreviewMessage.ChangedNarration({ chapter: index, ...event.state }),
+                  ),
+                ),
               )
           : chapter?.error
             ? h.div

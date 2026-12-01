@@ -313,6 +313,10 @@ function markdown(
   });
 }
 
+/** The text a selection can cite, as apps/web's AssistantCitationSource marks it. */
+const citationSource = (h: H, messageId: string, content: ReturnType<typeof markdown>) =>
+  h.div.attr("data-assistant-citation-source", messageId).children(content);
+
 function matches(props: TimelineRowProps, text: string) {
   const query = props.findQuery.trim().toLowerCase();
   return query.length > 0 && text.toLowerCase().includes(query);
@@ -612,7 +616,11 @@ function renderAssistantMessage(
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      markdown(h, row.text || (row.streaming ? "…" : ""), props, { findText: true }),
+      citationSource(
+        h,
+        row.messageId,
+        markdown(h, row.text || (row.streaming ? "…" : ""), props, { findText: true }),
+      ),
       // As apps/web, only a turn's answer carries the copy, fork and reply actions, not the
       // messages its fold hides.
       row.foldId === null &&
@@ -1464,11 +1472,14 @@ function renderRow(
     case "AssistantMessage":
       return renderAssistantMessage(h, m, row, props, model);
     case "SentMessage":
-      return h.div
-        .attr("data-timeline-row", "assistant")
-        .attr("data-timeline-row-id", row.id)
-        .class("min-w-0 px-1 py-0.5")
-        .children(markdown(h, row.text, props, { findText: true }));
+      return (
+        h.div
+          .attr("data-timeline-row", "assistant")
+          .attr("data-timeline-row-id", row.id)
+          .class("min-w-0 px-1 py-0.5")
+          // Sent messages have no message id; citations name their turn item instead.
+          .children(citationSource(h, row.id, markdown(h, row.text, props, { findText: true })))
+      );
     case "WorkGroup":
       return renderWorkGroup(h, m, row, props, model);
     case "ProposedPlan":

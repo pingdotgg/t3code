@@ -1,24 +1,41 @@
+import {
+  cellAtPoint,
+  extendTo,
+  hyperlinkAtCell,
+  parseHyperlinkLocation,
+  rangeRect,
+  safeExternalHyperlink,
+  selectionAt,
+  selectionKeyReducer,
+  type CellAddr,
+  type CellRange,
+  type GridMeta,
+  type HyperlinkRegion,
+  type Selection,
+} from "@betteroffice/xlsx/headless";
+import { parseUrl } from "@t3tools/shared/url";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import type { Renderer, RendererCallbacks } from "./pages.ts";
+import {
+  copyRange,
+  coverMerges,
+  LAST_CELL,
+  selectCell,
+  selectedRange,
+  settleMerges,
+  skipHidden,
+  type Span,
+} from "./sheetSelection.ts";
 import { createWorkerClient, isEngineError, type Method } from "./workerClient.ts";
 
-// apps/web's Spreadsheet, without selection, copy, links or track resizing: its workbook worker
-// paints the visible cells; this window scrolls, draws the headers and switches sheets.
+// apps/web's Spreadsheet: its workbook worker paints the visible cells; this window scrolls,
+// selects, copies, follows links, resizes tracks, draws the headers and switches sheets.
 
 export type WorkbookView = {
   readonly digitWidth: number;
   readonly themeFonts: { readonly major: string; readonly minor: string };
-};
-
-type GridMeta = {
-  readonly startRow: number;
-  readonly startCol: number;
-  readonly rowIndices?: ReadonlyArray<number>;
-  readonly colIndices?: ReadonlyArray<number>;
-  readonly rowOffsets: ReadonlyArray<number>;
-  readonly colOffsets: ReadonlyArray<number>;
 };
 
 type SheetInfo = {
@@ -34,6 +51,9 @@ type SheetInfo = {
 
 type SheetLayout = {
   readonly info: SheetInfo;
+  readonly used: CellRange | undefined;
+  readonly merges: ReadonlyArray<CellRange>;
+  readonly hidden: { readonly rows: ReadonlyArray<Span>; readonly columns: ReadonlyArray<Span> };
   readonly chartWidth: number;
   readonly chartHeight: number;
 };
@@ -58,9 +78,12 @@ type Frame = {
   readonly bitmap: ImageBitmap;
   readonly viewport: Viewport;
   readonly grid: GridMeta | undefined;
+  readonly hyperlinks: ReadonlyArray<HyperlinkRegion>;
   readonly frozen: { readonly width: number; readonly height: number };
   readonly end: { readonly x: number; readonly y: number } | undefined;
 };
+
+type Point = { readonly x: number; readonly y: number };
 
 type SheetMethods = {
   readonly open: Method<
@@ -68,14 +91,44 @@ type SheetMethods = {
     { readonly tabs: ReadonlyArray<SheetTab>; readonly layout: SheetLayout } | undefined
   >;
   readonly show: Method<{ readonly sheet: number }, SheetLayout>;
+  readonly resize: Method<
+    {
+      readonly sheet: number;
+      readonly axis: "row" | "column";
+      readonly index: number;
+      readonly delta: number;
+    },
+    Pick<SheetLayout, "info" | "chartWidth" | "chartHeight">
+  >;
   readonly frame: Method<FrameRequest, Frame | undefined>;
+  readonly position: Method<
+    { readonly sheet: number; readonly cell: CellAddr },
+    { readonly start: Point; readonly next: Point } | undefined
+  >;
+  readonly cells: Method<
+    { readonly sheet: number; readonly range: CellRange },
+    ReadonlyArray<ReadonlyArray<string>>
+  >;
+  readonly copy: Method<{ readonly sheet: number; readonly range: CellRange }, string | undefined>;
 };
+
+type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
 
 type Painted = { readonly request: FrameRequest; readonly frame: Frame };
 
-const COLOURS = { header: "#f5f5f5", label: "#5c5c5c", line: "#d4d4d4", edge: "#bdbdbd" };
+/** Excel's light headers and green selection, on the sheet's white paper in every theme. */
+const COLOURS = {
+  header: "#f5f5f5",
+  label: "#5c5c5c",
+  line: "#d4d4d4",
+  edge: "#bdbdbd",
+  corner: "#c8c8c8",
+  selectedHeader: "#d3ecdd",
+  selectedLabel: "#185c37",
+  accent: "#217346",
+  selection: "rgba(33, 115, 70, 0.12)",
+};
 const HEADERS = { width: 44, height: 20 };
-const LAST_CELL = { row: 1048575, col: 16383 };
 
 const columnName = (index: number): string =>
   (index < 26 ? "" : columnName(Math.floor(index / 26) - 1)) +
@@ -83,6 +136,13 @@ const columnName = (index: number): string =>
 
 const trackIndex = (start: number, indices: ReadonlyArray<number> | undefined, position: number) =>
   indices?.[position] ?? start + position;
+
+/** apps/web's `externalUrl`: only links the host may open outside the app. */
+const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+const externalUrl = (href: string) => {
+  const url = parseUrl(href);
+  return url && EXTERNAL_SCHEMES.has(url.protocol) ? url.href : undefined;
+};
 
 const cachedViewport = (frame: Viewport, viewport: Viewport) => ({
   x: Math.max(frame.x, Math.min(viewport.x, frame.x + Math.max(0, frame.width - viewport.width))),
@@ -220,12 +280,18 @@ const line = (
   context.stroke();
 };
 
-/** apps/web's `paintHeaders`: column letters and row numbers beside the cells. */
+/** apps/web's `paintHeaders`: column letters and row numbers, the selected ones tinted. */
 function paintHeaders(
   context: CanvasRenderingContext2D,
   grid: GridMeta,
-  input: { readonly ratio: number; readonly width: number; readonly height: number },
+  input: {
+    readonly ratio: number;
+    readonly width: number;
+    readonly height: number;
+    readonly selected: CellRange;
+  },
 ) {
+  const selected = input.selected;
   context.save();
   context.setTransform(input.ratio, 0, 0, input.ratio, 0, 0);
   context.fillStyle = COLOURS.header;
@@ -240,6 +306,7 @@ function paintHeaders(
     width: number,
     height: number,
     label: string,
+    active: boolean,
     clip: Viewport,
   ) => {
     if (width <= 0 || height <= 0) return;
@@ -248,8 +315,19 @@ function paintHeaders(
     context.beginPath();
     context.rect(clip.x, clip.y, clip.width, clip.height);
     context.clip();
+    if (active) {
+      context.fillStyle = COLOURS.selectedHeader;
+      context.fillRect(x, y, width, height);
+      context.fillStyle = COLOURS.accent;
+      context.fillRect(
+        columns ? x : x + width - 2,
+        columns ? y + height - 2 : y,
+        columns ? width : 2,
+        columns ? 2 : height,
+      );
+    }
     if (columns ? context.measureText(label).width + 2 <= width : height >= 9) {
-      context.fillStyle = COLOURS.label;
+      context.fillStyle = active ? COLOURS.selectedLabel : COLOURS.label;
       context.fillText(label, x + width / 2, y + height / 2 + 0.5);
     }
     context.restore();
@@ -265,29 +343,85 @@ function paintHeaders(
     );
   };
   grid.colOffsets.slice(0, -1).forEach((offset, position) => {
-    const width = (grid.colOffsets[position + 1] ?? offset) - offset;
+    const index = trackIndex(grid.startCol, grid.colIndices, position);
     header(
       HEADERS.width + offset,
       0,
-      width,
+      (grid.colOffsets[position + 1] ?? offset) - offset,
       HEADERS.height,
-      columnName(trackIndex(grid.startCol, grid.colIndices, position)),
+      columnName(index),
+      index >= selected.left && index <= selected.right,
       { x: HEADERS.width, y: 0, width: input.width - HEADERS.width, height: HEADERS.height },
     );
   });
   grid.rowOffsets.slice(0, -1).forEach((offset, position) => {
-    const height = (grid.rowOffsets[position + 1] ?? offset) - offset;
+    const index = trackIndex(grid.startRow, grid.rowIndices, position);
     header(
       0,
       HEADERS.height + offset,
       HEADERS.width,
-      height,
-      String(trackIndex(grid.startRow, grid.rowIndices, position) + 1),
+      (grid.rowOffsets[position + 1] ?? offset) - offset,
+      String(index + 1),
+      index >= selected.top && index <= selected.bottom,
       { x: 0, y: HEADERS.height, width: HEADERS.width, height: input.height - HEADERS.height },
     );
   });
   line(context, COLOURS.edge, 0, HEADERS.height, input.width, HEADERS.height);
   line(context, COLOURS.edge, HEADERS.width, 0, HEADERS.width, input.height);
+  // Excel's select-all corner: a small triangle pointing at the cells.
+  context.fillStyle = COLOURS.corner;
+  context.beginPath();
+  context.moveTo(HEADERS.width - 4, HEADERS.height - 12);
+  context.lineTo(HEADERS.width - 4, HEADERS.height - 4);
+  context.lineTo(HEADERS.width - 12, HEADERS.height - 4);
+  context.closePath();
+  context.fill();
+  context.restore();
+}
+
+/** apps/web's `paintSelection`: the selected range outlined and tinted, its active cell clear. */
+function paintSelection(
+  context: CanvasRenderingContext2D,
+  grid: GridMeta,
+  input: {
+    readonly ratio: number;
+    readonly width: number;
+    readonly height: number;
+    readonly range: CellRange;
+    readonly active: CellRange;
+  },
+) {
+  const range = rangeRect(grid, input.range);
+  if (!range) return;
+  const active = rangeRect(grid, input.active);
+  context.save();
+  context.setTransform(
+    input.ratio,
+    0,
+    0,
+    input.ratio,
+    HEADERS.width * input.ratio,
+    HEADERS.height * input.ratio,
+  );
+  context.beginPath();
+  context.rect(0, 0, input.width, input.height);
+  context.clip();
+  const sameRect =
+    active !== null &&
+    range.x === active.x &&
+    range.y === active.y &&
+    range.w === active.w &&
+    range.h === active.h;
+  if (!sameRect) {
+    context.beginPath();
+    context.rect(range.x, range.y, range.w, range.h);
+    if (active) context.rect(active.x, active.y, active.w, active.h);
+    context.fillStyle = COLOURS.selection;
+    context.fill("evenodd");
+  }
+  context.strokeStyle = COLOURS.accent;
+  context.lineWidth = 2;
+  context.strokeRect(range.x, range.y, range.w, range.h);
   context.restore();
 }
 
@@ -297,17 +431,34 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "") => 
   return element;
 };
 
+type Resizing = {
+  readonly axis: "row" | "column";
+  readonly pointerId: number;
+  readonly index: number;
+  readonly start: number;
+  readonly edge: number;
+  delta: number;
+};
+
 /** One sheet's scrolling grid; returns its cleanup. */
 function mountGrid(
   parent: HTMLElement,
-  engine: ReturnType<typeof createWorkerClient<SheetMethods>>,
+  engine: Engine,
   layout: SheetLayout,
-  m: MFunctionType,
-  setNotice: (text: string) => void,
+  options: {
+    readonly m: MFunctionType;
+    readonly setNotice: (text: string) => void;
+    readonly initialCell: CellAddr | undefined;
+    readonly navigate: (sheet: string, cell: CellAddr) => void;
+  },
 ) {
+  const { m, setNotice, initialCell } = options;
   const controller = new AbortController();
-  const info = layout.info;
+  let info = layout.info;
+  let chartWidth = layout.chartWidth;
+  let chartHeight = layout.chartHeight;
   const sheet = info.activeSheet;
+  const sheetName = info.sheetNames[sheet] ?? "";
   const frozen = { rows: info.frozenRows, cols: info.frozenCols };
   // The sheet is white in every theme, so its scrollbars keep the light theme's thumb.
   const root = make(
@@ -317,8 +468,9 @@ function mountGrid(
   root.dir = "ltr";
   root.tabIndex = 0;
   root.setAttribute("role", "grid");
-  root.setAttribute("aria-label", info.sheetNames[sheet] ?? "");
+  root.setAttribute("aria-label", sheetName);
   root.setAttribute("aria-readonly", "true");
+  root.setAttribute("aria-multiselectable", "true");
   root.setAttribute("aria-rowcount", String(LAST_CELL.row + 1));
   root.setAttribute("aria-colcount", String(LAST_CELL.col + 1));
   const space = make("div", "pointer-events-none absolute left-0 top-0");
@@ -326,28 +478,47 @@ function mountGrid(
   const sticky = make("div", "sticky left-0 top-0 h-0 w-0");
   sticky.setAttribute("aria-hidden", "true");
   const canvas = make("canvas", "absolute left-0 top-0 block");
-  sticky.append(canvas);
-  root.append(space, sticky);
+  // Touch on the headers resizes tracks rather than scrolling the sheet.
+  const columnBand = make("div", "absolute left-11 top-0 h-5 touch-none");
+  const rowBand = make("div", "absolute left-0 top-5 w-11 touch-none");
+  sticky.append(canvas, columnBand, rowBand);
+  // The cells around the active one, for screen readers; the canvas shows them to everyone else.
+  const reader = make("div", "sr-only");
+  root.append(space, sticky, reader);
   parent.append(root);
   const context = canvas.getContext("2d");
 
+  let selection: Selection = selectionAt(initialCell ?? { row: 0, col: 0 });
   let painted: Painted | undefined;
+  let grid: GridMeta | undefined;
+  let drawn = { x: 0, y: 0 };
   let end: { readonly x: number; readonly y: number } | undefined;
   let left = info.initialScrollX;
   let top = info.initialScrollY;
+  let reachX = 0;
+  let reachY = 0;
   let raf = 0;
   let requested = "";
   let sent = 0;
   let received = 0;
+  let drag = false;
+  let header: "row" | "column" | "all" | undefined;
+  let pressed: CellAddr | undefined;
+  let resizing: Resizing | undefined;
+  let resizingPending = false;
+  let readController: AbortController | undefined;
+
+  const range = () => selectedRange(selection, layout.merges);
 
   const resizeArea = () => {
     const width = Math.min(
       (end?.x ?? Infinity) + (painted?.frame.frozen.width ?? 0),
-      Math.max(info.contentWidth, layout.chartWidth, left + root.clientWidth) + root.clientWidth,
+      Math.max(info.contentWidth, chartWidth, reachX, left + root.clientWidth) + root.clientWidth,
     );
     const height = Math.min(
       (end?.y ?? Infinity) + (painted?.frame.frozen.height ?? 0),
-      Math.max(info.contentHeight, layout.chartHeight, top + root.clientHeight) + root.clientHeight,
+      Math.max(info.contentHeight, chartHeight, reachY, top + root.clientHeight) +
+        root.clientHeight,
     );
     space.style.width = `${HEADERS.width + width}px`;
     space.style.height = `${HEADERS.height + height}px`;
@@ -368,11 +539,13 @@ function mountGrid(
     const height = root.clientHeight;
     const size = { width: width - HEADERS.width, height: height - HEADERS.height };
     if (size.width <= 0 || size.height <= 0) return;
+    columnBand.style.width = `${size.width}px`;
+    rowBand.style.height = `${size.height}px`;
     left = root.scrollLeft;
     top = root.scrollTop;
     resizeArea();
     const viewport = { x: left, y: top, ...size };
-    const drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
+    drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
     const input: FrameRequest = {
       sheet,
       ...viewport,
@@ -450,24 +623,403 @@ function mountGrid(
       return;
     }
     paintCells(context, painted, { ratio, ...drawn, ...size });
-    const grid =
+    grid =
       painted.frame.grid &&
       shiftGrid(painted.frame.grid, frozen, painted.frame.frozen, {
         x: painted.frame.viewport.x - drawn.x,
         y: painted.frame.viewport.y - drawn.y,
       });
-    if (grid) paintHeaders(context, grid, { ratio, width, height });
+    if (!grid) return;
+    const anchor = selection.anchor;
+    const selected = range();
+    paintSelection(context, grid, {
+      ratio,
+      ...size,
+      range: selected,
+      active: coverMerges(
+        { top: anchor.row, left: anchor.col, bottom: anchor.row, right: anchor.col },
+        layout.merges,
+      ),
+    });
+    paintHeaders(context, grid, { ratio, width, height, selected });
+    if (resizing) {
+      const edge = resizing.edge + resizing.delta;
+      context.save();
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.strokeStyle = COLOURS.accent;
+      context.lineWidth = 1;
+      context.setLineDash([4, 3]);
+      context.beginPath();
+      if (resizing.axis === "column") {
+        context.moveTo(edge + HEADERS.width, 0);
+        context.lineTo(edge + HEADERS.width, height);
+      } else {
+        context.moveTo(0, edge + HEADERS.height);
+        context.lineTo(width, edge + HEADERS.height);
+      }
+      context.stroke();
+      context.restore();
+    }
+  };
+
+  const showReader = (first: CellAddr, rows: ReadonlyArray<ReadonlyArray<string>>) =>
+    reader.replaceChildren(
+      ...rows.map((cells, r) => {
+        const row = make("div");
+        row.setAttribute("role", "row");
+        row.setAttribute("aria-rowindex", String(first.row + r + 1));
+        row.append(
+          ...cells.map((text, c) => {
+            const cell = make("span");
+            const col = first.col + c;
+            cell.id = `office-cell-${first.row + r}-${col}`;
+            cell.setAttribute("role", "gridcell");
+            cell.setAttribute("aria-colindex", String(col + 1));
+            cell.setAttribute("aria-label", `${columnName(col)}${first.row + r + 1}`);
+            cell.textContent = text;
+            return cell;
+          }),
+        );
+        return row;
+      }),
+    );
+
+  const read = () => {
+    const focus = selection.focus;
+    root.setAttribute("aria-activedescendant", `office-cell-${focus.row}-${focus.col}`);
+    readController?.abort();
+    const request = new AbortController();
+    readController = request;
+    const first = { row: Math.max(0, focus.row - 5), col: Math.max(0, focus.col - 3) };
+    const cells = {
+      top: first.row,
+      left: first.col,
+      bottom: Math.min(LAST_CELL.row, first.row + 10),
+      right: Math.min(LAST_CELL.col, first.col + 6),
+    };
+    void engine
+      .call("cells", { sheet, range: cells }, { key: "reader", signal: request.signal })
+      .then((rows) => {
+        if (!controller.signal.aborted && !request.signal.aborted) showReader(first, rows);
+      })
+      .catch(() => undefined);
+  };
+
+  const select = (next: Selection) => {
+    selection = next;
+    read();
+    schedule();
+  };
+
+  const reveal = () => {
+    const cell = selection.focus;
+    void engine
+      .call("position", { sheet, cell }, { key: "position", signal: controller.signal })
+      .then((position) => {
+        if (!position || controller.signal.aborted) return;
+        const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
+        const place = (start: number, next: number, current: number, visible: number) =>
+          start < current ? start : next > current + visible ? next - visible : current;
+        const x =
+          cell.col < info.frozenCols
+            ? left
+            : place(
+                position.start.x,
+                position.next.x,
+                left,
+                root.clientWidth - HEADERS.width - panes.width,
+              );
+        const y =
+          cell.row < info.frozenRows
+            ? top
+            : place(
+                position.start.y,
+                position.next.y,
+                top,
+                root.clientHeight - HEADERS.height - panes.height,
+              );
+        reachX = Math.max(reachX, x + root.clientWidth);
+        reachY = Math.max(reachY, y + root.clientHeight);
+        resizeArea();
+        root.scrollTo({ left: Math.max(0, x), top: Math.max(0, y) });
+        schedule();
+      })
+      .catch(() => undefined);
+  };
+
+  const pointer = (event: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left - HEADERS.width,
+      y: event.clientY - rect.top - HEADERS.height,
+    };
+  };
+
+  const hit = (event: PointerEvent) => {
+    if (!grid) return;
+    const { x, y } = pointer(event);
+    const frame = painted?.frame;
+    // The strip a scrolled frame has not painted yet has no cells to hit.
+    if (
+      frame &&
+      ((x >= frame.frozen.width && x < frame.frozen.width + frame.viewport.x - drawn.x) ||
+        (y >= frame.frozen.height && y < frame.frozen.height + frame.viewport.y - drawn.y))
+    )
+      return;
+    const cell = cellAtPoint(
+      grid,
+      Math.max(0, Math.min(x, root.clientWidth - HEADERS.width - 1)),
+      Math.max(0, Math.min(y, root.clientHeight - HEADERS.height - 1)),
+    );
+    return cell ? { cell, x, y } : undefined;
+  };
+
+  const resizeHit = (event: PointerEvent): Resizing | undefined => {
+    if (!grid || resizingPending) return;
+    const { x, y } = pointer(event);
+    const axis = x >= 0 && y < 0 ? "column" : y >= 0 && x < 0 ? "row" : undefined;
+    if (!axis) return;
+    const offsets = axis === "column" ? grid.colOffsets : grid.rowOffsets;
+    const indices = axis === "column" ? grid.colIndices : grid.rowIndices;
+    const start = axis === "column" ? grid.startCol : grid.startRow;
+    const point = axis === "column" ? x : y;
+    for (let i = 1; i < offsets.length; i++) {
+      const edge = offsets[i] ?? 0;
+      const size = edge - (offsets[i - 1] ?? 0);
+      if (edge > 0 && size > 0 && Math.abs(point - edge) <= 4)
+        return {
+          axis,
+          pointerId: event.pointerId,
+          index: trackIndex(start, indices, i - 1),
+          start: axis === "column" ? event.clientX : event.clientY,
+          delta: 0,
+          edge,
+        };
+    }
+    return undefined;
+  };
+
+  const pointerDown = (event: PointerEvent) => {
+    if (event.button !== 0 || resizingPending || resizing) return;
+    const track = resizeHit(event);
+    if (track) {
+      event.preventDefault();
+      root.focus({ preventScroll: true });
+      root.setPointerCapture(event.pointerId);
+      resizing = track;
+      pressed = undefined;
+      schedule();
+      return;
+    }
+    const found = hit(event);
+    if (!found) return;
+    root.focus({ preventScroll: true });
+    root.setPointerCapture(event.pointerId);
+    drag = true;
+    header = found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
+    pressed = header || event.shiftKey ? undefined : found.cell;
+    if (header === "all")
+      select({ anchor: { row: LAST_CELL.row, col: LAST_CELL.col }, focus: { row: 0, col: 0 } });
+    else if (header === "row")
+      select({
+        anchor: { row: found.cell.row, col: LAST_CELL.col },
+        focus: { row: found.cell.row, col: 0 },
+      });
+    else if (header === "column")
+      select({
+        anchor: { row: LAST_CELL.row, col: found.cell.col },
+        focus: { row: 0, col: found.cell.col },
+      });
+    else
+      select(
+        event.shiftKey ? extendTo(selection, found.cell) : selectCell(found.cell, layout.merges),
+      );
+  };
+
+  const pointerMove = (event: PointerEvent) => {
+    if (resizing) {
+      if (event.pointerId !== resizing.pointerId) return;
+      const point = resizing.axis === "column" ? event.clientX : event.clientY;
+      resizing.delta = Math.round(point - resizing.start);
+      schedule();
+      return;
+    }
+    const hovered = resizeHit(event);
+    root.style.cursor = hovered ? (hovered.axis === "column" ? "col-resize" : "row-resize") : "";
+    if (!drag) return;
+    const found = hit(event);
+    if (found && header !== "all")
+      select(
+        extendTo(selection, {
+          row: header === "column" ? 0 : found.cell.row,
+          col: header === "row" ? 0 : found.cell.col,
+        }),
+      );
+  };
+
+  const finishResize = (event: PointerEvent, track: Resizing) => {
+    resizing = undefined;
+    root.style.cursor = "";
+    root.releasePointerCapture(event.pointerId);
+    schedule();
+    if (track.delta === 0) return;
+    resizingPending = true;
+    setNotice(m(msg("Resizing preview...")));
+    void engine
+      .call(
+        "resize",
+        { sheet, axis: track.axis, index: track.index, delta: track.delta },
+        { signal: controller.signal },
+      )
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        setNotice("");
+        info = next.info;
+        chartWidth = next.chartWidth;
+        chartHeight = next.chartHeight;
+        painted?.frame.bitmap.close();
+        painted = undefined;
+        grid = undefined;
+        sent += 1;
+        received = sent;
+        requested = "";
+        end = undefined;
+        schedule();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setNotice(m(msg("This row or column could not be resized.")));
+      })
+      .finally(() => {
+        resizingPending = false;
+      });
+  };
+
+  const followLink = (cell: CellAddr) => {
+    const frame = painted?.frame;
+    if (!frame) return;
+    const link = hyperlinkAtCell(
+      { width: 0, height: 0, commands: [], hyperlinks: [...frame.hyperlinks] },
+      cell.row,
+      cell.col,
+    );
+    if (!link) return;
+    const url = safeExternalHyperlink(link);
+    const safe = url && externalUrl(url);
+    if (safe) {
+      window.open(safe, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const internal = link.location && parseHyperlinkLocation(link.location, sheetName);
+    if (!internal) return;
+    if (internal.sheetName.toLowerCase() !== sheetName.toLowerCase())
+      options.navigate(internal.sheetName, { row: internal.row, col: internal.col });
+    else {
+      select(selectCell({ row: internal.row, col: internal.col }, layout.merges));
+      reveal();
+    }
+  };
+
+  const pointerUp = (event: PointerEvent) => {
+    if (resizing) {
+      if (event.pointerId === resizing.pointerId) finishResize(event, resizing);
+      return;
+    }
+    drag = false;
+    const found = hit(event);
+    if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
+      return;
+    followLink(selectCell(found.cell, layout.merges).anchor);
+  };
+
+  const copy = () => {
+    const cells = copyRange(selection, layout.merges, layout.used);
+    if (!cells) {
+      setNotice(m(msg("Select fewer than 200,000 cells to copy.")));
+      return;
+    }
+    void engine
+      .call("copy", { sheet, range: cells }, { signal: controller.signal })
+      .then((text) => {
+        if (text === undefined) throw new Error("No cells");
+        return navigator.clipboard.writeText(text);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setNotice(m(msg("The selected cells could not be copied.")));
+      });
+  };
+
+  const key = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && (resizing || event.repeat)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!resizing) return;
+      root.releasePointerCapture(resizing.pointerId);
+      resizing = undefined;
+      root.style.cursor = "";
+      schedule();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      copy();
+      return;
+    }
+    if (event.key === "Tab" || event.altKey || event.isComposing) return;
+    const action = selectionKeyReducer(selection, event, {
+      rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
+      cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
+      rowsPerPage: Math.max(1, Math.floor((root.clientHeight - HEADERS.height) / 20)),
+    });
+    if (action.type !== "move") return;
+    event.preventDefault();
+    select(
+      skipHidden(
+        selection.focus,
+        settleMerges(selection, action.selection, layout.merges),
+        layout.hidden,
+        layout.merges,
+      ),
+    );
+    reveal();
+  };
+
+  const cancel = (event: PointerEvent) => {
+    if (resizing && event.pointerId !== resizing.pointerId) return;
+    drag = false;
+    pressed = undefined;
+    resizing = undefined;
+    root.style.cursor = "";
+    schedule();
+  };
+
+  const leave = () => {
+    if (!drag && !resizing) root.style.cursor = "";
   };
 
   root.addEventListener("scroll", schedule);
+  root.addEventListener("keydown", key);
+  root.addEventListener("pointerdown", pointerDown);
+  root.addEventListener("pointermove", pointerMove);
+  root.addEventListener("pointerup", pointerUp);
+  root.addEventListener("pointercancel", cancel);
+  root.addEventListener("lostpointercapture", cancel);
+  root.addEventListener("pointerleave", leave);
   const resize = new ResizeObserver(schedule);
   resize.observe(root);
   window.addEventListener("resize", schedule);
   resizeArea();
   root.scrollTo({ left, top });
+  if (initialCell) {
+    selection = selectCell(initialCell, layout.merges);
+    reveal();
+  }
+  read();
   schedule();
   return () => {
     controller.abort();
+    readController?.abort();
     cancelAnimationFrame(raf);
     resize.disconnect();
     window.removeEventListener("resize", schedule);
@@ -495,7 +1047,7 @@ export function mountSpreadsheet(
     ),
     { type: "module" },
   );
-  const engine = createWorkerClient<SheetMethods>(worker, fail);
+  const engine: Engine = createWorkerClient<SheetMethods>(worker, fail);
   const surface = make("div", "flex min-h-0 flex-1 flex-col");
   const notice = make(
     "div",
@@ -530,11 +1082,19 @@ export function mountSpreadsheet(
     status.hidden = text.length === 0;
   };
 
-  const showLayout = (layout: SheetLayout) => {
+  const showLayout = (layout: SheetLayout, target?: CellAddr) => {
     closeGrid();
     active = layout.info.activeSheet;
     setStatus("");
-    closeGrid = mountGrid(gridSlot, engine, layout, m, setStatus);
+    closeGrid = mountGrid(gridSlot, engine, layout, {
+      m,
+      setNotice: setStatus,
+      initialCell: target,
+      navigate: (name, cell) => {
+        const tab = tabs.find((item) => item.name.toLowerCase() === name.toLowerCase());
+        if (tab) show(tab.index, cell);
+      },
+    });
     gridSlot.append(status);
     tabs.forEach((tab, position) => {
       const button = buttons[position];
@@ -545,7 +1105,7 @@ export function mountSpreadsheet(
     });
   };
 
-  const show = (sheet: number) => {
+  const show = (sheet: number, target?: CellAddr) => {
     picking?.abort();
     notice.hidden = true;
     if (sheet === active) return;
@@ -554,7 +1114,7 @@ export function mountSpreadsheet(
     void engine
       .call("show", { sheet }, { signal: request.signal })
       .then((layout) => {
-        if (!request.signal.aborted) showLayout(layout);
+        if (!request.signal.aborted) showLayout(layout, target);
       })
       .catch(() => {
         if (request.signal.aborted) return;

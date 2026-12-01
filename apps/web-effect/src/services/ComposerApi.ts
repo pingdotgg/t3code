@@ -8,10 +8,16 @@ import {
   RuntimeMode,
   ThreadId,
   WS_METHODS,
+  EnvironmentSpeechModelDownload,
+  EnvironmentSpeechModels,
+  type EnvironmentSpeechPostProcessingRequest,
+  EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
+  SPEECH_STREAM_PATH,
+  type SpeechStreamText,
+  type SpeechTranscriptionOptions,
   type OrchestrationV2ShellSnapshot,
-  type PreviewAnnotationContextRecord,
   TrimmedNonEmptyString,
   type ServerConfig,
   type ServerProvider,
@@ -34,6 +40,8 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
+import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
+import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
 import * as Operations from "@t3tools/client-runtime/operations";
 import * as Clock from "effect/Clock";
 import { msg } from "gt-i18n";
@@ -45,6 +53,7 @@ import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -55,6 +64,7 @@ import {
   StashEntry,
   StoredDraft,
   ComposerCatalog,
+  type CitedContextRecord,
   type ComposerEnvironmentNotices,
   type ComposerCatalogProvider,
   type LaunchThreadInput,
@@ -112,10 +122,13 @@ class ComposerRequestError extends Schema.TaggedError<ComposerRequestError>()(
 
 const isComposerRequestError = Schema.is(ComposerRequestError);
 
-class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()("VoiceCaptureError", {
-  stage: Schema.Literals(["microphone", "record", "transcribe"]),
-  cause: Schema.Defect(),
-}) {
+export class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()(
+  "VoiceCaptureError",
+  {
+    stage: Schema.Literals(["microphone", "record", "transcribe", "cleanup", "models", "download"]),
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     switch (this.stage) {
       case "microphone":
@@ -124,9 +137,25 @@ class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()("VoiceCa
         return msg("Could not start recording.");
       case "transcribe":
         return msg("Could not transcribe this recording.");
+      case "cleanup":
+        return msg("Transcript cleanup failed");
+      case "models":
+        return msg("Could not load transcription models. Check the connection and try again.");
+      case "download":
+        return msg(
+          "Could not download the model. Check this environment's connection and try again.",
+        );
     }
   }
 }
+
+/** The microphone level (0–1) and the live transcript of the recording now running. */
+export interface VoiceActivity {
+  readonly level: number;
+  readonly preview: SpeechStreamText | null;
+}
+
+const IDLE_ACTIVITY: VoiceActivity = { level: 0, preview: null };
 
 type ComposerError = ComposerRequestError | Environments.ClientError;
 
@@ -253,14 +282,38 @@ export class ComposerApi extends Context.Service<
     /** Server-side dictation: recording happens in the browser, transcription on the server. */
     readonly voice: {
       readonly available: Effect.Effect<boolean>;
-      /** Records from the first connected microphone in the user's saved order. */
+      /** The environment's transcriber, or null when it cannot be read. */
+      readonly status: Effect.Effect<EnvironmentSpeechStatus | null>;
+      /**
+       * Records from the first connected microphone in the user's saved order. `live` also
+       * streams the audio to the environment, whose partial transcript `activity` reports.
+       */
       readonly start: (
         microphones: ReadonlyArray<VoiceMicrophoneEntry>,
+        options?: {
+          readonly transcription: SpeechTranscriptionOptions;
+          readonly live: boolean;
+        },
       ) => Effect.Effect<void, VoiceCaptureError>;
+      /** The running recording's level and live transcript; idle values between recordings. */
+      readonly activity: Stream.Stream<VoiceActivity>;
       readonly stop: Effect.Effect<string, VoiceCaptureError>;
       /** Ends the recording without transcribing, for on-device dictation; null when nothing was heard. */
       readonly stopRecording: Effect.Effect<Uint8Array | null>;
       readonly cancel: Effect.Effect<void>;
+      /** apps/web's transcript cleanup on the environment, a separate opt-in. */
+      readonly cleanUp: (
+        request: EnvironmentSpeechPostProcessingRequest,
+      ) => Effect.Effect<string, VoiceCaptureError>;
+      /** The environment's model catalog, with benchmarks for first-run setup's pick. */
+      readonly models: (
+        benchmarks: boolean,
+      ) => Effect.Effect<EnvironmentSpeechModels, VoiceCaptureError>;
+      readonly downloadModel: (
+        modelId: string,
+      ) => Effect.Effect<EnvironmentSpeechModelDownload, VoiceCaptureError>;
+      readonly selectModel: (modelId: string) => Effect.Effect<void, VoiceCaptureError>;
+      readonly cancelModelDownload: (modelId: string) => Effect.Effect<void, VoiceCaptureError>;
     };
   }
 >()("@t3tools/web-effect/services/ComposerApi") {}
@@ -558,13 +611,13 @@ const catalogFromConfig = (config: ServerConfig): ComposerCatalog => ({
   keybindings: config.keybindings,
 });
 
-/** Context records for the thread mentions, attachments and annotations the text still links to. */
+/** Context records for the mentions, attachments, annotations and excerpts the text still links to. */
 export function messageContext(
   text: string,
   environmentId: EnvironmentId,
   mentions: ReadonlyArray<ThreadMention>,
   attachments: ReadonlyArray<UploadedAttachment> = [],
-  annotations: ReadonlyArray<PreviewAnnotationContextRecord> = [],
+  annotations: ReadonlyArray<CitedContextRecord> = [],
 ) {
   if (mentions.length === 0 && attachments.length === 0 && annotations.length === 0) return {};
   const linked = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
@@ -585,6 +638,10 @@ interface VoiceCapture {
   readonly context: AudioContext;
   readonly processor: ScriptProcessorNode;
   readonly chunks: Array<Float32Array>;
+  readonly transcription: SpeechTranscriptionOptions;
+  /** Aborts the live stream when the recording is dropped rather than finished. */
+  readonly abort: AbortController;
+  live: ReturnType<typeof openSpeechStream> | null;
 }
 
 const stopCapture = (capture: VoiceCapture) =>
@@ -593,6 +650,15 @@ const stopCapture = (capture: VoiceCapture) =>
     for (const track of capture.stream.getTracks()) track.stop();
     capture.context.close().catch(() => undefined);
   });
+
+/** apps/web's PCM worklet meter: RMS ×4, rising fast and falling slower. */
+const nextLevel = (level: number, samples: Float32Array, sampleRate: number) => {
+  let energy = 0;
+  for (const sample of samples) energy += sample * sample;
+  const target = Math.min(1, Math.sqrt(energy / Math.max(1, samples.length)) * 4);
+  const decay = Math.exp(-samples.length / sampleRate / (target > level ? 0.075 : 0.2));
+  return target + (level - target) * decay;
+};
 
 /** 16 kHz mono float32 PCM, the format the server's transcriber reads. */
 const pcmBytes = (chunks: ReadonlyArray<Float32Array>) => {
@@ -957,19 +1023,65 @@ const make = Effect.gen(function* () {
   });
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
-  const stopRecording = Effect.gen(function* () {
+  // The audio callback publishes many times a second, so listeners take activity directly.
+  let activityNow = IDLE_ACTIVITY;
+  const activityListeners = new Set<(activity: VoiceActivity) => void>();
+  const publishActivity = (next: VoiceActivity) => {
+    if (next.level === activityNow.level && next.preview === activityNow.preview) return;
+    activityNow = next;
+    for (const listener of activityListeners) listener(next);
+  };
+  const settleActivity = Effect.sync(() => publishActivity(IDLE_ACTIVITY));
+  // The live transcript stays on screen while the recording is transcribed.
+  const takeCapture = Effect.gen(function* () {
     const capture = yield* Ref.getAndSet(captureRef, null);
     if (!capture) return null;
     yield* stopCapture(capture);
-    return capture.chunks.length === 0 ? null : pcmBytes(capture.chunks);
+    publishActivity({ ...activityNow, level: 0 });
+    return capture;
   });
+  const stopRecording = takeCapture.pipe(
+    Effect.map((capture) => {
+      capture?.abort.abort();
+      return !capture || capture.chunks.length === 0 ? null : pcmBytes(capture.chunks);
+    }),
+    Effect.ensuring(settleActivity),
+  );
+  const transcribe = (pcm: Uint8Array, options: SpeechTranscriptionOptions) =>
+    rpc.http
+      .execute(
+        HttpClientRequest.post("/api/voice/transcribe").pipe(
+          HttpClientRequest.bodyUint8Array(
+            encodeSpeechPcmRequest(pcm, options),
+            "application/octet-stream",
+          ),
+        ),
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)),
+        Effect.map((result) => result.text.trim()),
+        Effect.mapError((cause) => new VoiceCaptureError({ stage: "transcribe", cause })),
+      );
+  const speechPost = <A, I>(
+    path: string,
+    body: unknown,
+    schema: Schema.Codec<A, I>,
+    stage: VoiceCaptureError["stage"],
+  ) =>
+    rpc.http
+      .execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+        Effect.mapError((cause) => new VoiceCaptureError({ stage, cause })),
+      );
+  const status = rpc.http.execute(HttpClientRequest.get("/api/voice/status")).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
+    Effect.orElseSucceed(() => null),
+  );
   const voice: ComposerApi["Service"]["voice"] = {
-    available: rpc.http.execute(HttpClientRequest.get("/api/voice/status")).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
-      Effect.map((status) => status.supported),
-      Effect.orElseSucceed(() => false),
-    ),
-    start: Effect.fn("ComposerApi.voice.start")(function* (microphones) {
+    available: status.pipe(Effect.map((current) => current?.supported === true)),
+    status,
+    start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
       const stream = yield* Effect.tryPromise({
         try: async () => {
           // Rejects where the browser has no media devices, such as plain HTTP.
@@ -989,40 +1101,134 @@ const make = Effect.gen(function* () {
       const capture = yield* Effect.try({
         try: (): VoiceCapture => {
           const context = new AudioContext({ sampleRate: 16_000 });
-          const processor = context.createScriptProcessor(4096, 1, 1);
-          const chunks: Array<Float32Array> = [];
+          // Small buffers keep the level meter close to the voice.
+          const processor = context.createScriptProcessor(1024, 1, 1);
+          const created: VoiceCapture = {
+            stream,
+            context,
+            processor,
+            chunks: [],
+            transcription: options?.transcription ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            abort: new AbortController(),
+            live: null,
+          };
+          let level = 0;
           processor.onaudioprocess = (event) => {
-            chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+            const chunk = new Float32Array(event.inputBuffer.getChannelData(0));
+            created.chunks.push(chunk);
+            created.live?.feed(chunk);
+            level = nextLevel(level, chunk, context.sampleRate);
+            publishActivity({ ...activityNow, level: Math.round(level * 50) / 50 });
           };
           context.createMediaStreamSource(stream).connect(processor);
           processor.connect(context.destination);
-          return { stream, context, processor, chunks };
+          return created;
         },
         catch: (cause) => new VoiceCaptureError({ stage: "record", cause }),
       });
       const previous = yield* Ref.getAndSet(captureRef, capture);
-      if (previous) yield* stopCapture(previous);
+      if (previous) {
+        previous.abort.abort();
+        yield* stopCapture(previous);
+      }
+      publishActivity(IDLE_ACTIVITY);
+      if (options?.live !== true) return;
+      // Without the stream the recording still transcribes in one request when it ends.
+      const access = yield* rpc.mediaAccess(SPEECH_STREAM_PATH).pipe(Effect.option);
+      if (Option.isNone(access) || capture.abort.signal.aborted) return;
+      if ((yield* Ref.get(captureRef)) !== capture) return;
+      const live = yield* Effect.option(
+        Effect.try({
+          try: () =>
+            openSpeechStream({
+              url: withDeviceHubQuery(access.value.wsBase, access.value),
+              options: capture.transcription,
+              signal: capture.abort.signal,
+              canSend: () => true,
+              onText: (preview) => publishActivity({ ...activityNow, preview }),
+              onError: () => undefined,
+            }),
+          catch: (cause) => new VoiceCaptureError({ stage: "transcribe", cause }),
+        }),
+      );
+      if (Option.isNone(live)) return;
+      for (const chunk of capture.chunks) live.value.feed(chunk);
+      capture.live = live.value;
     }),
+    activity: Stream.callback<VoiceActivity>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = (activity: VoiceActivity) => Queue.offerUnsafe(queue, activity);
+          activityListeners.add(listener);
+          listener(activityNow);
+          return listener;
+        }),
+        (listener) => Effect.sync(() => activityListeners.delete(listener)),
+      ),
+    ),
     stopRecording,
     stop: Effect.gen(function* () {
-      const pcm = yield* stopRecording;
-      if (pcm === null) return "";
-      const body = encodeSpeechPcmRequest(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-      const result = yield* rpc.http
+      const capture = yield* takeCapture;
+      if (!capture) return "";
+      const live = capture.live;
+      if (live !== null) {
+        const text = yield* Effect.option(
+          Effect.tryPromise({
+            try: (signal) => {
+              signal.addEventListener("abort", () => capture.abort.abort(), { once: true });
+              return live.finish();
+            },
+            catch: (cause) => new VoiceCaptureError({ stage: "transcribe", cause }),
+          }),
+        );
+        if (Option.isSome(text)) return text.value.trim();
+      }
+      // A live stream that failed leaves the recording to transcribe in one request.
+      capture.abort.abort();
+      return capture.chunks.length === 0
+        ? ""
+        : yield* transcribe(pcmBytes(capture.chunks), capture.transcription);
+    }).pipe(Effect.ensuring(settleActivity)),
+    cancel: Ref.getAndSet(captureRef, null).pipe(
+      Effect.flatMap((capture) => {
+        capture?.abort.abort();
+        return capture ? stopCapture(capture) : Effect.void;
+      }),
+      Effect.ensuring(settleActivity),
+    ),
+    cleanUp: (request) =>
+      speechPost(
+        "/api/voice/post-process",
+        request,
+        EnvironmentSpeechPostProcessingResult,
+        "cleanup",
+      ).pipe(Effect.map((result) => result.text)),
+    models: (benchmarks) =>
+      rpc.http
         .execute(
-          HttpClientRequest.post("/api/voice/transcribe").pipe(
-            HttpClientRequest.bodyUint8Array(body, "application/octet-stream"),
+          HttpClientRequest.get(
+            benchmarks ? "/api/voice/models?benchmarks=1" : "/api/voice/models",
           ),
         )
         .pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)),
-          Effect.mapError((cause) => new VoiceCaptureError({ stage: "transcribe", cause })),
-        );
-      return result.text.trim();
-    }),
-    cancel: Ref.getAndSet(captureRef, null).pipe(
-      Effect.flatMap((capture) => (capture ? stopCapture(capture) : Effect.void)),
-    ),
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechModels)),
+          Effect.mapError((cause) => new VoiceCaptureError({ stage: "models", cause })),
+        ),
+    downloadModel: (modelId) =>
+      speechPost(
+        "/api/voice/models/download",
+        { modelId },
+        EnvironmentSpeechModelDownload,
+        "download",
+      ),
+    selectModel: (modelId) =>
+      speechPost("/api/voice/models/select", { modelId }, Schema.Unknown, "download").pipe(
+        Effect.asVoid,
+      ),
+    cancelModelDownload: (modelId) =>
+      speechPost("/api/voice/models/cancel", { modelId }, Schema.Unknown, "download").pipe(
+        Effect.asVoid,
+      ),
   };
 
   const refreshWorkspace = Effect.fn("ComposerApi.refreshWorkspace")(function* (input: {
@@ -1236,7 +1442,7 @@ const MEMORY_THREADS = Schema.decodeSync(Schema.Array(ThreadMention))([
 
 /* oxlint-enable t3code/no-untranslated-copy */
 
-interface ComposerApiMemoryOptions {
+export interface ComposerApiMemoryOptions {
   readonly catalog?: ComposerCatalog;
   readonly threads?: ReadonlyArray<ThreadMention>;
   readonly suggestion?: string;
@@ -1245,6 +1451,8 @@ interface ComposerApiMemoryOptions {
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
   readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
+  /** Dictation in place of the microphone and transcriber, which tests never touch. */
+  readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
 }
 
 export const makeMemory = (options?: ComposerApiMemoryOptions) =>
@@ -1330,10 +1538,18 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         disconnect: () => Effect.void,
         voice: {
           available: Effect.succeed(false),
+          status: Effect.succeed(null),
           start: () => Effect.void,
+          activity: Stream.succeed(IDLE_ACTIVITY),
           stop: Effect.succeed(""),
           stopRecording: Effect.succeed(null),
           cancel: Effect.void,
+          cleanUp: (request) => Effect.succeed(request.transcript),
+          models: () => Effect.succeed({ models: [] }),
+          downloadModel: () => Effect.succeed({ models: [] }),
+          selectModel: () => Effect.void,
+          cancelModelDownload: () => Effect.void,
+          ...options?.voice,
         },
       } satisfies ComposerApi["Service"];
     }),

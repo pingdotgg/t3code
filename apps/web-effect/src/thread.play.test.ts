@@ -12,8 +12,11 @@ import {
   CheckpointId,
   GuestMessageId,
   GuestShareId,
+  MessageId,
   RunId,
+  type AssistantCitation,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,6 +25,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
+import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
+import { CiteSelection } from "./components/thread/mounts.ts";
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
 import { projectThreadSnapshot, ThreadRow } from "./components/thread/timeline.ts";
 import { AppRoute } from "./routes.ts";
@@ -32,6 +37,7 @@ import { Toast } from "./ui/index.ts";
 import * as Layers from "./services/layers.ts";
 import * as OnboardingApi from "./services/OnboardingApi.ts";
 import * as T3Server from "./services/T3Server.ts";
+import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ThreadApi from "./services/ThreadApi.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
@@ -727,3 +733,56 @@ it("times a notification-started turn from the notification and hides interrupt 
     [3000, 11000],
   );
 });
+
+it.effect(
+  "cites a response's selection in the composer, comments on it and sends the quote",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedThreadView, {
+        threadId,
+        environmentId: memoryEnvironmentId,
+        projectTitle: "codething-mvp",
+        cwd: "",
+        modelOptions: [],
+        diffPanelOpen: false,
+        terminalOpen: false,
+        theme: "dark",
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ThreadApi.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(projection) } }),
+            ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
+          ),
+        ),
+      );
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+
+      const citation: AssistantCitation = {
+        version: 1,
+        environmentId: memoryEnvironmentId,
+        threadId,
+        messageId: MessageId.make("msg-answer"),
+        text: "clamp",
+        start: 6,
+        end: 11,
+        prefix: "Added ",
+        suffix: " to src/math.ts.",
+      };
+      // TestHost has no DOM selection: the toolbar's mount hands over what Cite captures.
+      yield* play.mounted(CiteSelection, citation);
+      yield* play
+        .expect(HtmlLocator.role("link", { name: "View cited assistant text: clamp" }))
+        .toExist();
+      const comment = HtmlLocator.label("Comment on selected text");
+      yield* play.type(comment, "Why here?");
+      yield* play.keydown(comment, "Enter", { meta: true });
+
+      yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("");
+      assert.strictEqual(
+        sent[0]?.text,
+        serializeAssistantCitation({ ...citation, comment: "Why here?" }),
+      );
+    }).pipe(Effect.provide(testLayer));
+  },
+);

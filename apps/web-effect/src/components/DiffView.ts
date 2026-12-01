@@ -153,6 +153,8 @@ const Surface = Schema.Union([
      */
     path: Schema.String,
     revealLine: Schema.Number,
+    /** A device tab's name, as the user renamed it. */
+    title: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -213,6 +215,12 @@ export const DiffViewModel = Schema.Struct({
   gitRepository: Schema.Boolean,
   /** The tab whose context menu is open: in-page on the web, the OS menu in the desktop app. */
   tabMenu: Schema.NullOr(Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number })),
+  /** apps/web's Shift-click range, from the active tab to `endId`. */
+  selection: Schema.NullOr(Schema.Struct({ anchorId: Schema.String, endId: Schema.String })),
+  /** The tab a Shift-press extended the selection to; its click doesn't activate it. */
+  shiftPressedId: Schema.NullOr(Schema.String),
+  /** The device tab being renamed in place, and the name typed so far. */
+  renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, draft: Schema.String })),
 });
 export type DiffViewModel = typeof DiffViewModel.Type;
 
@@ -223,6 +231,12 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RightClickedTab: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   PickedTabMenuItem: { value: Schema.String },
   DismissedTabMenu: {},
+  ShiftPressedTab: { id: Schema.String },
+  DoubleClickedTab: { id: Schema.String },
+  UpdatedTabRename: { value: Schema.String },
+  CommittedTabRename: {},
+  CancelledTabRename: {},
+  OpenedDuplicatePreview: { sourceTabId: Schema.String, snapshot: PreviewSessionSnapshot },
   OpenedAddMenu: {},
   DismissedAddMenu: {},
   PickedAddSurface: { kind: SurfaceKind },
@@ -409,7 +423,7 @@ const surfaceTitle = (
     case "file":
       return fileBaseName(surface.path);
     case "device":
-      return m(msg("Device"));
+      return surface.title ?? m(msg("Device"));
     case "terminal":
       // apps/web names the tab after its terminal; a panel terminal starts with the first.
       return getTerminalLabel(DEFAULT_TERMINAL_ID, m);
@@ -456,6 +470,38 @@ class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePrevie
               DiffViewMessage.FailedPreviewCommand({ message: PreviewApi.previewErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/** apps/web's Duplicate: a new tab on the same page, profile, viewport, zoom and appearance. */
+class DuplicatePreview extends Command.Service<DuplicatePreview>()("t3/panel/DuplicatePreview", {
+  args: { threadId: ThreadId, source: PreviewSessionSnapshot },
+  success: DiffViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const preview = yield* PreviewApi.PreviewApi;
+      return ({ threadId, source }) =>
+        preview
+          .open({
+            threadId,
+            ...(source.navStatus._tag === "Idle" ? {} : { url: source.navStatus.url }),
+            ...(source.profileId === undefined ? {} : { profileId: source.profileId }),
+            ...(source.viewport === undefined ? {} : { viewport: source.viewport }),
+            ...(source.zoomFactor === undefined ? {} : { zoomFactor: source.zoomFactor }),
+            ...(source.colorScheme === undefined ? {} : { colorScheme: source.colorScheme }),
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: (snapshot) =>
+                DiffViewMessage.OpenedDuplicatePreview({ sourceTabId: source.tabId, snapshot }),
+              onFailure: (error) =>
+                DiffViewMessage.FailedPreviewCommand({
+                  message: PreviewApi.previewErrorText(error),
+                }),
+            }),
+          );
     }),
   );
 }
@@ -508,12 +554,30 @@ class FinishTabClose extends Command.Service<FinishTabClose>()("t3/panel/FinishT
 
 const CLOSED_LIMIT = 20;
 
-/** apps/web's right-panel tab menu, less what web-effect's tabs can't do (rename, duplicate, mute). */
+/** The tabs of the Shift-click range; empty once the active tab is no longer its anchor. */
+const selectedSurfaceIds = (
+  model: Pick<DiffViewModel, "surfaces" | "activeId" | "selection">,
+): ReadonlyArray<string> => {
+  const selection = model.selection;
+  if (selection === null || selection.anchorId !== model.activeId) return [];
+  const ids = model.surfaces.map((surface) => surface.id);
+  const anchor = ids.indexOf(selection.anchorId);
+  const end = ids.indexOf(selection.endId);
+  if (anchor < 0 || end < 0) return [];
+  return ids.slice(Math.min(anchor, end), Math.max(anchor, end) + 1);
+};
+
+/**
+ * apps/web's right-panel tab menu. Mute stays off: it needs a desktop-hosted tab's audio, and
+ * web-effect's browser tabs are the server's streamed ones.
+ */
 const tabMenuItems = (
-  surfaces: ReadonlyArray<Surface>,
+  model: Pick<DiffViewModel, "surfaces" | "activeId" | "selection" | "sessions">,
   id: string,
   m: MFunctionType,
+  browserAvailable: boolean,
 ): ReadonlyArray<ContextMenuItem> => {
+  const surfaces = model.surfaces;
   const index = surfaces.findIndex((surface) => surface.id === id);
   const surface = surfaces[index];
   if (surface === undefined) return [];
@@ -521,8 +585,21 @@ const tabMenuItems = (
     ...(surface.kind === "thread"
       ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
       : []),
+    ...(surface.kind === "device" ? [{ id: "rename", label: m(msg("Rename")) }] : []),
     ...(surface.kind === "file" ? [{ id: "copy-path", label: m(msg("Copy path")) }] : []),
-    { id: "close", label: m(msg("Close")) },
+    ...(surface.kind === "preview"
+      ? [
+          {
+            id: "duplicate",
+            label: m(msg("Duplicate")),
+            disabled: !browserAvailable || model.sessions[surface.path] === undefined,
+          },
+          { id: "toggle-mute", label: m(msg("Mute tab")), disabled: true },
+        ]
+      : []),
+    selectedSurfaceIds(model).includes(surface.id)
+      ? { id: "close-selected", label: m(msg("Close selected tabs")) }
+      : { id: "close", label: m(msg("Close")) },
     { id: "close-others", label: m(msg("Close others")), disabled: surfaces.length <= 1 },
     {
       id: "close-to-right",
@@ -710,12 +787,67 @@ export const DiffViewNoDeps = Html.component({
       filesReveal: "",
       gitRepository: true,
       tabMenu: null,
+      selection: null,
+      shiftPressedId: null,
+      renaming: null,
     };
   },
   update: {
     PressedTab: ($, { id }) => {
+      if ($.model.shiftPressedId === id) return $.evolve({ shiftPressedId: null });
       const next = { ...$.model, activeId: id };
-      return $.evolve({ activeId: id }).run(persistPanel($.props, next));
+      return $.evolve({ activeId: id, selection: null, shiftPressedId: null }).run(
+        persistPanel($.props, next),
+      );
+    },
+    ShiftPressedTab: ($, { id }) =>
+      id === $.model.activeId
+        ? $.evolve({ selection: null })
+        : $.evolve({
+            selection: { anchorId: $.model.activeId, endId: id },
+            shiftPressedId: id,
+          }),
+    DoubleClickedTab: ($, { id }) => {
+      const surface = $.model.surfaces.find((entry) => entry.id === id);
+      return surface?.kind === "device"
+        ? $.evolve({
+            renaming: {
+              id,
+              draft: surfaceTitle(surface, $.model.sessions, messagesFor($.reads.i18n.locale)),
+            },
+          })
+        : $;
+    },
+    UpdatedTabRename: ($, { value }) =>
+      $.evolve({
+        renaming: (renaming) => (renaming === null ? null : { ...renaming, draft: value }),
+      }),
+    CancelledTabRename: ($) => $.evolve({ renaming: null }),
+    // apps/web falls back to the device's own name when the field is left empty.
+    CommittedTabRename: ($) => {
+      const renaming = $.model.renaming;
+      if (renaming === null) return $;
+      const title = renaming.draft.trim() || undefined;
+      const surfaces = $.model.surfaces.map((surface) =>
+        surface.id === renaming.id && surface.kind === "device" ? { ...surface, title } : surface,
+      );
+      return $.evolve({ surfaces, renaming: null }).run(
+        persistPanel($.props, { ...$.model, surfaces }),
+      );
+    },
+    OpenedDuplicatePreview: ($, { sourceTabId, snapshot }) => {
+      const duplicate = previewSurface(snapshot.tabId);
+      const rest = $.model.surfaces.filter((surface) => surface.id !== duplicate.id);
+      const at = rest.findIndex((surface) => surface.id === previewSurfaceId(sourceTabId));
+      const surfaces =
+        at < 0
+          ? [...rest, duplicate]
+          : [...rest.slice(0, at + 1), duplicate, ...rest.slice(at + 1)];
+      const sessions = { ...$.model.sessions, [snapshot.tabId]: snapshot };
+      const activeId = duplicate.id;
+      return $.evolve({ sessions, surfaces, activeId, selection: null }).run(
+        persistPanel($.props, { ...$.model, surfaces, activeId }),
+      );
     },
     PressedCloseTab: ($, { id }) => closeSurface($, id),
     ReorderedTab: ($, { id, toIndex }) => {
@@ -836,7 +968,12 @@ export const DiffViewNoDeps = Html.component({
     FinishedTabClose: ($, { closePanel }) =>
       closePanel && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
     RightClickedTab: ($, { id, x, y }) => {
-      const items = tabMenuItems($.model.surfaces, id, messagesFor($.reads.i18n.locale));
+      const items = tabMenuItems(
+        $.model,
+        id,
+        messagesFor($.reads.i18n.locale),
+        $.model.serverBrowser && $.props.threadId.length > 0,
+      );
       if (items.length === 0) return $;
       return $.evolve({ tabMenu: { id, x, y } }).run(
         ...nativeMenu(items, { x, y }, (value) =>
@@ -870,6 +1007,25 @@ export const DiffViewNoDeps = Html.component({
             : step;
         case "copy-path":
           return surface.kind === "file" ? step.run(CopyText.make({ text: surface.path })) : step;
+        case "rename":
+          return surface.kind === "device"
+            ? step.evolve({
+                renaming: {
+                  id: surface.id,
+                  draft: surfaceTitle(surface, $.model.sessions, messagesFor($.reads.i18n.locale)),
+                },
+              })
+            : step;
+        case "duplicate": {
+          const session = $.model.sessions[surface.path];
+          return surface.kind === "preview" && session !== undefined && $.props.threadId
+            ? step.run(DuplicatePreview.make({ threadId: $.props.threadId, source: session }))
+            : step;
+        }
+        case "close-selected": {
+          const selected = selectedSurfaceIds($.model);
+          return closeSurfaces($, selected).evolve({ tabMenu: null, selection: null });
+        }
         case "close":
           return closeAllBut((entry) => entry.id !== surface.id);
         case "close-others":
@@ -889,8 +1045,12 @@ export const DiffViewNoDeps = Html.component({
       switch (command) {
         case "rightPanel.new":
           return $.evolve({ addMenuOpen: true });
-        case "rightPanel.close":
+        case "rightPanel.close": {
+          // apps/web closes a Shift-click selection together.
+          const selected = selectedSurfaceIds($.model);
+          if (selected.length > 0) return closeSurfaces($, selected).evolve({ selection: null });
           return $.model.activeId === "" ? $ : closeSurface($, $.model.activeId);
+        }
         default:
           return $;
       }
@@ -1358,7 +1518,8 @@ export const DiffViewNoDeps = Html.component({
       });
     // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
     const tabMenu = model.tabMenu;
-    const tabMenuEntries = tabMenu === null ? [] : tabMenuItems(model.surfaces, tabMenu.id, m);
+    const tabMenuEntries =
+      tabMenu === null ? [] : tabMenuItems(model, tabMenu.id, m, browserAvailable);
     const tabContextMenu =
       tabMenu === null || isElectron || tabMenuEntries.length === 0
         ? null
@@ -1386,6 +1547,7 @@ export const DiffViewNoDeps = Html.component({
                 ),
               ),
           });
+    const selectedIds = selectedSurfaceIds(model);
     const maximizeLabel = model.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
     const tabBar = h.div
       .attr("data-right-panel-tabbar", "")
@@ -1401,12 +1563,26 @@ export const DiffViewNoDeps = Html.component({
                 icon: surfaceIcon(surface),
                 closable: true,
                 hint: surface.kind === "file" ? surface.path : undefined,
+                selected: selectedIds.includes(surface.id),
               })),
               activeId: active?.id ?? null,
               onSelect: (id) => DiffViewMessage.PressedTab({ id }),
               onClose: (id) => DiffViewMessage.PressedCloseTab({ id }),
               onReorder: (id, toIndex) => DiffViewMessage.ReorderedTab({ id, toIndex }),
               onContextMenu: (id, x, y) => DiffViewMessage.RightClickedTab({ id, x, y }),
+              onShiftPress: (id) => DiffViewMessage.ShiftPressedTab({ id }),
+              onDoubleClick: (id) => DiffViewMessage.DoubleClickedTab({ id }),
+              rename:
+                model.renaming === null
+                  ? null
+                  : {
+                      id: model.renaming.id,
+                      value: model.renaming.draft,
+                      label: m(msg("Device tab name")),
+                      onInput: (value) => DiffViewMessage.UpdatedTabRename({ value }),
+                      onCommit: () => DiffViewMessage.CommittedTabRename(),
+                      onCancel: () => DiffViewMessage.CancelledTabRename(),
+                    },
               dragType: TAB_DRAG_TYPE,
               variant: "panel",
               resolve: m,
@@ -1797,6 +1973,7 @@ export const DiffViewNoDeps = Html.component({
 
 export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(ClosePreview.layer),
+  Component.provide(DuplicatePreview.layer),
   Component.provide(StartSideChat.layer),
   Component.provide(FinishTabClose.layer),
   Component.provide(ShowNativeMenu.layer),

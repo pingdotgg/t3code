@@ -6,12 +6,15 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  formatAssistantCitationHref,
+  parseAssistantCitationHref,
+} from "@t3tools/shared/assistantCitations";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
@@ -65,9 +68,17 @@ import {
   FocusOnMount,
   FocusPromptOnRequest,
   FollowTimeline,
-  CiteSelection,
+  CiteSelectionToolbar,
   HighlightFindMatches,
+  RevealCitation,
 } from "./thread/mounts.ts";
+import { DeliverCitation } from "./preview/PreviewComposerInbox.ts";
+import {
+  citationFromHash,
+  citationLocations,
+  citationPath,
+  OpenCitationSource,
+} from "../lib/markdown/citations.ts";
 import { ThreadIcons } from "./thread/threadIcons.ts";
 import {
   ConfirmDeleteThread,
@@ -237,6 +248,18 @@ export const ThreadViewModel = Schema.Struct({
   timestampFormat: TimestampFormat,
   /** Bumped when find closes, which hands focus back to the prompt. */
   composerFocus: Schema.Number,
+  /**
+   * apps/web's citation request: the quote the location's hash names in this thread, while its
+   * turns load ("loading") and once the timeline jumped to it ("revealed"). Each one is new.
+   */
+  citationReveal: Schema.NullOr(
+    Schema.Struct({
+      href: Schema.String,
+      messageId: Schema.String,
+      nonce: Schema.Number,
+      state: Schema.Literals(["pending", "loading", "revealed"]),
+    }),
+  ),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -879,12 +902,17 @@ const ThreadViewBase = Html.component({
         scrollRequest: { rowId: null, nonce: 0 },
         timestampFormat: "locale",
         composerFocus: 0,
+        citationReveal: null,
       });
       return step;
     },
     update: {
       ReceivedSnapshot: ($, { snapshot }) => {
-        const step = $.evolve({ snapshot, streamError: null });
+        const step = revealCitation(
+          $.evolve({ snapshot, streamError: null }),
+          $.props.threadId,
+          messagesFor($.reads.i18n?.locale),
+        );
         // The server's match lands with its loaded turns; reveal it then.
         const match = $.model.findOpen ? ($.model.findServer?.match ?? null) : null;
         if (match === null) return step;
@@ -1226,6 +1254,39 @@ const ThreadViewBase = Html.component({
           ? step
           : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
       },
+      CitedSelection: ($, { citation }) =>
+        $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
+      ReceivedCitationLocation: ($, { pathname, hash }) => {
+        const citation = citationFromHash(hash);
+        const ownPath = `/${encodeURIComponent($.props.environmentId)}/${encodeURIComponent($.props.threadId)}`;
+        if (citation === null || citation.environmentId !== $.props.environmentId) {
+          return $.model.citationReveal === null ? $ : $.evolve({ citationReveal: null });
+        }
+        if (pathname !== ownPath) return $;
+        // Only a side chat's redirect lands here with another thread's quote: open it in its tab.
+        if (citation.threadId !== $.props.threadId) {
+          const serial = Number($.model.sideChatRequest?.requestId ?? 0) + 1;
+          const step = $.evolve({
+            citationReveal: null,
+            sideChatRequest: { threadId: citation.threadId, requestId: String(serial) },
+          });
+          return $.props.diffPanelOpen
+            ? step
+            : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+        }
+        return revealCitation(
+          $.evolve({
+            citationReveal: {
+              href: formatAssistantCitationHref(citation),
+              messageId: citation.messageId,
+              nonce: ($.model.citationReveal?.nonce ?? 0) + 1,
+              state: "pending",
+            },
+          }),
+          $.props.threadId,
+          messagesFor($.reads.i18n?.locale),
+        );
+      },
       RequestedComposerInsert: ($, { text }) =>
         $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
@@ -1366,6 +1427,11 @@ const ThreadViewBase = Html.component({
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
     subscriptions: ({ props, model }) => [
+      Subscription.make("citation-location", props.threadId, () =>
+        citationLocations.pipe(
+          Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
+        ),
+      ),
       Subscription.make(
         "keybindings",
         Stream.unwrap(
@@ -1713,22 +1779,21 @@ const ThreadViewBase = Html.component({
                     ),
                   )
                   .children(
-                    h.span
-                      .key("cite-selection")
-                      .attr("hidden", "")
-                      .onMount(
-                        CiteSelection({
-                          label: m(
-                            msg("Cite", { $context: "verb, button that quotes the selected text" }),
-                          ),
-                          tooLongLabel: m(msg("Selection is too long to cite")),
-                          maxLength: ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-                        }).pipe(
-                          Mount.map((text) =>
-                            ThreadViewMessage.RequestedComposerInsert({ text: citeQuote(text) }),
-                          ),
+                    CiteSelectionToolbar(h, m, {
+                      environmentId: h.props.environmentId,
+                      threadId: h.props.threadId,
+                      onCite: (citation) => ThreadViewMessage.CitedSelection({ citation }),
+                    }).key("cite-selection"),
+                    model.citationReveal?.state === "revealed" &&
+                      h.span
+                        .key("reveal-citation")
+                        .attr("hidden", "")
+                        .onMount(
+                          RevealCitation({
+                            href: model.citationReveal.href,
+                            nonce: model.citationReveal.nonce,
+                          }),
                         ),
-                      ),
                     h.div
                       .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
                       .onMount(
@@ -2110,6 +2175,55 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
 }
 
 /** Whether turns the client has not loaded remain: above the oldest, or in a gap a jump left. */
+type ThreadViewStep<R, L> = Component.Step<
+  ThreadViewModel,
+  ThreadViewMessage,
+  ThreadViewEvents,
+  R,
+  L
+>;
+
+/**
+ * apps/web's citation procedure: jump to the quoted row, loading the turns around it first when
+ * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
+ */
+function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: MFunctionType) {
+  const request = step.model.citationReveal;
+  const snapshot = step.model.snapshot;
+  if (request === null || request.state === "revealed" || snapshot === null) return step;
+  const { parentLink, parentThreadId } = snapshot.meta;
+  const citation = parseAssistantCitationHref(request.href);
+  if (citation !== null && parentLink === "sideChat" && parentThreadId !== null) {
+    return step
+      .evolve({ citationReveal: null })
+      .run(
+        OpenCitationSource.make({ path: citationPath(citation, parentThreadId), replace: true }),
+      );
+  }
+  const rowId = rowOfEntry(snapshot.rows, request.messageId);
+  if (rowId !== null) {
+    return step.evolve({
+      citationReveal: { ...request, state: "revealed" },
+      scrollRequest: { rowId, nonce: step.model.scrollRequest.nonce + 1, align: "center" },
+    });
+  }
+  if (request.state === "pending" && hasUnloadedHistory(snapshot)) {
+    return step
+      .evolve({ citationReveal: { ...request, state: "loading" } })
+      .run(LoadEarlier.make({ threadId, throughEntryId: request.messageId }));
+  }
+  if (
+    request.state === "loading" &&
+    (snapshot.meta.loadingEarlier || hasUnloadedHistory(snapshot))
+  ) {
+    return step;
+  }
+  return step.evolve({
+    citationReveal: null,
+    actionError: m(msg("Could not open the cited response")),
+  });
+}
+
 function hasUnloadedHistory(snapshot: ThreadSnapshot | null): boolean {
   return snapshot !== null && (snapshot.meta.hasEarlier || snapshot.meta.historyGaps.length > 0);
 }
@@ -2909,12 +3023,4 @@ function findCountLabel(
   if (model.findServer?.failed === true && find.total === 0) return m(msg("Search failed"));
   if (searching) return m(msg("Searching…"));
   return `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
-}
-
-/** Cited text as a quote the composer starts the next message with. */
-function citeQuote(text: string): string {
-  return `${text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n")}\n\n`;
 }

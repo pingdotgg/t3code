@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderOptionDescriptor,
   ResolvedKeybindingsConfig,
+  TerminalContextRecord,
   ThreadId,
   TimestampFormat,
   VoiceMicrophoneEntry,
@@ -16,6 +17,13 @@ import {
 import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";
+
+/** The context a draft cites by reference and sends as records: preview annotations, terminal excerpts. */
+export const CitedContextRecord = Schema.Union([
+  PreviewAnnotationContextRecord,
+  TerminalContextRecord,
+]);
+export type CitedContextRecord = typeof CitedContextRecord.Type;
 
 export const RuntimeModeValue = Schema.Literals([
   "approval-required",
@@ -107,6 +115,8 @@ export const ComposerSettings = Schema.Struct({
   /** The saved microphone order dictation records from. */
   microphones: Schema.Array(VoiceMicrophoneEntry),
   timestampFormat: TimestampFormat,
+  /** The dictation chord's mode: toggle, hold to talk, or both by how long it is held. */
+  voiceShortcutMode: Schema.Literals(["auto", "hold", "toggle"]),
 });
 export type ComposerSettings = typeof ComposerSettings.Type;
 
@@ -117,6 +127,7 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
   identificationMode: "artwork",
   microphones: [],
   timestampFormat: "locale",
+  voiceShortcutMode: "auto",
 };
 
 export const StoredDraft = Schema.Struct({
@@ -197,8 +208,8 @@ export const SendPromptInput = Schema.Struct({
   dispatchMode: DispatchModeValue,
   freshContext: Schema.Boolean,
   threadMentions: Schema.Array(ThreadMention),
-  /** Preview annotations the text cites. */
-  annotations: Schema.optionalKey(Schema.Array(PreviewAnnotationContextRecord)),
+  /** Preview annotations and terminal excerpts the text cites. */
+  annotations: Schema.optionalKey(Schema.Array(CitedContextRecord)),
   /** Send `/compact` first so the message starts from summarized history. */
   compactFirst: Schema.Boolean,
 });

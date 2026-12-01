@@ -3,10 +3,16 @@ import type { AssistantCitation } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
+  formatAssistantCitationHref,
+  parseAssistantCitationHref,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -33,9 +39,26 @@ const CITATION_ENDS_BLOCK = new RegExp(
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-/** The source thread's route; apps/web adds a hash that reveals the quote there. */
-export const citationPath = (citation: AssistantCitation) =>
-  `/${encodeURIComponent(citation.environmentId)}/${encodeURIComponent(citation.threadId)}`;
+const CITATION_HASH_PREFIX = "assistant-citation=";
+
+/**
+ * apps/web's assistantCitationRoute: the source thread (or, for a side chat's quote, the parent
+ * it redirects to), with a hash that reveals the quote there.
+ * Base64url keeps hash normalization from decoding quote whitespace or source IDs.
+ */
+export const citationPath = (
+  citation: AssistantCitation,
+  routeThreadId: string = citation.threadId,
+) =>
+  `/${encodeURIComponent(citation.environmentId)}/${encodeURIComponent(routeThreadId)}#${CITATION_HASH_PREFIX}${Base64Url.encode(formatAssistantCitationHref(citation))}`;
+
+/** apps/web's assistantCitationFromLocation, from `location.hash`. */
+export const citationFromHash = (hash: string): AssistantCitation | null => {
+  const value = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!value.startsWith(CITATION_HASH_PREFIX) || value.length > 140_000) return null;
+  const decoded = Base64Url.decodeString(value.slice(CITATION_HASH_PREFIX.length));
+  return Result.isSuccess(decoded) ? parseAssistantCitationHref(decoded.success) : null;
+};
 
 export const citationCardLabel = (citation: AssistantCitation, resolve: MFunctionType) => {
   const { comment: _comment, ...quoted } = citation;
@@ -76,19 +99,48 @@ export const splitCitations = (text: string) => {
   return segments;
 };
 
-export const navigateToPath = (path: string) => {
-  window.history.pushState(null, "", path);
+export const navigateToPath = (path: string, options?: { readonly replace?: boolean }) => {
+  if (options?.replace === true) window.history.replaceState(null, "", path);
+  else window.history.pushState(null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
 
 export const OpenCitationSource = Command.make(
   "OpenCitationSource",
-  { args: { path: Schema.String } },
-  ({ path }) =>
+  { args: { path: Schema.String, replace: Schema.optional(Schema.Boolean) } },
+  ({ path, replace }) =>
     Effect.sync(() => {
-      navigateToPath(path);
+      navigateToPath(path, { replace: replace === true });
       return Component.noop;
     }),
+);
+
+/** The current location as a citation reveal reads it, now and on each history move. */
+export const citationLocations = Stream.callback<{
+  readonly pathname: string;
+  readonly hash: string;
+}>((queue) =>
+  // Test hosts have no window.
+  typeof window === "undefined"
+    ? Effect.void
+    : Effect.acquireRelease(
+        Effect.sync(() => {
+          const offer = () =>
+            Queue.offerUnsafe(queue, {
+              pathname: window.location.pathname,
+              hash: window.location.hash,
+            });
+          window.addEventListener("popstate", offer);
+          window.addEventListener("hashchange", offer);
+          offer();
+          return offer;
+        }),
+        (offer) =>
+          Effect.sync(() => {
+            window.removeEventListener("popstate", offer);
+            window.removeEventListener("hashchange", offer);
+          }),
+      ),
 );
 
 const hasContent = (node: Node | null, step: (node: Node) => Node | null) => {

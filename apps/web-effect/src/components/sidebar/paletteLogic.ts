@@ -87,6 +87,12 @@ export type PaletteAction =
     }
   | { readonly _tag: "SelectTheme"; readonly theme: "system" | "dark" | "light" }
   | { readonly _tag: "SelectPalette"; readonly palette: ThemePaletteId }
+  | {
+      readonly _tag: "SelectInstalledTheme";
+      readonly themeId: string;
+      /** A theme with one appearance fills just that half, as apps/web's setThemeHalf. */
+      readonly half: "light" | "dark" | null;
+    }
   | { readonly _tag: "FindInThread" }
   | { readonly _tag: "StartTriage" }
   | { readonly _tag: "StartWithoutProject" }
@@ -115,6 +121,13 @@ export type PaletteInputMode =
   | "clone-url"
   | "clone-repository"
   | "clone-destination";
+
+/** An installed or environment-published theme the Change theme submenu lists. */
+export interface PaletteTheme {
+  readonly id: string;
+  readonly label: string;
+  readonly modes: ReadonlyArray<"light" | "dark">;
+}
 
 /** A connected environment a project can be added to, with its display label. */
 export interface PaletteEnvironment {
@@ -179,6 +192,10 @@ export interface PaletteInput {
   /** The applied theme and appearance setting, marked "Current" in their submenus. */
   readonly palette?: ThemePaletteId | undefined;
   readonly themeMode?: ThemeMode | undefined;
+  /** Installed and environment themes, listed after the built-in palettes. */
+  readonly themes?: ReadonlyArray<PaletteTheme> | undefined;
+  /** The theme in use for `theme`'s appearance, null for T3 Code; absent until known. */
+  readonly currentThemeId?: string | null | undefined;
 }
 
 /** The input plus the resolver every label goes through, so search matches the shown text. */
@@ -322,13 +339,35 @@ const currentLabel = (m: MFunctionType) =>
   m(msg("Current", { $context: "the theme or mode in use now" }));
 
 function themeItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
-  return THEME_PALETTE_OPTIONS.map((option): PaletteItem => ({
+  const current =
+    input.currentThemeId === undefined ? input.palette : (input.currentThemeId ?? "default");
+  const builtIn = THEME_PALETTE_OPTIONS.map((option): PaletteItem => ({
     id: `palette:${option.id}`,
     label: option.label,
-    ...(option.id === input.palette ? { trailing: currentLabel(input.m) } : {}),
+    ...(option.id === current ? { trailing: currentLabel(input.m) } : {}),
     keywords: ["theme", "appearance"],
     action: { _tag: "SelectPalette", palette: option.id },
   }));
+  const listed = new Set<string>(THEME_PALETTE_OPTIONS.map((option) => option.id));
+  const installed = (input.themes ?? [])
+    .filter((theme) => !listed.has(theme.id))
+    .map((theme): PaletteItem => {
+      const half = theme.modes.length === 1 ? theme.modes[0]! : null;
+      return {
+        id: `palette:${theme.id}`,
+        label: theme.label,
+        ...(half === null
+          ? {}
+          : {
+              description:
+                half === "light" ? input.m(msg("For light mode")) : input.m(msg("For dark mode")),
+            }),
+        ...(theme.id === current ? { trailing: currentLabel(input.m) } : {}),
+        keywords: ["theme", "appearance"],
+        action: { _tag: "SelectInstalledTheme", themeId: theme.id, half },
+      };
+    });
+  return [...builtIn, ...installed];
 }
 
 function appearanceItems(input: PaletteContext): ReadonlyArray<PaletteItem> {

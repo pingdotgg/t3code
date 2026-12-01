@@ -125,6 +125,15 @@ export const MountDocumentFrame = Mount.make(
 
 export const EpubStyle = Schema.Struct({ css: Schema.String, media: Schema.String });
 
+/** A media-overlay clip: the audio that reads one element of the chapter aloud. */
+export const EpubNarrationCue = Schema.Struct({
+  src: Schema.String,
+  begin: Schema.Number,
+  end: Schema.NullOr(Schema.Number),
+  anchor: Schema.NullOr(Schema.String),
+});
+export type EpubNarrationCue = typeof EpubNarrationCue.Type;
+
 export const EpubPage = Schema.Struct({
   html: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -133,6 +142,7 @@ export const EpubPage = Schema.Struct({
   bodyAttrs: Schema.String,
   fixed: Schema.NullOr(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
   imagePage: Schema.Boolean,
+  narration: Schema.Array(EpubNarrationCue),
 });
 export type EpubPage = typeof EpubPage.Type;
 
@@ -159,7 +169,10 @@ function epubSource(page: EpubPage, dark: boolean) {
   const media = page.fixed
     ? ""
     : "@media(max-width:600px){audio,video{max-width:100%}video{height:auto}}";
-  return `<!doctype html><html${page.htmlAttrs}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; font-src data:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>@layer preview{*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}${media}}:root{color-scheme:${dark ? "dark" : "light"}}${layout}</style>${styles}</head><body${page.bodyAttrs}>${page.html}</body></html>`;
+  const narration = page.narration.length
+    ? ".t3-epub-narration-active{outline:2px solid #3195ac!important;outline-offset:2px}"
+    : "";
+  return `<!doctype html><html${page.htmlAttrs}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; font-src data:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>@layer preview{*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}${media}}:root{color-scheme:${dark ? "dark" : "light"}}${layout}${narration}</style>${styles}</head><body${page.bodyAttrs}>${page.html}</body></html>`;
 }
 
 function prepareEpubDocument(doc: Document) {
@@ -236,9 +249,138 @@ function goToAnchor(doc: Document, anchor: string | null) {
   else doc.defaultView?.scrollTo(0, 0);
 }
 
+export type NarrationState = { readonly playing: boolean; readonly failed: boolean };
+
+/**
+ * apps/web's EpubNarration: plays the chapter's media-overlay clips in order and outlines the
+ * element each one reads. Its own audio element, so nothing in the sandboxed frame runs.
+ */
+function createNarration(
+  cues: ReadonlyArray<EpubNarrationCue>,
+  frame: HTMLIFrameElement,
+  onState: (state: NarrationState) => void,
+) {
+  const player = document.createElement("audio");
+  player.preload = "none";
+  let active = false;
+  let failed = false;
+  let index = 0;
+  let request = 0;
+  let highlight: Element | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const report = () => onState({ playing: active, failed });
+  const mark = (cue: EpubNarrationCue | undefined) => {
+    const doc = frame.contentDocument;
+    const target = cue?.anchor ? (doc?.getElementById(cue.anchor) ?? null) : null;
+    if (target === highlight) return;
+    highlight?.classList.remove("t3-epub-narration-active");
+    highlight = target;
+    const view = doc?.defaultView;
+    if (!target || !view) return;
+    target.classList.add("t3-epub-narration-active");
+    const rect = target.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > view.innerHeight)
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  const pause = () => {
+    active = false;
+    request++;
+    player.pause();
+    report();
+  };
+  const finish = () => {
+    pause();
+    index = 0;
+    player.removeAttribute("src");
+    mark(undefined);
+  };
+  const fail = () => {
+    failed = true;
+    finish();
+  };
+  const play = (cue: EpubNarrationCue, resume: boolean) => {
+    const command = ++request;
+    const sameSource = player.getAttribute("src") === cue.src;
+    const reload = sameSource && player.error !== null;
+    const start = resume && sameSource ? player.currentTime : cue.begin;
+    if (!sameSource) player.src = cue.src;
+    else if (reload) player.load();
+    if (!resume || !sameSource || reload) player.currentTime = start;
+    void player.play().catch(() => {
+      if (command === request) fail();
+    });
+  };
+  const advance = () => {
+    const previous = cues[index];
+    const next = cues[++index];
+    if (!next) return finish();
+    // Consecutive clips of one file play straight through rather than seeking between them.
+    if (
+      player.ended ||
+      previous?.src !== next.src ||
+      previous.end === null ||
+      Math.abs(next.begin - previous.end) > 0.02
+    )
+      play(next, false);
+  };
+  const synchronize = () => {
+    const cue = cues[index];
+    if (!active || !cue) return;
+    if (!player.seeking && cue.end !== null && player.currentTime >= cue.end) advance();
+    if (active) mark(cues[index]);
+  };
+  const stopTimer = () => clearInterval(timer);
+  // timeupdate fires only a few times a second, too slow for short clips.
+  const startTimer = () => {
+    stopTimer();
+    synchronize();
+    timer = setInterval(synchronize, 50);
+  };
+  const onError = () => {
+    if (active && player.error) fail();
+  };
+  const ended = () => {
+    if (active && player.ended) advance();
+  };
+  player.addEventListener("playing", startTimer);
+  player.addEventListener("pause", stopTimer);
+  player.addEventListener("timeupdate", synchronize);
+  player.addEventListener("error", onError);
+  player.addEventListener("ended", ended);
+  return {
+    toggle: () => {
+      if (active) return pause();
+      const cue = cues[index];
+      if (!cue) return;
+      failed = false;
+      active = true;
+      report();
+      play(cue, true);
+    },
+    close: () => {
+      active = false;
+      request++;
+      stopTimer();
+      player.removeEventListener("playing", startTimer);
+      player.removeEventListener("pause", stopTimer);
+      player.removeEventListener("timeupdate", synchronize);
+      player.removeEventListener("error", onError);
+      player.removeEventListener("ended", ended);
+      player.pause();
+      player.removeAttribute("src");
+      highlight?.classList.remove("t3-epub-narration-active");
+    },
+  };
+}
+
+export type EpubFrameEvent =
+  | { readonly _tag: "Navigated"; readonly location: EpubLocation }
+  | { readonly _tag: "Narration"; readonly state: NarrationState };
+
 /**
  * apps/web's EPUB ReadingFrame: the chapter in a script-free same-origin frame, scaled to fit
- * for fixed layouts. Emits the locations its internal links lead to.
+ * for fixed layouts. Emits the locations its internal links lead to, and narrates the chapter
+ * each time `narrate` changes.
  */
 export const MountEpubFrame = Mount.makeStream(
   "EpubFrame",
@@ -249,10 +391,11 @@ export const MountEpubFrame = Mount.makeStream(
       location: EpubLocation,
       zoom: Schema.Number,
       dark: Schema.Boolean,
+      narrate: Schema.Number,
     },
   },
   (node: HTMLDivElement, initial, changes) =>
-    Stream.callback<EpubLocation>((queue) =>
+    Stream.callback<EpubFrameEvent>((queue) =>
       Effect.gen(function* () {
         const fixed = initial.page.fixed;
         let current = initial;
@@ -314,14 +457,22 @@ export const MountEpubFrame = Mount.makeStream(
             const index = Number(linkIndex);
             const anchor = link.getAttribute("data-epub-anchor");
             if (index === current.location.index) goToAnchor(doc, anchor);
-            Queue.offerUnsafe(queue, { index, anchor });
+            Queue.offerUnsafe(queue, { _tag: "Navigated", location: { index, anchor } });
           });
         });
         frame.srcdoc = epubSource(initial.page, darkPage(initial));
         const observer = new ResizeObserver(layout);
         observer.observe(node);
+        const narration =
+          initial.page.narration.length > 0
+            ? createNarration(initial.page.narration, frame, (state) =>
+                Queue.offerUnsafe(queue, { _tag: "Narration", state }),
+              )
+            : null;
+        let narrateId = initial.narrate;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
+            narration?.close();
             observer.disconnect();
             box.remove();
           }),
@@ -330,6 +481,10 @@ export const MountEpubFrame = Mount.makeStream(
           Effect.sync(() => {
             const previous = current;
             current = args;
+            if (args.narrate !== narrateId) {
+              narrateId = args.narrate;
+              narration?.toggle();
+            }
             if (darkPage(previous) !== darkPage(args) || previous.page.html !== args.page.html) {
               frame.srcdoc = epubSource(args.page, darkPage(args));
               return;

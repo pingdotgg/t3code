@@ -1,5 +1,7 @@
-import type { View } from "@effect/ui";
+import { Component, Mount, type View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import { Tabs as KitTabs } from "@effect/ui-kit";
@@ -24,7 +26,30 @@ export interface TabStripTab<M> {
   readonly closeLabel?: string | undefined;
   /** A tooltip, such as a full path or cwd; the title by default. */
   readonly hint?: string | undefined;
+  /** Part of a Shift-click selection, which apps/web's right panel closes together. */
+  readonly selected?: boolean | undefined;
 }
+
+/** A tab being renamed in place: its title becomes this field until Enter, Escape or a blur. */
+export interface TabStripRename<M> {
+  readonly id: string;
+  readonly value: string;
+  readonly label: string;
+  readonly onInput: (value: string) => M;
+  readonly onCommit: () => M;
+  readonly onCancel: () => M;
+}
+
+const SelectOnMount = Mount.make(
+  "TabStripSelectOnMount",
+  { args: { id: Schema.String } },
+  (node: HTMLInputElement) =>
+    Effect.sync(() => {
+      node.focus();
+      node.select();
+      return Component.noop;
+    }),
+);
 
 export type TabStripSize = "sm" | "default";
 
@@ -55,6 +80,13 @@ export const TabStrip = <M>(
     readonly onReorder?: ((fromId: string, toIndex: number) => M | undefined) | undefined;
     /** A right-click on a tab, at the pointer. */
     readonly onContextMenu?: ((id: string, x: number, y: number) => M | undefined) | undefined;
+    /**
+     * A Shift-press on a tab, sent before the click that would select it, so the caller can
+     * extend a selection instead.
+     */
+    readonly onShiftPress?: ((id: string) => M | undefined) | undefined;
+    readonly onDoubleClick?: ((id: string) => M | undefined) | undefined;
+    readonly rename?: TabStripRename<M> | null | undefined;
     /** Give each strip its own type so tabs can't be dropped into another strip. */
     readonly dragType?: string | undefined;
     readonly size?: TabStripSize | undefined;
@@ -70,7 +102,7 @@ export const TabStrip = <M>(
   const resolve = options.resolve ?? mFallback;
   const dragType = options.dragType ?? DEFAULT_DRAG_TYPE;
   const ids = options.tabs.map((tab) => tab.id);
-  const { onClose, onReorder, onContextMenu } = options;
+  const { onClose, onReorder, onContextMenu, onShiftPress, onDoubleClick, rename } = options;
   return KitTabs(h, {
     key: options.key,
     props: {
@@ -93,16 +125,23 @@ export const TabStrip = <M>(
                 .key(tab.id)
                 .attr("data-slot", "tab-strip-tab")
                 .attr("data-active", tab.id === options.activeId ? "" : undefined)
+                .attr("data-selected", tab.selected === true ? "" : undefined)
                 .class(
                   panel
-                    ? "group/tab flex h-6 max-w-36 shrink-0 cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:text-foreground data-active:hover:bg-accent"
+                    ? "group/tab flex h-6 max-w-36 shrink-0 cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:text-foreground data-active:hover:bg-accent data-selected:bg-primary/15 data-selected:text-foreground data-selected:ring-1 data-selected:ring-primary/50 data-selected:ring-inset data-selected:hover:bg-primary/20"
                     : "group/tab inline-flex shrink-0 items-center gap-1 rounded-md pr-1 pl-2 text-muted-foreground transition-colors hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground",
                   panel ? "" : TAB_SIZES[options.size ?? "sm"],
                 );
+              const pressWrapper =
+                onShiftPress === undefined
+                  ? wrapper
+                  : wrapper.on("pointerdown", ({ shift, button }) =>
+                      shift && button === 0 ? onShiftPress(tab.id) : undefined,
+                    );
               const menuWrapper =
                 onContextMenu === undefined
-                  ? wrapper
-                  : wrapper.on("contextmenu", ({ x, y }) => onContextMenu(tab.id, x, y), {
+                  ? pressWrapper
+                  : pressWrapper.on("contextmenu", ({ x, y }) => onContextMenu(tab.id, x, y), {
                       preventDefault: true,
                     });
               const draggable =
@@ -185,30 +224,62 @@ export const TabStrip = <M>(
                           .children(Icons.x(h, 10)),
                       )
                   : null;
+              const renaming = rename != null && rename.id === tab.id ? rename : null;
               return draggable.children(
                 panelLead,
-                tabs
-                  .tab({
-                    element: h.button
-                      .attr("title", tab.hint ?? tab.title)
+                renaming !== null
+                  ? h.input
+                      .attr("aria-label", renaming.label)
                       .class(
-                        "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
+                        "w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring",
                       )
+                      .value(renaming.value)
+                      .onMount(SelectOnMount({ id: tab.id }))
+                      .on("input", ({ value }) => renaming.onInput(value))
                       .on(
                         "keydown",
-                        ({ key, shift, alt, ctrl, meta }) => {
-                          if (onReorder === undefined || !shift || !(alt || ctrl || meta)) {
-                            return undefined;
-                          }
-                          const to =
-                            key === "ArrowLeft" ? index - 1 : key === "ArrowRight" ? index + 1 : -1;
-                          return to < 0 || to >= ids.length ? undefined : onReorder(tab.id, to);
-                        },
+                        ({ key, composing }) =>
+                          composing
+                            ? undefined
+                            : key === "Enter"
+                              ? renaming.onCommit()
+                              : key === "Escape"
+                                ? renaming.onCancel()
+                                : undefined,
                         { preventDefault: true },
-                      ),
-                    value: tab.id,
-                  })
-                  .children(panel ? null : icon, h.span.class("truncate").children(tab.title)),
+                      )
+                      .on("blur", () => renaming.onCommit())
+                  : tabs
+                      .tab({
+                        element: h.button
+                          .attr("title", tab.hint ?? tab.title)
+                          .class(
+                            "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
+                          )
+                          .on(
+                            "keydown",
+                            ({ key, shift, alt, ctrl, meta }) => {
+                              if (onReorder === undefined || !shift || !(alt || ctrl || meta)) {
+                                return undefined;
+                              }
+                              const to =
+                                key === "ArrowLeft"
+                                  ? index - 1
+                                  : key === "ArrowRight"
+                                    ? index + 1
+                                    : -1;
+                              return to < 0 || to >= ids.length ? undefined : onReorder(tab.id, to);
+                            },
+                            { preventDefault: true },
+                          )
+                          .on("dblclick", ({ shift }) =>
+                            shift || onDoubleClick === undefined
+                              ? undefined
+                              : onDoubleClick(tab.id),
+                          ),
+                        value: tab.id,
+                      })
+                      .children(panel ? null : icon, h.span.class("truncate").children(tab.title)),
                 close,
               );
             }),

@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProvider,
@@ -89,6 +90,11 @@ export interface UsageApi {
     readonly usagePriceOverrides?: Readonly<Record<string, UsageModelPriceOverride | null>>;
     readonly usageModelAliases?: Readonly<Record<string, string | null>>;
   }) => Effect.Effect<void, UsageRequestError>;
+  /**
+   * apps/web's price dialog status: whether the environment is offline, or this session may
+   * write its settings.
+   */
+  readonly priceAccess: Effect.Effect<"offline" | "denied" | "granted">;
   /** Whether this session may answer usage access, and which agents are answered, live. */
   readonly accessContext: Stream.Stream<UsageAccessContext>;
   /** Records the user's usage access answer on the agent's provider instance. */
@@ -264,6 +270,19 @@ export const make = Effect.fn("UsageApi.make")(function* () {
         Effect.mapError((cause) => new UsageRequestError({ operation: "savePrices", cause })),
       );
       yield* Ref.set(kept, new Map());
+    }),
+    priceAccess: Effect.gen(function* () {
+      const environmentId = yield* rpc.environmentId;
+      const state = yield* Stream.runHead(environments.connectionState(environmentId));
+      if (Option.isSome(state) && state.value.phase !== "connected") return "offline" as const;
+      return yield* environments.sessionGrants(environmentId).pipe(
+        Effect.map((grants) =>
+          grants.scopes.includes(AuthSettingsWriteScope)
+            ? ("granted" as const)
+            : ("denied" as const),
+        ),
+        Effect.orElseSucceed(() => "denied" as const),
+      );
     }),
     accessContext: Stream.unwrap(
       Effect.gen(function* () {
@@ -483,6 +502,7 @@ export const makeMemory = Effect.fn("UsageApi.makeMemory")(function* (
         }
         return next;
       }),
+    priceAccess: Effect.succeed("granted" as const),
     accessContext: SubscriptionRef.changes(access).pipe(
       Stream.map((answers): UsageAccessContext => ({
         canAnswer: true,

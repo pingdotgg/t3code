@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  AssistantCitation,
+  EnvironmentId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -17,7 +23,8 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, Confirm, LucideIcon } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
-import { FollowTimeline } from "../thread/mounts.ts";
+import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
+import { CiteSelectionToolbar, FollowTimeline } from "../thread/mounts.ts";
 import { snapshotFromDetail, ThreadSnapshot } from "../thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 
@@ -51,6 +58,7 @@ const SideChatPaneMessage = UiSchema.TaggedEnum({
   FailedStream: { message: Schema.String },
   ChangedModelOptions: { options: Schema.Array(ProviderModelOption) },
   ChangedScrollPosition: { atBottom: Schema.Boolean },
+  CitedSelection: { citation: AssistantCitation },
   PressedApprovalDecision: {
     requestId: RuntimeRequestId,
     decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
@@ -239,6 +247,8 @@ const SideChatPaneBase = Html.component({
     FailedStream: ($, { message }) => $.evolve({ streamError: message }),
     ChangedModelOptions: ($, { options }) => $.evolve({ modelOptions: options }),
     ChangedScrollPosition: ($) => $,
+    CitedSelection: ($, { citation }) =>
+      $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
     PressedApprovalDecision: ($, { requestId, decision }) =>
       $.evolve({ actionError: null }).run(
         Respond.make({
@@ -418,6 +428,11 @@ const SideChatPaneBase = Html.component({
             ),
           )
           .children(
+            CiteSelectionToolbar(h, m, {
+              environmentId: props.environmentId,
+              threadId: props.threadId,
+              onCite: (citation) => SideChatPaneMessage.CitedSelection({ citation }),
+            }).key("cite-selection"),
             h.div.class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4").children(
               // A side chat starts from its parent's context; apps/web shows no empty-state copy.
               snapshot.rows.length > 0 &&

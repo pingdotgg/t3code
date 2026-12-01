@@ -11,6 +11,7 @@ import {
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import type {
   FileContextRecord,
   ImageContextRecord,
@@ -20,9 +21,15 @@ import type {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  parseComposerContextHref,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import {
@@ -608,10 +615,10 @@ export const modelKey = (provider: string, model: string) => `${provider}::${mod
 export type PromptToken = {
   readonly start: number;
   readonly end: number;
-  readonly kind: "link" | "skill" | "model" | "command";
+  readonly kind: "link" | "terminal" | "citation" | "skill" | "model" | "command";
 };
 
-const MARKDOWN_LINK = /!?\[[^\]\n]*\]\([^)\s]*\)/g;
+const MARKDOWN_LINK = /!?\[[^\]\n]*\]\(([^)\s]*)\)/g;
 
 /** The spans the prompt overlay draws as chips: links, `$skills`, model mentions, a leading command. */
 export function promptTokens(
@@ -620,7 +627,11 @@ export function promptTokens(
 ): ReadonlyArray<PromptToken> {
   const tokens: Array<PromptToken> = [];
   for (const match of text.matchAll(MARKDOWN_LINK)) {
-    tokens.push({ start: match.index, end: match.index + match[0].length, kind: "link" });
+    tokens.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      kind: atomicReferenceKind(match[1] ?? "") ?? "link",
+    });
   }
   for (const mention of collectComposerModelMentions(text)) {
     tokens.push({ start: mention.start, end: mention.end, kind: "model" });
@@ -673,6 +684,55 @@ export function insertAttachmentReferences(
   return replaceRange(text, at, at, `${lead}${attachments.map(attachmentReference).join(" ")} `);
 }
 
+const isBoundary = (char: string | undefined) =>
+  char === undefined || char === " " || char === "\n" || char === "\t" || char === "\r";
+
+/**
+ * apps/web's insertInlineContextReference: the reference at the caret, after a space when the
+ * caret sits against a word, with one trailing space that absorbs a space already there.
+ */
+export function insertContextReference(
+  text: string,
+  cursor: number,
+  reference: Parameters<typeof formatComposerContextReference>[0],
+): { readonly text: string; readonly cursor: number } {
+  const start = Math.max(0, Math.min(text.length, Math.floor(cursor)));
+  const end = text[start] === " " ? start + 1 : start;
+  const inserted = `${isBoundary(text[start - 1]) ? "" : " "}${formatComposerContextReference(reference)} `;
+  return {
+    text: `${text.slice(0, start)}${inserted}${text.slice(end)}`,
+    cursor: start + inserted.length,
+  };
+}
+
+/** The references apps/web draws as one chip node: terminal excerpts and response quotes. */
+const atomicReferenceKind = (href: string) =>
+  href.startsWith("t3-citation:")
+    ? ("citation" as const)
+    : parseComposerContextHref(href)?.kind === "terminal"
+      ? ("terminal" as const)
+      : null;
+
+/**
+ * apps/web's terminal and citation chips are atomic: Backspace after one, or Delete before it,
+ * removes the whole reference. Null when the caret is not against one.
+ */
+export function atomicReferenceDeletion(
+  text: string,
+  caret: number,
+  key: "Backspace" | "Delete",
+): { readonly text: string; readonly cursor: number } | null {
+  for (const match of text.matchAll(MARKDOWN_LINK)) {
+    if (atomicReferenceKind(match[1] ?? "") === null) continue;
+    const start = match.index;
+    const end = start + match[0].length;
+    if (key === "Backspace" ? caret > start && caret <= end : caret >= start && caret < end) {
+      return { text: text.slice(0, start) + text.slice(end), cursor: start };
+    }
+  }
+  return null;
+}
+
 /** Removes an attachment's reference and the space after it. */
 export function removeAttachmentReference(text: string, attachment: AttachmentRef): string {
   const contextId = attachmentContextId(attachment);
@@ -709,4 +769,64 @@ export function attachmentContextRecords(
         : { ...base, kind: "file" as const },
     ];
   });
+}
+
+/**
+ * apps/web's citeAssistantText: the quote at the caret, after a space when the caret sits against
+ * text, with one trailing space that absorbs a space already there. `start` is where the quote
+ * landed, and `spaces` the spaces it added.
+ */
+export function insertCitation(text: string, cursor: number, citation: AssistantCitation) {
+  const at = Math.max(0, Math.min(text.length, Math.floor(cursor)));
+  const before = at > 0 && !/\s/.test(text[at - 1] ?? "");
+  const end = text[at] === " " ? at + 1 : at;
+  const inserted = `${before ? " " : ""}${serializeAssistantCitation(citation)} `;
+  return {
+    text: `${text.slice(0, at)}${inserted}${text.slice(end)}`,
+    cursor: at + inserted.length,
+    start: at + (before ? 1 : 0),
+    spaces: { before, after: end === at },
+  };
+}
+
+/** The quote whose link starts at `start` in the draft. */
+export const citationAt = (text: string, start: number) =>
+  collectAssistantCitations(text).find((match) => match.start === start) ?? null;
+
+/** Where the caret goes after a quote: past the space that follows it, as apps/web's chip. */
+const afterCitation = (text: string, end: number) => (text[end] === " " ? end + 1 : end);
+
+/** The draft with the quote at `start` carrying `comment`; null when no quote is there. */
+export function withCitationComment(text: string, start: number, comment: string) {
+  const match = citationAt(text, start);
+  if (match === null) return null;
+  const source = serializeAssistantCitation(withAssistantCitationComment(match.citation, comment));
+  const next = `${text.slice(0, match.start)}${source}${text.slice(match.end)}`;
+  return { text: next, cursor: afterCitation(next, match.start + source.length) };
+}
+
+/** The draft without the quote at `start` and the spaces a fresh Cite added around it. */
+export function withoutCitation(
+  text: string,
+  start: number,
+  spaces: { readonly before: boolean; readonly after: boolean },
+) {
+  const match = citationAt(text, start);
+  if (match === null) return null;
+  const from = spaces.before && text[match.start - 1] === " " ? match.start - 1 : match.start;
+  const to = spaces.after && text[match.end] === " " ? match.end + 1 : match.end;
+  return { text: `${text.slice(0, from)}${text.slice(to)}`, cursor: from };
+}
+
+/**
+ * apps/web's resolveAssistantCitationCommentDismissal for a press outside the editor: an
+ * unchanged comment just closes, a changed one is saved, and one too long keeps it open.
+ */
+export function citationCommentDismissal(
+  draft: string,
+  savedComment: string | undefined,
+): "close" | "commit" | "keep-open" {
+  if (draft.trim() === (savedComment ?? "").trim()) return "close";
+  if (draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) return "keep-open";
+  return "commit";
 }

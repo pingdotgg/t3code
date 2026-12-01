@@ -13,13 +13,17 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as Environments from "./services/Environments.ts";
 import * as Layers from "./services/layers.ts";
 
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
+import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
 import type {
   ComposerEnvironmentNotices,
   LaunchThreadInput,
@@ -158,6 +162,93 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     ),
   );
 });
+
+const composerLayers = (voice: ComposerApi.ComposerApiMemoryOptions) =>
+  Layer.mergeAll(
+    T3Server.makeMemory(),
+    SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+      Layer.provideMerge(SettingsCoreApi.makeMemory()),
+    ),
+    ComposerApi.makeMemory(voice),
+    SourceControlApi.layerMemory,
+    Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+    SnapShots.layerUnavailable,
+    PortForwards.layerUnavailable,
+    TestHost.layer(),
+  );
+
+const threadComposerProps = {
+  threadId: ThreadId.make("thread-1"),
+  environmentId: memoryEnvironmentId,
+  cwd: "/workspace/codething-mvp",
+  isRunning: false,
+  isSending: false,
+  provider: ProviderInstanceId.make("codex"),
+  model: "gpt-5",
+  interactionMode: "default",
+  modelOptions,
+  sendsDirectly: true,
+  projectId: ProjectId.make("proj-1"),
+};
+
+it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const prompt = HtmlLocator.label("Prompt");
+    yield* play.type(prompt, "Why did this fail?");
+    const record = terminalContextRecord({
+      id: "selection-1",
+      terminalId: "default",
+      terminalLabel: "Terminal 1",
+      lineStart: 3,
+      lineEnd: 4,
+      text: "\r\nnpm ERR! missing script: lint\r\n",
+    });
+    const inbox = yield* PreviewComposerInbox;
+    assert.isTrue(yield* inbox.deliverTerminal(ThreadId.make("thread-1"), record));
+    yield* play
+      .expect(prompt)
+      .toHaveValue(`Why did this fail? ${formatComposerContextReference(record)} `);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(prompt).toHaveValue("");
+    assert.deepStrictEqual(sent[0]?.annotations, [record]);
+    assert.strictEqual(record.label, "Terminal 1 lines 3-4");
+    assert.strictEqual(record.text, "npm ERR! missing script: lint");
+  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+});
+
+it.effect("dictation shows the live transcript, and Skip inserts it without cleanup", () =>
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.expect(HtmlLocator.label("Live transcription")).toHaveText("hello wor");
+    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
+    yield* play.expect(Locator.text("Cleaning up…")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
+    yield* play.expect(HtmlLocator.label("Prompt")).toHaveValue("hello world");
+    yield* play.expect(HtmlLocator.label("Live transcription")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          available: Effect.succeed(true),
+          activity: Stream.concat(
+            Stream.succeed({ level: 0.4, preview: { committed: "hello ", tentative: "wor" } }),
+            Stream.never,
+          ),
+          stop: Effect.succeed("hello world"),
+          // Cleanup never answers, so only Skip can finish the dictation.
+          cleanUp: () => Effect.never,
+        },
+      }),
+    ),
+  ),
+);
 
 it.effect("composer fits images to the provider's byte limit before uploading them", () =>
   Effect.gen(function* () {

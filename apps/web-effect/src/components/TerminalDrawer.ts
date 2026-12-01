@@ -11,6 +11,7 @@ import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,7 +42,9 @@ import {
   MountGhosttyTerminal,
   TerminalMenuAction,
 } from "./terminal/GhosttyTerminal.ts";
+import { terminalContextRecord } from "./terminal/terminalContext.ts";
 import { workspacePathFor } from "./terminal/workspacePath.ts";
+import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 
 export const TerminalDrawerProps = Schema.Struct({
   threadId: ThreadId,
@@ -209,6 +212,30 @@ class ControlTerminal extends Command.Service<ControlTerminal>()("t3/terminal/Co
   );
 }
 
+/** apps/web's addTerminalContextToDraft: the selection goes to the thread's composer. */
+const DeliverTerminalContext = Command.make(
+  "DeliverTerminalContext",
+  {
+    args: {
+      threadId: ThreadId,
+      terminalId: Schema.String,
+      terminalLabel: Schema.String,
+      lineStart: Schema.Number,
+      lineEnd: Schema.Number,
+      text: Schema.String,
+    },
+  },
+  ({ threadId, ...selection }) =>
+    Effect.gen(function* () {
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverTerminal(
+        threadId,
+        terminalContextRecord({ id: SecureRandom.uuidV4Unsafe(), ...selection }),
+      );
+      return Component.noop;
+    }),
+);
+
 // apps/web's terminalCloseConfirm: its in-app confirm dialog, destructive, default focus.
 const ConfirmCloseTerminal = Command.make(
   "ConfirmCloseTerminal",
@@ -248,11 +275,12 @@ const terminalLabel = (terminalId: string, session: SessionState | undefined, m:
 
 const isMenuAction = Schema.is(TerminalMenuAction);
 
-/** apps/web's terminalContextMenuItems; web-effect's composer takes no terminal context yet. */
+/** apps/web's terminalContextMenuItems. */
 const terminalMenuItems = (
   hasSelection: boolean,
   m: MFunctionType,
 ): ReadonlyArray<ContextMenuItem<TerminalMenuAction>> => [
+  { id: "add-to-chat", label: m(msg("Add to chat")), disabled: !hasSelection },
   { id: "copy", label: m(msg("Copy")), disabled: !hasSelection },
   { id: "paste", label: m(msg("Paste")) },
   { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
@@ -318,6 +346,20 @@ export const TerminalDrawer = Html.component({
               }),
             ),
           FailedTerminal: ({ message }) => $.evolve({ error: message }),
+          AddedSelectionToChat: ({ lineStart, lineEnd, text }) =>
+            $.run(
+              DeliverTerminalContext.make({
+                threadId: $.props.threadId,
+                terminalId,
+                terminalLabel: getTerminalLabel(
+                  terminalId === "default" ? DEFAULT_TERMINAL_ID : terminalId,
+                  messagesFor($.reads.i18n.locale),
+                ),
+                lineStart,
+                lineEnd,
+                text,
+              }),
+            ),
           RequestedContextMenu: ({ x, y, source, hasSelection }) =>
             $.evolve({ menu: { terminalId, x, y, source, hasSelection } }).run(
               ...nativeMenu(

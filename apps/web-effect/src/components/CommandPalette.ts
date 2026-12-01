@@ -2,6 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand } from "@effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -21,6 +22,7 @@ import {
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
+import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
 import { isElectron } from "../lib/desktop.ts";
@@ -67,6 +69,7 @@ import {
   Toast,
 } from "../ui/index.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { CoreThemeHalves, themeDefinitions, themeModes } from "./settings/CoreThemes.ts";
 import {
   EnvironmentFeatures,
   environmentFeatures,
@@ -141,6 +144,20 @@ const InputMode = Schema.Literals([
   "clone-destination",
 ]);
 
+/** The installed and environment themes, and which theme each appearance uses. */
+const ThemeLibrary = Schema.Struct({
+  themes: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      label: Schema.String,
+      modes: Schema.Array(Schema.Literals(["light", "dark"])),
+    }),
+  ),
+  preference: Schema.String,
+  halves: CoreThemeHalves,
+});
+type ThemeLibrary = typeof ThemeLibrary.Type;
+
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
   activeIndex: Schema.Number,
@@ -173,6 +190,7 @@ export const CommandPaletteModel = Schema.Struct({
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
   linkPullRequestThread: Schema.NullOr(ScopedThreadRef),
+  themeLibrary: Schema.NullOr(ThemeLibrary),
 });
 export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 
@@ -216,6 +234,7 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   StartedTriage: { thread: ScopedThreadRef },
   FailedTriage: { description: Schema.String },
   ClosedLinkPullRequest: {},
+  ReceivedThemeLibrary: { library: ThemeLibrary },
 });
 export type CommandPaletteMessage = typeof CommandPaletteMessage.Type;
 
@@ -251,6 +270,46 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { cwd: Schema.String, path: Schema.String, line: Schema.Number },
 });
 export type CommandPaletteEvents = typeof CommandPaletteEvents.Type;
+
+/** apps/web's theme pick: a whole theme replaces the light/dark mix; a one-appearance theme fills its half. */
+class SelectInstalledTheme extends Command.Service<SelectInstalledTheme>()(
+  "commandPalette/SelectInstalledTheme",
+  {
+    args: { themeId: Schema.String, half: Schema.NullOr(Schema.Literals(["light", "dark"])) },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      return Effect.fnUntraced(function* ({ themeId, half }) {
+        if (half === null) {
+          yield* api.updateThemeState({ preference: themeId, halves: { light: null, dark: null } });
+          return Component.noop;
+        }
+        const state = yield* Stream.runHead(api.themeState);
+        const halves = Option.match(state, {
+          onNone: () => ({ light: null, dark: null }),
+          onSome: (current) => current.halves,
+        });
+        yield* api.updateThemeState({ halves: { ...halves, [half]: themeId } });
+        return Component.noop;
+      });
+    }),
+  );
+}
+
+const isPaletteId = Schema.is(ThemePaletteId);
+
+/** What the Change theme submenu marks "Current", as apps/web picks it. */
+const currentThemeIdOf = (library: ThemeLibrary, appearance: "dark" | "light") => {
+  const half = library.halves[appearance];
+  if (half !== null) return half;
+  const preference = library.preference;
+  return isPaletteId(preference) || library.themes.some((theme) => theme.id === preference)
+    ? preference
+    : null;
+};
 
 export class RunPaletteOperations extends Command.Service<RunPaletteOperations>()(
   "commandPalette/RunPaletteOperations",
@@ -592,6 +651,12 @@ function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: 
       ...featuresOnScreen(props, model),
       palette: props.palette,
       themeMode: props.themeMode,
+      ...(model.themeLibrary === null
+        ? {}
+        : {
+            themes: model.themeLibrary.themes,
+            currentThemeId: currentThemeIdOf(model.themeLibrary, props.theme),
+          }),
     },
     m,
   );
@@ -618,6 +683,7 @@ type Resolution =
   | { readonly kind: "triage" }
   | { readonly kind: "without-project" }
   | { readonly kind: "link-pull-request"; readonly thread: ScopedThreadRef }
+  | { readonly kind: "theme"; readonly themeId: string; readonly half: "light" | "dark" | null }
   | { readonly kind: "none" };
 
 function resolveThreadAction(
@@ -740,6 +806,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction): Resol
       return events(CommandPaletteEvents.RequestedSelectTheme({ theme: action.theme }));
     case "SelectPalette":
       return events(CommandPaletteEvents.RequestedSelectPalette({ palette: action.palette }));
+    case "SelectInstalledTheme":
+      return { kind: "theme", themeId: action.themeId, half: action.half };
     case "FindInThread":
       return events(CommandPaletteEvents.RequestedFindInThread());
     case "StartTriage":
@@ -839,7 +907,7 @@ function rowIcon(
           ? File
           : action._tag === "OpenSettingsSection"
             ? Settings
-            : action._tag === "SelectPalette"
+            : action._tag === "SelectPalette" || action._tag === "SelectInstalledTheme"
               ? Palette
               : null);
   return node === null
@@ -1022,6 +1090,10 @@ const choose = (item: PaletteItem | undefined) =>
         return $.evolve({ ...reset, linkPullRequestThread: resolution.thread }).emit(
           CommandPaletteEvents.RequestedClose(),
         );
+      case "theme":
+        return $.evolve(reset)
+          .run(SelectInstalledTheme.make({ themeId: resolution.themeId, half: resolution.half }))
+          .emit(CommandPaletteEvents.RequestedClose());
       case "restart":
         return $.evolve(reset)
           .run(
@@ -1044,7 +1116,13 @@ const back = CommandPaletteDef.update(($) =>
 );
 
 export const CommandPaletteNoDeps = CommandPaletteDef.make({
-  init: () => ({ ...reset, features: null, linkPullRequestThread: null, environments: [] }),
+  init: () => ({
+    ...reset,
+    features: null,
+    linkPullRequestThread: null,
+    environments: [],
+    themeLibrary: null,
+  }),
   update: {
     UpdatedQuery: ($, { value }) => {
       const query = value.trim();
@@ -1206,8 +1284,31 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       );
     },
     ClosedLinkPullRequest: ($) => $.evolve({ linkPullRequestThread: null }),
+    ReceivedThemeLibrary: ($, { library }) => $.evolve({ themeLibrary: library }),
   },
   subscriptions: ({ props }) => [
+    Subscription.make(
+      "themeLibrary",
+      Stream.unwrap(
+        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+          api.themeState.pipe(
+            Stream.map((state) =>
+              CommandPaletteMessage.ReceivedThemeLibrary({
+                library: {
+                  themes: themeDefinitions(state).map((theme) => ({
+                    id: theme.id,
+                    label: theme.label,
+                    modes: themeModes(theme),
+                  })),
+                  preference: state.preference,
+                  halves: state.halves,
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
     Subscription.make(
       "environments",
       Stream.unwrap(
@@ -1486,4 +1587,5 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(SearchPaletteMessages.layer),
   Component.provide(SearchProjectFiles.layer),
   Component.provide(StartTriage.layer),
+  Component.provide(SelectInstalledTheme.layer),
 );

@@ -1279,6 +1279,11 @@ code {
   );
 }
 
+/* A quote a citation revealed in its response, at apps/web's peak highlight. */
+::highlight(t3-assistant-citation) {
+  background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+}
+
 /* The dev-stage artwork behind the sidebar header, painted from apps/web's per-theme
    `--stage-art-*` pigments (blueprint paper, glow, grid). Pair with `sidebar-stage-backdrop`. */
 .t3-stage-backdrop {

@@ -249,6 +249,8 @@ const SkillSourceBadge = (
 
 const CHIP_TONE: Record<PromptToken["kind"], string> = {
   link: "bg-[#24a0dd]/20",
+  terminal: "bg-(--context-chip-terminal)/20",
+  citation: "bg-(--context-chip-citation)/20",
   skill: "bg-[#ca78d7]/20",
   model: "bg-[#a29a26]/20",
   command: "bg-accent",

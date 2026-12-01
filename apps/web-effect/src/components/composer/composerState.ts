@@ -1,16 +1,22 @@
 import {
+  AssistantCitation,
   ChatAttachmentId,
   EnvironmentId,
   PreviewAnnotationContextRecord,
   ProjectId,
   ProviderInstanceId,
+  SpeechBenchmarkTier,
+  SpeechStreamText,
+  TerminalContextRecord,
   ThreadId,
+  VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
 import { UiSchema } from "@effect/ui";
 import * as Schema from "effect/Schema";
 
 import { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
 import {
+  CitedContextRecord,
   ComposerCatalog,
   ComposerEnvironmentNotices,
   ComposerSettings,
@@ -94,7 +100,43 @@ export type ComposerProps = typeof ComposerProps.Type;
 export const ComposerPanel = Schema.Literals(["none", "model", "runtime", "stash"]);
 export type ComposerPanel = typeof ComposerPanel.Type;
 
-export const VoiceState = Schema.Literals(["unavailable", "idle", "recording", "transcribing"]);
+/** apps/web's dictation phases; `cleaning` is transcript cleanup, which the user can skip. */
+export const VoiceState = Schema.Literals([
+  "unavailable",
+  "idle",
+  "starting",
+  "recording",
+  "transcribing",
+  "cleaning",
+]);
+export type VoiceState = typeof VoiceState.Type;
+
+/** The model apps/web's first-run voice setup offers to download. */
+export const VoiceSetupModel = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  size: Schema.Number,
+  downloaded: Schema.NullOr(Schema.Number),
+  verifying: Schema.Boolean,
+  recommended: Schema.Boolean,
+});
+export type VoiceSetupModel = typeof VoiceSetupModel.Type;
+
+/** apps/web's VoiceInputSetup: download a speech model, then pick a microphone. */
+export const VoiceSetup = Schema.Struct({
+  step: Schema.Literals(["model", "microphone"]),
+  /** The environment's selected model and benchmark tier, which the offer starts from. */
+  modelId: Schema.String,
+  benchmarkTier: SpeechBenchmarkTier,
+  model: Schema.NullOr(VoiceSetupModel),
+  /** The language the offered model was chosen for. */
+  language: Schema.NullOr(Schema.String),
+  downloading: Schema.Boolean,
+  catalogFailed: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  microphones: Schema.Array(Schema.Struct({ deviceId: Schema.String, label: Schema.String })),
+});
+export type VoiceSetup = typeof VoiceSetup.Type;
 
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
@@ -117,10 +159,23 @@ export const ComposerModel = Schema.Struct({
   threadQuery: Schema.NullOr(Schema.String),
   threadResults: Schema.Array(ThreadMention),
   threadMentions: Schema.Array(ThreadMention),
-  /** Preview annotations the draft cites, sent as context records with the prompt. */
-  annotations: Schema.Array(PreviewAnnotationContextRecord),
+  /** Preview annotations and terminal excerpts the draft cites, sent as context records. */
+  annotations: Schema.Array(CitedContextRecord),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
+  /**
+   * apps/web's citation comment editor: the quote at `start` in the draft, the comment being
+   * written, and the spaces a fresh Cite added, which Cancel takes out with the quote.
+   */
+  citationComment: Schema.NullOr(
+    Schema.Struct({
+      start: Schema.Number,
+      draft: Schema.String,
+      removeOnCancel: Schema.NullOr(
+        Schema.Struct({ before: Schema.Boolean, after: Schema.Boolean }),
+      ),
+    }),
+  ),
   panel: ComposerPanel,
   modelQuery: Schema.String,
   /** The model picker's tab: "favorites" or a provider instance. */
@@ -138,6 +193,21 @@ export const ComposerModel = Schema.Struct({
   keepFullHistory: Schema.Boolean,
   suggestion: Schema.NullOr(Schema.String),
   voice: VoiceState,
+  /** The live transcript while the environment streams the recording. */
+  voicePreview: Schema.NullOr(SpeechStreamText),
+  /** The transcript waiting on cleanup, which Skip inserts as it is. */
+  voiceTranscript: Schema.NullOr(Schema.String),
+  /** Finish was asked for while the recording was still starting. */
+  voiceStopQueued: Schema.Boolean,
+  /** The dictation chord held down, for hold-to-talk; `at` is its key event's time stamp. */
+  voicePress: Schema.NullOr(
+    Schema.Struct({
+      code: Schema.String,
+      modifiers: Schema.Array(Schema.String),
+      at: Schema.Number,
+    }),
+  ),
+  voiceSetup: Schema.NullOr(VoiceSetup),
   catalog: Schema.NullOr(ComposerCatalog),
   settings: ComposerSettings,
   stash: Schema.Array(StashEntry),
@@ -199,6 +269,18 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     annotation: Schema.NullOr(PreviewAnnotationContextRecord),
     send: Schema.Boolean,
   },
+  /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
+  ReceivedTerminalContext: { record: TerminalContextRecord },
+  /** apps/web's citeAssistantText: a response's quote at the caret, its comment editor open. */
+  ReceivedCitation: { citation: AssistantCitation },
+  PressedCitationSource: { path: Schema.String },
+  PressedCitationComment: { start: Schema.Number },
+  ChangedCitationComment: { draft: Schema.String },
+  /** Enter saves the comment; Command/Ctrl+Enter saves it and sends. */
+  SubmittedCitationComment: { send: Schema.Boolean },
+  CancelledCitationComment: {},
+  /** The comment popover closed some other way, such as a press outside it. */
+  DismissedCitationComment: {},
   PastedLongText: { text: Schema.String },
   SucceededUploadFile: {
     attachment: UploadedAttachment,
@@ -264,8 +346,50 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   ReceivedCatalog: { catalog: ComposerCatalog },
   PressedVoice: {},
-  SucceededStopVoice: { text: Schema.String },
+  PressedFinishVoice: {},
+  CancelledVoice: {},
+  StartedVoice: {},
+  NeededVoiceModel: { modelId: Schema.String, benchmarkTier: SpeechBenchmarkTier },
+  UnavailableVoice: { reason: Schema.String },
+  SucceededStopVoice: { text: Schema.String, cleanUp: Schema.Boolean },
+  SucceededCleanUpVoice: { text: Schema.String },
+  FailedCleanUpVoice: {},
+  PressedSkipCleanup: {},
   FailedVoice: { message: Schema.String },
+  ReceivedVoicePreview: { preview: Schema.NullOr(SpeechStreamText) },
+  /** The dictation chord went down; `at` is the event's time stamp. */
+  PressedDictationKey: {
+    code: Schema.String,
+    modifiers: Schema.Array(Schema.String),
+    at: Schema.Number,
+  },
+  /** A key went up, or the window lost focus (null keys), while the chord was held. */
+  ReleasedDictationKey: {
+    code: Schema.NullOr(Schema.String),
+    key: Schema.NullOr(Schema.String),
+    at: Schema.Number,
+  },
+  LoadedVoiceSetup: {
+    model: Schema.NullOr(VoiceSetupModel),
+    language: Schema.NullOr(Schema.String),
+    catalogFailed: Schema.Boolean,
+  },
+  PressedRetryVoiceModels: {},
+  PressedDownloadVoiceModel: {},
+  ReceivedVoiceModelProgress: {
+    downloaded: Schema.NullOr(Schema.Number),
+    verifying: Schema.Boolean,
+  },
+  CompletedVoiceModelDownload: { ready: Schema.Boolean, error: Schema.NullOr(Schema.String) },
+  PressedCancelVoiceModelDownload: {},
+  DismissedVoiceSetup: {},
+  PressedOpenVoiceSettings: { section: Schema.Literals(["models", "voice"]) },
+  ReceivedVoiceMicrophones: {
+    microphones: Schema.Array(Schema.Struct({ deviceId: Schema.String, label: Schema.String })),
+  },
+  PressedRefreshVoiceMicrophones: {},
+  PickedVoiceMicrophone: { entry: VoiceMicrophoneEntry },
+  PressedStartDictating: {},
   ReceivedNotices: { notices: ComposerEnvironmentNotices },
   ElapsedReconnectGrace: { environmentId: EnvironmentId },
   PressedRetryConnection: { environmentId: EnvironmentId },

@@ -332,6 +332,43 @@ it.effect("opens a discovered dev server in a browser tab and drives its chrome"
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("renames a device tab, duplicates a browser tab and closes a Shift-click selection", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-tab-menu"),
+    });
+    const menuAt = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Device/ }));
+    yield* play.fire(HtmlLocator.role("tab", { name: "Device" }), "contextmenu", menuAt);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename" }));
+    yield* play.type(HtmlLocator.label("Device tab name"), "Pixel 9");
+    yield* play.keydown(HtmlLocator.label("Device tab name"), "Enter");
+    yield* play.expect(HtmlLocator.role("tab", { name: "Pixel 9" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Browser/ }));
+    yield* play.click(HtmlLocator.role("listitem", { name: "localhost:5173" }));
+    const page = HtmlLocator.role("tab", { name: "http://localhost:5173/" });
+    yield* play.fire(page, "contextmenu", menuAt);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Duplicate" }));
+    yield* play.expect(page).toHaveCount(2);
+
+    yield* play.fire(HtmlLocator.role("tab", { name: "Pixel 9" }), "pointerdown", {
+      ...menuAt,
+      button: 0,
+      shift: true,
+    });
+    yield* play.click(HtmlLocator.role("tab", { name: "Pixel 9" }));
+    yield* play.fire(HtmlLocator.role("tab", { name: "Pixel 9" }), "contextmenu", menuAt);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Close selected tabs" }));
+    yield* play.expect(page).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("tab", { name: "Pixel 9" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("starts a side chat after the first message and closes it", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, {

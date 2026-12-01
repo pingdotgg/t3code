@@ -7,7 +7,7 @@ import { Button, Dialog, Input, Label, LucideIcon, Menu, Table, Tooltip } from "
 import { interleave, part } from "../workflows/workflowUi.ts";
 import { ALL_ENVIRONMENTS } from "./UsageFilters.ts";
 import { UsageMessage, type PriceDialog, type PriceTarget } from "./usageModel.ts";
-import { USAGE_PRICE_FIELDS, type UsagePriceRow } from "./usagePrices.ts";
+import { USAGE_PRICE_FIELDS, usagePriceRowErrors, type UsagePriceRow } from "./usagePrices.ts";
 
 type H = Html.H<UsageMessage>;
 
@@ -109,11 +109,16 @@ export const UsagePriceDialog = (
     readonly selected: ReadonlyArray<PriceTarget>;
     readonly changed: boolean;
     readonly saving: boolean;
+    /** Models the selected environments' usage names, for the model ID suggestions. */
+    readonly usageModels: ReadonlyArray<string>;
   },
 ) => {
   const { m, dialog, saving, selected } = options;
   const failed = dialog.results.filter((result) => result.status === "failed");
   const locked = saving || failed.length > 0;
+  const { errors, waiting } = usagePriceRowErrors(dialog.rows, selected, m);
+  const customModels = dialog.rows.flatMap((row) => (row.original === null ? [] : [row.original]));
+  const models = [...new Set([...customModels, ...options.usageModels])].toSorted();
   const destination =
     selected.length === 1
       ? selected[0]!.label
@@ -217,10 +222,40 @@ export const UsagePriceDialog = (
                                     ),
                                 ),
                             )
-                          : dialog.rows.map((row) => PriceRow(h, m, row, locked)),
+                          : dialog.rows.map((row) =>
+                              PriceRow(
+                                h,
+                                m,
+                                row,
+                                locked,
+                                waiting.has(row.id) ? undefined : errors.get(row.id),
+                              ),
+                            ),
                       ),
                     ),
                 ),
+            selected.length === 0
+              ? null
+              : [
+                  h.datalist
+                    .key("usage-price-models")
+                    .attr("id", "usage-price-models")
+                    .children(
+                      models
+                        .filter((model) => !customModels.includes(model))
+                        .map((model) => h.option.key(model).attr("value", model)),
+                    ),
+                  h.datalist
+                    .key("usage-alias-models")
+                    .attr("id", "usage-alias-models")
+                    .children(
+                      models
+                        .filter((model) =>
+                          selected.every((target) => !Object.hasOwn(target.aliases, model)),
+                        )
+                        .map((model) => h.option.key(model).attr("value", model)),
+                    ),
+                ],
             selected.length === 0
               ? null
               : h.p
@@ -291,7 +326,7 @@ export const UsagePriceDialog = (
                   disabled:
                     saving ||
                     (!options.changed && failed.length === 0) ||
-                    (failed.length === 0 && selected.length === 0),
+                    (failed.length === 0 && (errors.size > 0 || selected.length === 0)),
                   onPress: UsageMessage.SubmittedPrices(),
                 }).children(
                   saving
@@ -307,7 +342,13 @@ export const UsagePriceDialog = (
   });
 };
 
-const PriceRow = (h: H, m: MFunctionType, row: UsagePriceRow, saving: boolean) => {
+const PriceRow = (
+  h: H,
+  m: MFunctionType,
+  row: UsagePriceRow,
+  saving: boolean,
+  error: string | undefined,
+) => {
   const isNew = row.original === null;
   const modelName = row.model || m(msg("new model"));
   const alias = row.alias.trim();
@@ -318,12 +359,16 @@ const PriceRow = (h: H, m: MFunctionType, row: UsagePriceRow, saving: boolean) =
         .class("whitespace-normal")
         .children(
           isNew
-            ? priceInput(h, row, "model", { disabled: saving })
+            ? priceInput(h, row, "model", { disabled: saving, invalid: error !== undefined })
                 .attr("aria-label", m(msg("New model ID")))
                 .attr("placeholder", m(msg("Model ID")))
+                .attr("list", "usage-price-models")
             : h.span
                 .class("block break-all", row.removed ? "text-muted-foreground line-through" : "")
                 .children(row.model),
+          error === undefined
+            ? null
+            : h.p.attr("role", "alert").class("mt-1 text-xs text-destructive").children(error),
         ),
       row.removed
         ? Table.Cell(h)
@@ -338,6 +383,7 @@ const PriceRow = (h: H, m: MFunctionType, row: UsagePriceRow, saving: boolean) =
             .children(
               priceInput(h, row, "alias", { disabled: saving })
                 .attr("aria-label", m(msg("Map {model} to model", { model: modelName })))
+                .attr("list", "usage-alias-models")
                 .attr(
                   "placeholder",
                   isNew

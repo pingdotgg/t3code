@@ -11,6 +11,7 @@
     "i18n:generate": "node scripts/i18n-generate.mjs && node scripts/i18n-seed-from-web.ts"
   },
   "dependencies": {
+    "@betteroffice/xlsx": "0.6.1",
     "@clerk/clerk-js": "catalog:",
     "@clerk/electron": "catalog:",
     "@clerk/shared": "catalog:",

@@ -10,6 +10,7 @@ import {
 import { UiSchema } from "@effect/ui";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import {
+  AssistantCitation,
   GuestMessageId,
   ResolvedKeybindingsConfig,
   ScopedProjectRef,
@@ -89,6 +90,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   SelectedMinimapTurn: { rowId: Schema.String },
   HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
   RequestedComposerInsert: { text: Schema.String },
+  /** A response's selection cited from the timeline, for this thread's composer. */
+  CitedSelection: { citation: AssistantCitation },
+  /** The location, whose hash may name a quote to reveal. */
+  ReceivedCitationLocation: { pathname: Schema.String, hash: Schema.String },
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
   PressedOpenChanges: {},

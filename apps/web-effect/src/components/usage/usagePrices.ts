@@ -253,3 +253,98 @@ export function usagePricePatch(
   for (const model of Object.keys(saved.aliases)) if (!kept.has(model)) aliases[model] = null;
   return { _tag: "patch", usagePriceOverrides: prices, usageModelAliases: aliases };
 }
+
+/**
+ * apps/web's inline row errors, checked against each environment that can save. `waiting` rows
+ * are new rows still to get a price or mapping: they block saving but show no error yet.
+ */
+export function usagePriceRowErrors(
+  rows: ReadonlyArray<UsagePriceRow>,
+  targets: ReadonlyArray<
+    UsagePriceSource & { readonly label: string; readonly unavailable: string | null }
+  >,
+  resolve: MFunctionType,
+): { readonly errors: ReadonlyMap<string, string>; readonly waiting: ReadonlySet<string> } {
+  const errors = new Map<string, string>();
+  const waiting = new Set<string>();
+  const checked = rows.filter((row) => !row.removed && !isBlankNewRow(row));
+  for (const row of checked) {
+    const model = row.model.trim();
+    if (model === "") errors.set(row.id, resolve(msg("Enter a model ID.")));
+    else if (
+      row.original === null &&
+      rows.some((other) => other.id !== row.id && other.model.trim() === model)
+    )
+      errors.set(row.id, resolve(msg("This model already has a row. Edit its prices there.")));
+    else if (row.alias.trim() === model)
+      errors.set(row.id, resolve(msg("Map to a different model.")));
+    else if (row.original === null && row.alias.trim() === "" && !hasRates(row))
+      waiting.add(row.id);
+  }
+  for (const target of targets) {
+    if (target.unavailable !== null || target.prices === null) continue;
+    const saved = usagePriceRows(target.prices, target.aliases);
+    const own = rowsForSource(checked, target);
+    own.forEach((row, index) => {
+      const edited = checked[index]!;
+      if (errors.has(row.id)) return;
+      const before = saved.find((entry) => entry.model === row.original);
+      if (row.alias.trim() !== "") {
+        // Rates typed over a mixed mapping would be dropped where the model stays mapped.
+        if (
+          edited.mixed.includes("alias") &&
+          USAGE_PRICE_FIELDS.some(
+            (field) =>
+              !edited.mixed.includes(field.key) &&
+              edited[field.key] !== (before?.[field.key] ?? ""),
+          )
+        ) {
+          errors.set(
+            row.id,
+            resolve(
+              msg(
+                '{target} maps this model. Remove it from "Apply to" or clear its mapping first.',
+                { target: target.label },
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      if (row.original !== null && !hasRates(row) && !(before !== undefined && hasRates(before)))
+        return;
+      const problem = priceProblem(row, target.label, resolve);
+      if (problem !== null) errors.set(row.id, problem);
+    });
+    const patch = usagePricePatch(
+      own,
+      { label: target.label, prices: target.prices, aliases: target.aliases },
+      resolve,
+    );
+    if (patch._tag === "invalid") continue;
+    const aliases = new Map(Object.entries(target.aliases));
+    for (const [model, alias] of Object.entries(patch.usageModelAliases)) {
+      if (alias === null) aliases.delete(model);
+      else aliases.set(model, alias);
+    }
+    for (const row of checked) {
+      if (errors.has(row.id)) continue;
+      let model = row.model.trim();
+      const seen = new Set<string>();
+      while (aliases.has(model)) {
+        if (seen.has(model)) {
+          errors.set(
+            row.id,
+            resolve(
+              msg("Model mappings cannot form a cycle on {target}.", { target: target.label }),
+            ),
+          );
+          break;
+        }
+        seen.add(model);
+        model = aliases.get(model)!;
+      }
+    }
+  }
+  return { errors, waiting };
+}

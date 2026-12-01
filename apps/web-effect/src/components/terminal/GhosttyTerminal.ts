@@ -54,17 +54,23 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
     source: ContextMenuSource,
     hasSelection: Schema.Boolean,
   },
+  /** Add to chat: the selected output, its line numbers taken when the item was picked. */
+  AddedSelectionToChat: { lineStart: Schema.Number, lineEnd: Schema.Number, text: Schema.String },
 });
 export type GhosttyTerminalEvent = typeof GhosttyTerminalEvent.Type;
 
-/** apps/web's terminal context menu actions, less Add to chat. */
+/** apps/web's terminal context menu actions. */
 export const TerminalMenuAction = Schema.Literals([
+  "add-to-chat",
   "copy",
   "paste",
   "select-all",
   "scroll-to-bottom",
 ]);
 export type TerminalMenuAction = typeof TerminalMenuAction.Type;
+
+/** apps/web's normalizeTerminalContextText. */
+const normalizeSelection = (text: string) => text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 
 const writeSystemMessage = (surface: GhosttyTerminalSurface, message: string) =>
   surface.write(`\r\n[terminal] ${message}\r\n`);
@@ -196,8 +202,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                     event.preventDefault();
                     if (ready === null) return;
                     const text = ready.hasSelection() ? ready.getSelection() : "";
-                    const trimmed = text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
-                    menuSelection = trimmed.length > 0 ? text : null;
+                    menuSelection = normalizeSelection(text).length > 0 ? text : null;
                     menuGeneration += 1;
                     report(
                       GhosttyTerminalEvent.RequestedContextMenu({
@@ -300,6 +305,32 @@ export const MountGhosttyTerminal = Mount.makeStream(
                 if (current()) surface.focus();
               };
               switch (action) {
+                case "add-to-chat":
+                  return Effect.sync(() => {
+                    // Output keeps moving the selected rows while a menu is open, so take the
+                    // line numbers now, and only if the same text is still selected.
+                    const text = surface.hasSelection() ? surface.getSelection() : "";
+                    const position = surface.getSelectionPosition();
+                    const normalized = normalizeSelection(text);
+                    if (
+                      menuSelection === null ||
+                      text !== menuSelection ||
+                      position === null ||
+                      normalized.length === 0
+                    ) {
+                      return;
+                    }
+                    const lineStart = position.start.y + 1;
+                    report(
+                      GhosttyTerminalEvent.AddedSelectionToChat({
+                        lineStart,
+                        lineEnd: Math.max(lineStart, position.end.y + 1),
+                        text: normalized,
+                      }),
+                    );
+                    surface.clearSelection();
+                    focus();
+                  });
                 case "copy": {
                   const text = menuSelection;
                   if (text === null) return Effect.void;

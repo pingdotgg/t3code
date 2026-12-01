@@ -14,6 +14,8 @@ import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRefOf } from "./model.ts";
 
@@ -181,6 +183,25 @@ it.effect("switching the language translates the sidebar and command palette", (
 
     yield* settings.updateClientSettings({ language: "en" });
     yield* play.expect(Locator.text("Open settings")).toExist();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("lists installed themes in Change theme and picks a one-appearance theme's half", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateThemeState({
+      customThemes: [{ id: "paper-mint", label: "Paper Mint", appearance: "light", colors: {} }],
+    });
+
+    yield* play.keydown("document", "k", { meta: true });
+    const search = HtmlLocator.label("Command palette search");
+    // Typing past the submenu's name lists its rows inline, as apps/web does.
+    yield* play.type(search, "Change theme Paper");
+    yield* play.click(Locator.attr("id", "palette-item-suggestion:palette:paper-mint"));
+
+    const state = yield* Stream.runHead(settings.themeState);
+    assert.strictEqual(Option.getOrThrow(state).halves.light, "paper-mint");
   }).pipe(Effect.provide(makeTestLayer())),
 );
 

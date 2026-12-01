@@ -66,6 +66,10 @@ export class PreviewApi extends Context.Service<
       readonly url?: string;
       /** A browser profile id; the server's default profile when omitted. */
       readonly profileId?: string;
+      /** A duplicated tab's page settings; the server's defaults when omitted. */
+      readonly viewport?: PreviewViewportSetting;
+      readonly zoomFactor?: PreviewZoomFactor;
+      readonly colorScheme?: PreviewAppearancePreference;
     }) => Effect.Effect<PreviewSessionSnapshot, PreviewRequestError>;
     readonly close: (input: {
       readonly threadId: ThreadId;
@@ -124,7 +128,7 @@ const make = Effect.gen(function* () {
           (cause) => new PreviewRequestError({ operation: "subscribeEvents", cause }),
         ),
       ),
-    open: Effect.fn("PreviewApi.open")(function* ({ threadId, url, profileId }) {
+    open: Effect.fn("PreviewApi.open")(function* ({ threadId, url, profileId, ...settings }) {
       return yield* client.pipe(
         Effect.flatMap((c) =>
           c[WS_METHODS.previewOpen]({
@@ -134,6 +138,7 @@ const make = Effect.gen(function* () {
             reveal: true,
             ...(url ? { url } : {}),
             ...(profileId ? { profileId } : {}),
+            ...settings,
           }),
         ),
         Effect.mapError((cause) => new PreviewRequestError({ operation: "open", cause })),

@@ -23,7 +23,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
 import { RefreshCw, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -148,9 +147,16 @@ class SaveUsagePrices extends Command.Service<SaveUsagePrices>()("usage/SaveUsag
   );
 }
 
-/** One environment's saved prices for the prices dialog. */
+/**
+ * One environment's saved prices for the prices dialog, and apps/web's status for it: offline,
+ * not loaded, or read-only when the session may not write its settings.
+ */
 class LoadPriceTarget extends Command.Service<LoadPriceTarget>()("usage/LoadPriceTarget", {
-  args: { environmentId: EnvironmentId, label: Schema.String, unavailable: Schema.String },
+  args: {
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    locale: Schema.optional(Schema.String),
+  },
   success: UsageMessage,
   mode: "concurrent",
 }) {
@@ -159,28 +165,38 @@ class LoadPriceTarget extends Command.Service<LoadPriceTarget>()("usage/LoadPric
       const context = yield* Effect.context<
         WorkflowsApi.WorkflowsApi | EnvironmentServices.EnvironmentServices
       >();
-      return ({ environmentId, label, unavailable }) =>
-        WorkflowsApi.WorkflowsApi.pipe(
-          Effect.flatMap((api) => api.usage.environment),
+      return ({ environmentId, label, locale }) => {
+        const m = messagesFor(locale);
+        const loaded = (
+          prices: PriceTarget["prices"],
+          aliases: PriceTarget["aliases"],
+          unavailable: string | null,
+        ) =>
+          UsageMessage.LoadedPriceTarget({
+            target: { environmentId, label, prices, aliases, unavailable },
+          });
+        return WorkflowsApi.WorkflowsApi.pipe(
+          Effect.flatMap((api) =>
+            Effect.flatMap(api.usage.priceAccess, (access) =>
+              access === "offline"
+                ? Effect.succeed(loaded(null, {}, m(msg("Offline"))))
+                : api.usage.environment.pipe(
+                    Effect.match({
+                      onSuccess: (environment) =>
+                        loaded(
+                          environment.prices,
+                          environment.aliases,
+                          access === "denied" ? m(msg("Read-only access")) : null,
+                        ),
+                      onFailure: () => loaded(null, {}, m(msg("Prices not loaded"))),
+                    }),
+                  ),
+            ),
+          ),
           inEnvironmentEffect(environmentId),
           Effect.provideContext(context),
-          Effect.match({
-            onSuccess: (environment) =>
-              UsageMessage.LoadedPriceTarget({
-                target: {
-                  environmentId,
-                  label,
-                  prices: environment.prices,
-                  aliases: environment.aliases,
-                  unavailable: null,
-                },
-              }),
-            onFailure: () =>
-              UsageMessage.LoadedPriceTarget({
-                target: { environmentId, label, prices: null, aliases: {}, unavailable },
-              }),
-          }),
         );
+      };
     }),
   );
 }
@@ -342,9 +358,10 @@ const withSavedRows = (dialog: PriceDialog): PriceDialog => {
 const openPriceDialog = (
   props: UsageProps,
   model: UsageModel,
-  resolve: MFunctionType,
+  locale: string | undefined,
   initialModel?: string,
 ) => {
+  const resolve = messagesFor(locale);
   const choices =
     (props.environments ?? []).length > 0
       ? (props.environments ?? [])
@@ -354,16 +371,16 @@ const openPriceDialog = (
             label: model.environment?.label ?? resolve(msg("This environment")),
           },
         ];
-  const unavailable = resolve(msg("Prices not loaded"));
+  // Known prices still wait on the session's permissions, as apps/web's do.
   const targets: ReadonlyArray<PriceTarget> = choices.map((choice) =>
     model.environment?.environmentId === choice.environmentId
       ? {
           ...choice,
           prices: model.environment.prices,
           aliases: model.environment.aliases,
-          unavailable: null,
+          unavailable: resolve(msg("Checking permissions…")),
         }
-      : { ...choice, prices: null, aliases: {}, unavailable },
+      : { ...choice, prices: null, aliases: {}, unavailable: resolve(msg("Prices not loaded")) },
   );
   const chosen = props.selectedEnvironmentIds;
   const dialog = withSavedRows({
@@ -381,7 +398,7 @@ const openPriceDialog = (
   });
   return {
     dialog,
-    loads: choices.map((choice) => LoadPriceTarget.make({ ...choice, unavailable })),
+    loads: choices.map((choice) => LoadPriceTarget.make({ ...choice, locale })),
   };
 };
 
@@ -488,11 +505,7 @@ const UsageViewBase = Html.component({
       RequestedCloseEnvironmentMenu: ($) => $.evolve({ environmentMenuOpen: false }),
       PickedEnvironmentMenuItem: ($, { value }) => {
         if (value === MODEL_PRICES) {
-          const { dialog, loads } = openPriceDialog(
-            $.props,
-            $.model,
-            messagesFor($.reads.i18n?.locale),
-          );
+          const { dialog, loads } = openPriceDialog($.props, $.model, $.reads.i18n?.locale);
           return $.evolve({ environmentMenuOpen: false, priceDialog: dialog }).run(...loads);
         }
         if (value === ALL_ENVIRONMENTS) {
@@ -608,12 +621,7 @@ const UsageViewBase = Html.component({
       RequestedOpenSegment: ($, { key }) => $.evolve({ openSegment: key }),
       RequestedCloseSegment: ($) => $.evolve({ openSegment: null }),
       PressedSetModelPrice: ($, { model }) => {
-        const { dialog, loads } = openPriceDialog(
-          $.props,
-          $.model,
-          messagesFor($.reads.i18n?.locale),
-          model,
-        );
+        const { dialog, loads } = openPriceDialog($.props, $.model, $.reads.i18n?.locale, model);
         return $.evolve({ selectedModel: null, priceDialog: dialog }).run(...loads);
       },
       RequestedClosePriceDialog: ($) => $.evolve({ priceDialog: null }),
@@ -794,7 +802,7 @@ const UsageViewBase = Html.component({
                 LoadPriceTarget.make({
                   environmentId,
                   label: target.label,
-                  unavailable: messagesFor($.reads.i18n?.locale)(msg("Prices not loaded")),
+                  locale: $.reads.i18n?.locale,
                 }),
               ]),
           ...(environmentId === $.model.environment?.environmentId
@@ -1392,6 +1400,12 @@ const UsageViewBase = Html.component({
                     selected: pricedTargets(model.priceDialog),
                     changed: priceDialogChanged(model.priceDialog),
                     saving: h.isRunning(SaveUsagePrices),
+                    usageModels: pricedTargets(model.priceDialog).flatMap(
+                      (target) =>
+                        model.answers[target.environmentId]?.summary?.buckets.map(
+                          (bucket) => bucket.model,
+                        ) ?? [],
+                    ),
                   }),
               model.confirmingCredit === null
                 ? null

@@ -10,8 +10,11 @@ import {
   pastedTextDisposition,
 } from "@t3tools/client-runtime/text-paste";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   EnvironmentId,
+  type EnvironmentSpeechModel,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   OrchestrationV2LimitRecoveryUpdate,
   type PreviewAnnotationContextRecord,
@@ -20,9 +23,11 @@ import {
   ProviderInstanceId,
   type PullRequestListEntry,
   RuntimeMode,
+  SpeechBenchmarkTier,
   ThreadId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
+import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -67,7 +72,14 @@ import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as SnapShots from "./desktop/snapshot/SnapShots.ts";
 import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
-import { dictationAvailable, finishDictation } from "./desktop/speech/dictation.ts";
+import {
+  cleansUp,
+  cleanUpTranscript,
+  dictationAvailable,
+  finishDictation,
+  preferredSpeechLanguages,
+  startDictation,
+} from "./desktop/speech/dictation.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -104,14 +116,23 @@ import {
   menuEmptyState,
   modelKey,
   insertAttachmentReferences,
+  insertContextReference,
+  atomicReferenceDeletion,
+  citationAt,
+  citationCommentDismissal,
+  insertCitation,
   promptTokens,
   pullRequestLink,
   removeAttachmentReference,
   replaceRange,
   sendIntentForKey,
   triggerKey,
+  withCitationComment,
+  withoutCitation,
   type ComposerMenuItem,
 } from "./composer/composerLogic.ts";
+import { CitationChips } from "./composer/ComposerCitations.ts";
+import { OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   DEFAULT_COMPOSER_SETTINGS,
   ModelFavorite,
@@ -127,8 +148,10 @@ import {
   ComposerMessage,
   ComposerModel,
   ComposerProps,
+  type VoiceSetupModel,
 } from "./composer/composerState.ts";
-import { microphoneOrder } from "./composer/microphones.ts";
+import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
+import { microphoneOrder, preferMicrophone } from "./composer/microphones.ts";
 import {
   adjacentPickerTab,
   currentDescriptors,
@@ -440,16 +463,26 @@ class SaveFavorites extends Command.Service<SaveFavorites>()("t3/ComposerSaveFav
 }
 
 class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", {
-  args: { microphones: Schema.Array(VoiceMicrophoneEntry) },
-  success: Schema.Union([ComposerMessage, Component.Noop]),
+  args: {},
+  success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ microphones }) =>
-        api.voice.start(microphones).pipe(
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return () =>
+        startDictation(api, core).pipe(
           Effect.match({
-            onSuccess: () => Component.noop,
+            onSuccess: (started) => {
+              switch (started._tag) {
+                case "Recording":
+                  return ComposerMessage.StartedVoice();
+                case "NeedsModel":
+                  return ComposerMessage.NeededVoiceModel(started);
+                case "Unavailable":
+                  return ComposerMessage.UnavailableVoice({ reason: started.reason });
+              }
+            },
             onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
           }),
         );
@@ -467,11 +500,179 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       return () =>
         finishDictation(api, core).pipe(
+          Effect.flatMap((text) =>
+            Effect.map(cleansUp(core, text), (cleanUp) =>
+              ComposerMessage.SucceededStopVoice({ text, cleanUp }),
+            ),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(ComposerMessage.FailedVoice({ message: error.message })),
+          ),
+        );
+    }),
+  );
+}
+
+/** Cancel: drops the recording, or abandons its transcription. */
+class CancelVoice extends Command.Service<CancelVoice>()("t3/ComposerCancelVoice", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return () => api.voice.cancel.pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+class CleanUpVoice extends Command.Service<CleanUpVoice>()("t3/ComposerCleanUpVoice", {
+  args: {
+    transcript: Schema.String,
+    draft: Schema.String,
+    start: Schema.Number,
+    end: Schema.Number,
+  },
+  success: ComposerMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ transcript, draft, start, end }) =>
+        cleanUpTranscript(api, core, transcript, { text: draft, selection: { start, end } }).pipe(
           Effect.match({
-            onSuccess: (text) => ComposerMessage.SucceededStopVoice({ text }),
-            onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
+            onSuccess: (text) => ComposerMessage.SucceededCleanUpVoice({ text }),
+            onFailure: () => ComposerMessage.FailedCleanUpVoice(),
           }),
         );
+    }),
+  );
+}
+
+const toSetupModel = (model: EnvironmentSpeechModel, recommended: boolean): VoiceSetupModel => ({
+  id: model.id,
+  name: model.name,
+  size: model.size,
+  downloaded: model.downloaded ?? null,
+  verifying: model.state === "verifying",
+  recommended,
+});
+
+/** apps/web's loadSetupCatalog: the model first-run setup offers for the user's language. */
+class LoadVoiceSetup extends Command.Service<LoadVoiceSetup>()("t3/ComposerLoadVoiceSetup", {
+  args: { modelId: Schema.String, benchmarkTier: SpeechBenchmarkTier },
+  success: ComposerMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ modelId, benchmarkTier }) =>
+        Effect.gen(function* () {
+          const catalog = yield* Effect.option(api.voice.models(true));
+          const settings = yield* Stream.runHead(core.clientSettings);
+          const choice = chooseSetupSpeechModel(
+            Option.match(catalog, { onNone: () => [], onSome: ({ models }) => models }),
+            {
+              selectedModelId: modelId,
+              intent: Option.match(settings, {
+                onNone: () => "auto",
+                onSome: (value) => value.speechLanguage,
+              }),
+              preferred: preferredSpeechLanguages(),
+              benchmarkTier,
+            },
+          );
+          return ComposerMessage.LoadedVoiceSetup({
+            model: choice ? toSetupModel(choice.model, choice.recommended) : null,
+            language: choice?.language ?? null,
+            catalogFailed: Option.isNone(catalog),
+          });
+        });
+    }),
+  );
+}
+
+/** apps/web's downloadSetupModel: download, select it when needed, then confirm it is ready. */
+class DownloadVoiceModel extends Command.Service<DownloadVoiceModel>()(
+  "t3/ComposerDownloadVoiceModel",
+  { args: { modelId: Schema.String }, success: ComposerMessage, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const done = (ready: boolean, error: string | null) =>
+        ComposerMessage.CompletedVoiceModelDownload({ ready, error });
+      return ({ modelId }) =>
+        Effect.gen(function* () {
+          const downloaded = yield* api.voice.downloadModel(modelId);
+          const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
+          if (outcome === "needs-selection") {
+            const selected = yield* Effect.result(api.voice.selectModel(modelId));
+            if (selected._tag === "Failure") {
+              return done(
+                false,
+                msg("The model downloaded, but this environment could not select it. Try again."),
+              );
+            }
+          }
+          const status = yield* api.voice.status;
+          const ready =
+            outcome !== "incomplete" &&
+            status?.supported === true &&
+            status.modelId === modelId &&
+            status.state !== "missing-model";
+          return done(
+            ready,
+            ready ? null : msg("The model is not ready. Try downloading it again."),
+          );
+        }).pipe(Effect.catch((error) => Effect.succeed(done(false, error.message))));
+    }),
+  );
+}
+
+class CancelVoiceModelDownload extends Command.Service<CancelVoiceModelDownload>()(
+  "t3/ComposerCancelVoiceModelDownload",
+  { args: { modelId: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ modelId }) =>
+        api.voice.cancelModelDownload(modelId).pipe(Effect.ignore, Effect.as(Component.noop));
+    }),
+  );
+}
+
+class ListVoiceMicrophones extends Command.Service<ListVoiceMicrophones>()(
+  "t3/ComposerListVoiceMicrophones",
+  { args: {}, success: ComposerMessage, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return () =>
+        core.listMicrophones.pipe(
+          Effect.map((microphones) =>
+            ComposerMessage.ReceivedVoiceMicrophones({ microphones: [...microphones] }),
+          ),
+        );
+    }),
+  );
+}
+
+class SaveMicrophoneOrder extends Command.Service<SaveMicrophoneOrder>()(
+  "t3/ComposerSaveMicrophoneOrder",
+  { args: { order: Schema.Array(VoiceMicrophoneEntry) }, success: Component.Noop, mode: "switch" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ order }) =>
+        core.updateClientSettings({ voiceMicrophones: order }).pipe(Effect.as(Component.noop));
     }),
   );
 }
@@ -929,7 +1130,7 @@ const handlesDocumentCommand = (
   if (DRAFT_PARENT_COMMANDS.has(command)) return props.threadId === undefined;
   if (command === "thread.steerQueuedMessage") return props.hasQueuedMessages === true;
   if (command === "composer.dictation")
-    return model.voice === "idle" || model.voice === "recording";
+    return model.voice === "idle" || model.voice === "recording" || model.voice === "starting";
   if (command === "composer.mode") return props.runtimeMode !== undefined;
   if (MODEL_JUMP_COMMANDS.includes(command)) return model.panel === "model";
   return true;
@@ -1004,12 +1205,7 @@ function ComposerFooter(
     model.catalog?.keybindings === undefined
       ? DICTATION_SHORTCUT
       : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
-  const voiceLabel =
-    model.voice === "recording"
-      ? m(msg("Stop dictation"))
-      : model.voice === "transcribing"
-        ? m(msg("Transcribing"))
-        : m(msg("Start voice input"));
+  const voiceLabel = m(msg("Start voice input"));
   const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
   const sendBusy = props.isSending || model.uploading > 0;
   // apps/web paints the send button with the stage's artwork when the sidebar shows one.
@@ -1229,7 +1425,9 @@ function ComposerFooter(
                           h.span.class("text-muted-foreground").children(compactTokens),
                         ),
                     }),
-                  model.voice !== "unavailable" &&
+                  dictating(model) &&
+                    VoicePill(h, { voice: model.voice, m, finishShortcut: dictationShortcut }),
+                  model.voice === "idle" &&
                     WithTooltip(h, {
                       id: "voice",
                       label: dictationShortcut
@@ -1238,14 +1436,7 @@ function ComposerFooter(
                       element: h.button
                         .attr("type", "button")
                         .attr("aria-label", voiceLabel)
-                        .attr("aria-pressed", model.voice === "recording" ? "true" : "false")
-                        .attr("disabled", model.voice === "transcribing" ? "" : undefined)
-                        .class(
-                          COMPOSER_ICON_BUTTON,
-                          model.voice === "recording"
-                            ? "bg-destructive/12 [&_svg]:text-destructive"
-                            : "",
-                        )
+                        .class(COMPOSER_ICON_BUTTON)
                         .on("click", ComposerMessage.PressedVoice())
                         .children(
                           LucideIcon(h, Mic, { size: 16 }).attr(
@@ -1309,6 +1500,56 @@ const listboxLabelOf = (kind: string | undefined) =>
         : msg("Commands");
 
 // The composer's subscriptions run on every update; these streams take nothing from it.
+const voicePreviewMessages = Stream.unwrap(
+  Effect.map(ComposerApi.ComposerApi, (api) =>
+    api.voice.activity.pipe(
+      Stream.map((activity) => activity.preview),
+      Stream.changesWith((a, b) => a === b),
+      Stream.map((preview) => ComposerMessage.ReceivedVoicePreview({ preview })),
+    ),
+  ),
+);
+
+/** apps/web polls the catalog each second while the setup dialog downloads a model. */
+const voiceModelProgress = (modelId: string) =>
+  Stream.unwrap(
+    Effect.map(ComposerApi.ComposerApi, (api) =>
+      Stream.tick("1 second").pipe(
+        Stream.mapEffect(() =>
+          api.voice.models(false).pipe(
+            Effect.map(({ models }) => models.find((model) => model.id === modelId) ?? null),
+            Effect.orElseSucceed(() => null),
+          ),
+        ),
+        Stream.filter((model): model is EnvironmentSpeechModel => model !== null),
+        Stream.map((model) =>
+          ComposerMessage.ReceivedVoiceModelProgress({
+            downloaded: model.downloaded ?? null,
+            verifying: model.state === "verifying",
+          }),
+        ),
+      ),
+    ),
+  );
+
+const microphoneChanges = Stream.callback<ComposerMessage>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const devices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
+      const listener = () =>
+        Queue.offerUnsafe(queue, ComposerMessage.PressedRefreshVoiceMicrophones());
+      devices?.addEventListener?.("devicechange", listener);
+      return () => devices?.removeEventListener?.("devicechange", listener);
+    }),
+    (remove) => Effect.sync(remove),
+  ),
+);
+
+const dictating = (model: Pick<ComposerModel, "voice">) =>
+  model.voice === "starting" ||
+  model.voice === "recording" ||
+  model.voice === "transcribing" ||
+  model.voice === "cleaning";
 const catalogMessages = Stream.unwrap(
   Effect.map(ComposerApi.ComposerApi, (api) =>
     api.catalog.pipe(
@@ -1375,6 +1616,7 @@ const clientSettingsMessages = Stream.unwrap(
             identificationMode: settings.environmentIdentificationMode,
             microphones: microphoneOrder(settings),
             timestampFormat: settings.timestampFormat,
+            voiceShortcutMode: settings.voiceShortcutMode,
           },
           favorites: settings.favorites.map((fav) => ({
             provider: fav.provider,
@@ -1543,6 +1785,17 @@ const uploadFiles = ($: ComposerStep, files: ReadonlyArray<File>) =>
         dragActive: false,
       }).run(...files.map((file) => UploadFile.make({ file })));
 
+/** apps/web's AssistantCitationChip save: the quote carries the comment and the caret returns after it. */
+const saveCitationComment = ($: ComposerStep) => {
+  const open = $.model.citationComment;
+  const next = open === null ? null : withCitationComment($.model.draft, open.start, open.draft);
+  return next === null
+    ? $.evolve({ citationComment: null })
+    : writeDraft($, next.text, next.cursor, { placeCaret: true }).evolve({ citationComment: null });
+};
+
+const caretAfter = (text: string, end: number) => (text[end] === " " ? end + 1 : end);
+
 /** apps/web's addPreviewAnnotation: the draft cites the annotation and sends its record. */
 const citeAnnotation = ($: ComposerStep, annotation: PreviewAnnotationContextRecord) => {
   const reference = `${formatComposerContextReference(annotation)} `;
@@ -1702,6 +1955,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     keepFullHistory: false,
     threadMentions: [],
     annotations: [],
+    citationComment: null,
   });
   const key = storageKeyOf($.props);
   const clearStored =
@@ -1843,14 +2097,79 @@ const stashDraft = ($: ComposerStep) => {
     .run(SaveStash.make({ draft }));
 };
 
-const toggleVoice = ($: ComposerStep) =>
-  $.model.voice === "idle"
-    ? $.evolve({ voice: "recording", uploadError: null }).run(
-        StartVoice.make({ microphones: $.model.settings.microphones }),
-      )
-    : $.model.voice === "recording"
-      ? $.evolve({ voice: "transcribing" }).run(StopVoice.make({}))
-      : $.model;
+const startVoice = ($: ComposerStep) =>
+  $.evolve({
+    voice: "starting",
+    uploadError: null,
+    voicePreview: null,
+    voiceTranscript: null,
+    voiceStopQueued: false,
+  }).run(StartVoice.make({}));
+
+const finishVoice = ($: ComposerStep) =>
+  $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
+    StopVoice.make({}),
+  );
+
+/** A recording still starting finishes as soon as it starts, as apps/web waits on its start. */
+const toggleVoice = ($: ComposerStep) => {
+  switch ($.model.voice) {
+    case "idle":
+      return startVoice($);
+    case "recording":
+      return finishVoice($);
+    case "starting":
+      return $.evolve({ voiceStopQueued: true });
+    default:
+      return $.model;
+  }
+};
+
+const VOICE_IDLE = {
+  voice: "idle",
+  voicePreview: null,
+  voiceTranscript: null,
+  voicePress: null,
+  voiceStopQueued: false,
+} as const;
+
+/**
+ * Cancel drops the recording, or abandons its transcription or cleanup. A start in flight
+ * finishes first and is dropped then, so its microphone never stays open.
+ */
+const cancelVoice = ($: ComposerStep) =>
+  $.evolve(VOICE_IDLE).run(
+    Command.interrupt(StopVoice),
+    Command.interrupt(CleanUpVoice),
+    CancelVoice.make({}),
+  );
+
+/** Adds a transcript at the caret, after a space when the caret sits against a word. */
+const insertTranscript = ($: ComposerStep, text: string) => {
+  if (text.length === 0) return $.evolve(VOICE_IDLE);
+  const cursor = $.model.cursor ?? $.model.draft.length;
+  const before = $.model.draft.slice(0, cursor);
+  const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
+  const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
+  return editPrompt($, next.text, next.cursor).evolve(VOICE_IDLE);
+};
+
+const HOLD_THRESHOLD_MS = 300;
+
+const NEW_VOICE_SETUP = {
+  step: "model",
+  model: null,
+  language: null,
+  downloading: false,
+  catalogFailed: false,
+  error: null,
+  microphones: [],
+} as const;
+
+const openVoiceSettings = Router.push(
+  AppRoute,
+  AppRoute.SettingsSection({ params: { section: "voice" } }),
+).pipe(Command.asNoop);
 
 /** apps/web's composerShortcutCommands and model picker keys, against this composer's state. */
 const runShortcut = ($: ComposerStep, command: string) => {
@@ -1935,6 +2254,7 @@ export const ComposerNoDeps = ComposerDef.make({
       threadMentions: [],
       annotations: [],
       sendAfterUpload: false,
+      citationComment: null,
       panel: "none",
       modelQuery: "",
       pickerProvider: null,
@@ -1950,6 +2270,11 @@ export const ComposerNoDeps = ComposerDef.make({
       keepFullHistory: false,
       suggestion: null,
       voice: "unavailable",
+      voicePreview: null,
+      voiceTranscript: null,
+      voiceStopQueued: false,
+      voicePress: null,
+      voiceSetup: null,
       catalog: null,
       settings: DEFAULT_COMPOSER_SETTINGS,
       stash: [],
@@ -2254,16 +2579,228 @@ export const ComposerNoDeps = ComposerDef.make({
     DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) => toggleVoice($),
-    SucceededStopVoice: ($, { text }) => {
-      const step = $.evolve({ voice: "idle" });
-      if (text.length === 0) return step;
-      const cursor = $.model.cursor ?? $.model.draft.length;
-      const before = $.model.draft.slice(0, cursor);
-      const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
-      const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
-      return editPrompt($, next.text, next.cursor).evolve({ voice: "idle" });
+    PressedFinishVoice: ($) => toggleVoice($),
+    CancelledVoice: ($) => cancelVoice($),
+    StartedVoice: ($) =>
+      $.model.voice !== "starting"
+        ? $.run(CancelVoice.make({}))
+        : $.model.voiceStopQueued
+          ? finishVoice($)
+          : $.evolve({ voice: "recording" }),
+    NeededVoiceModel: ($, { modelId, benchmarkTier }) =>
+      $.evolve({
+        ...VOICE_IDLE,
+        voiceSetup: { ...NEW_VOICE_SETUP, modelId, benchmarkTier },
+      }).run(LoadVoiceSetup.make({ modelId, benchmarkTier })),
+    UnavailableVoice: ($, { reason }) => {
+      const m = messagesFor($.reads.i18n?.locale);
+      return $.evolve(VOICE_IDLE).send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-voice-unavailable",
+          variant: "error",
+          title: m(msg("Voice input is not available")),
+          description: reason,
+        }),
+      );
     },
-    FailedVoice: ($, { message }) => $.evolve({ voice: "idle", uploadError: message }),
+    SucceededStopVoice: ($, { text, cleanUp }) => {
+      if ($.model.voice !== "transcribing") return $.model;
+      if (!cleanUp) return insertTranscript($, text);
+      const cursor = $.model.cursor ?? $.model.draft.length;
+      return $.evolve({ voice: "cleaning", voiceTranscript: text }).run(
+        CleanUpVoice.make({ transcript: text, draft: $.model.draft, start: cursor, end: cursor }),
+      );
+    },
+    SucceededCleanUpVoice: ($, { text }) =>
+      $.model.voice === "cleaning" ? insertTranscript($, text) : $.model,
+    FailedCleanUpVoice: ($) => {
+      if ($.model.voice !== "cleaning") return $.model;
+      const m = messagesFor($.reads.i18n?.locale);
+      return insertTranscript($, $.model.voiceTranscript ?? "").send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-voice-cleanup",
+          variant: "warning",
+          title: m(msg("Transcript cleanup failed")),
+          description: m(msg("The original transcript was added.")),
+        }),
+      );
+    },
+    PressedSkipCleanup: ($) =>
+      $.model.voice === "cleaning"
+        ? insertTranscript($, $.model.voiceTranscript ?? "").run(Command.interrupt(CleanUpVoice))
+        : $.model,
+    FailedVoice: ($, { message }) => $.evolve({ ...VOICE_IDLE, uploadError: message }),
+    ReceivedVoicePreview: ($, { preview }) =>
+      preview === $.model.voicePreview ? $.model : $.evolve({ voicePreview: preview }),
+    PressedDictationKey: ($, { code, modifiers, at }) => {
+      if ($.model.voice === "recording") return finishVoice($);
+      if ($.model.voice !== "idle") return $.model;
+      return startVoice($).evolve({ voicePress: { code, modifiers, at } });
+    },
+    // apps/web's useDictationShortcut: hold mode, or auto held past 300 ms, finishes on release.
+    ReleasedDictationKey: ($, { code, key, at }) => {
+      const press = $.model.voicePress;
+      if (press === null) return $.model;
+      // macOS can omit the letter keyup while Command is held; releasing a modifier ends it too.
+      if (code !== null && code !== press.code && !press.modifiers.includes(key ?? "")) {
+        return $.model;
+      }
+      const mode = $.model.settings.voiceShortcutMode;
+      const finishes = mode === "hold" || (mode === "auto" && at - press.at >= HOLD_THRESHOLD_MS);
+      return $.combine(
+        ($) => $.evolve({ voicePress: null }),
+        ($) => (finishes ? toggleVoice($) : $.model),
+      );
+    },
+    LoadedVoiceSetup: ($, { model, language, catalogFailed }) =>
+      $.model.voiceSetup === null
+        ? $.model
+        : $.evolve({
+            voiceSetup: {
+              ...$.model.voiceSetup,
+              model,
+              language,
+              catalogFailed,
+              error:
+                model !== null
+                  ? null
+                  : catalogFailed
+                    ? msg(
+                        "Could not load transcription models. Check the connection and try again.",
+                      )
+                    : msg(
+                        "No model matches your language. Choose a model or change the language in Voice settings.",
+                      ),
+            },
+          }),
+    PressedRetryVoiceModels: ($) => {
+      const setup = $.model.voiceSetup;
+      return setup === null
+        ? $.model
+        : $.evolve({ voiceSetup: { ...setup, ...NEW_VOICE_SETUP } }).run(
+            LoadVoiceSetup.make({ modelId: setup.modelId, benchmarkTier: setup.benchmarkTier }),
+          );
+    },
+    PressedDownloadVoiceModel: ($) => {
+      const setup = $.model.voiceSetup;
+      if (setup?.model == null || setup.downloading) return $.model;
+      return $.evolve({ voiceSetup: { ...setup, downloading: true, error: null } }).run(
+        DownloadVoiceModel.make({ modelId: setup.model.id }),
+      );
+    },
+    ReceivedVoiceModelProgress: ($, { downloaded, verifying }) => {
+      const setup = $.model.voiceSetup;
+      if (setup?.model == null || !setup.downloading) return $.model;
+      return $.evolve({
+        voiceSetup: { ...setup, model: { ...setup.model, downloaded, verifying } },
+      });
+    },
+    CompletedVoiceModelDownload: ($, { ready, error }) => {
+      const setup = $.model.voiceSetup;
+      if (setup === null || !setup.downloading) return $.model;
+      return ready
+        ? $.evolve({
+            voiceSetup: { ...setup, downloading: false, error: null, step: "microphone" },
+          }).run(ListVoiceMicrophones.make({}))
+        : $.evolve({ voiceSetup: { ...setup, downloading: false, error } });
+    },
+    PressedCancelVoiceModelDownload: ($) => {
+      const model = $.model.voiceSetup?.model;
+      return model == null
+        ? $.model
+        : $.evolve({ voiceSetup: null }).run(CancelVoiceModelDownload.make({ modelId: model.id }));
+    },
+    DismissedVoiceSetup: ($) => $.evolve({ voiceSetup: null }),
+    PressedOpenVoiceSettings: ($) => $.evolve({ voiceSetup: null }).run(openVoiceSettings),
+    ReceivedVoiceMicrophones: ($, { microphones }) =>
+      $.model.voiceSetup === null
+        ? $.model
+        : $.evolve({ voiceSetup: { ...$.model.voiceSetup, microphones } }),
+    PressedRefreshVoiceMicrophones: ($) => $.run(ListVoiceMicrophones.make({})),
+    PickedVoiceMicrophone: ($, { entry }) => {
+      const order = preferMicrophone($.model.settings.microphones, entry);
+      return $.evolve({ settings: { ...$.model.settings, microphones: order } }).run(
+        SaveMicrophoneOrder.make({ order }),
+      );
+    },
+    PressedStartDictating: ($) => $.combine(($) => $.evolve({ voiceSetup: null }), startVoice),
+    ReceivedTerminalContext: ($, { record }) => {
+      const next = insertContextReference(
+        $.model.draft,
+        $.model.cursor ?? $.model.draft.length,
+        record,
+      );
+      return editPrompt($, next.text, next.cursor).evolve({
+        annotations: (list) => [
+          ...list.filter((entry) => entry.contextId !== record.contextId),
+          record,
+        ],
+      });
+    },
+    ReceivedCitation: ($, { citation }) => {
+      const next = insertCitation($.model.draft, $.model.cursor ?? $.model.draft.length, citation);
+      return writeDraft($, next.text, next.cursor).evolve({
+        panel: "none",
+        citationComment: { start: next.start, draft: "", removeOnCancel: next.spaces },
+      });
+    },
+    PressedCitationSource: ($, { path }) => $.run(OpenCitationSource.make({ path })),
+    PressedCitationComment: ($, { start }) => {
+      const match = citationAt($.model.draft, start);
+      return match === null
+        ? $.model
+        : $.evolve({
+            citationComment: { start, draft: match.citation.comment ?? "", removeOnCancel: null },
+          });
+    },
+    ChangedCitationComment: ($, { draft }) =>
+      $.model.citationComment === null
+        ? $.model
+        : $.evolve({ citationComment: { ...$.model.citationComment, draft } }),
+    SubmittedCitationComment: ($, { send }) => {
+      const open = $.model.citationComment;
+      if (open === null || open.draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
+        return $.model;
+      }
+      return send
+        ? $.combine(saveCitationComment, ($) =>
+            sendOrWarn($, false, messagesFor($.reads.i18n?.locale)),
+          )
+        : saveCitationComment($);
+    },
+    CancelledCitationComment: ($) => {
+      const open = $.model.citationComment;
+      if (open === null) return $.model;
+      const removed =
+        open.removeOnCancel === null
+          ? null
+          : withoutCitation($.model.draft, open.start, open.removeOnCancel);
+      if (removed !== null) {
+        return writeDraft($, removed.text, removed.cursor, { placeCaret: true }).evolve({
+          citationComment: null,
+        });
+      }
+      const match = citationAt($.model.draft, open.start);
+      const step = $.evolve({ citationComment: null });
+      return match === null
+        ? step
+        : step.run(PlaceCaret.make({ cursor: caretAfter($.model.draft, match.end) }));
+    },
+    DismissedCitationComment: ($) => {
+      const open = $.model.citationComment;
+      if (open === null) return $.model;
+      const saved = citationAt($.model.draft, open.start)?.citation.comment;
+      switch (citationCommentDismissal(open.draft, saved)) {
+        case "keep-open":
+          return $.model;
+        case "commit":
+          return saveCitationComment($);
+        case "close":
+          return $.evolve({ citationComment: null });
+      }
+    },
     ReceivedNotices: ($, { notices }) => {
       const phase = notices.connection?.phase;
       // Each reconnect gets its own grace period, including a later one to the same machine.
@@ -2557,21 +3094,78 @@ export const ComposerNoDeps = ComposerDef.make({
     HtmlSubscription.onDocument(
       "keydown",
       (press) => {
-        if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+        if (press.defaultPrevented || press.composing) return undefined;
+        // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
+        if (press.key === "Escape" && !press.modal && dictating(model)) {
+          return ComposerMessage.CancelledVoice();
+        }
+        if (press.repeat) return undefined;
         // Every composer binding outside the prompt takes a modifier; plain typing skips the keymap.
         if (!press.meta && !press.ctrl && !press.alt) return undefined;
         const focused =
           typeof document !== "undefined" &&
           document.activeElement?.getAttribute("data-composer-key") === composerFocusKey(props);
         const command = resolveComposerCommand(press, model, props, focused);
-        return command === null ||
-          PROMPT_COMMANDS.has(command) ||
-          !handlesDocumentCommand(command, model, props)
-          ? undefined
+        if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
+        if (!handlesDocumentCommand(command, model, props)) return undefined;
+        return command === "composer.dictation"
+          ? ComposerMessage.PressedDictationKey({
+              code: press.code || press.key,
+              modifiers: (
+                [
+                  ["Alt", press.alt],
+                  ["Control", press.ctrl],
+                  ["Meta", press.meta],
+                  ["Shift", press.shift],
+                ] as const
+              ).flatMap(([name, down]) => (down ? [name] : [])),
+              at: press.timeStamp,
+            })
           : ComposerMessage.PressedShortcut({ command });
       },
       { preventDefault: true },
     ),
+    model.voicePress !== null &&
+      HtmlSubscription.onDocument("keyup", (release) =>
+        ComposerMessage.ReleasedDictationKey({
+          code: release.code || release.key,
+          key: release.key,
+          at: release.timeStamp,
+        }),
+      ),
+    model.voicePress !== null &&
+      HtmlSubscription.onWindow("blur", (blur) =>
+        ComposerMessage.ReleasedDictationKey({ code: null, key: null, at: blur.timeStamp }),
+      ),
+    (model.voice === "recording" || model.voice === "transcribing") &&
+      Subscription.make("voice-preview", voicePreviewMessages),
+    model.voiceSetup?.downloading === true &&
+      model.voiceSetup.model !== null &&
+      Subscription.make("voice-model-progress", model.voiceSetup.model.id, (modelId) =>
+        voiceModelProgress(modelId),
+      ),
+    model.voiceSetup?.step === "microphone" &&
+      Subscription.make("voice-microphone-changes", microphoneChanges),
+    props.threadId !== undefined &&
+      Subscription.make("citation-deliveries", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(PreviewComposerInbox, (inbox) =>
+            inbox
+              .receiveCitation(threadId)
+              .pipe(Stream.map((citation) => ComposerMessage.ReceivedCitation({ citation }))),
+          ),
+        ),
+      ),
+    props.threadId !== undefined &&
+      Subscription.make("terminal-deliveries", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(PreviewComposerInbox, (inbox) =>
+            inbox
+              .receiveTerminal(threadId)
+              .pipe(Stream.map((record) => ComposerMessage.ReceivedTerminalContext({ record }))),
+          ),
+        ),
+      ),
   ],
   view: (h, model) => {
     const props = h.props;
@@ -2653,6 +3247,10 @@ export const ComposerNoDeps = ComposerDef.make({
         });
       }
       if (p.selectionStart === null || p.selectionEnd === null || modKey || p.alt) return undefined;
+      if ((p.key === "Backspace" || p.key === "Delete") && p.selectionStart === p.selectionEnd) {
+        const removed = atomicReferenceDeletion(model.draft, p.selectionStart, p.key);
+        return removed === null ? undefined : ComposerMessage.PressedEditKey(removed);
+      }
       const edit =
         p.key === "Enter"
           ? editForEnter(model.draft, p.selectionStart, p.selectionEnd)
@@ -2777,6 +3375,7 @@ export const ComposerNoDeps = ComposerDef.make({
                             ),
                           ),
                     ),
+                CitationChips(h, m, model.draft, model.citationComment)?.key("citations"),
                 h.div.class("relative grid text-sm leading-relaxed").children(
                   tokens.length > 0 && PromptOverlay(h, model.draft, tokens).key("overlay"),
                   h.textarea
@@ -2807,9 +3406,19 @@ export const ComposerNoDeps = ComposerDef.make({
                     .on("keydown", keydown, { preventDefault: true }),
                 ),
               ),
+              model.voicePreview !== null &&
+                (model.voice === "recording" || model.voice === "transcribing") &&
+                LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
               // One tooltip group for the footer's controls, as apps/web's shared tooltip.
               h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
             ),
+          model.voiceSetup !== null &&
+            VoiceSetupDialog(h, {
+              setup: model.voiceSetup,
+              m,
+              locale: h.reads.i18n?.locale ?? "en",
+              microphones: model.settings.microphones,
+            }),
           menuOpen &&
             SuggestionDrawer(h, {
               m,
@@ -2847,6 +3456,13 @@ export const Composer = ComposerNoDeps.pipe(
       StartSideChat.layer,
       StartVoice.layer,
       StopVoice.layer,
+      CancelVoice.layer,
+      CleanUpVoice.layer,
+      LoadVoiceSetup.layer,
+      DownloadVoiceModel.layer,
+      CancelVoiceModelDownload.layer,
+      ListVoiceMicrophones.layer,
+      SaveMicrophoneOrder.layer,
       SaveFavorites.layer,
       RetryConnection.layer,
       DisconnectServer.layer,
