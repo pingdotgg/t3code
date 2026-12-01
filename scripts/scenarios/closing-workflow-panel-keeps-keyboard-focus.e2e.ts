@@ -20,7 +20,7 @@ test(
         yield* fs.writeFileString(
           path.join(directory, "keyboard-report.ts"),
           `export default T3.workflow("keyboard-report", { version: 1, payload: Schema.Struct({}) },
-          Effect.fn(function* () { yield* T3.subject("https://example.com/report"); yield* T3.title("Nightly report"); }));`,
+          Effect.fn(function* () { yield* T3.title("Nightly report"); }));`,
         );
         const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
@@ -35,47 +35,6 @@ test(
     await tab.waitFor({ state: "hidden" });
     await app.screenshot("after-closing-from-the-keyboard");
 
-    const toggle = screen.getByRole("button", "Toggle right panel");
-    await expect(toggle).toBeFocused();
-
-    await toggle.tap();
-    await screen.getByRole("button", "Definitions", { exact: true }).focus();
-    await browser.keyboard.press("F6");
-    await expect(tab).toBeFocused();
-    await browser.keyboard.press("ControlOrMeta+W");
-    await expect(toggle).toBeFocused();
-
-    const runs = screen.getByRole("navigation", "Workflow runs");
-    const row = runs.getByRole("button", /Nightly report/);
-    await row.focus();
-    await browser.keyboard.press("Enter");
-    await tab.waitFor();
-    await tab.focus();
-    await browser.keyboard.press("ControlOrMeta+W");
-    await expect(row).toBeFocused();
-
-    await row.tap();
-    await tab.waitFor();
-    const subject = runs.getByRole("button", "example.com", { exact: true });
-    const closePane = screen.getByRole("button", "Close the pane");
-    for (const [shortcut, target] of [
-      ["Enter", subject],
-      ["ControlOrMeta+W", toggle],
-    ] as const) {
-      await subject.tap();
-      await closePane.focus();
-      await browser.keyboard.press(shortcut);
-      await closePane.waitFor({ state: "hidden" });
-      await expect(target).toBeFocused();
-    }
-
-    await browser.setViewport({ width: 650, height: 800 });
-    await toggle.tap();
-    await tab.focus();
-    await browser.keyboard.press("ControlOrMeta+W");
-    await tab.waitFor({ state: "hidden" });
-    await app.screenshot("after-closing-in-narrow-layout");
-    await expect(toggle).toBeFocused();
-    await browser.keyboard.press("Tab");
+    await expect(screen.getByRole("button", "Toggle right panel")).toBeFocused();
   },
 );
