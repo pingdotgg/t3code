@@ -239,6 +239,96 @@ it.effect(
     ),
 );
 
+it.effect("start sends each --tag once, so the thread starts tagged", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-thread-start-tags-" })
+      .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+    const baseDir = path.join(cwd, "state");
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const launches: Array<Record<string, unknown>> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          switch (tool) {
+            case "t3_project_list":
+              return Effect.succeed({
+                structuredContent: {
+                  projects: [
+                    { id: ProjectId.make("tagged-project"), title: "Tagged", workspaceRoot: cwd },
+                  ],
+                  nextCursor: null,
+                },
+              });
+            case "t3_thread_launch":
+              launches.push(args as Record<string, unknown>);
+              return Effect.succeed({
+                structuredContent: { threadId, projectId: args.projectId, runId: null },
+              });
+            default:
+              return Effect.die(`unexpected ${tool} call`);
+          }
+        },
+      }),
+    );
+
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start",
+      ".",
+      "Render the clip",
+      "--tag",
+      "studio",
+      "--tag",
+      " background ",
+      "--tag",
+      "studio",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd));
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start",
+      ".",
+      "Untagged",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd));
+
+    assert.deepStrictEqual(launches[0]?.tags, ["studio", "background"]);
+    assert.notProperty(launches[1], "tags");
+
+    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start",
+      ".",
+      "hi",
+      "--tag",
+      "  ",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd), Effect.flip);
+    assert.include(error.message, "is not a tag");
+    assert.lengthOf(launches, 2);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        TestConsole.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("does not sign in to whatever took over a dead server's port", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

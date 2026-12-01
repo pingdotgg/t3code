@@ -4146,6 +4146,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       activeProviderThreadId: null,
       pullRequests: [],
+      // Tags ride on the creation event, so no client ever sees a tag-filtered thread unfiltered.
+      ...(command.tags === undefined || command.tags.length === 0
+        ? {}
+        : { tags: [...new Set(command.tags)] }),
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
       ...(command.linkOrigin === undefined || command.delegatedFrom === undefined
