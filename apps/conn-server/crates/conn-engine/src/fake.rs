@@ -934,6 +934,9 @@ impl Session for FakeSession {
             let start_gate = crate::lock(&self.start_turn_gate).take();
             #[cfg(test)]
             if let Some((entered, release)) = start_gate {
+                if text == "coldstart-gated" {
+                    emit(&self.events(), [provider_turn(&turn, "running")]).await;
+                }
                 let _ = entered.send(());
                 let closed = self.closed_notify.notified();
                 tokio::pin!(closed);
@@ -944,7 +947,7 @@ impl Session for FakeSession {
                 tokio::select! {
                     () = &mut closed => return Err(ProviderError::SessionStopped),
                     _ = release => {
-                        if self.closed.load(Ordering::SeqCst) > 0 {
+                        if text == "coldstart-gated" || self.closed.load(Ordering::SeqCst) > 0 {
                             return Err(ProviderError::SessionStopped);
                         }
                     }

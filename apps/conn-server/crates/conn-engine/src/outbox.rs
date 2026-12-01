@@ -228,6 +228,8 @@ pub(crate) fn insert(
 /// running (`claimableCandidatePredicate`). A free row may always run. A steer can be
 /// awaiting its native receipt or an interactive tool. Let Stop and runtime answers reach
 /// that provider while the receipt is outstanding. Steers themselves remain serialized.
+/// During shutdown (`?3 = 0`), `provider-turn.start` rows are withheld and do not block later
+/// non-start controls in the same lane from draining.
 const CLAIMABLE: &str = "
 SELECT candidate.id FROM effect_outbox AS candidate
 WHERE candidate.status = 'pending'
@@ -238,6 +240,7 @@ WHERE candidate.status = 'pending'
       AND active.lane = candidate.lane
       AND active.status IN ('pending', 'running')
       AND (active.status = 'running' OR active.id < candidate.id)
+      AND NOT (?3 = 0 AND active.effect_type = 'provider-turn.start')
       AND NOT (
         candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
         AND (active.effect_type = 'provider-turn.steer'
@@ -384,21 +387,22 @@ impl Store {
     /// nothing, so it cannot take a row that a newer engine on the same store committed.
     #[cfg(test)]
     pub(crate) fn claim_effects(&self, limit: usize) -> StoreResult<Vec<Claimed>> {
-        self.claim_effects_for_worker(limit, false)
+        self.claim_effects_for_worker(limit, || false)
     }
 
-    /// Claims up to `limit` pending rows. Once `shutting_down` is true, new `provider-turn.start`
-    /// rows stay pending for restart recovery while non-start live controls (runtime answers,
-    /// steers, interrupts, etc.) keep draining.
+    /// Claims up to `limit` pending rows. `is_shutting_down` is evaluated while the serialized
+    /// store transaction is held so any `provider-turn.start` committed after `begin_shutdown()`
+    /// stays pending with 0 attempts, while non-start live controls keep draining even behind a
+    /// withheld or interrupted `provider-turn.start` in the same lane.
     pub(crate) fn claim_effects_for_worker(
         &self,
         limit: usize,
-        shutting_down: bool,
+        is_shutting_down: impl FnOnce() -> bool,
     ) -> StoreResult<Vec<Claimed>> {
         let conn = self.raw();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let claimed = match owns(conn, self.owner()) {
-            Ok(true) => self.claim_rows(limit, !shutting_down),
+            Ok(true) => self.claim_rows(limit, !is_shutting_down()),
             Ok(false) => Ok(vec![]),
             Err(e) => Err(e),
         };

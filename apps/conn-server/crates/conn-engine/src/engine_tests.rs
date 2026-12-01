@@ -2482,6 +2482,158 @@ async fn a_shutdown_drain_still_delivers_live_controls_without_starting_new_turn
         ["succeeded", "succeeded", "pending"],
         "t3's start stays pending while t1's answer and t2's steer both delivered"
     );
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    let t3_attempts: i64 = conn
+        .query_row(
+            "SELECT attempt_count FROM effect_outbox
+             WHERE thread_id = 't3' AND effect_type = 'provider-turn.start'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        t3_attempts, 0,
+        "a start submitted after begin_shutdown() must never be claimed"
+    );
+}
+
+/// Regression test: during shutdown drain, a withheld `provider-turn.start` in a thread's lane
+/// (whether `pending` or `running` interrupted during cold startup) must not block later
+/// non-start controls in that same lane from reaching their live session or taking their normal
+/// durable fallback.
+#[tokio::test(flavor = "current_thread")]
+async fn a_withheld_turn_start_does_not_block_same_lane_controls_during_shutdown() {
+    let db = TempDb::new("shutdown-same-lane-controls");
+    {
+        let (engine, provider) = open(&db);
+        let settled = crate::lock(&engine.inner().worker_hooks).settled.clone();
+        dispatch(&engine, create("t1", "c1")).await;
+        dispatch(&engine, create("t2", "c2")).await;
+
+        // t1: establish a live session via a completed turn.
+        dispatch(&engine, message("t1", "c3", "hello")).await;
+        run_to_end(&engine, "t1", "run:t1:1").await;
+
+        // t2: enter cold startup with a running provider turn and running `provider-turn.start`.
+        let mut t2 = engine
+            .subscribe_thread(from_json(json!({"threadId": "t2"})).unwrap())
+            .await
+            .unwrap();
+        next(&mut t2).await;
+        let (cold_entered_tx, cold_entered_rx) = tokio::sync::oneshot::channel();
+        let (cold_release_tx, cold_release_rx) = tokio::sync::oneshot::channel();
+        *crate::lock(&provider.start_turn_gate) = Some((cold_entered_tx, cold_release_rx));
+        dispatch(&engine, message("t2", "c4", "coldstart-gated")).await;
+        timeout(Duration::from_secs(5), cold_entered_rx)
+            .await
+            .expect("t2 entered coldstart-gated")
+            .unwrap();
+        until_provider_turn(&mut t2).await;
+
+        // Begin shutdown drain, then let t2's cold start abort as interrupted (`LeaveUnsettled`,
+        // leaving t2's `provider-turn.start` row `running` in `t2`'s lane).
+        engine.begin_shutdown();
+        cold_release_tx.send(()).unwrap();
+
+        // Case 1 (t1): pending `provider-turn.start` + acknowledged native rename in the same lane.
+        dispatch(&engine, message("t1", "c5", "do not start")).await;
+        dispatch(
+            &engine,
+            json!({
+                "type": "thread.metadata.update",
+                "commandId": "c6",
+                "threadId": "t1",
+                "title": "Renamed during drain"
+            }),
+        )
+        .await;
+
+        // Case 2 (t2): running interrupted `provider-turn.start` + acknowledged steer in the same lane.
+        dispatch(
+            &engine,
+            message_with(
+                "t2",
+                "c7",
+                "steer behind interrupted cold start",
+                json!({"type": "start_immediately"}),
+                Some("steer"),
+            ),
+        )
+        .await;
+
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let notified = settled.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if outbox_statuses(&db, "provider-thread.rename") == ["succeeded"]
+                    && outbox_statuses(&db, "provider-turn.steer") == ["succeeded"]
+                {
+                    break;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .expect("rename behind pending start and steer behind running start both settled");
+
+        engine.shutdown().await;
+
+        assert_eq!(
+            *crate::lock(&provider.native_controls),
+            [json!({"rename": "Renamed during drain"})],
+            "native rename reached t1's live session despite the pending start ahead of it"
+        );
+        let conn = rusqlite::Connection::open(db.path()).unwrap();
+        let t1_pending: (String, i64) = conn
+            .query_row(
+                "SELECT status, attempt_count FROM effect_outbox
+                 WHERE thread_id = 't1' AND effect_type = 'provider-turn.start'
+                 ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            t1_pending,
+            ("pending".into(), 0),
+            "t1's post-shutdown start stayed pending with 0 attempts"
+        );
+        let t2_start: String = conn
+            .query_row(
+                "SELECT status FROM effect_outbox
+                 WHERE thread_id = 't2' AND effect_type = 'provider-turn.start'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            t2_start, "running",
+            "t2's interrupted cold start stayed unsettled for restart recovery"
+        );
+
+        let p2 = projection(&engine, "t2").await;
+        assert_eq!(
+            run_statuses(&p2),
+            [
+                ("run:t2:1".into(), "running".into()),
+                ("run:t2:2".into(), "queued".into()),
+            ],
+            "t2's steer fell back durably to a queued follow-up run"
+        );
+    }
+
+    // After restart, both t2's interrupted cold-start prompt and the steer follow-up survive.
+    let (engine, _) = open(&db);
+    let p2 = projection(&engine, "t2").await;
+    assert_eq!(
+        run_statuses(&p2),
+        [
+            ("run:t2:1".into(), "queued".into()),
+            ("run:t2:2".into(), "queued".into()),
+        ]
+    );
+    assert_eq!(p2["runs"][0]["queueHeld"], true);
 }
 
 /// Regression test: if shutdown interrupts a turn start after `deliver_handoffs` recorded a

@@ -772,3 +772,69 @@ fn a_replaced_worker_cannot_settle_the_new_claim_of_a_replayed_row() {
         Some("running")
     );
 }
+
+/// During shutdown (`is_shutting_down = true`), withheld `provider-turn.start` rows (whether
+/// pending or running interrupted) must not block later non-start controls in the same lane,
+/// while non-start controls in that lane remain serialized in commit order.
+#[test]
+fn shutdown_withheld_turn_starts_do_not_block_same_lane_controls() {
+    let mut t = TempStore::new("shutdown-lane-unblock");
+    let rename = |thread: &str, title: &str| Effect::RenameThread {
+        thread_id: thread.into(),
+        title: title.into(),
+    };
+    let steer_t2 = Effect::Steer {
+        thread_id: "t2".into(),
+        run_id: "r1".into(),
+        message_id: "m1".into(),
+        model_selection: None,
+    };
+    enqueue(
+        &mut t.1,
+        &[
+            start("t1", "r1"),
+            rename("t1", "first"),
+            rename("t1", "second"),
+            start("t2", "r1"),
+            steer_t2,
+        ],
+    );
+    // Simulate t2's `provider-turn.start` already running (interrupted during cold startup).
+    t.1.raw()
+        .execute(
+            "UPDATE effect_outbox SET status = 'running', attempt_count = 1 WHERE id = 4",
+            [],
+        )
+        .unwrap();
+
+    let first_pass = t.1.claim_effects_for_worker(64, || true).unwrap();
+    let first_types: Vec<_> = first_pass
+        .iter()
+        .map(|c| (c.id, c.effect.effect_type()))
+        .collect();
+    assert_eq!(
+        first_types,
+        [(2, "provider-thread.rename"), (5, "provider-turn.steer")]
+    );
+    // Row 1 (`provider-turn.start` on t1) stayed pending with 0 attempts; row 3 waits behind row 2.
+    let (status, attempts): (String, i64) =
+        t.1.raw()
+            .query_row(
+                "SELECT status, attempt_count FROM effect_outbox WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!((status.as_str(), attempts), ("pending", 0));
+    assert_eq!(t.1.effect_status(3).unwrap().as_deref(), Some("pending"));
+    assert_eq!(t.1.effect_status(4).unwrap().as_deref(), Some("running"));
+
+    // Settling row 2 unblocks row 3 while row 1 stays pending.
+    assert!(t.1.settle_effect(2, Settled::Succeeded, None).unwrap());
+    let second_pass = t.1.claim_effects_for_worker(64, || true).unwrap();
+    let second_types: Vec<_> = second_pass
+        .iter()
+        .map(|c| (c.id, c.effect.effect_type()))
+        .collect();
+    assert_eq!(second_types, [(3, "provider-thread.rename")]);
+}

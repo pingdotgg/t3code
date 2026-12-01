@@ -108,9 +108,13 @@ impl Inner {
                 if inner.engine_dropped.load(Ordering::SeqCst) {
                     return;
                 }
-                let shutting_down = inner.shutting_down.load(Ordering::SeqCst);
+                let claim_inner = inner.clone();
                 let claimed = inner
-                    .db(move |store| store.claim_effects_for_worker(CLAIM_BATCH, shutting_down))
+                    .db(move |store| {
+                        store.claim_effects_for_worker(CLAIM_BATCH, || {
+                            claim_inner.shutting_down.load(Ordering::SeqCst)
+                        })
+                    })
                     .await
                     .unwrap_or_else(|e| {
                         eprintln!("conn-engine: could not claim effects: {e}");
