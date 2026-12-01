@@ -11,6 +11,7 @@ import { KIN_LIST_DEFAULT_FILTER, type KinListContext } from "./kinLists.ts";
 import {
   kinListBeside,
   kinListBesideFor,
+  kinListMonth,
   kinListTabs,
   kinMoneyListItems,
   kinMoneyListRow,
@@ -191,8 +192,20 @@ describe("kinMoneyListRow", () => {
     expect(kinMoneyListRow(late, invoices, context, { party: "C-1" }).line).toBe("INV-3");
     const soon = record({ key: "INV-4", state: "waiting", dueAt: "2026-11-17T18:29:59.999Z" });
     expect(kinMoneyListRow(soon, invoices, context).line).toBe("Due in 5 days · INV-4");
-    const paid = record({ key: "INV-5", state: "done", closedAt: "2026-11-03T06:00:00.000Z" });
-    expect(kinMoneyListRow(paid, invoices, context).line).toBe("Paid Nov 3 · INV-5");
+    // Paid on the day the host says it was paid, never the day that was typed in.
+    const paid = record({ key: "INV-5", state: "done", closedAt: "2026-11-12T06:00:00.000Z" });
+    const paidOn = { key: "INV-5", paidOn: "2026-11-03" };
+    expect(kinMoneyListRow(paid, invoices, context, { days: paidOn }).line).toBe(
+      "Paid Nov 3 · INV-5",
+    );
+    expect(kinMoneyListRow(paid, invoices, context).line).toBe("Paid · INV-5");
+    // Due by its client's terms, with no date of its own: late from the day the host gives.
+    const terms = record({ key: "INV-7", state: "waiting", late: true });
+    const due = { key: "INV-7", dueAt: "2026-11-07T06:00:00.000Z" };
+    expect(kinMoneyListRow(terms, invoices, context, { days: due })).toMatchObject({
+      line: "INV-7",
+      late: "5 days late",
+    });
     expect(kinMoneyListRow(record({ key: "INV-6" }), invoices, context).line).toBe("Draft · INV-6");
   });
 
@@ -264,6 +277,18 @@ describe("kinMoneyListRow", () => {
       line: "To pay · EXP-3",
       late: "2 days late",
     });
+  });
+});
+
+describe("kinListMonth", () => {
+  it("is the company's month, or the one the host counted, never the phone's", () => {
+    // 22:00 UTC on November 30 is December in India, whatever zone the phone is in.
+    // @effect-diagnostics-next-line globalDate:off
+    const late = { ...context, now: new Date("2026-11-30T22:00:00Z") };
+    expect(kinListMonth(null, late)).toBe("2026-12");
+    expect(
+      kinListMonth({ all: 1, states: [], late: 0, thisMonth: 1, month: "2026-11" }, late),
+    ).toBe("2026-11");
   });
 });
 
@@ -361,6 +386,11 @@ describe("kinMoneyListItems", () => {
       "owing: Kestrel Labs 5 invoices ₹60,000 overdue",
       "owing: No client 5 invoices null",
       "every: Every invoice · 6",
+    ]);
+    // Past the clients the host lists, it says how many more there are.
+    expect(items({ def: invoices, parties, records, total: 60, omitted: 3 }).slice(-2)).toEqual([
+      "every: 3 more clients",
+      "every: Every invoice · 60",
     ]);
     expect(items({ def: invoices, parties, records, flat: true })).toEqual(["row: INV-1"]);
     expect(

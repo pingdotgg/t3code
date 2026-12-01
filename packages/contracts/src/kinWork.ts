@@ -642,6 +642,11 @@ export const KinWorkListInput = Schema.Struct({
    * day is. Not with `dueBy`. Ignored by older servers.
    */
   newestFirst: Schema.optional(Schema.Literal(true)),
+  /**
+   * Invoices: also answer `days` for this page's rows: when each issued one falls due, its client's
+   * terms counted, and the day each paid one was paid. Ignored by older servers.
+   */
+  invoiceDays: Schema.optional(Schema.Literal(true)),
 });
 export type KinWorkListInput = typeof KinWorkListInput.Type;
 
@@ -652,6 +657,8 @@ export const KinListStateCounts = Schema.Struct({
   late: NonNegativeInt,
   /** Expenses only: Paid ones whose money left this month, as Money's spent counts them. */
   thisMonth: Schema.optional(NonNegativeInt),
+  /** The month `thisMonth` counts, `2026-11`, in the company's time zone. */
+  month: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}$/))),
 });
 export type KinListStateCounts = typeof KinListStateCounts.Type;
 
@@ -672,6 +679,16 @@ export const KinBankRowMatch = Schema.Struct({
   to: Schema.Array(Schema.Struct({ key: KinRecordKey, title: KinTrimmedText })),
 });
 export type KinBankRowMatch = typeof KinBankRowMatch.Type;
+
+/** An invoice row's days as Money counts them: when it falls due by its terms, when it was paid. */
+export const KinInvoiceRowDays = Schema.Struct({
+  key: KinRecordKey,
+  /** An issued invoice's due, its client's terms counted where it has no date of its own. */
+  dueAt: Schema.optional(IsoDateTime),
+  /** A paid invoice's last payment day, in the owner's time zone. */
+  paidOn: Schema.optional(KinDay),
+});
+export type KinInvoiceRowDays = typeof KinInvoiceRowDays.Type;
 
 export const KinWorkMoveGroup = Schema.Literals(["needsYou", "waiting", "rest"]);
 export type KinWorkMoveGroup = typeof KinWorkMoveGroup.Type;
@@ -741,8 +758,12 @@ export const KinWorkListResult = Schema.Struct({
   stateCounts: Schema.optional(KinListStateCounts),
   /** Asked for with `partyTotals`: most entries first, at most 50. */
   parties: Schema.optional(Schema.Array(KinListPartyTotals)),
+  /** With `parties`: how many more clients the filter holds than `parties` lists. */
+  partiesOmitted: Schema.optional(NonNegativeInt),
   /** Asked for with `matches`: one per explained bank row of this page that links an entry. */
   matched: Schema.optional(Schema.Array(KinBankRowMatch)),
+  /** Asked for with `invoiceDays`: one per row of this page with a day to give. */
+  days: Schema.optional(Schema.Array(KinInvoiceRowDays)),
 });
 export type KinWorkListResult = typeof KinWorkListResult.Type;
 

@@ -4,6 +4,7 @@ import {
   kinWhenFormat,
   kinWhenParts,
   type KinBankRowMatch,
+  type KinInvoiceRowDays,
   type KinListDefinition,
   type KinListPartyTotals,
   type KinListStateCounts,
@@ -66,6 +67,7 @@ const KIN_MONEY_LISTS = {
   overdue: (amount: string) => `${amount} overdue`,
   nothingOwed: "Nothing owed",
   every: (count: number | null) => (count === null ? "Every invoice" : `Every invoice · ${count}`),
+  moreClients: (count: number) => `${kinCount(count, "more client")}`,
 } as const;
 
 /** A tab with the host's count of what it lists; null where the host gave none. */
@@ -92,6 +94,14 @@ export function kinListTabs(
     const count = countOf(chip.id);
     return { ...chip, count: count === undefined ? null : String(count) };
   });
+}
+
+/**
+ * The month Expenses' month tab counts and opens, `2026-11`: the one the host counted, else this
+ * month in the company's time zone. The phone's own zone never decides it.
+ */
+export function kinListMonth(counts: KinListStateCounts | null, context: KinListContext): string {
+  return counts?.month ?? dayOf(context.now.getTime(), context.names.zone ?? null).slice(0, 7);
 }
 
 const dayFormat = kinWhenFormat("date", { zone: "UTC" });
@@ -183,6 +193,7 @@ function standing(
   def: KinListDefinition,
   context: KinListContext,
   match: KinBankRowMatch | undefined,
+  days: KinInvoiceRowDays | undefined,
 ) {
   const words = KIN_MONEY_LISTS;
   const zone = context.names.zone ?? null;
@@ -206,15 +217,23 @@ function standing(
     case "invoices": {
       if (record.state === "open") return { ...plain, status: words.draft };
       if (record.state === "dropped") return { ...plain, status: words.void };
+      // The day it was paid as the host has it; when the host doesn't say, only that it was paid.
       if (record.state === "done")
         return {
           ...plain,
           status:
-            record.closedAt === null
+            days?.paidOn === undefined
               ? words.paid
-              : words.paidOn(dateText(dayAt(record.closedAt, zone), context.now)),
+              : words.paidOn(dateText(days.paidOn, context.now)),
         };
-      const due = duePhrase(record, today, zone);
+      // With no due date of its own, it falls due by its client's terms, on the host's day.
+      const due = duePhrase(
+        record.dueAt === null && days?.dueAt !== undefined
+          ? { ...record, dueAt: days.dueAt }
+          : record,
+        today,
+        zone,
+      );
       return { ...plain, status: due.line, late: due.late };
     }
     case "quotes": {
@@ -277,10 +296,12 @@ export function kinMoneyListRow(
     /** The client the list is narrowed to, which its rows needn't say again. */
     readonly party?: KinRecordKey | null;
     readonly rates?: KinRates | null;
+    /** An invoice's days as the host counts them (`invoiceDays`). */
+    readonly days?: KinInvoiceRowDays | undefined;
   } = {},
 ): KinMoneyListRowView {
   const bank = kinIsBankList(def);
-  const { status, late, look } = standing(record, def, context, options.match);
+  const { status, late, look } = standing(record, def, context, options.match, options.days);
   const party =
     record.party === undefined || record.party.key === (options.party ?? null)
       ? null
@@ -389,6 +410,10 @@ export function kinMoneyListItems(input: {
   readonly filter: KinListFilter;
   readonly matched: ReadonlyMap<string, KinBankRowMatch>;
   readonly parties: ReadonlyArray<KinListPartyTotals> | null;
+  /** Clients past those `parties` lists, as the host counted them. */
+  readonly omitted?: number;
+  /** Invoice rows' days, by key (`invoiceDays`). */
+  readonly days?: ReadonlyMap<string, KinInvoiceRowDays>;
   /** The person asked for every invoice instead of the clients. */
   readonly flat: boolean;
   /** The host's count of every match; null before it answers. */
@@ -414,6 +439,16 @@ export function kinMoneyListItems(input: {
         id: `owing:${owing.id}`,
         owing,
       })),
+      // Their invoices are under "Every invoice", as is every other.
+      ...((input.omitted ?? 0) > 0
+        ? [
+            {
+              kind: "every" as const,
+              id: "more",
+              label: KIN_MONEY_LISTS.moreClients(input.omitted ?? 0),
+            },
+          ]
+        : []),
       { kind: "every", id: "every", label: KIN_MONEY_LISTS.every(input.total) },
     ];
   const party = filter.party?.key ?? null;
@@ -437,6 +472,7 @@ export function kinMoneyListItems(input: {
     }
     const row = kinMoneyListRow(record, def, context, {
       match: input.matched.get(record.key),
+      days: input.days?.get(record.key),
       party,
       rates: input.rates ?? null,
     });
@@ -450,10 +486,13 @@ export interface KinListBeside {
   readonly filter: KinListFilter;
   readonly counts: KinListStateCounts | null;
   readonly parties: ReadonlyArray<KinListPartyTotals> | null;
+  readonly omitted: number;
   readonly matched: ReadonlyMap<string, KinBankRowMatch>;
+  readonly days: ReadonlyMap<string, KinInvoiceRowDays>;
 }
 
 const NO_MATCHES: ReadonlyMap<string, KinBankRowMatch> = new Map();
+const NO_DAYS: ReadonlyMap<string, KinInvoiceRowDays> = new Map();
 /** The filter as its tabs leave it: a count per tab holds whichever tab is open. */
 const tabless = (filter: KinListFilter): KinListFilter => ({
   ...filter,
@@ -467,12 +506,17 @@ export function kinListBeside(
   before: KinListBeside | null,
   filter: KinListFilter,
   input: Pick<KinWorkListInput, "cursor">,
-  result: Pick<KinWorkListResult, "stateCounts" | "parties" | "matched">,
+  result: Pick<
+    KinWorkListResult,
+    "stateCounts" | "parties" | "partiesOmitted" | "matched" | "days"
+  >,
 ): KinListBeside {
   const same = before !== null && kinListSameFilter(before.filter, filter);
   const fresh = input.cursor === undefined || !same;
   const matched = new Map(fresh ? [] : before.matched);
   for (const one of result.matched ?? []) matched.set(one.key, one);
+  const days = new Map(fresh ? [] : before.days);
+  for (const one of result.days ?? []) days.set(one.key, one);
   const counts =
     result.stateCounts ??
     (before !== null && kinListSameFilter(tabless(before.filter), tabless(filter))
@@ -482,7 +526,10 @@ export function kinListBeside(
     filter,
     counts,
     parties: result.parties ?? (fresh ? null : before.parties),
+    omitted:
+      result.parties === undefined ? (fresh ? 0 : before.omitted) : (result.partiesOmitted ?? 0),
     matched,
+    days,
   };
 }
 
@@ -495,6 +542,8 @@ export function kinListBesideFor(beside: KinListBeside | null, filter: KinListFi
         ? beside.counts
         : null,
     parties: same ? beside.parties : null,
+    omitted: same ? beside.omitted : 0,
     matched: same ? beside.matched : NO_MATCHES,
+    days: same ? beside.days : NO_DAYS,
   };
 }

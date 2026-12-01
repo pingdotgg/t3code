@@ -115,7 +115,7 @@ import {
   encodeRepeat,
   type FieldChange,
   type Principal,
-  invoiceDue,
+  overdueInvoice,
   isClosed,
   isSuggestion,
   keptEntry,
@@ -969,6 +969,8 @@ export class KinRecords extends Context.Service<
       by?: TotalsBy,
       /** Count entries with no amount too, as a list without amounts needs. */
       everyEntry?: boolean,
+      /** Every group, not the 50 a reply carries: for a caller that caps them itself. */
+      everyGroup?: boolean,
     ) => Effect.Effect<Totals, KinChatError>;
     readonly query: (
       orgId: KinOrgId,
@@ -4041,6 +4043,7 @@ const make = Effect.gen(function* () {
     input: QueryInput,
     by?: TotalsBy,
     everyEntry?: boolean,
+    everyGroup?: boolean,
   ) {
     return yield* failed(
       Effect.gen(function* () {
@@ -4202,7 +4205,11 @@ const make = Effect.gen(function* () {
             : groups.toSorted(
                 (a, b) => b.count - a.count || ((a.group ?? "") < (b.group ?? "") ? -1 : 1),
               );
-        return { ...total, counted, groups: ordered.slice(0, 50) } satisfies Totals;
+        return {
+          ...total,
+          counted,
+          groups: everyGroup === true ? ordered : ordered.slice(0, 50),
+        } satisfies Totals;
       }).pipe(
         Effect.catchDefect((defect) =>
           defect instanceof RangeError
@@ -4232,9 +4239,8 @@ const make = Effect.gen(function* () {
       where.push(sql`r.state IN ${sql.in(input.states)}`);
     else if (input.open === true) where.push(sql`r.state NOT IN ('done', 'dropped')`);
     else if (input.open === false) where.push(sql`r.state IN ('done', 'dropped')`);
-    // As a figure: an invoice falls due by its terms too, as Overdue counts it (`invoiceDue`).
-    if (input.late === true && input.kept === true && input.list === "invoices")
-      where.push(sql`${invoiceDue(sql)} < ${now} AND r.state NOT IN ('done', 'dropped')`);
+    // An invoice is late as Overdue counts it: issued, kept, owed, past due by its terms too.
+    if (input.late === true && input.list === "invoices") where.push(overdueInvoice(sql, now));
     else if (input.late === true)
       where.push(sql`r.due_at < ${now} AND r.state NOT IN ('done', 'dropped')`);
     else if (input.late === false)

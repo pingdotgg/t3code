@@ -55,7 +55,6 @@ import {
   type KinListFilter,
   type KinListRowView,
 } from "@t3tools/client-runtime/kin/kinLists";
-import { kinWorkDayOf } from "@t3tools/client-runtime/kin/kinWork";
 import {
   KIN_MONEY,
   kinListSettingsOnPhone,
@@ -63,6 +62,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinMoney";
 import { KIN_MONEY_FORMS } from "@t3tools/client-runtime/kin/kinMoneyForms";
 import {
+  kinListMonth,
   kinListTabs,
   kinMoneyListItems,
   kinMoneyListWorded,
@@ -463,7 +463,6 @@ function KinListEntries(
 ) {
   const navigation = useNavigation();
   const tab = useKinTab();
-  const nowMs = useNowMinuteMs();
   const { def, environmentId, orgId } = props;
   const context = useKinListContext(props, props.directory);
   const watches = kinListWatches(def);
@@ -484,7 +483,7 @@ function KinListEntries(
     worded
       ? {
           stateCounts: true,
-          ...(def.list === "invoices" ? { partyTotals: true } : {}),
+          ...(def.list === "invoices" ? { partyTotals: true, invoiceDays: true } : {}),
           ...(kinIsBankList(def) ? { matches: true } : {}),
           ...(kinIsBankList(def) || def.list === "expenses" ? { newestFirst: true } : {}),
         }
@@ -511,7 +510,7 @@ function KinListEntries(
       : state.records.map((record) =>
           kinListRow(record, def, context, { party: filter.party?.key ?? null }),
         );
-  const month = kinWorkDayOf(new Date(nowMs)).slice(0, 7);
+  const month = kinListMonth(beside.counts, context);
   const tabs = worded ? kinListTabs(def, filter, month, beside.counts) : [];
   const items: ReadonlyArray<KinListItem> = table
     ? []
@@ -523,6 +522,8 @@ function KinListEntries(
           filter,
           matched: beside.matched,
           parties: beside.parties,
+          omitted: beside.omitted,
+          days: beside.days,
           flat,
           total: state.total,
           // Counts come from the same hosts that page newest first.

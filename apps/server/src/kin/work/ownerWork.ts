@@ -83,6 +83,7 @@ import {
   principalId,
   type RecordRow,
   samePrincipal,
+  startOfDay,
   toRecord,
   unavailable,
   workFailure,
@@ -109,7 +110,7 @@ import {
   teamSeq,
   teamVisible,
 } from "./teamView.ts";
-import { DAY_MS, WEEK_MS } from "../durations.ts";
+import { WEEK_MS } from "../durations.ts";
 
 /**
  * What people's clients read and do in Work. The owner reads and does everything; a teammate
@@ -570,9 +571,7 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
       ? {}
       : { category: input.listCategory }),
     ...(input.party === null ? { partyId: null } : {}),
-    ...(input.dateFrom === undefined
-      ? {}
-      : { dateFrom: endOfDay(input.dateFrom, zone) - DAY_MS + 1 }),
+    ...(input.dateFrom === undefined ? {} : { dateFrom: startOfDay(input.dateFrom, zone) }),
     ...(input.dateTo === undefined ? {} : { dateTo: endOfDay(input.dateTo, zone) + 1 }),
     ...(input.paidFrom === undefined ? {} : { paidFrom: input.paidFrom }),
     ...(input.paidTo === undefined ? {} : { paidTo: input.paidTo }),
@@ -582,8 +581,7 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
           spent: {
             from: input.spentFrom ?? "0000-01-01",
             to: input.spentTo ?? "9999-12-31",
-            fromAt:
-              input.spentFrom === undefined ? 0 : endOfDay(input.spentFrom, zone) - DAY_MS + 1,
+            fromAt: input.spentFrom === undefined ? 0 : startOfDay(input.spentFrom, zone),
             toAt:
               input.spentTo === undefined
                 ? Number.MAX_SAFE_INTEGER
@@ -655,13 +653,18 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
     !viewer.teammate
       ? yield* partyTotalsOf(input.orgId, input.list, filter)
       : undefined;
+  const shownRows = yield* shownRecords(viewer, input.orgId, page.rows, at);
+  const days =
+    input.invoiceDays === true && input.list === "invoices"
+      ? invoiceDaysOf(page.rows, new Set(shownRows.map((one) => one.key)))
+      : undefined;
   const matched =
     !nothing && input.matches === true && !viewer.teammate && page.rows.length > 0
       ? yield* matchesOf(input.orgId, input.list, page.rows)
       : undefined;
   const next = cursor.offset + page.rows.length;
   const answer = {
-    records: yield* shownRecords(viewer, input.orgId, page.rows, at),
+    records: shownRows,
     total: page.total,
     nextCursor: next < page.total ? `o:${next}:${at}` : null,
     seq: page.seq,
@@ -670,8 +673,14 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
     ...("moves" in page && page.moves !== undefined ? { moves: page.moves } : {}),
     ...("counts" in page && page.counts !== undefined ? { counts: page.counts } : {}),
     ...(stateCounts === undefined ? {} : { stateCounts }),
-    ...(parties === undefined ? {} : { parties }),
+    ...(parties === undefined
+      ? {}
+      : {
+          parties: parties.parties,
+          ...(parties.omitted > 0 ? { partiesOmitted: parties.omitted } : {}),
+        }),
     ...(matched === undefined ? {} : { matched }),
+    ...(days === undefined || days.length === 0 ? {} : { days }),
   };
   return input.acceptCompactRows === true ? kinCompactWorkList(answer) : answer;
 });
@@ -699,7 +708,18 @@ const tabCounts = Effect.fn("KinWork.tabCounts")(function* (
     late: yield* count({ late: true }),
     ...(thisMonth === undefined
       ? {}
-      : { thisMonth: yield* count({ states: ["done"], spent: thisMonth }) }),
+      : {
+          thisMonth: yield* count({
+            states: ["done"],
+            spent: {
+              from: thisMonth.from,
+              to: thisMonth.to,
+              fromAt: thisMonth.fromAt,
+              toAt: thisMonth.toAt,
+            },
+          }),
+          month: thisMonth.month,
+        }),
   };
 });
 
@@ -708,9 +728,10 @@ const monthWindow = Effect.fn("KinWork.monthWindow")(function* (orgId: KinOrgId,
   const zone = yield* ownerZone(orgId).pipe(workFailure);
   const month = monthOf(dayIn(at, zone));
   const first = `${month}-01`;
-  const fromAt = endOfDay(first, zone) - DAY_MS + 1;
-  const toAt = endOfDay(`${shiftMonth(month, 1)}-01`, zone) - DAY_MS + 1;
-  return { from: first, to: dayIn(toAt - 1, zone), fromAt, toAt };
+  // From the company's midnight, as Money's home counts the month: a day can run 23 or 25 hours.
+  const fromAt = startOfDay(first, zone);
+  const toAt = startOfDay(`${shiftMonth(month, 1)}-01`, zone);
+  return { month, from: first, to: dayIn(toAt - 1, zone), fromAt, toAt };
 });
 
 /** Per client: how many entries, what is owed, and of that what is overdue as Money counts it. */
@@ -720,16 +741,20 @@ const partyTotalsOf = Effect.fn("KinWork.partyTotals")(function* (
   filter: QueryInput,
 ) {
   const records = yield* KinRecords;
-  const owed = yield* records.totals(orgId, filter, "party", true);
+  // Every client's figures before one cap, so a client shown has all of its overdue.
+  const owed = yield* records.totals(orgId, filter, "party", true, true);
   if (owed.withheld === true) return undefined;
-  // An invoice falls due by its terms too, as Overdue counts it, only among kept entries.
   const late = yield* records.totals(
     orgId,
     { ...filter, late: true, ...(list === "invoices" ? { kept: true } : {}) },
     "party",
+    false,
+    true,
   );
   const overdue = new Map((late.groups ?? []).map((group) => [group.group, group.owed ?? []]));
-  const ids = (owed.groups ?? []).flatMap((group) => (group.group === null ? [] : [group.group]));
+  const shown = (owed.groups ?? []).slice(0, PARTIES_SHOWN);
+  const omitted = (owed.groups ?? []).length - shown.length;
+  const ids = shown.flatMap((group) => (group.group === null ? [] : [group.group]));
   const sql = yield* SqlClient.SqlClient;
   const named =
     ids.length === 0
@@ -738,7 +763,7 @@ const partyTotalsOf = Effect.fn("KinWork.partyTotals")(function* (
           FROM kin_records WHERE org_id = ${orgId} AND record_id IN ${sql.in(ids)}
           ORDER BY record_id`.pipe(workFailure);
   const refs = new Map(named.map((one) => [one.id, { key: one.key, title: one.title }]));
-  return (owed.groups ?? []).flatMap((group) => {
+  const parties = shown.flatMap((group) => {
     const party = group.group === null ? null : refs.get(group.group);
     if (party === undefined) return [];
     return [
@@ -750,7 +775,33 @@ const partyTotalsOf = Effect.fn("KinWork.partyTotals")(function* (
       },
     ];
   });
+  return { parties, omitted };
 });
+
+/** Clients a list's first page carries; `partiesOmitted` counts the rest. */
+const PARTIES_SHOWN = 50;
+
+/**
+ * For the invoice rows shown: when an issued one with no due date of its own falls due by its
+ * client's terms, and the day a paid one was paid.
+ */
+const invoiceDaysOf = (rows: ReadonlyArray<RecordRow>, shown: ReadonlySet<string>) =>
+  rows.flatMap((row) => {
+    if (row.registerId !== "invoices" || !shown.has(row.key)) return [];
+    const dueAt =
+      row.dueAt === null && row.invoiceDueAt !== undefined && row.invoiceDueAt !== null
+        ? iso(row.invoiceDueAt)
+        : undefined;
+    const paidOn = row.paidOn ?? undefined;
+    if (dueAt === undefined && paidOn === undefined) return [];
+    return [
+      {
+        key: row.key,
+        ...(dueAt === undefined ? {} : { dueAt }),
+        ...(paidOn === undefined ? {} : { paidOn }),
+      },
+    ];
+  });
 
 /** For the bank list's rows only: the entries each explained one links. */
 const matchesOf = Effect.fn("KinWork.matches")(function* (

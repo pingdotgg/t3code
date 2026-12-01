@@ -129,6 +129,10 @@ export type RecordRow = {
   readonly withheld: number;
   /** Its list's entries are paid over time: Invoices, or a list whose definition says so. */
   readonly takesPayments: number;
+  /** An issued invoice's due as Overdue counts it (`invoiceDue`); absent from narrower reads. */
+  readonly invoiceDueAt?: number | null;
+  /** A paid invoice's last payment day, not voided; absent from narrower reads. */
+  readonly paidOn?: string | null;
 };
 
 export const unavailable = new KinChatError({
@@ -467,6 +471,11 @@ export const selectRecords = (sql: SqlClient.SqlClient, extra = sql``, shell = t
       WHERE p.org_id = r.org_id AND p.record_id = r.record_id AND p.voided_at IS NULL
         AND p.withheld = 1 AND p.origin_key LIKE 'credit_note:%') AS credited,
     ${takesPayments(sql)} AS "takesPayments",
+    CASE WHEN r.register_id = 'invoices' AND r.state = 'waiting' THEN ${invoiceDue(sql)}
+      END AS "invoiceDueAt",
+    CASE WHEN r.register_id = 'invoices' AND r.state = 'done' THEN (SELECT MAX(p.paid_on)
+      FROM kin_record_payments p WHERE p.org_id = r.org_id AND p.record_id = r.record_id
+        AND p.voided_at IS NULL) END AS "paidOn",
     pa.key AS "partyKey", pa.title AS "partyTitle", pa.category AS "partyCategory",
     pj.key AS "projectKey",
     pj.title AS "projectTitle",
@@ -523,6 +532,23 @@ const refOf = (recordId: string | null, key: string | null, title: string | null
     ? undefined
     : { recordId: KinRecordId.make(recordId), key, title: title as KinRecord["title"] };
 
+/**
+ * Whether an entry is late at `now`. An invoice is as Overdue counts it (`overdueInvoice`): issued,
+ * kept, a balance left, past its due with its client's terms counted. A draft is owed by nobody.
+ */
+const lateAt = (row: RecordRow, now: number) => {
+  if (row.registerId !== "invoices" || row.invoiceDueAt === undefined)
+    return row.dueAt !== null && row.dueAt < now && !isClosed(row.state);
+  return (
+    row.state === "waiting" &&
+    row.confirmed === 1 &&
+    row.amountMinor !== null &&
+    row.amountMinor > row.paid &&
+    row.invoiceDueAt !== null &&
+    row.invoiceDueAt < now
+  );
+};
+
 export const toRecord = (row: RecordRow, now: number, showMoney = true): KinRecord => {
   const number = row.pullUrl === null ? undefined : pullNumber(row.pullUrl);
   const ref = refOf(row.partyId, row.partyKey, row.partyTitle);
@@ -546,7 +572,7 @@ export const toRecord = (row: RecordRow, now: number, showMoney = true): KinReco
     side: row.side,
     dueAt: row.dueAt === null ? null : iso(row.dueAt),
     dueAllDay: row.dueAllDay === 1,
-    late: row.dueAt !== null && row.dueAt < now && !isClosed(row.state),
+    late: lateAt(row, now),
     confirmed: row.confirmed === 1,
     sensitive: row.sensitive === 1,
     working: row.working === 1,

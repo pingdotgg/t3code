@@ -2094,8 +2094,8 @@ describe("invoices", () => {
           overdueIn: [],
           pulse: [],
           suggested: ["INV-2", "INV-3", "INV-4"],
-          // Late is a deadline's, kept or not; no figure counts a suggestion's or a draft's.
-          late: ["INV-1", "INV-2", "INV-3", "INV-4"],
+          // An invoice is late as Overdue counts it: a draft or a suggestion is owed by nobody.
+          late: [],
         };
         assert.deepStrictEqual(yield* owed, nothingOwed);
         // Nor does asking for it Issued or Paid by its state: the draft stays as it was.
@@ -2116,7 +2116,7 @@ describe("invoices", () => {
           overdueIn: ["INV-1"],
           pulse: ["INV-1"],
           suggested: ["INV-2", "INV-3", "INV-4"],
-          late: ["INV-1", "INV-2", "INV-3", "INV-4"],
+          late: ["INV-1"],
         });
         // With Invoices and quotes off, the outlook counts no invoice, overdue or coming in.
         const invoicesOn = (on: boolean) =>
@@ -8507,6 +8507,7 @@ describe("money answers", () => {
         ],
         late: 0,
         thisMonth: page.total,
+        month: "2026-10",
       });
       assert.strictEqual(page.total, 2);
     }).pipe(Effect.provide(layer)),
