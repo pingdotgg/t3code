@@ -2794,8 +2794,28 @@ it.effect("lists and runs Bot tools only for a Bot thread, deferred or not", () 
       });
       const tokens = ["bot", "botDeferred", "plain", "plainDeferred"];
       const scopes = new Map(tokens.map((token) => [token, scopeFor(token)]));
+      const workerTool = (name: string) =>
+        Tool.make(name, {
+          description: name,
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+        });
+      // A Bot launches workers but never does their work itself.
+      const WorkerToolkit = Toolkit.make(
+        workerTool("delegate_task"),
+        workerTool("t3_thread_launch"),
+      );
+      const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
       const serverLayer = McpHttpServer.layerMcpTransport(
-        Layer.mergeAll(McpHttpServer.layerBotTools, McpHttpServer.layerToolSearch),
+        Layer.mergeAll(
+          McpHttpServer.layerBotTools,
+          McpHttpServer.layerToolSearch,
+          McpHttpServer.toolkitRegistration(
+            WorkerToolkit,
+            McpToolAccess.toLayer(WorkerToolkit, { delegate_task: reads, t3_thread_launch: reads }),
+          ),
+        ),
       ).pipe(
         Layer.provide(
           Layer.mock(BotService.BotService)({
@@ -2902,10 +2922,14 @@ it.effect("lists and runs Bot tools only for a Bot thread, deferred or not", () 
       const botDeferred = yield* session("botDeferred");
       const plain = yield* session("plain");
       const plainDeferred = yield* session("plainDeferred");
-      expect(yield* bot.listed).toEqual(botTools);
+      expect(yield* bot.listed).toEqual([...botTools, "t3_thread_launch"]);
       expect(yield* botDeferred.listed).toEqual([...botTools, "tool_search"]);
-      expect(yield* plain.listed).toEqual([]);
-      expect(yield* plainDeferred.listed).toEqual(["tool_search"]);
+      expect(yield* plain.listed).toEqual(["delegate_task", "t3_thread_launch"]);
+      expect(yield* plainDeferred.listed).toEqual(["delegate_task", "tool_search"]);
+      expect((yield* bot.call("delegate_task", {})).result?.structuredContent).toBeUndefined();
+      expect((yield* plain.call("delegate_task", {})).result?.structuredContent).toEqual({
+        ok: true,
+      });
       expect(
         (yield* plainDeferred.call("tool_search", { query: "bot notes" })).result
           ?.structuredContent,

@@ -64,7 +64,9 @@ the tasks whose `threadId` is the Bot.
 - MCP scopes carry `bot`, fixed when the thread's credential is issued, since a thread never changes
   role. It decides discovery: Bot tools and `t3_workflow` are listed only to Bots (`t3_workflow`
   only while Labs → Workflows is on), so ordinary threads pay no context for them. Every Bot tool
-  call still checks `BotService.isBot`. MCP events stay hidden from every thread, Bots included:
+  call still checks `BotService.isBot`. The other way round, a Bot neither lists nor calls the
+  tools its workers own (`BOT_HIDDEN_TOOLS` in `McpInvocationContext`: `delegate_task`, PR writes,
+  previews, devices): instructions alone did not keep models from doing the work themselves. MCP events stay hidden from every thread, Bots included:
   Bots hear milestones in-process through their wakes.
 
 ## Wakes

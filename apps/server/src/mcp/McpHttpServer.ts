@@ -1859,8 +1859,23 @@ export const layerToolSearch = Layer.mergeAll(
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
+/** A Bot neither lists nor calls the tools its workers own. */
+const layerBotToolVisibility = McpServer.visibility(
+  Effect.succeed(
+    Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
+      if (!McpInvocationContext.BOT_HIDDEN_TOOLS.has(target)) return true;
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      return !McpInvocationContext.isBotCaller(Option.getOrUndefined(scope)?.thread);
+    }),
+  ),
+  { global: true },
+);
+
 /** Outside layerTools: only Bot threads list these, so ordinary threads pay nothing for them. */
-export const layerBotTools = toolkitRegistration(BotToolkit, BotHandlers.layer);
+export const layerBotTools = Layer.merge(
+  toolkitRegistration(BotToolkit, BotHandlers.layer),
+  layerBotToolVisibility,
+);
 
 /**
  * A webhook subscription belongs to the outside client's session. Its id is the same for the

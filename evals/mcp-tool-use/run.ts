@@ -610,6 +610,11 @@ const visibleT3Tools = (options: {
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       (options.bot === true || !botOnly.has(tool.name)) &&
+      !(
+        options.bot === true &&
+        options.subagent !== true &&
+        McpInvocationContext.BOT_HIDDEN_TOOLS.has(tool.name.slice(T3_PREFIX.length))
+      ) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&

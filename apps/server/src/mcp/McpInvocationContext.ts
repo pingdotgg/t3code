@@ -233,7 +233,7 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
-const isBotCaller = (thread: McpThreadCaller | undefined) =>
+export const isBotCaller = (thread: McpThreadCaller | undefined) =>
   thread?.bot === true && thread.subagent !== true;
 
 /**
@@ -245,6 +245,67 @@ export const hiddenFromNonBots = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return isBotCaller(scope?.thread);
 };
+
+/**
+ * Tools a Bot never sees: it coordinates through workers, so work, PR, preview and device tools
+ * belong to them. Read-only PR tools stay so it can answer about a PR.
+ */
+export const BOT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "t3_thread_wait",
+  "t3_background_wait",
+  "create_threads",
+  "t3_thread_handoff",
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "list_thread_pull_requests",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "read_pull_request_guide",
+  "write_pull_request_guides",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
+  "ci_logs",
+  "ci_rerun",
+  "link_issue",
+  "unlink_issue",
+  "list_thread_issues",
+  "t3_project_update",
+  "t3_project_delete",
+  "t3_worktree_handoff",
+  "t3_worktree_status",
+  "t3_worktree_list",
+  "preview_act",
+  "preview_dialog",
+  "preview_evaluate",
+  "preview_navigate",
+  "preview_open",
+  "preview_recording_start",
+  "preview_recording_stop",
+  "preview_resize",
+  "preview_set_appearance",
+  "preview_snapshot",
+  "preview_status",
+  "preview_wait_for",
+  "t3_preview_list",
+  "t3_preview_close",
+  "device_list",
+  "device_open",
+  "device_screenshot",
+  "device_close",
+  "html_preview",
+  "t3_theme_read",
+  "t3_theme_set",
+  "t3_environment_preferences_update",
+  "t3_environment_unlink",
+]);
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
