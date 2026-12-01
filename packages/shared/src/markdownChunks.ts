@@ -838,7 +838,7 @@ function splitMarkdownBlocks(
             contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           listCodeIndent = indentedListCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
-          const closer = indentedListCode
+          const closer: ReturnType<typeof blockCloser> = indentedListCode
             ? () => false
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
