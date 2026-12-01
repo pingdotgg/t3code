@@ -835,6 +835,18 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
               env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "token", sensitive: true }],
             },
           },
+          {
+            name: "gmail",
+            transport: {
+              type: "http",
+              url: "https://gmailmcp.googleapis.com/mcp/v1",
+              headers: [],
+              oauth: {
+                clientId: "client-id",
+                clientSecret: { value: "client-secret", sensitive: true },
+              },
+            },
+          },
         ],
         disabledSkills: ["grill-me"],
         fingerprint: "a",
@@ -851,6 +863,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       mcpSession,
       readOnlySandbox: false,
     });
+    // A client the user registered with Google, which offers no self-registration. The SDK's
+    // config type has no `oauth` yet, so the expected server is not checked against it.
+    const gmail = {
+      type: "http" as const,
+      url: "https://gmailmcp.googleapis.com/mcp/v1",
+      headers: {},
+      oauth: { clientId: "client-id", clientSecret: "client-secret" },
+    };
     assert.deepEqual(overrides, {
       // Its tools go through the session's approval like any other tool.
       allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
@@ -861,6 +881,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           args: ["-y", "@supabase/mcp-server-supabase"],
           env: { SUPABASE_ACCESS_TOKEN: "token" },
         },
+        gmail,
         ...T3_MCP_SERVERS,
       },
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
@@ -14854,6 +14875,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ["fractional_timer", "sleep .5m; date", true],
           ["single_quoted_fractional_timer", "sleep '.5m'; date", true],
           ["quoted_note_timer", 'sleep 60 && echo "Timer finished; check build"', true],
+          ["multi_duration_timer", "sleep 1m 30s && printf done", true],
+          ["multi_duration_server", "sleep 1m 30s && npm run dev", false],
           ["endless_sleep", "sleep infinity", false],
           ["delayed_server", "sleep 5 && npm run dev", false],
           ["substituted_server", 'sleep 60; echo "$(npm run dev)"', false],
