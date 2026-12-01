@@ -2081,6 +2081,7 @@ export const layerWsRpc = (
         [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
         [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
         [WS_METHODS.issuesCreate]: (input) => issues.create(input),
+        [WS_METHODS.issuesSnapshot]: (input) => issues.snapshot(input),
         [WS_METHODS.issuesComment]: (input) => issues.comment(input),
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),

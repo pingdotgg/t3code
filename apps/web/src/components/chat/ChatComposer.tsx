@@ -128,6 +128,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -1489,6 +1490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (store) => store.addPreviewAnnotation,
   );
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
+  const addComposerDraftNoteContexts = useComposerDraftStore((store) => store.addNoteContexts);
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
@@ -2327,6 +2329,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       if (applied) {
         addComposerDraftThreadContexts(attachmentDraftTarget, [record], {
+          appendReference: false,
+        });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+    if (item.type === "note") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatInlineContextReference(noteContextReference(item.note))} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        addComposerDraftNoteContexts(attachmentDraftTarget, [item.note], {
           appendReference: false,
         });
         setComposerHighlightedItemId(null);
@@ -3309,6 +3330,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       if (inserted) {
         addComposerDraftReviewComment(composerDraftTarget, comment, { appendReference: false });
+      }
+      return inserted;
+    },
+    onNote: (note) => {
+      if (attachmentDraft.noteContexts.some((held) => noteChipRefsEqual(held, note))) return true;
+      const inserted = insertComposerTextAtEndStable(
+        `${formatInlineContextReference(noteContextReference(note))} `,
+        { ensureLeadingBoundary: true },
+      );
+      if (inserted) {
+        addComposerDraftNoteContexts(attachmentDraftTarget, [note], { appendReference: false });
       }
       return inserted;
     },

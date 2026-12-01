@@ -9,6 +9,7 @@ import {
   type ThreadIssueLink,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
@@ -21,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as ServerConfig from "../../../config.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -34,6 +36,10 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as IssuesHandlers from "./handlers.ts";
 import { IssuesToolkit } from "./tools.ts";
+
+const serverConfigLayer = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3-issue-handlers-",
+}).pipe(Layer.provideMerge(NodeServices.layer));
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -258,6 +264,7 @@ describe("issue toolkit handlers", () => {
       const issueLayer = IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            serverConfigLayer,
             projectLayer,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
@@ -312,6 +319,7 @@ describe("issue toolkit handlers", () => {
       const issueLayer = IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            serverConfigLayer,
             projectLayer,
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({

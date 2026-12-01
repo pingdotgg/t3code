@@ -3,6 +3,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { toastManager } from "~/components/ui/toast";
+
 import { act, render } from "../../../test/render";
 
 const url = "https://github.com/owner/repo/issues/7";
@@ -56,7 +58,47 @@ const detail = vi.hoisted(() => ({
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
   comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
+  setState: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
+  update: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
+  snapshot: vi.fn(
+    async (
+      _note: unknown,
+      _signal: AbortSignal,
+    ): Promise<{ attachments: ReadonlyArray<{ name: string; sizeBytes: number }> }> => ({
+      attachments: [],
+    }),
+  ),
 }));
+const { noteStates, noteDetail } = vi.hoisted(() => {
+  const noteStates = [
+    { category: "open", name: "Open" },
+    { category: "open", name: "In progress" },
+    { category: "closed", name: "Done" },
+  ] as const;
+  const noteDetail = (key: string, current: (typeof noteStates)[number]) =>
+    ({
+      ...detail,
+      tracker: "notes",
+      host: "notes",
+      scope: "notes",
+      key,
+      displayKey: key,
+      title: "Draft the migration",
+      url: `file:///notes/${key}.md`,
+      state: current,
+      states: noteStates,
+      repository: "acme/api",
+      capabilities: {
+        ...detail.capabilities,
+        comment: false,
+        assignees: false,
+        events: false,
+        attachments: true,
+      },
+      viewerPermissions: { ...detail.viewerPermissions, setState: true, comment: false },
+    }) as unknown as IssueDetail;
+  return { noteStates, noteDetail };
+});
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
@@ -66,9 +108,17 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
         ? state.comment
-        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+        : command.label === issueEnvironment.setState.label
+          ? state.setState
+          : command.label === issueEnvironment.update.label
+            ? state.update
+            : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
+vi.mock(import("~/state/notes"), async (original) => ({
+  ...(await original()),
+  fetchNoteSnapshot: state.snapshot as never,
+}));
 vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -87,6 +137,15 @@ vi.mock(import("~/state/issues"), async (original) => {
       viewerPermissions: { ...detail.viewerPermissions, comment: true },
       commentAudiences: true,
     }),
+  );
+  const noteAtoms = new Map(
+    [
+      ["open-note", noteStates[0]],
+      ["done-note", noteStates[2]],
+    ].map(
+      ([key, current]) =>
+        [key, Atom.make(AsyncResult.success(noteDetail(key as string, current as never)))] as const,
+    ),
   );
   const candidatesAtom = Atom.make(
     AsyncResult.success({
@@ -107,7 +166,8 @@ vi.mock(import("~/state/issues"), async (original) => {
     issueEnvironment: {
       ...actual.issueEnvironment,
       detail: (({ input }: { input: { key: string } }) =>
-        input.key === "SUP-12" ? serviceDeskAtom : detailAtom) as never,
+        noteAtoms.get(input.key) ??
+        (input.key === "SUP-12" ? serviceDeskAtom : detailAtom)) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -251,5 +311,163 @@ describe("IssueDetailPanel", () => {
         ),
       ).toEqual(["public", "internal"]),
     );
+  });
+});
+
+const noteReference = (key: string) => ({
+  projectId: "project-1" as never,
+  tracker: "notes" as never,
+  host: "notes",
+  scope: "notes",
+  key,
+});
+
+describe("IssueDetailPanel notes", () => {
+  const renderNote = (key: string) =>
+    render(<IssueDetailPanel environmentId={"env-1" as never} reference={noteReference(key)} />);
+
+  it("has no external link, comment composer or activity", async () => {
+    await using screen = await renderNote("open-note");
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Draft the migration" }))
+      .toBeVisible();
+    expect(screen.container.querySelector("a[href]")).toBeNull();
+    expect(screen.getByRole("link").query()).toBeNull();
+    expect(page.getByRole("textbox", { name: "Add a comment" }).query()).toBeNull();
+    expect(screen.getByText("Activity", { exact: false }).query()).toBeNull();
+  });
+
+  it("offers a note that is not done In progress and Done, without Reopen", async () => {
+    await using screen = await renderNote("open-note");
+    await screen.getByRole("button", { name: "Issue state, Open" }).click();
+
+    await expect.element(page.getByRole("menuitem", { name: "In progress" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Done" })).toBeVisible();
+    expect(page.getByRole("menuitem", { name: "Reopen" }).query()).toBeNull();
+  });
+
+  it("reopens a done note into Open", async () => {
+    state.setState.mockClear();
+    await using screen = await renderNote("done-note");
+    await screen.getByRole("button", { name: "Issue state, Done" }).click();
+    expect(page.getByRole("menuitem", { name: "Open", exact: true }).query()).toBeNull();
+
+    await page.getByRole("menuitem", { name: "Reopen" }).click();
+
+    expect(state.setState).toHaveBeenCalledOnce();
+    expect(state.setState.mock.calls[0]![0]).toMatchObject({
+      input: { key: "done-note", state: "Open" },
+    });
+  });
+
+  it("keeps the confirmed state and offers Retry when the change is refused", async () => {
+    state.setState.mockReset();
+    state.setState.mockResolvedValueOnce(AsyncResult.fail(new Error("disk full")));
+    const add = vi.spyOn(toastManager, "add");
+    try {
+      await using screen = await renderNote("open-note");
+      await screen.getByRole("button", { name: "Issue state, Open" }).click();
+      await page.getByRole("menuitem", { name: "Done" }).click();
+
+      await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+      const toast = add.mock.calls[0]![0] as {
+        actionProps: { children: string; onClick: () => void };
+      };
+      expect(toast.actionProps.children).toBe("Retry");
+      await expect.element(screen.getByRole("button", { name: "Issue state, Open" })).toBeVisible();
+
+      state.setState.mockResolvedValue({ _tag: "Success" });
+      toast.actionProps.onClick();
+      await vi.waitFor(() => expect(state.setState).toHaveBeenCalledTimes(2));
+      expect(state.setState.mock.calls[1]![0]).toMatchObject({
+        input: { key: "open-note", state: "Done" },
+      });
+    } finally {
+      add.mockRestore();
+    }
+  });
+
+  it("keeps the confirmed state and offers Retry when the server never answers", async () => {
+    state.setState.mockReset();
+    state.setState.mockReturnValue(new Promise(() => {}));
+    const add = vi.spyOn(toastManager, "add");
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+        realSetTimeout(handler, delay === 30_000 ? 0 : delay, ...args)) as never);
+    try {
+      await using screen = await renderNote("open-note");
+      await screen.getByRole("button", { name: "Issue state, Open" }).click();
+      await page.getByRole("menuitem", { name: "Done" }).click();
+
+      await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+      const toast = add.mock.calls[0]![0] as { actionProps: { children: string } };
+      expect(toast.actionProps.children).toBe("Retry");
+      await expect.element(screen.getByRole("button", { name: "Issue state, Open" })).toBeEnabled();
+    } finally {
+      timers.mockRestore();
+      add.mockRestore();
+    }
+  });
+
+  it("sets and clears the repository through an update", async () => {
+    state.update.mockClear();
+    await using screen = await renderNote("open-note");
+    await expect.element(screen.getByText("acme/api")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Edit repository" }).click();
+    await userEvent.fill(page.getByRole("textbox", { name: "Repository" }), " zed/app ");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    expect(state.update.mock.calls[0]![0]).toMatchObject({
+      input: { key: "open-note", repository: "zed/app" },
+    });
+
+    await screen.getByRole("button", { name: "Edit repository" }).click();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
+    expect(state.update.mock.calls[1]![0]).toMatchObject({ input: { repository: null } });
+    expect(
+      (state.update.mock.calls[1]![0] as { input: { title?: string } }).input.title,
+    ).toBeUndefined();
+  });
+
+  it("lists attachments by name and size only once the section is opened", async () => {
+    state.snapshot.mockReset();
+    state.snapshot.mockResolvedValue({
+      attachments: [
+        { name: "trace.log", sizeBytes: 2048 },
+        { name: "shot.png", sizeBytes: 512 },
+      ],
+    });
+    await using screen = await renderNote("open-note");
+    await expect
+      .element(screen.getByRole("heading", { name: "Draft the migration" }))
+      .toBeVisible();
+    expect(state.snapshot).not.toHaveBeenCalled();
+
+    await screen.getByRole("button", { name: "Attachments" }).click();
+
+    await expect.element(screen.getByText("trace.log")).toBeVisible();
+    await expect.element(screen.getByText("2.00 KB")).toBeVisible();
+    await expect.element(screen.getByText("shot.png")).toBeVisible();
+    expect(screen.container.querySelector("img")).toBeNull();
+    expect(state.snapshot).toHaveBeenCalledOnce();
+  });
+
+  it("offers Retry when the attachments cannot be read", async () => {
+    state.snapshot.mockReset();
+    state.snapshot.mockRejectedValueOnce(new Error("folder unreadable"));
+    state.snapshot.mockResolvedValue({ attachments: [{ name: "trace.log", sizeBytes: 10 }] });
+    await using screen = await renderNote("open-note");
+    await screen.getByRole("button", { name: "Attachments" }).click();
+    await expect.element(screen.getByText("folder unreadable")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Retry" }).click();
+
+    await expect.element(screen.getByText("trace.log")).toBeVisible();
+    expect(state.snapshot).toHaveBeenCalledTimes(2);
   });
 });

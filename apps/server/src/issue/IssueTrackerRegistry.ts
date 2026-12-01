@@ -1,15 +1,19 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import type { IssueTrackerKind } from "@t3tools/contracts";
 import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
 import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
+import * as NotesDriver from "@t3tools/issue-tracker-notes/server/driver";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
@@ -39,10 +43,41 @@ export function fromTrackers(
 /** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
 const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
 
+/**
+ * Read on every call, so a changed setting applies without a restart. A settings read that fails
+ * serves the default folder: notes stay reachable, and the failure is logged.
+ */
+export const notesDirectory = (
+  settings: ServerSettings.ServerSettingsService["Service"],
+  baseDir: string,
+  path: Path.Path,
+): Effect.Effect<string> => {
+  const fallback = path.join(baseDir, "notes");
+  return settings.getSettings.pipe(
+    Effect.map((current) => current.notesDirectory ?? fallback),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read the notes folder setting.", { cause }).pipe(
+        Effect.as(fallback),
+      ),
+    ),
+  );
+};
+
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const standalone = yield* Effect.all(STANDALONE_TRACKERS);
-  return fromTrackers([...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone]);
+  const notes = yield* NotesDriver.make({
+    directory: notesDirectory(
+      yield* ServerSettings.ServerSettingsService,
+      (yield* ServerConfig.ServerConfig).baseDir,
+      yield* Path.Path,
+    ),
+  });
+  return fromTrackers([
+    ...drivers.flatMap(({ instance }) => instance.issues ?? []),
+    notes,
+    ...standalone,
+  ]);
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(
