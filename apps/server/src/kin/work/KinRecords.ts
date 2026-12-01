@@ -154,6 +154,7 @@ import {
   listDef,
   owedState,
   isInvoiceDraft,
+  settledState,
   owesIn,
   startState,
   stateLabel,
@@ -2885,16 +2886,7 @@ const make = Effect.gen(function* () {
                 ? `${row.key} would still have ${formatMoney({ minor: owed, currency: amount!.currency })} owed, so it can't be ${stateLabel(def, "done")}. Leave the state out: recording the rest ${byOwner ? "as a payment" : "with payment_record"} marks it ${stateLabel(def, "done")}.`
                 : `${row.key} would be fully paid at this amount, so it can't be ${stateLabel(def, patch.state ?? "waiting")}. Leave the state out.`,
           });
-        const settled =
-          balanced && row.state !== "dropped"
-            ? owed === 0
-              ? def.states.includes("done")
-                ? "done"
-                : row.state
-              : row.state === "done"
-                ? (owing ?? row.state)
-                : row.state
-            : undefined;
+        const settled = balanced ? settledState(def, row, patch.amount!.minor) : undefined;
         const wanted = patch.state ?? settled ?? row.state;
         if (list === "credit_notes" && writer.creditNote !== true) {
           if (wanted !== row.state)

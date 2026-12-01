@@ -390,6 +390,21 @@ export const startState = (
 export const owedState = (def: ListDef) =>
   (["waiting", "open", "doing"] as const).find((state) => def.states.includes(state));
 
+/**
+ * The state an entry with payments settles to when its amount becomes `amountMinor`: Paid when
+ * that is exactly what was paid, owed again when it was Paid and something is now unpaid.
+ * Undefined when no payment stands to settle it. The one rule for the write and the card.
+ */
+export const settledState = <S extends string>(
+  def: ListDef,
+  entry: { readonly state: S; readonly paid: number },
+  amountMinor: number,
+) => {
+  if (entry.paid <= 0 || entry.state === "dropped") return undefined;
+  if (amountMinor - entry.paid === 0) return def.states.includes("done") ? "done" : entry.state;
+  return entry.state === "done" ? (owedState(def) ?? entry.state) : entry.state;
+};
+
 type RegisterRow = {
   readonly id: string;
   readonly name: string;

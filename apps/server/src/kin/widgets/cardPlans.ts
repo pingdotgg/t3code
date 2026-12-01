@@ -324,6 +324,9 @@ const InvoiceAmountPlan = Schema.Struct({
   payments: Schema.Number,
   /** Its tax as drawn, which the change leaves as it is; null for none. */
   tax: Schema.optionalKey(Schema.NullOr(KinMoney)),
+  /** Its state as drawn, and the state the write leaves it in (`settledState`). */
+  state: Schema.optionalKey(KinRecordState),
+  after: Schema.optionalKey(KinRecordState),
   draw: CardDraw,
 });
 export type InvoiceAmountPlan = typeof InvoiceAmountPlan.Type;

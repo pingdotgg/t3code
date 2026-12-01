@@ -548,3 +548,63 @@ it.effect(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+/** INV/26-27/031 at ₹400 with `paid` received, marked Paid by Rhea herself. */
+const markedPaid = Effect.fn("test.markedPaid")(function* (paid: number) {
+  const seeded = yield* juniperInvoice(400_00);
+  if (paid > 0)
+    yield* seeded.records.pay(orgId, seeded.writer, seeded.invoice.key, {
+      amount: { minor: paid, currency: "INR" },
+      paidOn: "2026-11-20",
+      originKey: "part",
+    });
+  yield* seeded.records.update(orgId, seeded.writer, seeded.invoice.key, { state: "done" });
+  return seeded;
+});
+
+it.effect.each(["450", "350"] as const)(
+  "on a Paid invoice with ₹100 unpaid, a card to %s says its tap makes it owed again",
+  (amount) =>
+    Effect.gen(function* () {
+      const { direct, chat, records, invoice } = yield* markedPaid(300_00);
+      const lead = yield* askTurn(`INV/26-27/031 is ${amount}`, direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount,
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const shown = cardText(widget);
+      assert.include(shown, '"label":"Status","value":"Owed","was":"Paid"');
+      assert.include(shown, `it is owed again: ₹${Number(amount) - 300}.00`);
+      yield* chat.act(meera, tapOf(widget, "tap"));
+      assert.include(yield* records.get(orgId, invoice.key), {
+        amountMinor: Number(amount) * 100,
+        state: "waiting",
+      });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "on a Paid invoice with nothing recorded, the card says it stays Paid, owing nothing",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, invoice } = yield* markedPaid(0);
+      const lead = yield* askTurn("INV/26-27/031 is 450", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "450",
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const shown = cardText(widget);
+      assert.include(shown, "it stays Paid");
+      assert.notInclude(shown, "stays owed");
+      assert.notInclude(shown, '"label":"Still owed"');
+      yield* chat.act(meera, tapOf(widget, "tap"));
+      assert.include(yield* records.get(orgId, invoice.key), {
+        amountMinor: 450_00,
+        state: "done",
+      });
+    }).pipe(Effect.provide(layer)),
+);

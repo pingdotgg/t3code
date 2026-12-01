@@ -55,6 +55,7 @@ import {
   listPlace,
   proposalToCreate,
   proposedList,
+  settledState,
 } from "../work/registers.ts";
 import { teamGuard, viewVisible } from "../work/teamView.ts";
 import {
@@ -980,16 +981,21 @@ const taxOf = (fieldsJson: string) => {
   const tax = parseFields(fieldsJson).tax;
   return tax != null && isMoney(tax) ? { minor: tax.minor, currency: tax.currency } : null;
 };
-/** What else the tap changes, from the figures the card shows: Paid, owed again, or neither. */
-const amountStatus = (plan: Pick<InvoiceAmountPlan, "from" | "to" | "paidMinor">) => {
-  const nowPaid = plan.paidMinor > 0 && plan.to.minor === plan.paidMinor;
-  const wasPaid = plan.from !== null && plan.paidMinor > 0 && plan.from.minor <= plan.paidMinor;
+/**
+ * What else the tap changes, from the state Kin's record holds and the state the write leaves it
+ * in (`settledState`, the write's own rule): Paid, owed again, staying Paid, or neither.
+ */
+const amountStatus = (plan: Pick<InvoiceAmountPlan, "to" | "paidMinor" | "state" | "after">) => {
+  const wasPaid = plan.state === "done";
+  const nowPaid = plan.after === "done";
   const owed = owedOn(plan.to, plan.paidMinor);
   return nowPaid && !wasPaid
     ? { text: "it is paid in full and marked Paid", row: { value: "Paid", was: "Owed" } }
     : wasPaid && !nowPaid
       ? { text: `it is owed again: ${owed}`, row: { value: "Owed", was: "Paid" } }
-      : { text: `${owed} stays owed on it`, row: undefined };
+      : wasPaid
+        ? { text: "it stays Paid", row: { value: "Paid, unchanged" } }
+        : { text: `${owed} stays owed on it`, row: undefined };
 };
 const taxable = (amount: { readonly minor: number; readonly currency: string }, tax: KinMoney) =>
   formatMoney({ minor: amount.minor - tax.minor, currency: amount.currency });
@@ -1063,6 +1069,8 @@ const invoiceAmountEntry = define({
       return yield* refuse(
         `${number} carries ${formatMoney(tax)} of tax, so its amount can't be less than that. Nothing was put to anyone.`,
       );
+    const def = yield* listDef(orgId, row.registerId);
+    if (def === undefined) return yield* notFound(`invoice ${input.target.slice(0, 40)}`);
     const sql = yield* SqlClient.SqlClient;
     const [payments] = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
       FROM kin_record_payments WHERE org_id = ${orgId} AND record_id = ${row.recordId}
@@ -1078,8 +1086,12 @@ const invoiceAmountEntry = define({
       paidMinor: row.paid,
       payments: payments?.count ?? 0,
       tax,
+      state: row.state,
+      after: settledState(def, row, to.minor) ?? row.state,
       draw: ctx.turn.drawn,
     };
+    const paidBefore = plan.state === "done";
+    const paidAfter = plan.after === "done";
     const shown = amountShown(plan);
     const status = amountStatus(plan).row;
     return {
@@ -1094,11 +1106,20 @@ const invoiceAmountEntry = define({
               value: formatMoney(to),
               was: from === null ? "No amount" : formatMoney(from),
             },
-            {
-              label: "Still owed",
-              value: owedOn(to, row.paid),
-              was: from === null ? "Nothing" : owedOn(from, row.paid),
-            },
+            // A Paid invoice owes nothing by Kin's record, whatever its payments add up to.
+            ...(paidBefore && paidAfter
+              ? []
+              : [
+                  {
+                    label: "Still owed",
+                    value: paidAfter ? "Nothing" : owedOn(to, row.paid),
+                    was: paidBefore
+                      ? "Nothing, it is Paid"
+                      : from === null
+                        ? "Nothing"
+                        : owedOn(from, row.paid),
+                  },
+                ]),
             ...(status === undefined ? [] : [{ label: "Status", ...status }]),
             ...(tax === null
               ? []
@@ -1144,6 +1165,15 @@ const invoiceAmountEntry = define({
       (plan.from !== null && row.currency !== plan.from.currency)
     )
       return yield* stale(`${plan.number} changed since this card was made`);
+    // What the write leaves it in, by the write's own rule, as the card said; a card drawn
+    // before it said so can't be tapped on it.
+    const def = yield* listDef(ctx.tap.orgId, row.registerId);
+    if (
+      plan.state === undefined ||
+      def === undefined ||
+      (settledState(def, row, plan.to.minor) ?? row.state) !== plan.after
+    )
+      return yield* stale(`${plan.number}'s status changed since this card was made`);
     // The tax it stated, read again; a card drawn before it stated one held none.
     const tax = taxOf(row.fieldsJson);
     const drawnTax = plan.tax ?? null;
