@@ -213,17 +213,9 @@ function parseTokenColors(
       break;
     }
   }
-  // Unscoped code takes the last unscoped rule's color, else the editor's text color, as in VS Code.
-  const defaultForeground = tokenColors.reduce<VsCodeRgba | null>(
-    (found, rule) =>
-      isRecord(rule) && !rule.scope && isRecord(rule.settings)
-        ? (parseVsCodeColor(rule.settings.foreground) ?? found)
-        : found,
-    null,
-  );
-  const codeForeground = defaultForeground ? flattenOver(defaultForeground, canvas) : foreground;
-  if (Object.keys(syntax).length === 0 && !defaultForeground) return undefined;
-  return codeForeground ? { ...syntax, foreground: { color: codeForeground } } : syntax;
+  if (Object.keys(syntax).length === 0) return undefined;
+  // Unscoped code takes the editor's text color, as it does in VS Code.
+  return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;
 }
 
 export function isVsCodeThemeFile(value: unknown): boolean {

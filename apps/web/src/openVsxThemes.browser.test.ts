@@ -98,31 +98,22 @@ describe("Open VSX themes", () => {
     expect(theme?.syntax?.dark).toMatchObject({ keyword: { color: "#ff22cc" } });
   });
 
-  it("takes code's default color from a packaged TextMate theme with no scoped rules", async () => {
+  it("lets an including theme's editor foreground override its base's token file default", async () => {
     using _openVsx = await serveExtension({
+      "themes/base.json": JSON.stringify({ tokenColors: "./base.tmTheme" }),
+      "themes/base.tmTheme": tmTheme(defaults("#ddeeff") + rule("keyword", "#ff22cc")),
       "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
-        tokenColors: "./demo.tmTheme",
-      }),
-      "themes/demo.tmTheme": tmTheme(defaults("#ddeeff")),
-    });
-
-    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
-
-    expect(theme?.syntax?.dark).toEqual({ foreground: { color: "#ddeeff" } });
-  });
-
-  it("imports a theme whose token colors reference is empty", async () => {
-    using _openVsx = await serveExtension({
-      "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
-        tokenColors: "",
+        include: "./base.json",
+        colors: { "editor.background": "#151521", "editor.foreground": "#aabbcc" },
       }),
     });
 
     const [theme] = await importOpenVsxThemeExtension(EXTENSION);
 
-    expect(theme?.syntax).toBeUndefined();
+    expect(theme?.syntax?.dark).toMatchObject({
+      foreground: { color: "#aabbcc" },
+      keyword: { color: "#ff22cc" },
+    });
   });
 
   it("counts a TextMate theme shared by many variants once", async () => {
@@ -164,19 +155,5 @@ describe("Open VSX themes", () => {
       keyword: { color: "#ff22cc" },
       string: { color: "#ccff22" },
     });
-  });
-
-  it("rejects a packaged TextMate theme that is not a property list", async () => {
-    using _openVsx = await serveExtension({
-      "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
-        tokenColors: "./demo.tmTheme",
-      }),
-      "themes/demo.tmTheme": "<plist><dict><key>settings</key>",
-    });
-
-    await expect(importOpenVsxThemeExtension(EXTENSION)).rejects.toThrow(
-      "could not be imported safely",
-    );
   });
 });

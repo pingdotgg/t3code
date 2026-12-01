@@ -628,6 +628,20 @@ async function loadThemeObject(
       textMateCache.set(tokenColorsPath, tokenColors);
     }
     value.tokenColors = tokenColors;
+    // VS Code turns a token file's unscoped rule into this file's editor foreground.
+    const defaultForeground = tokenColors.findLast(
+      (rule) => isRecord(rule) && !rule.scope && isRecord(rule.settings),
+    );
+    const foreground =
+      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
+        ? defaultForeground.settings.foreground
+        : undefined;
+    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
+      value.colors = {
+        ...(isRecord(value.colors) ? value.colors : {}),
+        "editor.foreground": foreground,
+      };
+    }
   }
   if (typeof value.include !== "string") {
     cache.set(path, value);
