@@ -29,6 +29,8 @@ function readTab(raw: unknown): WorkflowPaneTab | null {
   if (typeof raw !== "object" || raw === null) return null;
   const fields = raw as Readonly<Record<string, unknown>>;
   if (text(fields.thread)) {
+    // Blank ids cannot be made into a ThreadId or EnvironmentId, and a blank env is not this one.
+    if (!fields.thread.trim() || (text(fields.env) && !fields.env.trim())) return null;
     return text(fields.env)
       ? { thread: fields.thread, env: fields.env }
       : { thread: fields.thread };

@@ -577,7 +577,11 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
     { href: "http://Example.com/B" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
-    { src: "http://Example.com/Light.png", dataDarkSrc: "https://Example.com/Dark.png" },
+    {
+      src: "http://Example.com/Light.png",
+      dataDarkSrc: "https://Example.com/Dark.png",
+      dataStandalone: true,
+    },
   ]);
 });
 
@@ -608,6 +612,7 @@ it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sa
       src: "file://host/tmp/Fallback.png",
       dataDarkSrc: "file:///tmp/Dark.png",
       dataLightSrc: "file:///tmp/Light.png",
+      dataStandalone: true,
     },
   ]);
   expect(chatMarkdownImageSources(markdown)).toHaveLength(4);
@@ -1024,15 +1029,62 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
     "img",
   ]);
   expect(images(tree).map((image) => image.properties)).toEqual([
-    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp" },
-    { src: "docs/dark.webp" },
-    { dataLocalSrc: String.raw`C:\shots\light.png`, dataDarkSrc: "file:///C:/shots/dark.png" },
-    { src: "https://example.com/light.png", dataDarkSrc: "https://example.com/a\u00a0b.png" },
+    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp", dataStandalone: true },
+    { src: "docs/dark.webp", dataStandalone: true },
+    {
+      dataLocalSrc: String.raw`C:\shots\light.png`,
+      dataDarkSrc: "file:///C:/shots/dark.png",
+      dataStandalone: true,
+    },
+    {
+      src: "https://example.com/light.png",
+      dataDarkSrc: "https://example.com/a\u00a0b.png",
+      dataStandalone: true,
+    },
     {
       src: "https://example.com/dark.png",
       dataLightSrc: "https://example.com/\u00a0light\u00a0v2.png",
+      dataStandalone: true,
     },
   ]);
+});
+
+it("marks a <picture> image standalone exactly where a bare <img> would be", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
+  const images = (node: Node): Node[] =>
+    node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
+  const standalone = (markdown: string) =>
+    images(processor.runSync(processor.parse(markdown)) as Node).map(
+      (image) => image.properties?.dataStandalone === true,
+    );
+  const image = '<img src="https://example.com/light.png" alt="Logo">';
+  const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png">${image}</picture>`;
+
+  for (const wrap of [
+    (img: string) => `<p align="center">${img}</p>`,
+    (img: string) => `<div align="center"><a href="https://example.com">${img}</a></div>`,
+    (img: string) => `Inline ${img} icon`,
+    (img: string) => `<p>${img}${img}</p>`,
+  ]) {
+    expect(standalone(wrap(picture))).toEqual(standalone(wrap(image)));
+  }
+  // Raw-HTML blocks between other blocks, as an agent's README-style reply writes them.
+  const multilinePicture = `<picture>\n${image}\n</picture>`;
+  for (const [block, expected] of [
+    [multilinePicture, [true]],
+    [image, [true]],
+    [`${multilinePicture} caption`, [false]],
+    [`${multilinePicture}${multilinePicture}`, [false, false]],
+  ] as const) {
+    expect(standalone(`# Heading\n\n${block}\n\nParagraph`)).toEqual(expected);
+  }
+  expect(standalone(`<p align="center">${picture}</p>`)).toEqual([true]);
+  expect(standalone(`Inline ${picture} icon`)).toEqual([false]);
 });
 
 it.each([

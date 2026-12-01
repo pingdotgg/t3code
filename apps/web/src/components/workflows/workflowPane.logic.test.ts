@@ -18,7 +18,16 @@ describe("the pane beside a run", () => {
   it("reads back from the address only what it can, once", () => {
     expect(
       readWorkflowPane(
-        [issue, { kind: "issue" }, issue, transcript, { thread: "t1", env: 3 }, "x"],
+        [
+          issue,
+          { kind: "issue" },
+          issue,
+          transcript,
+          { thread: "t1", env: 3 },
+          { thread: " " },
+          { thread: "t2", env: " " },
+          "x",
+        ],
         "0",
       ),
     ).toEqual({ pane: [issue, transcript, { thread: "t1" }], tab: 0 });
