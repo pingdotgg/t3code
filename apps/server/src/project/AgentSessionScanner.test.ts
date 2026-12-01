@@ -3812,18 +3812,6 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
-  it.each([
-    ["a flag", "\u{1F1FA}\u{1F1F8}", 98],
-    ["a joined emoji", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", 97],
-  ])(
-    "never cuts %s in half when it names a thread after a long first line",
-    (_name, emoji, pad) => {
-      const prompt = `${"a".repeat(pad)}${emoji} and the rest of a long first line`;
-
-      expect(parseClaudeUserTurns([prompt])?.title).toBe("a".repeat(pad));
-    },
-  );
-
   it("keeps a Claude question after quoted output full of shell closing tags", () => {
     const prompt = `<bash-stdout>${"</bash-stdout><bash-stderr>".repeat(16_000)}</bash-stdout><bash-stderr></bash-stderr>\nWhy did this change?`;
 
@@ -4329,8 +4317,12 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe("Fix the flaky login test");
   });
 
-  it("does not split an emoji when shortening a long first message into a title", () => {
-    const prompt = `${"a".repeat(99)}🚀 then deploy`;
+  it.each([
+    ["an emoji", "🚀", 99],
+    ["a flag", "\u{1F1FA}\u{1F1F8}", 98],
+    ["a joined emoji", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", 97],
+  ])("does not split %s when shortening a long first message into a title", (_name, emoji, pad) => {
+    const prompt = `${"a".repeat(pad)}${emoji} then deploy`;
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4345,7 +4337,7 @@ describe("parseAgentSessionTranscript", () => {
       lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
     });
 
-    expect(thread?.title).toBe("a".repeat(99));
+    expect(thread?.title).toBe("a".repeat(pad));
   });
 
   it.each([
