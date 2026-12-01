@@ -42,6 +42,10 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
 } as const;
 
+/** What the agent reads when the user wrote to it while its card waited. */
+export const SECRET_REQUEST_USER_REPLIED_NOTE =
+  "The user sent a message instead of answering the card, so it closed. Read and answer their message first; ask again with a new clientRequestId only if the secret is still needed.";
+
 const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",
   not_found: "This secret request no longer exists.",

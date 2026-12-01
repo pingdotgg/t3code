@@ -29,6 +29,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
+  SECRET_REQUEST_USER_REPLIED_NOTE,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -1686,6 +1687,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         },
       ],
       contextTransfers: [],
+      messages: [],
       subagents,
     }) as unknown as OrchestrationV2ThreadProjection;
 
@@ -2096,6 +2098,70 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(yield* Ref.get(statuses), ["pending"]);
         yield* TestClock.adjust(Duration.millis(1));
         assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
+        assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
+
+  it.effect("ends a secret request when the user writes instead of answering", () =>
+    Effect.gen(function* () {
+      const pending = yield* Deferred.make<void>();
+      const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
+      const messages = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Ref.get(messages).pipe(
+              Effect.map(
+                (written) =>
+                  ({ ...parentProjection([]), turnItems: [], messages: written }) as never,
+              ),
+            ),
+          dispatch: (command) => {
+            if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
+            return Ref.update(statuses, (values) => [...values, command.secretStatus]).pipe(
+              Effect.andThen(Deferred.succeed(pending, undefined)),
+              Effect.as({} as never),
+            );
+          },
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const waiting = yield* service
+          .requestSecret(scope, { label: "Token", reason: "Connect the account." })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(pending);
+        yield* TestClock.adjust(Duration.seconds(5));
+        // A routine's prompt is not the user writing.
+        yield* Ref.set(messages, [
+          {
+            role: "user",
+            createdBy: "user",
+            scheduledTaskId: "task-1",
+            createdAt: DateTime.makeUnsafe(4_000),
+          },
+        ]);
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.deepEqual(yield* Ref.get(statuses), ["pending"]);
+        yield* Ref.update(messages, (written) => [
+          ...written,
+          { role: "user", createdBy: "user", createdAt: DateTime.makeUnsafe(9_000) },
+        ]);
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.deepEqual(yield* Fiber.join(waiting), {
+          status: "cancelled",
+          note: SECRET_REQUEST_USER_REPLIED_NOTE,
+        });
         assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),

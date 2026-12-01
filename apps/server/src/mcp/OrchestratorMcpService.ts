@@ -67,6 +67,7 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  SECRET_REQUEST_USER_REPLIED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -2863,15 +2864,17 @@ const make = Effect.gen(function* () {
         ),
       );
 
+      const askedAt = yield* DateTime.now;
       const answered = yield* Effect.acquireUseRelease(
         record("pending"),
         () =>
           Effect.gen(function* () {
             while (true) {
               const projection = yield* threadManagement
-                .getThreadRecords(threadId, ["runs", "turnItems"], {
+                .getThreadRecords(threadId, ["runs", "turnItems", "messages"], {
                   turnItemTypes: ["secret_request"],
-                  messageRoles: [],
+                  messageRoles: ["user"],
+                  recentMessageLimit: 3,
                 })
                 .pipe(
                   Effect.mapError((error) =>
@@ -2884,6 +2887,19 @@ const make = Effect.gen(function* () {
               const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
                 return item.secretStatus;
+              }
+              // The provider reads what the user typed only once this call returns, so a
+              // message from them ends the wait instead of sitting behind the card.
+              if (
+                projection.messages.some(
+                  (message) =>
+                    message.createdBy === "user" &&
+                    message.scheduledTaskId === undefined &&
+                    DateTime.isGreaterThan(message.createdAt, askedAt),
+                )
+              ) {
+                yield* record("cancelled");
+                return "user_replied" as const;
               }
               const current = projection.runs.find((candidate) => candidate.id === runId);
               if (
@@ -2933,6 +2949,9 @@ const make = Effect.gen(function* () {
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
+      if (status === "user_replied") {
+        return { status: "cancelled" as const, note: SECRET_REQUEST_USER_REPLIED_NOTE };
+      }
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests
