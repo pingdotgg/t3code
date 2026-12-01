@@ -351,6 +351,15 @@ const boxToolkitLayer = (thread: BoxThread) => {
           const laterDone = yield* Deferred.await(thread.laterFinished).pipe(
             Effect.timeoutOption(input.timeoutMs),
           );
+          // As the box does, a waiter that asks waits past the run for the thread's own task.
+          if (
+            Option.isSome(laterDone) &&
+            input.untilDelegatedWorkSettled === true &&
+            (yield* Ref.get(thread.nested))
+          ) {
+            yield* Deferred.succeed(thread.nestedWaiting, undefined);
+            yield* Deferred.await(thread.nestedSettled);
+          }
           // Settled, the thread's answer is the run queued behind it, once there is one.
           const queued =
             Option.isSome(laterDone) &&
@@ -3098,6 +3107,49 @@ it.effect("cancelling a queued follow-up task there cancels only its own run", (
       });
       const resumed = yield* box_.orchestrator.getThreadProjection(remoteId);
       expect(resumed.runs.find((run) => run.id === queuedSent.runId)?.status).toBe("cancelled");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a follow-up there ends with its own run, not when the thread's own task settles", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* a.remote.start();
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "Started a long review of my own.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+
+      // The thread there keeps its own long task running while the parent sends to it.
+      yield* Ref.set(thread.nested, true);
+      const followUp = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Also note the flaky test.",
+      });
+      const followUpId = (followUp.structuredContent as { taskId: NodeId }).taskId;
+      yield* Ref.set(thread.laterReply, "Noted.");
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+
+      const first = yield* Effect.raceFirst(
+        Deferred.await(thread.nestedWaiting).pipe(Effect.as("waiting there" as const)),
+        taskResult(a, followUpId).pipe(Effect.as("completed here" as const)),
+      );
+      expect(first).toBe("completed here");
+      expect(yield* taskResult(a, followUpId)).toMatchObject({
+        status: "completed",
+        result: "Noted.",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
