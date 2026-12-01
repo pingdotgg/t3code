@@ -85,9 +85,9 @@ export function htmlRenderReferencesEqual(left: HtmlRenderReference, right: Html
 // Use the taller neighboring measurement because breakpoints can select either height.
 function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, width: number) {
   const above = heights.findIndex(([measuredWidth]) => measuredWidth >= width);
-  const high = above === -1 ? heights.length - 1 : above;
-  const low = heights[high]![0] === width ? high : Math.max(0, high - 1);
-  return Math.max(heights[low]![1], heights[high]![1]);
+  if (above === -1) return heights[heights.length - 1]![1];
+  const low = heights[above]![0] === width ? above : Math.max(0, above - 1);
+  return Math.max(heights[low]![1], heights[above]![1]);
 }
 
 /**
@@ -172,6 +172,41 @@ const FIXED_COLORS = {
   },
 } as const;
 
+type Rgb = readonly [number, number, number];
+
+function parseHexColor(color: string): Rgb | undefined {
+  if (!/^#[0-9a-f]{6}$/iu.test(color)) return undefined;
+  const channel = (offset: number) => Number.parseInt(color.slice(offset, offset + 2), 16);
+  return [channel(1), channel(3), channel(5)];
+}
+
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((value) => {
+    const scaled = value / 255;
+    return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(a: Rgb, b: Rgb): number {
+  const [first, second] = [luminance(a), luminance(b)];
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+/** Moves `color` toward white or black until lines drawn with it reach WCAG's 3:1 on `background`. */
+function graphicColorOn(color: string, background: string): string {
+  const ink = parseHexColor(color);
+  const paper = parseHexColor(background);
+  if (ink === undefined || paper === undefined || contrastRatio(ink, paper) >= 3) return color;
+  const target = contrastRatio([255, 255, 255], paper) >= contrastRatio([0, 0, 0], paper) ? 255 : 0;
+  let mixed = ink;
+  for (let step = 1; step <= 20 && contrastRatio(mixed, paper) < 3; step += 1) {
+    const toward = (value: number) => Math.round(value + ((target - value) * step) / 20);
+    mixed = [toward(ink[0]), toward(ink[1]), toward(ink[2])];
+  }
+  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Uses app tokens, except --accent is the brand color rather than a neutral hover surface. */
 export function htmlRenderTheme(
   colors: ThemeColors,
@@ -179,6 +214,7 @@ export function htmlRenderTheme(
   fonts: HtmlRenderFonts = HTML_RENDER_DEFAULT_FONTS,
 ): HtmlRenderTheme {
   const fixed = FIXED_COLORS[appearance];
+  const accent = graphicColorOn(colors.accent, colors.canvas);
   return {
     appearance,
     variables: {
@@ -197,7 +233,7 @@ export function htmlRenderTheme(
       "--ring": colors.focus,
       "--primary": colors.messageAction,
       "--primary-foreground": colors.messageActionForeground,
-      "--accent": colors.accent,
+      "--accent": accent,
       "--accent-foreground": colors.accentForeground,
       "--accent-surface": colors.accentSurface,
       "--accent-surface-foreground": colors.accentSurfaceForeground,
@@ -213,7 +249,7 @@ export function htmlRenderTheme(
       "--info-foreground": fixed.infoForeground,
       "--code-background": colors.codeBackground,
       "--code-foreground": colors.codeForeground,
-      "--chart-1": colors.accent,
+      "--chart-1": accent,
       ...Object.fromEntries(fixed.chart.map((color, index) => [`--chart-${index + 2}`, color])),
       "--radius": "0.625rem",
       "--font-sans": fonts.sans,
@@ -428,13 +464,28 @@ export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `(function(){${openImageList
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
+function hasViewportMeta(markup: string): boolean {
+  for (const [, attrs = ""] of markup.matchAll(/<meta(?=[\s/])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi)) {
+    for (const [, attrName, doubleQuoted, singleQuoted, unquoted] of attrs.matchAll(
+      /([^\s"'/<=>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+    )) {
+      if (attrName?.toLowerCase() === "name") {
+        const value = doubleQuoted ?? singleQuoted ?? unquoted;
+        if (value?.toLowerCase() === "viewport") return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
 function bootstrapMarkup(markup: string): string {
   const dark = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");
   const light = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}${BASE_CSS}`;
   return [
     /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',
-    /<meta\s(?:[^"'<>]|"[^"]*"|'[^']*')*name\s*=\s*["']?viewport/i.test(markup)
+    hasViewportMeta(markup)
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,

@@ -494,6 +494,20 @@ describe("instance-scoped model selection", () => {
     });
   });
 
+  it("keeps an unavailable selection on an instance named constructor without model preferences", () => {
+    const providers = [
+      provider({
+        provider: ProviderDriverKind.make("opencode"),
+        instanceId: "constructor",
+        models: [],
+      }),
+    ];
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    expect(
+      getAppModelOptionsForInstance(settingsWithProviderInstances(), entry, "opencode/kimi-k3"),
+    ).toEqual([expect.objectContaining({ slug: "opencode/kimi-k3", isUnavailable: true })]);
+  });
+
   it("falls back from an explicit draft with a missing model on a static catalog", () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const driver = ProviderDriverKind.make("claudeAgent");
