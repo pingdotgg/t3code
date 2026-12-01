@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { externalMessageId } from "../orchestration-v2/ExternalHistory.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -160,6 +161,7 @@ export function importedThreadRows(input: {
   readonly createdAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
   readonly settled: boolean;
+  readonly lineage?: OrchestrationV2AppThread["lineage"];
 }): {
   readonly appThread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -182,7 +184,7 @@ export function importedThreadRows(input: {
       branchPullRequest: null,
       activeProviderThreadId: input.providerThreadId,
       historyOrigin: "v1_import",
-      lineage: {
+      lineage: input.lineage ?? {
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: threadId,
@@ -370,6 +372,7 @@ const make = Effect.gen(function* () {
             // A transcript can change after the import. A thread without runs holds only
             // imported history, so it takes the changed messages; record the transcript
             // only once the thread holds exactly its messages.
+            const liveSyncPrefix = externalMessageId(threadId, "");
             const current = yield* threadCommands.withLock(
               threadId,
               Effect.gen(function* () {
@@ -377,13 +380,21 @@ const make = Effect.gen(function* () {
                   "messages",
                   "runs",
                 ]);
+                // The live terminal sync appends to its own threads; rewriting slots would overwrite it.
+                if (stored.some((message) => message.id.startsWith(liveSyncPrefix))) {
+                  return "live-sync" as const;
+                }
                 const changed = thread.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
                     ? []
                     : messageEvents({ threadId, index, message }),
                 );
-                if (changed.length === 0 && stored.length === thread.messages.length) return true;
-                if (runs.length > 0 || stored.length > thread.messages.length) return false;
+                if (changed.length === 0 && stored.length === thread.messages.length) {
+                  return "current" as const;
+                }
+                if (runs.length > 0 || stored.length > thread.messages.length) {
+                  return "diverged" as const;
+                }
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
@@ -405,10 +416,14 @@ const make = Effect.gen(function* () {
                     })),
                   ),
                 });
-                return true;
+                return "current" as const;
               }),
             );
-            if (!current) return false;
+            if (current === "live-sync") {
+              importedThreadIds.add(threadId);
+              return null;
+            }
+            if (current === "diverged") return false;
             yield* persistRuntime;
             yield* runtimes.recordImportedTranscript({ threadId, source });
             importedThreadIds.add(threadId);

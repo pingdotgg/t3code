@@ -3378,6 +3378,135 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
   });
+
+  describe("resolveSessionCheckout", () => {
+    interface CheckoutRow {
+      readonly name: string;
+      readonly cwd: string;
+      readonly expected: {
+        readonly checkoutRoot: string;
+        readonly mainCheckout: string;
+        readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+      } | null;
+    }
+    const rows: ReadonlyArray<CheckoutRow> = [
+      {
+        name: "a main checkout root",
+        cwd: "main",
+        expected: { checkoutRoot: "main", mainCheckout: "main", worktree: null },
+      },
+      {
+        name: "a subdirectory of a main checkout",
+        cwd: "main/src/deep",
+        expected: { checkoutRoot: "main", mainCheckout: "main", worktree: null },
+      },
+      {
+        name: "a linked worktree root",
+        cwd: "wt",
+        expected: {
+          checkoutRoot: "wt",
+          mainCheckout: "main",
+          worktree: { path: "wt", branch: "feature/x" },
+        },
+      },
+      {
+        name: "a subdirectory of a linked worktree",
+        cwd: "wt/pkg",
+        expected: {
+          checkoutRoot: "wt",
+          mainCheckout: "main",
+          worktree: { path: "wt", branch: "feature/x" },
+        },
+      },
+      {
+        name: "a reftable linked worktree whose branch only git knows",
+        cwd: "rt",
+        expected: {
+          checkoutRoot: "rt",
+          mainCheckout: "main",
+          worktree: { path: "rt", branch: null },
+        },
+      },
+      {
+        name: "a linked worktree of a bare repository, which stands alone",
+        cwd: "bw",
+        expected: { checkoutRoot: "bw", mainCheckout: "bw", worktree: null },
+      },
+      { name: "a folder outside git", cwd: "plain", expected: null },
+      { name: "a folder whose .git file names no git directory", cwd: "broken", expected: null },
+      { name: "a folder that does not exist", cwd: "missing", expected: null },
+      ...(symlinksSupported
+        ? [
+            {
+              name: "a symlink to a subdirectory of a main checkout",
+              cwd: "alias",
+              expected: { checkoutRoot: "main", mainCheckout: "main", worktree: null },
+            },
+            {
+              name: "a symlink to a subdirectory of a linked worktree",
+              cwd: "wt-alias",
+              expected: {
+                checkoutRoot: "wt",
+                mainCheckout: "main",
+                worktree: { path: "wt", branch: "feature/x" },
+              },
+            },
+          ]
+        : []),
+    ];
+
+    it.effect.each(rows)("resolves $name", (row) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.realPath(yield* makeTempDir("t3code-session-checkout-"));
+        const at = (relative: string) => path.join(root, relative);
+        const write = (relative: string, contents: string) =>
+          fileSystem
+            .makeDirectory(path.dirname(at(relative)), { recursive: true })
+            .pipe(Effect.andThen(fileSystem.writeFileString(at(relative), contents)));
+        const linkedWorktree = (name: string, gitDirOwner: string, head: string) =>
+          Effect.gen(function* () {
+            const gitDir = at(`${gitDirOwner}/worktrees/${name}`);
+            yield* write(`${gitDirOwner}/worktrees/${name}/commondir`, "../..\n");
+            yield* write(`${gitDirOwner}/worktrees/${name}/HEAD`, head);
+            yield* write(`${name}/.git`, `gitdir: ${gitDir}\n`);
+          });
+
+        yield* write("main/.git/config", "[core]\n\tbare = false\n");
+        yield* fileSystem.makeDirectory(at("main/src/deep"), { recursive: true });
+        yield* linkedWorktree("wt", "main/.git", "ref: refs/heads/feature/x\n");
+        yield* fileSystem.makeDirectory(at("wt/pkg"), { recursive: true });
+        yield* linkedWorktree("rt", "main/.git", "ref: refs/heads/.invalid\n");
+        yield* write("bare.git/config", "[core]\n\tbare = true\n");
+        yield* linkedWorktree("bw", "bare.git", "ref: refs/heads/main\n");
+        yield* fileSystem.makeDirectory(at("plain"));
+        yield* write("broken/.git", "not a gitfile\n");
+        if (symlinksSupported) {
+          yield* fileSystem.symlink(at("main/src/deep"), at("alias"));
+          yield* fileSystem.symlink(at("wt/pkg"), at("wt-alias"));
+        }
+
+        const checkout = yield* AgentSessionScanner.resolveSessionCheckout(at(row.cwd));
+
+        expect(checkout).toEqual(
+          row.expected === null
+            ? null
+            : {
+                checkoutRoot: at(row.expected.checkoutRoot),
+                mainCheckout: at(row.expected.mainCheckout),
+                worktree:
+                  row.expected.worktree === null
+                    ? null
+                    : {
+                        path: at(row.expected.worktree.path),
+                        branch: row.expected.worktree.branch,
+                      },
+              },
+        );
+      }),
+    );
+  });
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(

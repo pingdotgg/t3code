@@ -988,6 +988,176 @@ function sameTranscriptIdentity(left: TranscriptIdentity, right: TranscriptIdent
   );
 }
 
+const statOptionOf = (fileSystem: FileSystem.FileSystem) => (target: string) =>
+  fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+
+const readTextOrEmpty = (fileSystem: FileSystem.FileSystem, filePath: string) =>
+  fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+
+/** The branch a HEAD file names; reftable repositories keep `.invalid` there. */
+const headBranchOf = (head: string) =>
+  /^ref: refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(head))?.[1] ?? null;
+
+interface GitFileAccess {
+  readonly path: Path.Path;
+  readonly stat: (target: string) => Effect.Effect<Option.Option<FileSystem.File.Info>>;
+  /** Contents by path, "" for a file that is missing or unreadable. */
+  readonly readFiles: (
+    filePaths: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyMap<string, string>>;
+}
+
+type GitIdentity =
+  | { readonly _tag: "Repository"; readonly git: AgentSessionProjectGit | null }
+  | {
+      readonly _tag: "Worktree";
+      readonly gitDir: string;
+      readonly mainCheckout: string | null;
+      readonly git: AgentSessionProjectGit | null;
+    }
+  | { readonly _tag: "NotGit" };
+
+/** Reads every directory's git identity in three phases of concurrent reads. */
+const readGitIdentitiesWith = Effect.fn("AgentSessionScanner.readGitIdentities")(function* (
+  access: GitFileAccess,
+  directories: ReadonlyArray<string>,
+) {
+  const { path, stat: statOption, readFiles: readGitFiles } = access;
+  const identities = new Map<string, GitIdentity>();
+  const repositories: Array<{
+    directory: string;
+    gitDir: string;
+    worktreeGitDir: string | null;
+  }> = [];
+  const pointers: Array<{ directory: string; gitPath: string }> = [];
+  for (const directory of directories) {
+    const gitPath = path.join(directory, ".git");
+    const gitStats = yield* statOption(gitPath);
+    if (Option.isNone(gitStats)) identities.set(directory, { _tag: "NotGit" });
+    else if (gitStats.value.type === "Directory") {
+      repositories.push({ directory, gitDir: gitPath, worktreeGitDir: null });
+    } else pointers.push({ directory, gitPath });
+  }
+
+  const pointerTexts = yield* readGitFiles(pointers.map(({ gitPath }) => gitPath));
+  const linkedWorktrees: Array<{ directory: string; gitDir: string }> = [];
+  for (const { directory, gitPath } of pointers) {
+    const target = parseGitfileTarget(pointerTexts.get(gitPath) ?? "");
+    if (target === undefined) {
+      identities.set(directory, { _tag: "NotGit" });
+      continue;
+    }
+    const gitDir = path.resolve(directory, target);
+    if (/[\\/]worktrees[\\/][^\\/]+[\\/]?$/.test(gitDir)) {
+      linkedWorktrees.push({ directory, gitDir });
+    } else repositories.push({ directory, gitDir, worktreeGitDir: null });
+  }
+
+  const commonDirTexts = yield* readGitFiles(
+    linkedWorktrees.map(({ gitDir }) => path.join(gitDir, "commondir")),
+  );
+  for (const { directory, gitDir } of linkedWorktrees) {
+    const commonDir = (commonDirTexts.get(path.join(gitDir, "commondir")) ?? "").trim();
+    if (commonDir.length === 0) {
+      identities.set(directory, { _tag: "Worktree", gitDir, mainCheckout: null, git: null });
+    } else
+      repositories.push({
+        directory,
+        gitDir: path.resolve(gitDir, commonDir),
+        worktreeGitDir: gitDir,
+      });
+  }
+
+  const configTexts = yield* readGitFiles(
+    repositories.map(({ gitDir }) => path.join(gitDir, "config")),
+  );
+  for (const { directory, gitDir, worktreeGitDir } of repositories) {
+    const configText = configTexts.get(path.join(gitDir, "config")) ?? "";
+    const originUrl = parseOriginUrlFromGitConfig(configText);
+    const git: AgentSessionProjectGit = {
+      remoteKey:
+        originUrl === null ? null : sourceControlDefinitions.repositoryKeyFromRemote(originUrl),
+      repository: repositoryPathFromRemoteUrl(originUrl),
+    };
+    // Bare repositories have no main checkout, so offer their linked worktrees independently.
+    if (worktreeGitDir !== null && !isBareGitConfig(configText)) {
+      identities.set(directory, {
+        _tag: "Worktree",
+        gitDir: worktreeGitDir,
+        // Only a common dir named .git sits inside its main checkout, and an
+        // unreadable config can't rule out a bare repository.
+        mainCheckout:
+          configText.length > 0 && path.basename(gitDir) === ".git" ? path.dirname(gitDir) : null,
+        git,
+      });
+      continue;
+    }
+    identities.set(directory, { _tag: "Repository", git });
+  }
+  return identities;
+});
+
+/** Where a session's working directory sits in git, from `.git` entries alone (no git process). */
+export interface SessionCheckout {
+  /** Real path of the git checkout holding the directory: the main checkout or a linked worktree root. */
+  readonly checkoutRoot: string;
+  /** Real path of the repository's main checkout; equals checkoutRoot outside a linked worktree. */
+  readonly mainCheckout: string;
+  readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+}
+
+/**
+ * The checkout holding `cwd`, or null outside git or when its `.git` cannot be read. A linked
+ * worktree of a bare repository is a checkout of its own, as the scanner counts it.
+ */
+export const resolveSessionCheckout = Effect.fn("AgentSessionScanner.resolveSessionCheckout")(
+  function* (cwd: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stat = statOptionOf(fileSystem);
+    const access: GitFileAccess = {
+      path,
+      stat,
+      readFiles: (filePaths) =>
+        Effect.forEach(
+          Array.from(new Set(filePaths)),
+          (filePath) =>
+            readTextOrEmpty(fileSystem, filePath).pipe(
+              Effect.map((contents) => [filePath, contents] as const),
+            ),
+          { concurrency: GIT_FILE_READ_CONCURRENCY },
+        ).pipe(Effect.map((entries) => new Map(entries))),
+    };
+
+    const realCwd = yield* fileSystem.realPath(cwd).pipe(Effect.option);
+    if (Option.isNone(realCwd)) return null;
+    let checkoutRoot = realCwd.value;
+    while (Option.isNone(yield* stat(path.join(checkoutRoot, ".git")))) {
+      const parent = path.dirname(checkoutRoot);
+      if (parent === checkoutRoot) return null;
+      checkoutRoot = parent;
+    }
+    const identity = (yield* readGitIdentitiesWith(access, [checkoutRoot])).get(checkoutRoot);
+    if (identity === undefined || identity._tag === "NotGit") return null;
+    if (identity._tag === "Repository") {
+      return { checkoutRoot, mainCheckout: checkoutRoot, worktree: null };
+    }
+
+    const headPath = path.join(identity.gitDir, "HEAD");
+    const branch = headBranchOf((yield* access.readFiles([headPath])).get(headPath) ?? "");
+    const declaredMain = identity.mainCheckout;
+    const mainCheckout =
+      declaredMain === null
+        ? checkoutRoot
+        : yield* fileSystem.realPath(declaredMain).pipe(Effect.orElseSucceed(() => declaredMain));
+    return {
+      checkoutRoot,
+      mainCheckout,
+      worktree: { path: checkoutRoot, branch: branch === ".invalid" ? null : branch },
+    };
+  },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1043,8 +1213,7 @@ export const make = Effect.gen(function* () {
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
 
-  const statOption = (target: string) =>
-    fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
+  const statOption = statOptionOf(fileSystem);
 
   const transcriptChunkReader = Effect.fn("AgentSessionScanner.transcriptChunkReader")(function* (
     file: FileSystem.File,
@@ -1118,7 +1287,7 @@ export const make = Effect.gen(function* () {
       (filePath) => {
         // No privacy prompts or FIFOs to block open() here.
         if (isWindows) {
-          return fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+          return readTextOrEmpty(fileSystem, filePath);
         }
         if ((blockedGitFilePaths.get(filePath) ?? 0) > now) return Effect.succeed("");
         blockedGitFilePaths.delete(filePath);
@@ -1149,92 +1318,8 @@ export const make = Effect.gen(function* () {
     return new Map(unique.map((filePath, index) => [filePath, contents[index]!]));
   });
 
-  /** Reads every directory's git identity in three phases of concurrent reads. */
-  const readGitIdentities = Effect.fn("AgentSessionScanner.readGitIdentities")(function* (
-    directories: ReadonlyArray<string>,
-  ) {
-    type GitIdentity =
-      | { readonly _tag: "Repository"; readonly git: AgentSessionProjectGit | null }
-      | {
-          readonly _tag: "Worktree";
-          readonly gitDir: string;
-          readonly mainCheckout: string | null;
-          readonly git: AgentSessionProjectGit | null;
-        }
-      | { readonly _tag: "NotGit" };
-    const identities = new Map<string, GitIdentity>();
-    const repositories: Array<{
-      directory: string;
-      gitDir: string;
-      worktreeGitDir: string | null;
-    }> = [];
-    const pointers: Array<{ directory: string; gitPath: string }> = [];
-    for (const directory of directories) {
-      const gitPath = path.join(directory, ".git");
-      const gitStats = yield* statOption(gitPath);
-      if (Option.isNone(gitStats)) identities.set(directory, { _tag: "NotGit" });
-      else if (gitStats.value.type === "Directory") {
-        repositories.push({ directory, gitDir: gitPath, worktreeGitDir: null });
-      } else pointers.push({ directory, gitPath });
-    }
-
-    const pointerTexts = yield* readGitFiles(pointers.map(({ gitPath }) => gitPath));
-    const linkedWorktrees: Array<{ directory: string; gitDir: string }> = [];
-    for (const { directory, gitPath } of pointers) {
-      const target = parseGitfileTarget(pointerTexts.get(gitPath) ?? "");
-      if (target === undefined) {
-        identities.set(directory, { _tag: "NotGit" });
-        continue;
-      }
-      const gitDir = path.resolve(directory, target);
-      if (/[\\/]worktrees[\\/][^\\/]+[\\/]?$/.test(gitDir)) {
-        linkedWorktrees.push({ directory, gitDir });
-      } else repositories.push({ directory, gitDir, worktreeGitDir: null });
-    }
-
-    const commonDirTexts = yield* readGitFiles(
-      linkedWorktrees.map(({ gitDir }) => path.join(gitDir, "commondir")),
-    );
-    for (const { directory, gitDir } of linkedWorktrees) {
-      const commonDir = (commonDirTexts.get(path.join(gitDir, "commondir")) ?? "").trim();
-      if (commonDir.length === 0) {
-        identities.set(directory, { _tag: "Worktree", gitDir, mainCheckout: null, git: null });
-      } else
-        repositories.push({
-          directory,
-          gitDir: path.resolve(gitDir, commonDir),
-          worktreeGitDir: gitDir,
-        });
-    }
-
-    const configTexts = yield* readGitFiles(
-      repositories.map(({ gitDir }) => path.join(gitDir, "config")),
-    );
-    for (const { directory, gitDir, worktreeGitDir } of repositories) {
-      const configText = configTexts.get(path.join(gitDir, "config")) ?? "";
-      const originUrl = parseOriginUrlFromGitConfig(configText);
-      const git: AgentSessionProjectGit = {
-        remoteKey:
-          originUrl === null ? null : sourceControlDefinitions.repositoryKeyFromRemote(originUrl),
-        repository: repositoryPathFromRemoteUrl(originUrl),
-      };
-      // Bare repositories have no main checkout, so offer their linked worktrees independently.
-      if (worktreeGitDir !== null && !isBareGitConfig(configText)) {
-        identities.set(directory, {
-          _tag: "Worktree",
-          gitDir: worktreeGitDir,
-          // Only a common dir named .git sits inside its main checkout, and an
-          // unreadable config can't rule out a bare repository.
-          mainCheckout:
-            configText.length > 0 && path.basename(gitDir) === ".git" ? path.dirname(gitDir) : null,
-          git,
-        });
-        continue;
-      }
-      identities.set(directory, { _tag: "Repository", git });
-    }
-    return identities;
-  });
+  const readGitIdentities = (directories: ReadonlyArray<string>) =>
+    readGitIdentitiesWith({ path, stat: statOption, readFiles: readGitFiles }, directories);
 
   /** Maps each directory to the project it counts toward: a linked worktree counts toward its main checkout. */
   const resolveDirectoryProjects = Effect.fn("AgentSessionScanner.resolveDirectoryProjects")(
@@ -2253,7 +2338,7 @@ export const make = Effect.gen(function* () {
       if (gitDir !== null) {
         const headPath = path.join(gitDir, "HEAD");
         const head = (yield* readGitFiles([headPath])).get(headPath) ?? "";
-        let branch = /^ref: refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(head))?.[1] ?? null;
+        let branch = headBranchOf(head);
         // Reftable repositories keep this placeholder in HEAD, so only Git knows the branch.
         if (branch === ".invalid") {
           const result = yield* processRunner
