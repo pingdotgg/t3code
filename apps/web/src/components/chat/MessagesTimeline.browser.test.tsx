@@ -2443,42 +2443,26 @@ describe("MessagesTimeline attachments", () => {
     styleChanges: [],
     regionCount: 1,
   };
-  it.each([
-    { label: "alone", text: "", records: [] },
-    {
-      label: "beside a screenshotless annotation",
-      text: `Review this sidebar\n\n${formatComposerContextReference(annotation)}`,
-      records: [annotation],
-    },
-  ])(
-    "shows an attached image whose file name starts with preview-annotation- $label",
-    async ({ text, records }) => {
-      const name = "preview-annotation-mockup.png";
-      const src =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-      await using screen = await renderTimeline([
-        message(text, {
-          attachments: [
-            {
-              type: "image",
-              id: "shot",
-              name,
-              mimeType: "image/png",
-              sizeBytes: 70,
-              previewUrl: src,
-            },
-          ],
-          ...(records.length > 0 ? { context: { version: 1, records } } : {}),
-        }),
-      ]);
-      await vi.waitFor(() => expect(screen.buttons(`Preview ${name}`)).toHaveLength(1));
-      await expect.element(screen.getByRole("img", { name })).toBeVisible();
-      if (records.length > 0) {
-        await click(screen.button(/^Preview annotation,/));
-        await expect.element(page.getByText("Screenshot unavailable")).toBeVisible();
-      }
-    },
-  );
+  it("shows an attached image whose file name starts with preview-annotation-", async () => {
+    const name = "preview-annotation-1.png";
+    const src =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    await using screen = await renderTimeline([
+      message("", {
+        attachments: [
+          {
+            type: "image",
+            id: "shot",
+            name,
+            mimeType: "image/png",
+            sizeBytes: 70,
+            previewUrl: src,
+          },
+        ],
+      }),
+    ]);
+    await expect.element(screen.getByRole("img", { name })).toBeVisible();
+  });
 
   const legacyAnnotationText = [
     "Review this sidebar",
@@ -2506,6 +2490,13 @@ describe("MessagesTimeline attachments", () => {
       name: "preview-annotation-sidebar.png",
       legacy: true,
       inAnnotation: true,
+    },
+    {
+      label: "keeps a preview-annotation- upload beside a screenshotless annotation in the gallery",
+      screenshotContextId: undefined,
+      name: "preview-annotation-mockup.png",
+      legacy: false,
+      inAnnotation: false,
     },
     {
       label: "keeps an upload named after a screenshotless annotation in the gallery",
