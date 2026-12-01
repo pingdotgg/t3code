@@ -434,34 +434,50 @@ describe("useQueuedRunEdit", () => {
   );
 
   it.each([
-    { result: "Success", removed: true },
-    { result: "Failure", removed: false },
-  ] as const)("moving an edit to the stash after a $result cancel", async ({ result, removed }) => {
-    const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: result });
-    const composer: ComposerRefs = {
-      promptRef: { current: "changed" },
-      composerRef: { current: null },
-    };
-    await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
-    await beginChangedEdit(hook);
-    const editTarget = requireHook(hook).draftTarget;
+    { result: "Success", replaced: false, moved: true, cleared: 1, editing: false },
+    { result: "Failure", replaced: false, moved: false, cleared: 0, editing: true },
+    // The edit was cancelled and begun again while the cancel was in flight.
+    { result: "Success", replaced: true, moved: true, cleared: 0, editing: true },
+  ] as const)(
+    "moving an edit to the stash after a $result cancel (replaced: $replaced)",
+    async ({ result, replaced, moved, cleared, editing }) => {
+      const { hook } = setup();
+      let settleCancel = (_value: { readonly _tag: "Success" | "Failure" }) => {};
+      mocks.cancelQueuedRun.mockImplementation(
+        () => new Promise((resolve) => (settleCancel = resolve)),
+      );
+      const composer: ComposerRefs = {
+        promptRef: { current: "changed" },
+        composerRef: { current: null },
+      };
+      await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
+      await beginChangedEdit(hook);
+      const editTarget = requireHook(hook).draftTarget;
+      const move = { stash: vi.fn(() => true), clearComposer: vi.fn() };
 
-    let moved: boolean | undefined;
-    await act(async () => {
-      moved = await requireHook(hook).removeEditedRun();
-    });
+      let removal: Promise<boolean> | undefined;
+      await act(() => {
+        removal = requireHook(hook).removeEditedRun(move);
+      });
+      if (replaced) {
+        await act(() => requireHook(hook).cancelEdit());
+        await beginChangedEdit(hook);
+      }
+      await act(() => settleCancel({ _tag: result }));
 
-    expect(moved).toBe(removed);
-    expect(requireHook(hook).isEditing).toBe(!removed);
-    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
-      removed ? undefined : "changed",
-    );
-    expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
-      environmentId: THREAD_A.environmentId,
-      input: { threadId: THREAD_A.threadId, runId: RUN },
-    });
-  });
+      expect(await removal).toBe(moved);
+      expect(move.stash).toHaveBeenCalledTimes(moved ? 1 : 0);
+      expect(move.clearComposer).toHaveBeenCalledTimes(cleared);
+      expect(requireHook(hook).isEditing).toBe(editing);
+      expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+        editing ? "changed" : undefined,
+      );
+      expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
+        environmentId: THREAD_A.environmentId,
+        input: { threadId: THREAD_A.threadId, runId: RUN },
+      });
+    },
+  );
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
     const { hook } = setup();

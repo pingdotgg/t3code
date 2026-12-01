@@ -273,7 +273,13 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
     },
   };
   const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn(async () => true);
+  const onMovedToStash = vi.fn(
+    async (move: { readonly stash: () => boolean; readonly clearComposer: () => void }) => {
+      const stashed = move.stash();
+      if (stashed) move.clearComposer();
+      return stashed;
+    },
+  );
   await using _screen = await render(
     <Harness
       input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
@@ -303,7 +309,13 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn(async () => true);
+  const onMovedToStash = vi.fn(
+    async (move: { readonly stash: () => boolean; readonly clearComposer: () => void }) => {
+      const stashed = move.stash();
+      if (stashed) move.clearComposer();
+      return stashed;
+    },
+  );
   await using _screen = await render(
     <Harness
       input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
