@@ -29,6 +29,7 @@ import {
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
+import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
@@ -471,7 +472,7 @@ const HTML_PREVIEW_MAX_CHARS = 500;
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: location.href,
+    pageUrl: withoutPreviewAssetToken(location.href),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
@@ -1896,7 +1897,7 @@ function startAnnotation(
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: location.href,
+          pageUrl: withoutPreviewAssetToken(location.href),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,

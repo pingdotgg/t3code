@@ -234,3 +234,15 @@ it("drops a straddling surrogate pair when falling back to outerHTML preview", a
   expect(card.outerHTML.charCodeAt(499)).toBe(0xd83d);
   expect((await pickAndAttach(card))?.htmlPreview).toBe(card.outerHTML.slice(0, 499));
 });
+
+it("records an opened file's page without its signed asset token", async () => {
+  using _restore = { [Symbol.dispose]: () => history.replaceState(null, "", "/") };
+  history.replaceState(null, "", "/api/assets/eyJ2.c2ln/site/index.html");
+  const card = document.body.appendChild(document.createElement("div"));
+  const element = await pickAndAttach(card);
+  const [, annotation] =
+    ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
+  const pageUrl = `${location.origin}/api/assets/site/index.html`;
+  expect((annotation as PreviewAnnotationPayload).pageUrl).toBe(pageUrl);
+  expect(element?.pageUrl).toBe(pageUrl);
+});
