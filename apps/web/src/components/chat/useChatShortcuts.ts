@@ -30,6 +30,8 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.toggleMaximized",
 ]);
 
+// Composer popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
+// the embedded pane that last took focus or a pointer press owns them instead.
 let popupOwner: Element | null = null;
 const embeddedPanes = new Set<Element>();
 
