@@ -8,6 +8,26 @@ final class T3LayoutMetricsView: ExpoView {
   private var lastMetrics: NSDictionary?
   private var hasHinge: Bool? = false
 
+  // A hinge is a property of the device model, so every view shares the first answer. A model
+  // without one is saved, because learning that costs `assumeNoHingeIfSilent`'s wait.
+  private static let noHingeModelKey = "T3LayoutMetrics.noHingeModel"
+  private static let model: String = {
+    var info = utsname()
+    uname(&info)
+    return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+  }()
+  private static var knownHasHinge: Bool? =
+    UserDefaults.standard.string(forKey: noHingeModelKey) == model ? false : nil
+
+  private static func remember(hasHinge: Bool) {
+    knownHasHinge = hasHinge
+    if hasHinge {
+      UserDefaults.standard.removeObject(forKey: noHingeModelKey)
+    } else {
+      UserDefaults.standard.set(model, forKey: noHingeModelKey)
+    }
+  }
+
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     isUserInteractionEnabled = false
@@ -25,6 +45,7 @@ final class T3LayoutMetricsView: ExpoView {
         let hasHinge = self.hasHinge == true || update.hinge != nil
         guard self.hasHinge != hasHinge else { return }
         self.hasHinge = hasHinge
+        if hasHinge, Self.knownHasHinge != true { Self.remember(hasHinge: true) }
         self.publishMetrics()
       })
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (view: T3LayoutMetricsView, _: UITraitCollection) in
@@ -45,9 +66,12 @@ final class T3LayoutMetricsView: ExpoView {
   /// an ordinary iPhone never publishes and the navigator never attaches.
   private func assumeNoHingeIfSilent() {
     guard window != nil, hasHinge == nil else { return }
+    hasHinge = Self.knownHasHinge
+    guard hasHinge == nil else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
       guard let self, self.window != nil, self.hasHinge == nil else { return }
-      self.hasHinge = false
+      if Self.knownHasHinge == nil { Self.remember(hasHinge: false) }
+      self.hasHinge = Self.knownHasHinge
       self.publishMetrics()
     }
   }
