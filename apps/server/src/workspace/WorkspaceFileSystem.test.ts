@@ -388,6 +388,39 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("reads files whose native realpath fails, as on rclone WinFsp drives", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "# Notes\n");
+        yield* writeTextFile(outsideDir, "report.md", "# Report\n");
+        const native = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const realpath = vi
+          .mocked(NodeFSP.realpath)
+          .mockClear()
+          .mockRejectedValue(
+            Object.assign(new Error("UNKNOWN: unknown error, realpath"), { code: "UNKNOWN" }),
+          );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => realpath.mockImplementation(native.realpath)),
+        );
+
+        const relative = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
+        const absolute = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: path.join(outsideDir, "report.md"),
+        });
+
+        expect(relative.contents).toBe("# Notes\n");
+        expect(absolute.contents).toBe("# Report\n");
+        expect(realpath).toHaveBeenCalled();
+      }),
+    );
+
     it.effect.each(["~/.claude/CLAUDE.md", "~\\.claude/CLAUDE.md"])(
       "reads %s from the server home outside the workspace",
       (relativePath) =>

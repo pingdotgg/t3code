@@ -15,6 +15,25 @@ const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+// Deleting the last entry closes the menu before the held key stops repeating.
+function suppressHeldBackspace(composerForm: HTMLFormElement | null) {
+  const heldKey = new AbortController();
+  const capture = { capture: true, signal: heldKey.signal };
+  const onBackspace = (event: KeyboardEvent) => {
+    if (event.key !== "Backspace") return;
+    // A fresh press also clears the listener if the browser missed the keyup.
+    if (event.type === "keyup" || !event.repeat) {
+      heldKey.abort();
+      return;
+    }
+    if (!(event.target instanceof Node && composerForm?.contains(event.target))) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("keydown", onBackspace, capture);
+  window.addEventListener("keyup", onBackspace, capture);
+}
+
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
@@ -76,6 +95,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
+  const focusBeforeOpenRef = useRef<HTMLElement | null>(null);
 
   // Both listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
@@ -108,10 +128,13 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.preventDefault();
       event.stopPropagation();
       onClose();
+      const focusBeforeOpen = focusBeforeOpenRef.current;
+      if (focusBeforeOpen?.isConnected) focusBeforeOpen.focus({ preventScroll: true });
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (entries.length === 0) return;
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
       event.preventDefault();
       event.stopPropagation();
       const currentIndex = entries.findIndex((entry) => entry.id === highlightedEntry?.id);
@@ -128,11 +151,22 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      // Let buttons inside the drawer handle Enter natively instead of restoring.
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) {
+        // A focused restore button would otherwise fire its native click.
+        if (
+          target instanceof Element &&
+          drawer.contains(target) &&
+          target.closest("[data-stash-restore]")
+        ) {
+          event.preventDefault();
+        }
+        return;
+      }
+      // Enter on a restore button follows the highlight, which can move without focus.
       if (
         drawer.contains(target) &&
         target instanceof Element &&
-        target.closest("button[aria-label]")
+        target.closest("button[aria-label]:not([data-stash-restore])")
       ) {
         return;
       }
@@ -146,6 +180,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
+      suppressHeldBackspace(composerFormRef.current);
       onDelete(highlightedEntry);
     }
   });
@@ -154,6 +190,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     const active = document.activeElement;
     if (!drawer || !active || active === document.body || drawer.contains(active)) return;
+    // StrictMode replays this effect after focus has moved, so keep the first opener.
+    if (active instanceof HTMLElement && !focusBeforeOpenRef.current) {
+      focusBeforeOpenRef.current = active;
+    }
     if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
       return;
     }

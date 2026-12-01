@@ -27,6 +27,7 @@ describe("a leading byte-order mark", () => {
     ["angled Windows path destinations", render, "Open [app](<C:\\work\\app.ts>) now"],
     ["image paragraphs", render, "Caption\n![shot](https://example.com/a.png)"],
     ["file embeds", embed, "See ![doc](files/report.pdf) now"],
+    ["CJK-bounded autolinks", render, "参考链接：https://example.com/a"],
     ["text direction", markdownWithTextDirection, "Hello مرحبا بالعالم كيف حالك\n\nOK مرحبا بكم"],
   ])("leaves %s where they are", (_name, transform, markdown) => {
     expect(transform(markdown)).not.toBe(markdown);
@@ -43,5 +44,47 @@ describe("a leading byte-order mark", () => {
       { children: [{ type: "text", value: "b" }] },
     ]);
     expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${rendered}`);
+  });
+});
+
+describe("bare URLs next to CJK text", () => {
+  it.each([
+    [
+      "参考链接：https://github.com/pingdotgg/t3code",
+      "参考链接：<https://github.com/pingdotgg/t3code>",
+    ],
+    ["（https://github.com/pingdotgg/t3code）", "（<https://github.com/pingdotgg/t3code>）"],
+    [
+      "详见 https://github.com/pingdotgg/t3code，这里有说明",
+      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+    ],
+    ["见https://example.com/a?b=1。", "见<https://example.com/a?b=1>。"],
+    [
+      "**https://example.com**，和 https://a.com，https://b.com",
+      "**https://example.com**，和 <https://a.com>，<https://b.com>",
+    ],
+    [
+      "| 链接 |\n| - |\n| 见：https://example.com |",
+      "| 链接 |\n| - |\n| 见：<https://example.com> |",
+    ],
+  ])("are wrapped for the native renderer: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "Control: see https://github.com/pingdotgg/t3code here",
+    "中文 https://example.com 中文",
+    "参考：<https://example.com>",
+    "参考：[link](https://example.com)",
+    "参考：`https://example.com`",
+    "参考：www.example.com",
+    "$参考：https://example.com$",
+    "$$\n参考：https://example.com\n$$",
+    "| 价格 |\n| - |\n| $参考：https://example.com$ |",
+    "\\(\\text{参考：https://example.com } + x\\)",
+    "\\[\\text{参考：https://example.com } + x\\]",
+    "\\[\n\\text{参考：https://example.com } + x\n\\]",
+  ])("are left alone when md4c already decides them: %s", (markdown) => {
+    expect(render(markdown)).toBe(markdown);
   });
 });
