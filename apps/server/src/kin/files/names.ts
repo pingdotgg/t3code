@@ -66,5 +66,10 @@ export const fileNameOf = (title: string, extension: string) => {
 /** `Brief.md` taken: `Brief (2).md`, then `(3)`, keeping the extension. */
 export const numbered = (name: string, n: number) => {
   const dot = name.lastIndexOf(".");
-  return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  const suffix = ` (${n})${extension}`;
+  let cut = stem;
+  while (cut.length > 0 && new TextEncoder().encode(`${cut}${suffix}`).length > NAME_BYTES)
+    cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}${suffix}`;
 };

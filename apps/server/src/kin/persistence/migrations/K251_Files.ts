@@ -18,6 +18,7 @@ export default Effect.gen(function* () {
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
     audience TEXT CHECK (audience IN ('team', 'owners')),
+    owners_only INTEGER NOT NULL DEFAULT 0 CHECK (owners_only IN (0, 1)),
     role TEXT,
     record_id TEXT,
     source_key TEXT,

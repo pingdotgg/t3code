@@ -81,6 +81,8 @@ export const KinFileItem = Schema.Struct({
 export type KinFileItem = typeof KinFileItem.Type;
 
 export const KIN_FILES_TRASH_DAYS = 30;
+/** Where a file's bytes are fetched: `${KIN_FILES_ROUTE}/<org>/<file id>`, never a shared link. */
+export const KIN_FILES_ROUTE = "/api/kin/files";
 
 export const KinFilesListInput = Schema.Struct({
   orgId: KinOrgId,
@@ -108,10 +110,13 @@ export type KinFilesGetInput = typeof KinFilesGetInput.Type;
 export const KinFilesGetResult = Schema.Struct({
   item: KinFileItem,
   path: Schema.Array(KinFileStep),
-  /** Its bytes, opened through the asset route as any Kin file is; absent for a folder. */
+  /**
+   * Its bytes: `url` is a path on this host under KIN_FILES_ROUTE, fetched with the reader's own
+   * session (cookie, or the device's token), checked on every fetch and always a download.
+   */
   open: Schema.optional(
     Schema.Struct({
-      attachmentId: KinTrimmedText,
+      url: KinTrimmedText,
       name: KinTrimmedText,
       mimeType: KinTrimmedText,
       bytes: NonNegativeInt,
@@ -236,7 +241,8 @@ export const KinFileOp = Schema.Literals([
 export type KinFileOp = typeof KinFileOp.Type;
 /** One line of Activity: "Finance moved Brief.md to Clients › Harbourline · 14:02 · Undo". */
 export const KinFileChange = Schema.Struct({
-  seq: PositiveInt,
+  /** This line's handle, and the cursor for the page after it; it carries no count. */
+  id: KinTrimmedText,
   batchId: KinTrimmedText,
   at: IsoDateTime,
   by: KinFileBy,
@@ -256,8 +262,8 @@ export const KinFilesActivityInput = Schema.Struct({
   /** Only changes to this folder's own items. */
   folderId: Schema.optional(KinFileId),
   who: Schema.optional(Schema.Literals(["everyone", "agents", "people"])),
-  /** Older than this line, for the next page. */
-  before: Schema.optional(PositiveInt),
+  /** Older than the line with this id, for the next page. */
+  before: Schema.optional(KinTrimmedText),
   limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(200))),
 });
 export type KinFilesActivityInput = typeof KinFilesActivityInput.Type;

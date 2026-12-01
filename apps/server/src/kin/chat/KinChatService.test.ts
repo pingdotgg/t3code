@@ -795,7 +795,8 @@ describe("KinChatService", () => {
             'read', ${billPhotoPreviewId(file)})`;
       assert.strictEqual(yield* read(session, membersFile), "served");
       assert.strictEqual(yield* read(memberSession, ownersFile), "refused");
-      // A file in Files opens by its restore copy for whoever may open it there, and no one else.
+      // A file in Files never opens by a shared asset link, not even for the owner: its bytes go
+      // only through Files' own route, to the requester's own session (`files/http.test.ts`).
       yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${memberId}`;
       yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
           audience, sha256, created_at, changed_at, changed_by_kind)
@@ -814,10 +815,8 @@ describe("KinChatService", () => {
           yield* read(memberSession, moneyCopy),
           yield* read(session, moneyCopy),
         ],
-        ["served", "refused", "served"],
+        ["refused", "refused", "refused"],
       );
-      yield* sql`UPDATE kin_files SET trashed_at = 1, trashed_by_kind = 'system' WHERE file_id = 'F-3'`;
-      assert.strictEqual(yield* read(memberSession, teamCopy), "refused");
       const preview = billPhotoPreviewId(ownersFile)!;
       assert.strictEqual(yield* read(session, preview), "served");
       yield* sql`WITH RECURSIVE history(n) AS (

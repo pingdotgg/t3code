@@ -11,7 +11,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { accessSql } from "../people/KinAccess.ts";
-import { teamVisible } from "../work/teamView.ts";
+import {
+  docVersionSeen,
+  type KinViewer,
+  seenBy,
+  teamVisible,
+  viewerOfPeople,
+} from "../work/teamView.ts";
 import { MAX_DEPTH } from "./names.ts";
 
 // Who may open each folder and file, from stored rows alone: Files, a mention in chat and the
@@ -47,6 +53,8 @@ export type Row = {
   readonly parentId: string | null;
   readonly name: string;
   readonly audience: Audience;
+  /** Kin keeps it to the owners wherever it goes: Money, From mail and what Kin files there. */
+  readonly ownersOnly: number;
   readonly role: string | null;
   readonly recordId: string | null;
   readonly docKey: string | null;
@@ -63,7 +71,7 @@ export type Row = {
   readonly trashedById: string | null;
 };
 const ROW = `f.file_id AS "fileId", f.serial, f.kind, f.parent_id AS "parentId", f.name,
-  f.audience, f.role, f.record_id AS "recordId",
+  f.audience, f.owners_only AS "ownersOnly", f.role, f.record_id AS "recordId",
   (SELECT d.key FROM kin_records d WHERE d.org_id = f.org_id AND d.record_id = f.record_id) AS "docKey",
   f.doc_version AS "docVersion", f.sha256, f.bytes, f.mime_type AS "mimeType", f.untrusted,
   f.changed_at AS "changedAt", f.changed_by_kind AS "changedByKind", f.changed_by_id AS "changedById",
@@ -154,7 +162,11 @@ export const viewerOf = Effect.fn("KinFiles.viewerOf")(function* (
     ? ALL
     : ({ all: false, people: people.filter((person) => !person.owner) } satisfies Viewer);
 });
-/** Which client and project entries behind role folders each person sees. */
+/**
+ * Which entries each person sees: the clients and projects behind role folders, and each
+ * mirrored doc by its reach in Docs now (the doc and its latest version). The mirror runs after
+ * the fact, so a doc made private in Docs is closed in Files at once, whatever the index says.
+ */
 export const recordsSeen = Effect.fn("KinFiles.recordsSeen")(function* (
   orgId: KinOrgId,
   viewer: Viewer,
@@ -162,10 +174,31 @@ export const recordsSeen = Effect.fn("KinFiles.recordsSeen")(function* (
 ) {
   const seen = new Map<string, ReadonlySet<string>>();
   if (viewer.all) return seen;
-  const records = [...new Set([...rows].flatMap((row) => roleRecord(row.role) ?? []))];
-  for (const person of viewer.people)
-    seen.set(person.personId, yield* teamVisible(orgId, person.personId, records));
+  const all = [...rows];
+  const records = [...new Set(all.flatMap((row) => roleRecord(row.role) ?? []))];
+  const docs = [...new Set(all.flatMap((row) => (row.recordId === null ? [] : [row.recordId])))];
+  for (const person of viewer.people) {
+    const set = new Set(yield* teamVisible(orgId, person.personId, records));
+    for (const id of yield* docsSeen(orgId, person.personId, docs)) set.add(id);
+    seen.set(person.personId, set);
+  }
   return seen;
+});
+const docsSeen = Effect.fn("KinFiles.docsSeen")(function* (
+  orgId: KinOrgId,
+  personId: KinPersonId,
+  recordIds: ReadonlyArray<string>,
+) {
+  if (recordIds.length === 0) return [];
+  const sql = yield* SqlClient.SqlClient;
+  const reader: KinViewer = viewerOfPeople([personId]);
+  const rows = yield* sql<{ recordId: string }>`SELECT r.record_id AS "recordId" FROM kin_records r
+    JOIN kin_doc_versions pv ON pv.org_id = r.org_id AND pv.record_id = r.record_id
+      AND pv.version = (SELECT MAX(lv.version) FROM kin_doc_versions lv
+        WHERE lv.org_id = r.org_id AND lv.record_id = r.record_id)
+    WHERE r.org_id = ${orgId} AND r.register_id = 'docs' AND r.record_id IN ${sql.in(recordIds)}
+      AND ${seenBy(sql, reader)} AND ${docVersionSeen(sql, personId)}`;
+  return rows.map((row) => row.recordId);
 });
 export const sees = (
   viewer: Viewer,
@@ -179,15 +212,16 @@ export const sees = (
         (person) =>
           person.files &&
           chain.every((node) => {
-            const record = roleRecord(node.role);
+            const record = roleRecord(node.role) ?? node.recordId ?? undefined;
             return (
               node.audience !== "owners" &&
+              node.ownersOnly !== 1 &&
               (record === undefined || seen.get(person.personId)?.has(record) === true)
             );
           }),
       )));
 export const audienceOf = (chain: ReadonlyArray<Row>): KinFileAudience =>
-  chain.some((node) => node.audience === "owners") ? "owners" : "team";
+  chain.some((node) => node.audience === "owners" || node.ownersOnly === 1) ? "owners" : "team";
 
 export const trashedIn = (chain: ReadonlyArray<Row>) =>
   chain.some((node) => node.trashedAt !== null);
@@ -245,25 +279,4 @@ export const chips = Effect.fn("KinFiles.chips")(function* (
     }
     return { _tag: "open", id, name: row.name || "Files", path: pathText(chain), kind: row.kind };
   });
-});
-
-/** For the asset route: a Files restore copy opens for whoever may open a file holding it. */
-export const copyReadable = Effect.fn("KinFiles.copyReadable")(function* (
-  orgId: KinOrgId,
-  personId: KinPersonId,
-  attachmentId: string,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const holders = yield* sql<{ fileId: string }>`SELECT f.file_id AS "fileId" FROM kin_files f
-    JOIN kin_file_copies c ON c.org_id = f.org_id AND c.sha256 = f.sha256
-    WHERE f.org_id = ${orgId} AND c.attachment_id = ${attachmentId} AND f.trashed_at IS NULL
-    LIMIT 50`;
-  if (holders.length === 0) return false;
-  const viewer = yield* viewerOf(orgId, { _tag: "person", personId, ownTap: false });
-  const shown = yield* visible(
-    orgId,
-    viewer,
-    holders.map((row) => row.fileId),
-  );
-  return [...shown.values()].some((chain) => !trashedIn(chain));
 });

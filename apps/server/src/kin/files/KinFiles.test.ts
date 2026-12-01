@@ -1,129 +1,38 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the tests look at the real tree Kin writes, in a fresh temp folder.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assert, describe, it } from "@effect/vitest";
-import {
-  KinAgentId,
-  type KinAttachment,
-  type KinChatError,
-  KinChatId,
-  type KinFilesChangeResult,
-  KinOrgId,
-  KinPersonId,
-} from "@t3tools/contracts";
+import { assert, describe } from "@effect/vitest";
+import { KinChatId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
-import * as KinPersistence from "../persistence/KinPersistence.ts";
-import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
-import { ASK_OWNER, diskMessage, type FilesActor, make, OUTSIDE_FILES } from "./KinFiles.ts";
+import { ASK_OWNER, diskMessage, type FilesActor, OUTSIDE_FILES } from "./KinFiles.ts";
+import {
+  orgId,
+  rhea,
+  ravi,
+  meera,
+  kai,
+  finance,
+  owner,
+  ownerByApiKey,
+  coOwner,
+  member,
+  noPlace,
+  agent,
+  teamAgent,
+  key,
+  system,
+  DAY,
+  itemOf,
+  batchOf,
+  failure,
+  setup,
+  filesTest,
+} from "./files.testkit.ts";
 
-// Invented company, people and files only; every tree lives in a fresh temp folder.
-const orgId = KinOrgId.make("tidewater");
-const rhea = KinPersonId.make("rhea");
-const ravi = KinPersonId.make("ravi");
-const meera = KinPersonId.make("meera");
-const kai = KinPersonId.make("kai");
-const finance = KinAgentId.make("finance");
-const owner: FilesActor = { _tag: "person", personId: rhea, ownTap: true };
-const ownerByApiKey: FilesActor = { _tag: "person", personId: rhea, ownTap: false };
-const coOwner: FilesActor = { _tag: "person", personId: ravi, ownTap: true };
-const member: FilesActor = { _tag: "person", personId: meera, ownTap: true };
-const noPlace: FilesActor = { _tag: "person", personId: kai, ownTap: true };
-const agent: FilesActor = { _tag: "agent", agentId: "finance", people: [rhea], wakeupId: "turn-1" };
-const teamAgent: FilesActor = {
-  _tag: "agent",
-  agentId: "growth",
-  people: [meera],
-  wakeupId: "turn-2",
-};
-const key: FilesActor = { _tag: "key", personId: rhea };
-const system: FilesActor = { _tag: "system" };
-const DAY = 24 * 60 * 60 * 1000;
-
-const temp = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "kin-files-test-"));
-let stored = 0;
-/** Claims a pending upload by moving it into the store under a fresh Kin id, as the real claim does. */
-const fakeStore = (attachmentsDir: string, pendingDir: string) =>
-  Layer.mock(KinAttachmentStore)({
-    claim: (attachments) =>
-      Effect.sync(() => ({
-        claimed: { attachments: [], claimedPaths: [], moved: [] },
-        attachments: attachments.map((attachment) => {
-          stored += 1;
-          const id = `kin-chat-00000000-0000-4000-8000-${String(stored).padStart(12, "0")}-txt`;
-          NodeFS.mkdirSync(attachmentsDir, { recursive: true });
-          NodeFS.renameSync(
-            NodePath.join(pendingDir, attachment.id),
-            NodePath.join(attachmentsDir, `${id}.txt`),
-          );
-          return { ...attachment, id };
-        }),
-      })),
-    release: () => Effect.void,
-    remove: (ids) =>
-      Effect.sync(() => {
-        for (const id of ids)
-          NodeFS.rmSync(NodePath.join(attachmentsDir, `${id}.txt`), { force: true });
-      }),
-  });
-
-const itemOf = (result: KinFilesChangeResult) => {
-  if (result._tag !== "changed") throw new Error(`expected a change, got ${result._tag}`);
-  return result.items[0]!;
-};
-const batchOf = (result: KinFilesChangeResult) => {
-  if (result._tag !== "changed") throw new Error(`expected a change, got ${result._tag}`);
-  return result.batchId;
-};
-const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.flip(effect).pipe(Effect.map((error) => error as unknown as KinChatError));
-
-const setup = Effect.gen(function* () {
-  const stateDir = temp();
-  const attachmentsDir = NodePath.join(stateDir, "attachments");
-  const pendingDir = NodePath.join(stateDir, "pending");
-  NodeFS.mkdirSync(pendingDir, { recursive: true });
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES (${orgId}, 'Tidewater Freight', 1)`;
-  yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access,
-      sees_docs)
-    VALUES (${rhea}, ${orgId}, 'rhea', 'Rhea', '2026-11-01T00:00:00Z', 'owner', 0),
-      (${ravi}, ${orgId}, 'ravi', 'Ravi', '2026-11-01T00:00:00Z', 'co_owner', 0),
-      (${meera}, ${orgId}, 'meera', 'Meera', '2026-11-01T00:00:00Z', 'member', 1),
-      (${kai}, ${orgId}, 'kai', 'Kai', '2026-11-01T00:00:00Z', 'member', 0)`;
-  const files = yield* make({ stateDir, attachmentsDir }).pipe(
-    Effect.provide(fakeStore(attachmentsDir, pendingDir)),
-  );
-  let n = 0;
-  const pending = (name: string, text: string): KinAttachment => {
-    n += 1;
-    const id = `pending-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    NodeFS.writeFileSync(NodePath.join(pendingDir, id), text);
-    return { type: "file", id, name, mimeType: "text/plain", sizeBytes: Math.max(1, text.length) };
-  };
-  const upload = (actor: FilesActor, parentId: string, name: string, text: string) =>
-    files
-      .upload(orgId, actor, parentId, [pending(name, text)], "session:test")
-      .pipe(Effect.map(itemOf));
-  const roleOf = Effect.fn("test.roleOf")(function* (role: string) {
-    yield* files.list(orgId, owner, {});
-    const [row] = yield* sql<{ id: string }>`SELECT file_id AS id FROM kin_files
-      WHERE org_id = ${orgId} AND role = ${role} AND trashed_at IS NULL`;
-    return row!.id;
-  });
-  const onDisk = (...parts: Array<string>) => NodePath.join(files.rootDir(orgId), ...parts);
-  return { sql, files, stateDir, upload, roleOf, onDisk };
-});
-
-const fresh = KinPersistence.layer.pipe(Layer.provideMerge(makeMigratedSqliteLayer()));
-const test = <E>(name: string, body: () => Effect.Effect<void, E, SqlClient.SqlClient>) =>
-  it.effect(name, () => body().pipe(Effect.provide(fresh)));
+const test = filesTest();
 
 describe("KinFiles", () => {
   test("a file opens for its folder's whole team or the owners, never for a named list", () =>
@@ -215,10 +124,10 @@ describe("KinFiles", () => {
       assert.deepStrictEqual((yield* files.list(orgId, member, { view: "recent" })).items, []);
       const activity = yield* files.activity(orgId, member, {});
       assert.isFalse(activity.changes.some((change) => change.item.id === invoice.id));
-      // Its bytes don't open for them through the asset route either.
-      const [copy] = yield* sql<{ id: string }>`SELECT attachment_id AS id FROM kin_file_copies`;
-      assert.isFalse(yield* files.copyReadable(orgId, meera, copy!.id));
-      assert.isTrue(yield* files.copyReadable(orgId, ravi, copy!.id));
+      // Its bytes don't come for them through the bytes route either.
+      assert.isUndefined(yield* files.bytesFor(orgId, member, invoice.id));
+      assert.isDefined(yield* files.bytesFor(orgId, coOwner, invoice.id));
+      void sql;
     }));
 
   test("Trash keeps a file 30 days; only time or an owner's own tap deletes it", () =>
@@ -278,13 +187,14 @@ describe("KinFiles", () => {
       const quotes = yield* roleOf("money.quotes");
       const company = yield* roleOf("company");
       const quote = yield* upload(owner, quotes, "Q-3.txt", "quote");
+      const board = itemOf(yield* files.makeFolder(orgId, owner, company, "Board"));
+      itemOf(yield* files.setAudience(orgId, owner, board.id, "owners"));
       for (const actor of [agent, key, ownerByApiKey, system]) {
-        // Marking a folder the team's opens it, even inside an owners' folder.
-        for (const folder of [quotes, yield* roleOf("money")])
-          assert.strictEqual(
-            (yield* failure(files.setAudience(orgId, actor, folder, "team"))).message,
-            ASK_OWNER,
-          );
+        // Marking a folder the team's opens it.
+        assert.strictEqual(
+          (yield* failure(files.setAudience(orgId, actor, board.id, "team"))).message,
+          ASK_OWNER,
+        );
         assert.strictEqual(
           (yield* failure(files.move(orgId, actor, [quote.id], company))).message,
           ASK_OWNER,
@@ -737,15 +647,29 @@ describe("KinFiles", () => {
       for (const refused of [
         yield* failure(files.rename(orgId, owner, id, "Other.md")),
         yield* failure(files.trash(orgId, owner, [id])),
-        yield* failure(files.trash(orgId, owner, [shared.item.parentId!])),
       ])
         assert.match(refused.message, /in Docs/);
+      // A folder holding one goes to Trash without it: the doc's file stays out, a level up.
+      const archive = itemOf(
+        yield* files.makeFolder(orgId, owner, shared.item.parentId!, "Archive"),
+      );
+      itemOf(yield* files.move(orgId, owner, [id], archive.id));
+      itemOf(yield* files.trash(orgId, owner, [archive.id]));
+      const kept = yield* files.get(orgId, owner, { id });
+      assert.deepStrictEqual(
+        [kept.item.parentId, kept.item.trashed],
+        [shared.item.parentId, undefined],
+      );
       // Deleted in Docs: into Trash, then gone after 30 days, and not filed again while deleted.
       yield* sql`UPDATE kin_records SET state = 'dropped' WHERE record_id = 'd1'`;
       yield* files.syncDocs(orgId);
       assert.isFalse(NodeFS.existsSync(onDisk("Company", "Go-live plan.md")));
       yield* TestClock.adjust(31 * DAY);
-      assert.strictEqual(yield* files.purgeExpired(orgId), 2);
+      assert.strictEqual(
+        yield* files.purgeExpired(orgId),
+        3,
+        "the old doc, this one and the Archive folder",
+      );
       yield* files.syncDocs(orgId);
       assert.lengthOf(yield* sql`SELECT 1 FROM kin_files WHERE record_id = 'd1'`, 0);
       // Brought back in Docs: filed again, as it is now.

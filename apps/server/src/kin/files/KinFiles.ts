@@ -11,7 +11,7 @@ import { build, diskSettled, type FilesRoots } from "./core.ts";
 import { KinDocMirror } from "./docMirror.ts";
 import { withUpkeep } from "./upkeep.ts";
 
-export { ASK_OWNER, diskMessage, OUTSIDE_FILES } from "./core.ts";
+export { ASK_OWNER, diskMessage, OUTSIDE_FILES, OWNERS_ALWAYS } from "./core.ts";
 export type { FilesActor } from "./visibility.ts";
 
 /** Lists, opens and changes the company's files, deciding every item from stored rows. */

@@ -15,9 +15,9 @@ import type { SqlError } from "effect/sql/SqlError";
 
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { CHARACTER_ORIGIN } from "../work/docs.ts";
-import { iso, sensitiveNow } from "../work/recordRows.ts";
-import { asChatError, disk, type FilesCore } from "./core.ts";
-import { type Audience, type FilesActor, roleRecord } from "./visibility.ts";
+import { iso } from "../work/recordRows.ts";
+import { asChatError, disk, type FilesCore, ownersRole } from "./core.ts";
+import { type FilesActor, roleRecord } from "./visibility.ts";
 import { checkName, fileNameOf, nameKey } from "./names.ts";
 
 /**
@@ -48,7 +48,7 @@ export const withUpkeep = (core: FilesCore) => {
     freeName,
     placeOf,
     commit,
-    renameOnDisk,
+    relocate,
     touched,
     trashedIn,
     starting,
@@ -92,8 +92,6 @@ export const withUpkeep = (core: FilesCore) => {
     readonly projectId: string | null;
     readonly home: string | null;
     readonly category: string | null;
-    readonly shared: number;
-    readonly sensitive: number;
     readonly originKey: string;
     readonly version: number;
     readonly bodyKind: "markdown" | "file";
@@ -107,7 +105,7 @@ export const withUpkeep = (core: FilesCore) => {
   const docOf = (orgId: KinOrgId, recordId: string) =>
     sql<DocRow>`SELECT r.record_id AS "recordId", r.title, r.state, r.party_id AS "partyId",
         r.project_id AS "projectId", json_extract(r.fields_json, '$.home') AS home, r.category,
-        r.team_shared AS shared, ${sensitiveNow(sql)} AS sensitive, r.origin_key AS "originKey",
+        r.origin_key AS "originKey",
         v.version, v.body_kind AS "bodyKind", v.body, v.file_json AS "fileJson",
         v.created_at AS "versionAt", v.actor_kind AS "actorKind", v.actor_id AS "actorId",
         v.wakeup_id AS "wakeupId"
@@ -168,23 +166,25 @@ export const withUpkeep = (core: FilesCore) => {
    */
   const syncDoc = Effect.fn("KinFiles.syncDoc")(function* (orgId: KinOrgId, recordId: string) {
     const [doc] = yield* docOf(orgId, recordId);
-    if (doc === undefined || doc.originKey.startsWith(CHARACTER_ORIGIN)) return;
+    if (doc === undefined || doc.originKey.startsWith(CHARACTER_ORIGIN)) return true;
     yield* rootOf(orgId);
     const file =
       doc.fileJson === null ? undefined : Option.getOrUndefined(decodeDocFile(doc.fileJson));
     const sourceKey = `doc:${recordId}`;
     const dropped = doc.state === "dropped";
     const actor = versionActor(doc);
-    const label: Audience = doc.shared === 1 && doc.sensitive === 0 ? null : "owners";
-    yield* lockedChange(
+    // Who may read it is Docs' to say, read live at every open; Kin sets no label of its own,
+    // and never clears one a person set. Money and mail are the owners' by rule.
+    const home = homeOf(doc, file);
+    return yield* lockedChange(
       Effect.gen(function* () {
         const [held] = yield* rowsBy(sql`f.org_id = ${orgId} AND f.source_key = ${sourceKey}`);
         if (held === undefined) {
           // A doc deleted for good from Trash is never filed again while it stays deleted.
           const [filed] = yield* sql`SELECT 1 FROM kin_file_changes
             WHERE org_id = ${orgId} AND source_key = ${sourceKey} LIMIT 1`;
-          if (dropped && filed !== undefined) return;
-          const parent = yield* chainOf(orgId, yield* folderFor(orgId, homeOf(doc, file)));
+          if (dropped && filed !== undefined) return true;
+          const parent = yield* chainOf(orgId, yield* folderFor(orgId, home));
           const made = yield* withSource(doc, file, (source) =>
             addFile(
               orgId,
@@ -197,14 +197,17 @@ export const withUpkeep = (core: FilesCore) => {
                 recordId,
                 sourceKey,
                 docVersion: doc.version,
-                audience: label,
+                ...(ownersRole(home.split(":")[0]!)
+                  ? { audience: "owners", ownersOnly: true }
+                  : {}),
                 untrusted: file?.source?.untrusted === true,
               },
             ),
           );
-          if (made !== undefined && dropped)
+          if (made === undefined) return false;
+          if (dropped)
             yield* trashOne(orgId, { _tag: "system" }, newBatch(), yield* chainOf(orgId, made));
-          return;
+          return true;
         }
         let chain = yield* chainOf(orgId, held.fileId);
         if (dropped && held.trashedAt === null && !trashedIn(chain))
@@ -212,42 +215,25 @@ export const withUpkeep = (core: FilesCore) => {
         if (!dropped && held.trashedAt !== null)
           yield* restoreOne(orgId, { _tag: "system" }, newBatch(), chain);
         chain = yield* chainOf(orgId, held.fileId);
-        if ((held.docVersion ?? 0) < doc.version && !trashedIn(chain))
-          yield* withSource(doc, file, (source) =>
-            replaceBytes(orgId, actor, newBatch(), chain, source.path, { docVersion: doc.version }),
+        if ((held.docVersion ?? 0) < doc.version && !trashedIn(chain)) {
+          const wrote = yield* withSource(doc, file, (source) =>
+            replaceBytes(orgId, actor, newBatch(), chain, source.path, {
+              docVersion: doc.version,
+            }).pipe(Effect.as(true)),
           );
+          if (wrote === undefined) return false;
+        }
         const at = yield* Clock.currentTimeMillis;
-        if (held.audience !== label)
-          yield* sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE kin_files SET audience = ${label}
-                WHERE org_id = ${orgId} AND file_id = ${held.fileId}`;
-              yield* record(
-                orgId,
-                { _tag: "system" },
-                newBatch(),
-                {
-                  fileId: held.fileId,
-                  op: "label",
-                  fromParent: held.parentId,
-                  toParent: held.parentId,
-                  beforeAudience: held.audience,
-                  afterAudience: label,
-                },
-                at,
-              );
-            }),
-          );
         chain = yield* chainOf(orgId, held.fileId);
         const wanted = docName(doc, file);
         if (!trashedIn(chain) && held.parentId !== null && nameKey(held.name) !== nameKey(wanted)) {
           const name = yield* freeName(orgId, held.parentId, wanted);
-          if (name === held.name) return;
+          if (name === held.name) return true;
           const from = yield* placeOf(orgId, chain);
           const target = NodePath.join(NodePath.dirname(from), name);
           yield* commit(
-            renameOnDisk(from, target).pipe(Effect.mapError(asChatError)),
-            disk("unrename", () => NodeFS.promises.rename(target, from)),
+            relocate(from, target).pipe(Effect.mapError(asChatError)),
+            relocate(target, from),
             Effect.gen(function* () {
               yield* sql`UPDATE kin_files SET name = ${name}, name_key = ${nameKey(name)}
                 WHERE org_id = ${orgId} AND file_id = ${held.fileId}`;
@@ -269,103 +255,124 @@ export const withUpkeep = (core: FilesCore) => {
             }),
           );
         }
+        return true;
       }),
     );
   });
-  /** Every doc whose file is behind it: missing, an older version, the wrong Trash state or label. */
-  const docsBehind = (orgId: KinOrgId) =>
-    sql<{ recordId: string }>`SELECT r.record_id AS "recordId" FROM kin_records r
+  type Cursor = { readonly at: unknown; readonly id: string };
+  /** Every doc whose file is behind it (missing, an older version, the wrong Trash state), after `after`. */
+  const docsBehind = (orgId: KinOrgId, after: Cursor | undefined) =>
+    sql<{ recordId: string; createdAt: unknown }>`SELECT r.record_id AS "recordId",
+        r.created_at AS "createdAt" FROM kin_records r
       WHERE r.org_id = ${orgId} AND r.register_id = 'docs'
+        AND ${after === undefined ? sql`1 = 1` : sql`(r.created_at, r.record_id) > (${after.at as string}, ${after.id})`}
         AND substr(r.origin_key, 1, ${CHARACTER_ORIGIN.length}) <> ${CHARACTER_ORIGIN}
         AND EXISTS (SELECT 1 FROM kin_doc_versions v WHERE v.org_id = r.org_id AND v.record_id = r.record_id)
         AND NOT EXISTS (SELECT 1 FROM kin_files f
           WHERE f.org_id = r.org_id AND f.source_key = 'doc:' || r.record_id
             AND f.doc_version = (SELECT MAX(v.version) FROM kin_doc_versions v
               WHERE v.org_id = r.org_id AND v.record_id = r.record_id)
-            AND (f.trashed_at IS NOT NULL) = (r.state = 'dropped')
-            AND f.audience IS (CASE WHEN r.team_shared = 1 AND NOT ${sensitiveNow(sql)} THEN NULL
-              ELSE 'owners' END))
+            AND (f.trashed_at IS NOT NULL) = (r.state = 'dropped'))
         AND NOT (r.state = 'dropped'
           AND NOT EXISTS (SELECT 1 FROM kin_files f
             WHERE f.org_id = r.org_id AND f.source_key = 'doc:' || r.record_id)
           AND EXISTS (SELECT 1 FROM kin_file_changes h
             WHERE h.org_id = r.org_id AND h.source_key = 'doc:' || r.record_id))
       ORDER BY r.created_at, r.record_id LIMIT 200`;
-  /** Bills and receipts Kin read, filed once under Money by the month they came in. */
+  /** Bills and receipts Kin read, filed once under Money by the month they came in: the owners'. */
   const syncBills = Effect.fn("KinFiles.syncBills")(function* (orgId: KinOrgId) {
-    const bills = yield* sql<{
-      sha256: string;
-      attachmentId: string;
-      name: string;
-      mimeType: string;
-      addedAt: number;
-      addedBy: KinPersonId;
-      mailFrom: string | null;
-    }>`SELECT b.sha256, b.attachment_id AS "attachmentId", b.name, b.mime_type AS "mimeType",
-        b.added_at AS "addedAt", b.added_by_person_id AS "addedBy", b.mail_from AS "mailFrom"
-      FROM kin_bill_reads b
-      WHERE b.org_id = ${orgId} AND b.state = 'read' AND b.dismissed_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM kin_files f
-          WHERE f.org_id = b.org_id AND f.source_key = 'bill:' || b.sha256)
-        AND NOT EXISTS (SELECT 1 FROM kin_file_changes h
-          WHERE h.org_id = b.org_id AND h.source_key = 'bill:' || b.sha256)
-      ORDER BY b.added_at LIMIT 200`;
-    for (const bill of bills) {
-      const path = resolveAttachmentPathById({
-        attachmentsDir: roots.attachmentsDir,
-        attachmentId: bill.attachmentId,
-      });
-      if (path === null) continue;
-      const name = checkName(bill.name);
-      yield* lockedChange(
-        Effect.gen(function* () {
-          const parent = yield* chainOf(
-            orgId,
-            yield* folderFor(orgId, `money.bills:${iso(bill.addedAt).slice(0, 7)}`),
-          );
-          yield* addFile(
-            orgId,
-            { _tag: "person", personId: bill.addedBy, ownTap: false },
-            newBatch(),
-            parent,
-            {
-              path,
-              name: typeof name === "string" ? name : fileNameOf(bill.name, ""),
-              linkable: true,
-            },
-            {
-              mimeType: bill.mimeType,
-              sourceKey: `bill:${bill.sha256}`,
-              untrusted: bill.mailFrom !== null,
-            },
-          );
-        }),
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Kin couldn't file a bill in Files.", cause),
-        ),
-      );
+    let failed = 0;
+    let after: Cursor | undefined;
+    for (;;) {
+      const bills = yield* sql<{
+        sha256: string;
+        attachmentId: string;
+        name: string;
+        mimeType: string;
+        addedAt: number;
+        addedBy: KinPersonId;
+        mailFrom: string | null;
+      }>`SELECT b.sha256, b.attachment_id AS "attachmentId", b.name, b.mime_type AS "mimeType",
+          b.added_at AS "addedAt", b.added_by_person_id AS "addedBy", b.mail_from AS "mailFrom"
+        FROM kin_bill_reads b
+        WHERE b.org_id = ${orgId} AND b.state = 'read' AND b.dismissed_at IS NULL
+          AND ${after === undefined ? sql`1 = 1` : sql`(b.added_at, b.sha256) > (${after.at as number}, ${after.id})`}
+          AND NOT EXISTS (SELECT 1 FROM kin_files f
+            WHERE f.org_id = b.org_id AND f.source_key = 'bill:' || b.sha256)
+          AND NOT EXISTS (SELECT 1 FROM kin_file_changes h
+            WHERE h.org_id = b.org_id AND h.source_key = 'bill:' || b.sha256)
+        ORDER BY b.added_at, b.sha256 LIMIT 200`;
+      if (bills.length === 0) return failed;
+      after = { at: bills.at(-1)!.addedAt, id: bills.at(-1)!.sha256 };
+      for (const bill of bills) {
+        const path = resolveAttachmentPathById({
+          attachmentsDir: roots.attachmentsDir,
+          attachmentId: bill.attachmentId,
+        });
+        if (path === null) {
+          failed += 1;
+          continue;
+        }
+        const name = checkName(bill.name);
+        const filed = yield* lockedChange(
+          Effect.gen(function* () {
+            const parent = yield* chainOf(
+              orgId,
+              yield* folderFor(orgId, `money.bills:${iso(bill.addedAt).slice(0, 7)}`),
+            );
+            yield* addFile(
+              orgId,
+              { _tag: "person", personId: bill.addedBy, ownTap: false },
+              newBatch(),
+              parent,
+              {
+                path,
+                name: typeof name === "string" ? name : fileNameOf(bill.name, ""),
+                linkable: true,
+              },
+              {
+                mimeType: bill.mimeType,
+                sourceKey: `bill:${bill.sha256}`,
+                audience: "owners",
+                ownersOnly: true,
+                untrusted: bill.mailFrom !== null,
+              },
+            );
+            return true;
+          }),
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Kin couldn't file a bill in Files.", cause).pipe(Effect.as(false)),
+          ),
+        );
+        if (!filed) failed += 1;
+      }
     }
-    return bills.length;
   });
-  /** The backfill and the Docs mirror's catch-up: idempotent, a batch at a time, resumable. */
+  /**
+   * The backfill and the Docs mirror's catch-up: one pass per sweep, idempotent and resumable.
+   * A doc or bill that can't be filed is counted and left for the next sweep, never retried here.
+   */
   const syncDocs = Effect.fn("KinFiles.syncDocs")(function* (orgId: KinOrgId) {
     yield* rootOf(orgId);
-    const failed = new Set<string>();
+    let failed = 0;
+    let after: Cursor | undefined;
     for (;;) {
-      const behind = (yield* docsBehind(orgId)).filter((row) => !failed.has(row.recordId));
+      const behind = yield* docsBehind(orgId, after);
       if (behind.length === 0) break;
-      for (const { recordId } of behind)
-        yield* syncDoc(orgId, recordId).pipe(
+      after = { at: behind.at(-1)!.createdAt, id: behind.at(-1)!.recordId };
+      for (const { recordId } of behind) {
+        const filed = yield* syncDoc(orgId, recordId).pipe(
           Effect.catchCause((cause) =>
-            Effect.sync(() => failed.add(recordId)).pipe(
-              Effect.andThen(Effect.logWarning("Kin couldn't mirror a doc into Files.", cause)),
+            Effect.logWarning("Kin couldn't mirror a doc into Files.", cause).pipe(
+              Effect.as(false),
             ),
           ),
         );
+        if (filed === false) failed += 1;
+      }
     }
-    while ((yield* syncBills(orgId)) > 0) yield* Effect.yieldNow;
-    return failed.size;
+    return failed + (yield* syncBills(orgId));
   });
   /**
    * The sweep, every ten minutes: Trash past its 30 days, docs the mirror left behind, and the
