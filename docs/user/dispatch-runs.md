@@ -1,8 +1,62 @@
-# Dispatch runs
+# The Board and dispatch runs
 
-A dispatch run is an initiative's driver and supervisor pair. The driver does the work. The
-supervisor checks in on it, asks you when a decision is yours, and wraps up near the budget. See
-[Open the Board](thread-sidebar.md#open-the-board) to follow the initiative's progress.
+The Board is where you follow, triage and close the initiatives dispatch is working on. Each
+initiative has a run: a driver and supervisor pair. The driver does the work. The supervisor checks
+in on it, asks you when a decision is yours, and wraps up near the budget.
+
+## The Board
+
+On web and desktop, select **Board** in the sidebar (or run **Open board** from the command
+palette). One Board lists the initiatives from every connected environment. Use the environment and
+project filters at the top to narrow it to one machine or one project. Select an initiative to see
+its waves, parts, spend and the decisions waiting on you.
+
+Open initiatives sit in four columns that are your own triage, not dispatch's: **Now**, **Next**,
+**Later** and **Parked**. A new initiative starts in **Next**. To move a card, drag it onto another
+column, or open its actions menu and choose **Move to**. The menu is also the way to move a card
+with the keyboard. If the Board changed elsewhere in the meantime, RuCode says so and shows the
+latest placement; move the card again if you still want to.
+
+An initiative that has nothing running, no decision waiting on you, and no activity for the number
+of days set under **Settings → Threads → Days of inactivity before auto-settle** drops out of its
+column into **Quiet**. Quiet is worked out from activity, so you can't drop a card there. **Quiet**,
+**Done** and **Dropped** start collapsed.
+
+An initiative on an environment that is offline shows dimmed with an offline marker. You can still
+open it, but you can't move or close it until the environment reconnects. Moving and closing are
+also off on an environment whose board placements can't be read, and a note above the list says
+when dispatch is missing or can't be read on an environment.
+
+**Review open initiatives** lists every open initiative with its last activity, how many parts have
+merged and a suggested way to close it, which is the quickest way to clear out old ones.
+
+## Close an initiative
+
+Choose **Close…** or **Drop…** from a card's actions menu, or drag the card onto **Done** or
+**Dropped**. A dialog opens that shows the exact `dp` commands RuCode will run, so what you see is
+what runs. If the initiative's run is still open, RuCode ends it first.
+
+- **Done → Verified**: the result was used. Write the evidence.
+- **Done → Unverified**: the work finished but the result hasn't been used yet. Write the reason.
+  RuCode suggests this when every part has merged.
+- **Dropped**: the work was abandoned. Write the reason. RuCode suggests this for a quiet initiative
+  with no merged parts.
+
+The note is required. Closing is recorded in the dispatch ledger and RuCode has no undo for it. To
+bring an initiative back, run `dp initiative reopen <initiative>` in a terminal on that machine. A
+closed initiative stays on the Board under **Done** or **Dropped** for the same number of days as
+Quiet (7 when that setting is off), and its outcome and note show on its card.
+
+### When dp refuses to close
+
+`dp` can refuse a close for its own reasons, and RuCode shows its message as written. The usual one
+is a missing review (dp calls it a consult): dispatch wants the review done before it closes. Do the
+review and close again, or use the **Skip the review check** box that appears and say why in at
+least three words. A dropped initiative skips the review check on its own.
+
+If RuCode can't confirm whether dispatch closed it, the card moves only when dispatch records the
+close, so check the Board before trying again. If the initiative's checkout changed while the
+dialog was open, close the dialog and review the refreshed card.
 
 ## Watch a run
 
@@ -61,6 +115,9 @@ sends the supervisor a request, with an optional reason. The supervisor can clos
 pair: one whose driver wrote its done file and whose parts are all recorded as merged.
 
 ## On the phone
+
+The Board has no phone version yet, so triage and close initiatives on a computer. A run's own page
+is on the phone.
 
 Open a run's driver or supervisor thread and its Run page opens first. It shows the same status,
 flags, budget and **Waiting on you** questions with **Reply**. A **Driver** and **Supervisor
