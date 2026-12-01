@@ -353,6 +353,38 @@ describe("WorkflowRunsView", () => {
     await expect.element(screen.getByRole("article", { name: "Release 1.2" })).toBeVisible();
   });
 
+  it("marks the hidden run until it disappears, then marks the available fallback", async () => {
+    const older = run({ runId: "older", title: "Older report", status: "completed" });
+    const newer = run({
+      runId: "newer",
+      title: "Newer report",
+      status: "completed",
+      updatedAt: at(6),
+    });
+    setup({ runs: [older, newer], questions: [] });
+    await using _desktop = await desktop();
+    await using screen = await render(page(older.runId));
+    await screen.getByRole("button", { name: "Close Older report" }).click();
+    await screen.rerender(page());
+
+    const runs = screen.getByRole("navigation", { name: "Workflow runs" });
+    await expect
+      .element(runs.getByRole("button", { name: /Older report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect
+      .element(runs.getByRole("button", { name: /Newer report/ }))
+      .not.toHaveAttribute("aria-current");
+
+    setup({ runs: [newer], questions: [] });
+    await screen.rerender(page());
+    await expect
+      .element(runs.getByRole("button", { name: /Newer report/ }))
+      .toHaveAttribute("aria-current", "true");
+    await expect.element(screen.getByRole("article")).not.toBeInTheDocument();
+    await screen.rerender(page(newer.runId));
+    await expect.element(screen.getByRole("article", { name: "Newer report" })).toBeVisible();
+  });
+
   it("says a linked run is not here where nothing has run yet", async () => {
     setup({ runs: [], questions: [] });
     const select = vi.fn();
