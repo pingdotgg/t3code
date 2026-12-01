@@ -8,6 +8,8 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ModelPickerJumpKeybindingCommand,
   type ThreadJumpKeybindingCommand,
+  WORKING_THREAD_JUMP_KEYBINDING_COMMANDS,
+  type WorkingThreadJumpKeybindingCommand,
 } from "@t3tools/contracts";
 import {
   isMacPlatform,
@@ -301,6 +303,15 @@ export function threadJumpIndexFromCommand(command: string): number | null {
   return index === -1 ? null : index;
 }
 
+export function workingThreadJumpIndexFromCommand(
+  command: KeybindingCommand | null,
+): number | null {
+  const index = WORKING_THREAD_JUMP_KEYBINDING_COMMANDS.indexOf(
+    command as WorkingThreadJumpKeybindingCommand,
+  );
+  return index === -1 ? null : index;
+}
+
 export function threadTraversalDirectionFromCommand(
   command: string | null,
 ): "previous" | "next" | null {
@@ -317,7 +328,8 @@ export function isThreadNavigationShortcut(
   const command = resolveShortcutCommand(event, keybindings, options);
   return (
     threadTraversalDirectionFromCommand(command) !== null ||
-    threadJumpIndexFromCommand(command ?? "") !== null
+    threadJumpIndexFromCommand(command ?? "") !== null ||
+    workingThreadJumpIndexFromCommand(command) !== null
   );
 }
 

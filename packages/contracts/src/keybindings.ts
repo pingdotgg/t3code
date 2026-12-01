@@ -20,6 +20,20 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
 ] as const;
 export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
 
+export const WORKING_THREAD_JUMP_KEYBINDING_COMMANDS = [
+  "thread.jumpWorking.1",
+  "thread.jumpWorking.2",
+  "thread.jumpWorking.3",
+  "thread.jumpWorking.4",
+  "thread.jumpWorking.5",
+  "thread.jumpWorking.6",
+  "thread.jumpWorking.7",
+  "thread.jumpWorking.8",
+  "thread.jumpWorking.9",
+] as const;
+export type WorkingThreadJumpKeybindingCommand =
+  (typeof WORKING_THREAD_JUMP_KEYBINDING_COMMANDS)[number];
+
 export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
   "modelPicker.jump.1",
   "modelPicker.jump.2",
@@ -49,6 +63,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.regenerateTitle",
   "thread.undo",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
+  ...WORKING_THREAD_JUMP_KEYBINDING_COMMANDS,
 ] as const;
 
 const MODEL_PICKER_KEYBINDING_COMMANDS = [

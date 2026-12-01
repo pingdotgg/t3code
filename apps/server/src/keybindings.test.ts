@@ -261,6 +261,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         yield* writeKeybindingsConfig(keybindingsConfigPath, [
           { key: "mod+shift+y", command: "terminal.toggle" },
           { key: "mod+shift+r", command: "script.run-tests.run" },
+          { key: "ctrl+1", command: "script.custom-working.run" },
           { key: "mod+shift+b", command: "script.custom-panel.run" },
           {
             key: "mod+shift+b",
@@ -288,6 +289,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         assert.isTrue(byCommand.has("script.run-tests.run"));
 
         const configState = yield* keybindings.loadConfigState;
+        assert.deepEqual(
+          configState.keybindings
+            .filter((entry) => entry.shortcut.key === "1" && entry.shortcut.ctrlKey)
+            .map((entry) => entry.command),
+          ["thread.jumpWorking.1", "script.custom-working.run"],
+        );
         assert.deepEqual(
           configState.keybindings
             .filter((entry) => entry.shortcut.key === "b" && entry.shortcut.shiftKey)
