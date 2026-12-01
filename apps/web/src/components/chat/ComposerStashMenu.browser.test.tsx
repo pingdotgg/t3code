@@ -197,7 +197,7 @@ it.each([false, true])(
   },
 );
 
-it.each(["close button", "stash badge", "last deletion", "outside input"] as const)(
+it.each(["close button", "stash badge", "last deletion", "outside text", "outside input"] as const)(
   "handles focus when the focused drawer closes via %s",
   async (closeVia) => {
     await using _screen = await render(<Composer initialOpen={false} disabled />);
@@ -220,6 +220,9 @@ it.each(["close button", "stash badge", "last deletion", "outside input"] as con
         await expect.element(stash()).toBeInTheDocument();
         await press("{Control>}{Backspace}{/Control}");
         break;
+      case "outside text":
+        await userEvent.click(page.getByRole("status"));
+        break;
       case "outside input":
         await userEvent.click(search);
         break;
@@ -229,3 +232,21 @@ it.each(["close button", "stash badge", "last deletion", "outside input"] as con
     await expect.element(closeVia === "outside input" ? search : timeline).toHaveFocus();
   },
 );
+
+it("keeps the drawer open when an outside touch is canceled", async () => {
+  await using _screen = await render(<Composer initialOpen={false} disabled />);
+  await focus(page.getByRole("region", { name: "Message timeline" }).element());
+  await userEvent.click(page.getByRole("button", { name: /Open stash/ }));
+
+  const text = page.getByRole("status").element();
+  const pointer = { bubbles: true, pointerId: 7, pointerType: "touch", isPrimary: true };
+  await act(async () => {
+    text.dispatchEvent(new PointerEvent("pointerdown", pointer));
+  });
+  await expect.element(stash()).toBeInTheDocument();
+  await act(async () => {
+    text.dispatchEvent(new PointerEvent("pointercancel", pointer));
+    text.dispatchEvent(new PointerEvent("click", { ...pointer, detail: 1 }));
+  });
+  await expect.element(stash()).toBeInTheDocument();
+});

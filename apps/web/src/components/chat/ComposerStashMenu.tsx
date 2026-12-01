@@ -85,6 +85,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerFocusOrigin = useRef<HTMLElement | null>(null);
+  const outsidePointer = useRef<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns focus before React removes the focused drawer
   useLayoutEffect(() => {
@@ -97,15 +98,43 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     };
   }, []);
 
-  // Both listeners read entries, highlight and callbacks at event time, so they subscribe
+  // The listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
   const closeOnOutsidePointer = useEffectEvent((event: PointerEvent) => {
+    outsidePointer.current = null;
     const drawer = drawerRef.current;
     if (
       (drawer && event.composedPath().includes(drawer)) ||
       (event.target instanceof Element && event.target.closest('[data-prompt-stash-badge="true"]'))
     ) {
       return;
+    }
+    // Let a complete click decide focus when the drawer borrowed it.
+    if (
+      event.button === 0 &&
+      drawerFocusOrigin.current &&
+      drawer?.contains(document.activeElement)
+    ) {
+      outsidePointer.current = event.pointerId;
+      return;
+    }
+    onClose();
+  });
+
+  const closeAfterOutsideClick = useEffectEvent((event: MouseEvent) => {
+    const pointer = outsidePointer.current;
+    if (
+      pointer === null ||
+      event.detail === 0 ||
+      (event instanceof PointerEvent && event.pointerId !== pointer)
+    ) {
+      return;
+    }
+    outsidePointer.current = null;
+    // The browser's pointer focus action runs before click, including for taps.
+    const origin = drawerFocusOrigin.current;
+    if (origin?.isConnected && document.activeElement === document.body) {
+      origin.focus({ preventScroll: true });
     }
     onClose();
   });
@@ -192,11 +221,19 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   useEffect(() => {
     focusOnOpen();
     const onPointerDown = (event: PointerEvent) => closeOnOutsidePointer(event);
+    const onPointerCancel = (event: PointerEvent) => {
+      if (event.pointerId === outsidePointer.current) outsidePointer.current = null;
+    };
+    const onClick = (event: MouseEvent) => closeAfterOutsideClick(event);
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointercancel", onPointerCancel, true);
+    document.addEventListener("click", onClick, true);
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointercancel", onPointerCancel, true);
+      document.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, []);
