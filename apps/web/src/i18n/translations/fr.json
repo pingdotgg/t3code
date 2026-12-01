@@ -6056,6 +6056,7 @@
   "fd93f4720ff70aaf": "Aucun",
   "b6a29fff7c7c0808": "Personne",
   "54420465784bb1bd": "Charger les commentaires plus anciens",
+  "a315f1af55e1949b": "Impossible de charger les commentaires.",
   "9d82ebf35bfb4043": "Rien ne s’est encore passé ici.",
   "b5ddadeb0810688c": "État",
   "93c1fc19d9bf1db0": "Participation",
@@ -6557,7 +6558,6 @@
   "849af2fa824fea55": "Impossible de démarrer l’enregistrement",
   "a271b4b0bc0bba8e": "Capture d’écran enregistrée",
   "796eb1e3dbd2359e": "Impossible de copier le chemin de la capture d’écran",
-  "ae32c462968b0f93": "Impossible de copier la capture d’écran",
   "d96a16d699f1a6df": "Impossible de prendre la capture d’écran",
   "b18dda39d9585f3e": "Impossible de capturer l’élément sélectionné",
   "cd312dae87fc794f": "L’annotation a été conservée sans la capture d’écran.",
@@ -9626,7 +9626,7 @@
   "0e6c155d1fa85649": "Diminuer l’intervalle de vérification de l’état des fournisseurs",
   "aca42a9ff5f0242d": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "6d23b21d23259063": "Augmenter l’intervalle de vérification de l’état des fournisseurs",
-  "8188ba79577edefb": "Compte Cursor",
+  "83913345842665dd": "Compte Grok Build",
   "bf587581b2a3d24d": "Utilise CURSOR_API_KEY. Retirez-la de l’environnement de ce fournisseur pour vous connecter via le navigateur.",
   "b0481e41f335f1d2": "Réinitialiser les paramètres du fournisseur {provider} à la valeur par défaut",
   "1a0c999db1e9896a": "Ajouter un fournisseur",
@@ -12219,7 +12219,6 @@
   "5c3e33c17a1c7cf2": "Réveiller",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
-  "461acc49f173eb0b": "Épingler le fil",
   "4fca00950ff1db87": "Régénération du titre",
   "6bf3499c98fc67f2": "Réveillé",
   "4851fe12e61ec84b": "Ignorer la notification Réveillé",
@@ -13152,10 +13151,9 @@
   "c23c1f8ee3808edb": "Autoriser",
   "53d6f3510e1d2505": "Importez vos projets",
   "f38cfff76578bff1": "Trouver mes projets",
-  "845c5d64893a2cd1": "Lit son historique de sessions, ainsi que sa connexion pour demander à xAI vos crédits.",
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
   "53e3445f40979e50": "Lit son historique de conversations.",
-  "a7990527035b13c7": "Demande à Cursor l’utilisation de votre compte, avec la clé d’API fournie à T3 Code.",
+  "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à T3 Code.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "1c90379ba4454864": "Afficher aussi mes statistiques d’utilisation de ces agents, ce qui peut lire leur connexion pour vérifier les limites",
   "16d657e5243b12c1": [
@@ -13281,5 +13279,7 @@
   "38785e57e9d383b9": "Ajouter le projet et déplacer",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "0ab16faca23d31b4": "Joindre au chat",
+  "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez."
 }

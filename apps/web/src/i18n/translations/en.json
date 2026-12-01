@@ -6057,6 +6057,7 @@
   "fd93f4720ff70aaf": "None",
   "b6a29fff7c7c0808": "None",
   "54420465784bb1bd": "Load older comments",
+  "a315f1af55e1949b": "Comments could not be loaded.",
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "b5ddadeb0810688c": "State",
   "93c1fc19d9bf1db0": "Involvement",
@@ -6559,7 +6560,6 @@
   "849af2fa824fea55": "Unable to start recording",
   "a271b4b0bc0bba8e": "Screenshot saved",
   "796eb1e3dbd2359e": "Unable to copy screenshot path",
-  "ae32c462968b0f93": "Unable to copy screenshot",
   "d96a16d699f1a6df": "Unable to capture screenshot",
   "b18dda39d9585f3e": "Could not capture the picked element",
   "cd312dae87fc794f": "The annotation was kept without the screenshot.",
@@ -9633,7 +9633,7 @@
   "0e6c155d1fa85649": "Decrease provider health check interval",
   "aca42a9ff5f0242d": "Provider health check interval in seconds",
   "6d23b21d23259063": "Increase provider health check interval",
-  "8188ba79577edefb": "Cursor account",
+  "83913345842665dd": "Grok Build account",
   "bf587581b2a3d24d": "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
   "b0481e41f335f1d2": "Reset {provider} provider settings to default",
   "1a0c999db1e9896a": "Add provider",
@@ -12228,7 +12228,6 @@
   "5c3e33c17a1c7cf2": "Wake",
   "f8fec76a8dea38d4": "Unsent draft",
   "b0b811c800c8af57": "Unpin thread",
-  "461acc49f173eb0b": "Pin thread",
   "4fca00950ff1db87": "Regenerating title",
   "6bf3499c98fc67f2": "Woke",
   "4851fe12e61ec84b": "Dismiss Woke notification",
@@ -13160,10 +13159,9 @@
   "c23c1f8ee3808edb": "Allow",
   "53d6f3510e1d2505": "Bring in your projects",
   "f38cfff76578bff1": "Find my projects",
-  "845c5d64893a2cd1": "Reads its session history, and its sign-in to ask xAI for your credits.",
   "693a46777fff9c2c": "Reads its usage database, and its Go key to ask OpenCode for your Go limits.",
   "53e3445f40979e50": "Reads its conversation history.",
-  "a7990527035b13c7": "Asks Cursor for your account's usage, using the API key you gave T3 Code.",
+  "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
   "dd05e52097323d6a": "Reads its session history.",
   "1c90379ba4454864": "Also show my usage stats from these agents, which can read their sign-in to check limits",
   "16d657e5243b12c1": [
@@ -13289,5 +13287,7 @@
   "38785e57e9d383b9": "Add project and move",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "0ab16faca23d31b4": "Attach to chat",
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again."
 }
