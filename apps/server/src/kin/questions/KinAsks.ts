@@ -206,8 +206,12 @@ type ToolRequest = Request & AgentSource & { readonly toolInput: unknown };
 /** A card Kin asks for itself: the host made it from no asking chat. */
 const kinOwn = (input: Open | ToolRequest) =>
   input.source === "host" && input.askerChatId === undefined;
-/** Rows an agent's own tools and context may see: never Kin's own cards. */
+/** Who made an ask: an agent's tool, the host for an agent, or Kin for itself. */
+const makerOf = (input: Open | ToolRequest) => (kinOwn(input) ? ("kin" as const) : input.source);
+/** Asks an agent's context lists: its own and the host's for it, never Kin's own cards. */
 const agentsOwn = `json_extract(request_key, '$[0]') <> 'kin'`;
+/** Asks an agent's tools may close or answer: only those its own tool made. */
+const madeByAgent = `json_extract(request_key, '$[0]') = 'agent'`;
 
 const personName = Effect.fn("KinAsks.personName")(function* (
   orgId: KinOrgId,
@@ -299,12 +303,7 @@ const make = Effect.gen(function* () {
       .update(stableStringify([input.askerChatId ?? null, recipient, content]))
       .digest("hex");
     const lane = input.source === "agent" ? input.wakeupId : (input.askerChatId ?? "");
-    const key = yield* encodeStrings([
-      kinOwn(input) ? "kin" : input.source,
-      lane,
-      input.clientId,
-      hash,
-    ]);
+    const key = yield* encodeStrings([makerOf(input), lane, input.clientId, hash]);
     const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND request_key = ${key}`;
     return { key, row };
@@ -658,10 +657,10 @@ const make = Effect.gen(function* () {
     // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
     const confined = outside !== undefined || privatePerson !== null;
     const seen = confined ? sql`AND chat_id = ${asked}` : sql``;
-    // Kin's own cards and an agent's asks never count against, or replace, each other.
-    const sameMaker = kin
-      ? sql`AND json_extract(request_key, '$[0]') = 'kin'`
-      : sql`AND ${sql.literal(agentsOwn)}`;
+    // Kin's own cards never count against an agent's five.
+    const counted = sql`AND ${sql.literal(agentsOwn)}`;
+    // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
+    const sameMaker = sql`AND json_extract(request_key, '$[0]') = ${makerOf(input)}`;
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
         FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
@@ -678,7 +677,7 @@ const make = Effect.gen(function* () {
       ? []
       : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
-        AND person_id = ${personId} ${seen} ${sameMaker} AND ending IS NULL ORDER BY serial`;
+        AND person_id = ${personId} ${seen} ${counted} AND ending IS NULL ORDER BY serial`;
     const openOn = (list: ReadonlyArray<string>) =>
       list.length === 0
         ? Effect.succeed([])
@@ -933,7 +932,7 @@ const make = Effect.gen(function* () {
     if (input.via === "words") {
       if (
         row.protected === 1 ||
-        row.source === "kin" ||
+        row.source !== "agent" ||
         row.agentId !== input.agentId ||
         sealed !== undefined
       )
@@ -1053,7 +1052,7 @@ const make = Effect.gen(function* () {
           ? sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.value.toUpperCase()})`
           : sql`question = ${input.value}`;
     const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(agentsOwn)}
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(madeByAgent)}
         AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector}
         ${input.inChat === undefined ? sql`` : sql`AND chat_id = ${input.inChat}`} ORDER BY serial`;
     return yield* Effect.filter(rows, (row) =>
@@ -1076,7 +1075,7 @@ const make = Effect.gen(function* () {
         ? sql`ask_id = ${input.askId}`
         : sql`EXISTS (SELECT 1 FROM json_each(about_json) WHERE value = ${input.about.trim().toUpperCase()})`;
     const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
-      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(agentsOwn)}
+      WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ${sql.literal(madeByAgent)}
         AND ending IS NULL AND ${selector} ORDER BY serial`;
     const now = yield* Clock.currentTimeMillis;
     for (const row of rows)

@@ -1294,7 +1294,7 @@ it.effect(
           { askId: review.askId, protected: 1 },
         ],
       );
-      // The asking agent's own words route is refused too, in Rhea's own chat with her reply.
+      // The asking agent's own words route doesn't find it, in Rhea's own chat with her reply.
       const lead = yield* askTurn(
         "Approve it.",
         (yield* asks.read(review.askId, [rhea])).chatId,
@@ -1303,8 +1303,8 @@ it.effect(
       assert.strictEqual(
         (yield* inAskTurn(lead, "kin_ask", {}, (turn, here) =>
           askQuestion(turn, here, { close: review.askId, answer: "Approve it." }),
-        ).pipe(Effect.flip)).reason,
-        "not_allowed",
+        ).pipe(Effect.flip)).message,
+        "No open ask of yours matches; use an id from Waiting.",
       );
       const { widget } = yield* asks.read(review.askId, [meera]);
       yield* chat.act([meera], tap(widget));
@@ -1501,4 +1501,132 @@ it.effect(
       yield* chat.act(rhea, { ...tap(card), checkedSent });
       assert.deepStrictEqual(seen, [checkedSent]);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "no kin_ask input reaches a host door, and a turn that read outside text replaces, closes or answers no host-made card",
+  () =>
+    Effect.gen(function* () {
+      const { asks, sql, direct } = yield* seed();
+      const hostCard = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: direct.chatId,
+        to: rhea.personId,
+        about: ["P-12"],
+        clientId: "host-card",
+        render: () => ({
+          question: "Keep the P-12 slot?",
+          options: [{ label: "Keep" }, { label: "Let go" }],
+        }),
+      });
+      const lead = yield* askTurn("Keep P-12?", direct.chatId, rhea);
+      const call = (input: Parameters<typeof askQuestion>[2]) =>
+        inAskTurn(lead, "kin_ask", input, (turn, here) => askQuestion(turn, here, input));
+      yield* markOutside(lead, "mail:test");
+      // Asking Rhea here on the same key stands beside the host's card.
+      const own = yield* call({
+        question: "Which day for P-12?",
+        answers: [{ label: "Monday" }, { label: "Tuesday" }],
+        about: ["P-12"],
+      });
+      assert.isNull((yield* asks.read(hostCard.askId, [rhea])).widget.closedAt);
+      assert.strictEqual(
+        (yield* call({ close: hostCard.askId }).pipe(Effect.flip)).message,
+        "No open ask of yours matches; use an id from Waiting.",
+      );
+      assert.strictEqual(
+        (yield* call({ close: hostCard.askId, answer: "Keep" }).pipe(Effect.flip)).reason,
+        "not_allowed",
+      );
+      assert.isNull((yield* asks.read(hostCard.askId, [rhea])).widget.closedAt);
+      // Whatever kin_ask is given, it opens an agent's ask to one person, never an owners' card
+      // without a money plan, and never one with no asking chat.
+      assert.deepStrictEqual(
+        yield* sql`SELECT ask_id AS "askId", json_extract(request_key, '$[0]') AS source,
+            recipient, asker_chat_id AS "askerChatId" FROM kin_asks WHERE ask_id = ${own.askId}`,
+        [{ askId: own.askId, source: "agent", recipient: "person", askerChatId: direct.chatId }],
+      );
+      assert.propertyVal(
+        yield* Effect.flip(
+          asks.revise({
+            orgId,
+            askId: own.askId,
+            render: () => ({ question: "?", options: [{ label: "A" }, { label: "B" }] }),
+          }),
+        ),
+        "reason",
+        "not_allowed",
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a host card's tap acts once from two windows, and does nothing once ended", () =>
+  Effect.gen(function* () {
+    const { asks, chat, records, direct, sql } = yield* seed();
+    const ran: Array<string> = [];
+    yield* chat.attachChoiceAnswers((input) =>
+      Effect.sync(() => {
+        ran.push(input.plan?.kind ?? "none");
+        return { title: "Done", text: "Marked done." };
+      }),
+    );
+    const task = (title: string) =>
+      records.create(orgId, writer, {
+        title,
+        originKey: title,
+        owner: { _tag: "person", personId: rhea.personId },
+      });
+    const doneCard = (row: Effect.Success<ReturnType<typeof task>>["row"], clientId: string) =>
+      asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: direct.chatId,
+        to: rhea.personId,
+        about: [],
+        clientId,
+        render: () => ({
+          question: `Done with ${row.title}?`,
+          options: [{ label: "Done" }, { label: "Not yet" }],
+          plans: [
+            {
+              plan: {
+                kind: "done" as const,
+                draw,
+                recordId: row.recordId,
+                key: row.key,
+                title: row.title,
+                rev: row.rev,
+              },
+              label: "Done",
+              line: `Mark ${row.key} done`,
+            },
+          ],
+        }),
+      });
+    const { row: first } = yield* task("Call Tidewater Freight");
+    const once = yield* doneCard(first, "once");
+    const card = (yield* asks.read(once.askId, [rhea])).widget;
+    yield* chat.act(rhea, { ...tap(card), clientActionId: "window-1" });
+    assert.propertyVal(
+      yield* Effect.flip(chat.act(rhea, { ...tap(card), clientActionId: "window-2" })),
+      "reason",
+      "widget_changed",
+    );
+    assert.deepStrictEqual(ran, ["done"]);
+    const { row: second } = yield* task("Call Juniper");
+    const late = yield* doneCard(second, "late");
+    const lateCard = (yield* asks.read(late.askId, [rhea])).widget;
+    const [times] = yield* sql<{ expires: number }>`SELECT expires_at AS expires FROM kin_asks
+      WHERE ask_id = ${late.askId}`;
+    yield* asks.expire(orgId, times!.expires);
+    assert.propertyVal(
+      yield* Effect.flip(chat.act(rhea, tap(lateCard))),
+      "reason",
+      "widget_changed",
+    );
+    assert.deepStrictEqual(ran, ["done"]);
+  }).pipe(Effect.provide(layer)),
 );
