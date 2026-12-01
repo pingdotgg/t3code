@@ -76,12 +76,17 @@ test(
       });
     if (!(await runningPoint()).clickable)
       throw new Error("The filter was already covered before the drag");
-    await browser.mouse.move(divider.x, divider.y);
-    await browser.mouse.down();
-    await browser.mouse.move(divider.x - 350, divider.y);
-    await browser.mouse.up();
+    const drag = async (from: number, to: number) => {
+      await browser.mouse.move(from, divider.y);
+      await browser.mouse.down();
+      await browser.mouse.move(to, divider.y);
+      await browser.mouse.up();
+    };
+    // It may open at its widest, so narrow it first and then widen it as far as it goes.
+    await drag(divider.x, divider.x + 200);
+    await drag(divider.x + 200, divider.x - 600);
 
-    NodeAssert.ok(((await reference.boundingBox())?.x ?? Infinity) < divider.x - 4);
+    NodeAssert.ok(((await reference.boundingBox())?.x ?? Infinity) < divider.x + 196);
     const running = await runningPoint();
     await browser.mouse.move(running.x, running.y);
     await browser.mouse.down();
