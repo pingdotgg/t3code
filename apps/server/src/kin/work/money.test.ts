@@ -37,7 +37,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import { kinRecordOwes } from "../../../../../packages/client-runtime/src/kin/kinLists.ts";
+import { kinRecordOwes } from "../../../../../packages/client-runtime/src/kin/kinOwes.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";

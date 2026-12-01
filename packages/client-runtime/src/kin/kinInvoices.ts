@@ -22,7 +22,6 @@ import { kinSectionNamed } from "./kinShell.ts";
 import { kinWorkDayOfTime, kinWorkDueLabel, type KinWorkNames } from "./kinWork.ts";
 import {
   kinDraftShowsNoBalance,
-  kinRecordOwes,
   kinInvoiceBankText,
   kinMoneyDraft,
   kinMoneyText,
@@ -33,6 +32,7 @@ import {
   kinRecordName,
   kinSuggestion,
 } from "./kinLists.ts";
+import { kinRecordOwes } from "./kinOwes.ts";
 
 /**
  * Invoices and receipts as the owner reads and handles them: an invoice's own number, what came
