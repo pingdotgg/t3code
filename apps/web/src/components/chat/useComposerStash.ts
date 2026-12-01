@@ -794,6 +794,7 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
