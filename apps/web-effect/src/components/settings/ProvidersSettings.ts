@@ -97,6 +97,8 @@ import { GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
+import { usageAccessReadsText } from "../usage/UsageAccess.ts";
 import {
   ACP_REGISTRY_DRIVER,
   ADD_STEPS,
@@ -483,6 +485,9 @@ const AccentColorPicker = (h: H, m: MFunctionType, row: AgentsProviderRow) =>
       : null,
   );
 
+const readsUsage = (driver: string) =>
+  Object.values(PROVIDER_PRESENTATION).some((presentation) => presentation.driver === driver);
+
 const IdentityRows = (h: H, m: MFunctionType, row: AgentsProviderRow) => [
   Settings.Row(h, {
     title: m(msg("Display name")),
@@ -496,6 +501,18 @@ const IdentityRows = (h: H, m: MFunctionType, row: AgentsProviderRow) => [
       }),
     ),
   }),
+  readsUsage(row.driver)
+    ? Settings.Row(h, {
+        title: m(msg("Usage access")),
+        description: usageAccessReadsText(row.driver, m),
+        control: Switch(h, {
+          checked: row.instance.usageAccess === "allowed",
+          label: m(msg("Usage access for {provider}", { provider: row.displayName })),
+          onCheckedChange: (allowed) =>
+            Msg.ToggledUsageAccess({ instanceId: row.instanceId, allowed }),
+        }),
+      })
+    : null,
 ];
 
 const Editor = (
@@ -779,6 +796,10 @@ export const ProvidersSettings = ProvidersSettingsDefinition.make({
       withRow($, instanceId, (row) => $.run(upsert(row, withAccentColor(row.instance, value)))),
     PressedClearAccentColor: ($, { instanceId }) =>
       withRow($, instanceId, (row) => $.run(upsert(row, withAccentColor(row.instance, undefined)))),
+    ToggledUsageAccess: ($, { instanceId, allowed }) =>
+      withRow($, instanceId, (row) =>
+        $.run(upsert(row, { ...row.instance, usageAccess: allowed ? "allowed" : "denied" })),
+      ),
     ChangedRuntimeField: ($, { instanceId, key, value }) =>
       withRow($, instanceId, (row) => {
         const field = runtimeFields(row.definition, row.instance.config).find(

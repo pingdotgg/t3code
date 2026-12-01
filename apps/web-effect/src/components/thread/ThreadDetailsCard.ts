@@ -895,6 +895,7 @@ export const ThreadDetailsCard = Html.component({
                 UsageSection(h, {
                   key: "usage",
                   props: {
+                    environmentId: props.environmentId,
                     providerInstanceId: facts.providerInstanceId,
                     model: facts.model,
                     context: facts.context,

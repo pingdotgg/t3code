@@ -1,5 +1,6 @@
 import {
   AgentSessionScanResult,
+  AgentSessionSource,
   AuthMcpApprovalDecisionRequest,
   AuthMcpApprovalDetails,
   AuthMcpApprovalError,
@@ -24,6 +25,7 @@ import {
   type ServerProvider,
   ThreadId,
   GuestShareId,
+  withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
@@ -85,6 +87,7 @@ const ONBOARDING_FAILURES = {
   authInfo: "Load sign-in options failed",
   welcome: "Load this computer failed",
   updateProvider: "Update agent failed",
+  allowUsageAccess: "Save usage access failed",
   runSetupCommand: "Run setup command failed",
   refreshProviders: "Refresh agents failed",
   scanProjects: "Scan projects failed",
@@ -101,6 +104,7 @@ class OnboardingRequestError extends Schema.TaggedError<OnboardingRequestError>(
       "authInfo",
       "welcome",
       "updateProvider",
+      "allowUsageAccess",
       "runSetupCommand",
       "refreshProviders",
       "scanProjects",
@@ -249,6 +253,8 @@ export class OnboardingApi extends Context.Service<
     readonly welcome: Effect.Effect<WelcomeEnvironment, OnboardingError>;
     readonly refreshProviders: Effect.Effect<void, OnboardingError>;
     readonly scanProjects: Effect.Effect<AgentSessionScanResult, OnboardingError>;
+    /** Allows usage stats from every turned-on agent whose history is scanned and not yet asked. */
+    readonly allowUsageAccess: Effect.Effect<void, OnboardingError>;
     readonly onboardingCompleted: Effect.Effect<boolean>;
     readonly completeOnboarding: Effect.Effect<void>;
     /** Opens the setup terminal in `cwd` and types `command` into it. */
@@ -284,6 +290,8 @@ const onboardingCompletedAt = storedString(
   "t3code:web-effect:onboarding-completed-at",
   Schema.String,
 );
+
+export const isImportSource = Schema.is(AgentSessionSource);
 
 const decodeAuthorization = Schema.decodeUnknownEffect(AuthMcpAuthorizationRequest);
 const isApprovalError = Schema.is(AuthMcpApprovalError);
@@ -503,6 +511,35 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const allowUsageAccess = Effect.gen(function* () {
+    const client = yield* rpc.client;
+    const fail = (cause: unknown) =>
+      new OnboardingRequestError({ operation: "allowUsageAccess", cause });
+    const config = yield* client[WS_METHODS.serverGetConfig]({}).pipe(Effect.mapError(fail));
+    yield* Effect.forEach(
+      config.providers.filter(
+        (provider) =>
+          provider.enabled &&
+          isImportSource(provider.driver) &&
+          config.settings.providerInstances[provider.instanceId]?.usageAccess === undefined,
+      ),
+      (provider) =>
+        client[WS_METHODS.serverUpdateSettings]({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: provider.instanceId,
+            instance: withProviderUsageAccess(
+              config.settings.providerInstances[provider.instanceId],
+              provider.driver,
+              "allowed",
+            ),
+          },
+        }).pipe(Effect.mapError(fail)),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
   const guestUrl = (path: string, shareId: GuestShareId, extra = "") =>
     `${GUEST_ROUTE_PREFIX}/${path}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}${extra}`;
 
@@ -632,6 +669,7 @@ const make = Effect.gen(function* () {
     welcome,
     refreshProviders,
     scanProjects,
+    allowUsageAccess,
     onboardingCompleted: Effect.map(onboardingCompletedAt.get, Option.isSome),
     runSetupCommand,
     turnOnProvider: Effect.fn("OnboardingApi.turnOnProvider")(function* (
@@ -818,6 +856,7 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
         welcome: Effect.succeed(initial.welcome),
         refreshProviders: Effect.void,
         scanProjects: Effect.succeed(initial.scan),
+        allowUsageAccess: Effect.void,
         runSetupCommand: Effect.fn("OnboardingApiMemory.runSetupCommand")(function* () {
           yield* Effect.void;
         }),

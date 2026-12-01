@@ -89,6 +89,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedDisplayName: { ...Instance, value: Schema.String },
   ChangedAccentColor: { ...Instance, value: Schema.String },
   PressedClearAccentColor: Instance,
+  ToggledUsageAccess: { ...Instance, allowed: Schema.Boolean },
   ChangedRuntimeField: { ...Instance, key: Schema.String, value: Schema.String },
   ToggledRuntimeField: { ...Instance, key: Schema.String, value: Schema.Boolean },
   PressedClearRuntimeField: { ...Instance, key: Schema.String },

@@ -1,5 +1,6 @@
 import { Command, Component, Subscription } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
+import { unansweredUsageAccessRequests } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
 import {
@@ -31,7 +32,7 @@ import { resolveHour12 } from "../lib/time.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
-import { Button, LucideIcon, ScrollArea, Select } from "../ui/index.ts";
+import { Button, LucideIcon, ScrollArea, Select, Toast } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 import {
   ALL_ENVIRONMENTS,
@@ -39,6 +40,12 @@ import {
   MODEL_PRICES,
   ProviderFilter,
 } from "./usage/UsageFilters.ts";
+import {
+  SaveUsageAccess,
+  UsageAccessQuestion,
+  usageAccessAnswers,
+  type UsageAccessPrompt,
+} from "./usage/UsageAccess.ts";
 import { usageErrorText } from "./usage/usageApi.ts";
 import { limitPresentations, ResetCreditDialog, UsageLimits } from "./usage/UsageLimits.ts";
 import {
@@ -198,6 +205,41 @@ const limitSourceStream = (key: EnvironmentId, refresh: boolean) =>
     ),
   );
 
+const accessStream = (key: EnvironmentId) =>
+  Stream.unwrap(
+    Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
+      api.usage.accessContext.pipe(
+        Stream.map((context) => UsageMessage.LoadedAccess({ key, context })),
+      ),
+    ),
+  );
+
+/** The agents still waiting for a usage access answer that this session may save. */
+const accessPromptsOf = (
+  model: UsageModel,
+  keys: ReadonlyArray<EnvironmentId>,
+  labelOf: (key: EnvironmentId) => string,
+): ReadonlyArray<UsageAccessPrompt> =>
+  keys.flatMap((key) => {
+    const context = model.access[key];
+    return unansweredUsageAccessRequests({
+      canAnswer: context?.canAnswer === true,
+      summary: model.answers[key]?.summary ?? null,
+      config: context ?? null,
+    }).map((request) => ({
+      environmentId: key,
+      environmentLabel: labelOf(key),
+      instanceId: request.instanceId,
+      driver: request.driver,
+    }));
+  });
+
+const environmentLabelOf =
+  (props: UsageProps, model: UsageModel, fallback: string) => (key: EnvironmentId) =>
+    (props.environments ?? []).find((env) => env.environmentId === key)?.label ??
+    model.environment?.label ??
+    fallback;
+
 const inEnvironment = <A, E>(
   key: EnvironmentId,
   stream: Stream.Stream<A, E, WorkflowsApi.WorkflowsApi>,
@@ -278,6 +320,8 @@ const UsageViewBase = Html.component({
         priceDialog: null,
         confirmingCredit: null,
         creditStatus: null,
+        access: {},
+        accessDeclined: [],
       }).run(FetchUsageEnvironment.make({}));
     },
     update: {
@@ -565,6 +609,48 @@ const UsageViewBase = Html.component({
           creditStatus: { account, text: status },
           limitsRefreshes: (count) => count + 1,
         }),
+      LoadedAccess: ($, { key, context }) =>
+        $.evolve({ access: (access) => ({ ...access, [key]: context }) }),
+      ToggledAccess: ($, { key, checked }) =>
+        $.evolve({
+          accessDeclined: (declined) =>
+            checked
+              ? declined.filter((entry) => entry !== key)
+              : [...declined.filter((entry) => entry !== key), key],
+        }),
+      PressedAnswerAccess: ($, { allow }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        const prompts = accessPromptsOf(
+          $.model,
+          selectedKeys($.props),
+          environmentLabelOf($.props, $.model, m(msg("This environment"))),
+        );
+        return prompts.length === 0
+          ? $.model
+          : $.run(
+              SaveUsageAccess.make({
+                answers: usageAccessAnswers(prompts, $.model.accessDeclined, allow),
+              }).pipe(
+                Command.map((error) =>
+                  error === null
+                    ? UsageMessage.SucceededSaveAccess()
+                    : UsageMessage.FailedSaveAccess({ message: error }),
+                ),
+              ),
+            );
+      },
+      // Newly allowed agents are read only by a fresh scan.
+      SucceededSaveAccess: ($) => $.evolve({ accessDeclined: [], refreshes: (count) => count + 1 }),
+      FailedSaveAccess: ($, { message }) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "usage-access",
+            variant: "error",
+            title: messagesFor($.reads.i18n?.locale)(msg("Could not save usage access")),
+            description: message ?? undefined,
+          }),
+        ),
     },
     subscriptions: ({ model, props }) => {
       const keys = selectedKeys(props);
@@ -582,6 +668,9 @@ const UsageViewBase = Html.component({
               ),
             ),
           ),
+        ),
+        ...keys.map((key) =>
+          Subscription.make(`usage-access:${key}`, inEnvironment(key, accessStream(key))),
         ),
         // apps/web reads the summary on every tab, so Cost and Tokens are ready when picked.
         ...keys.map((key) =>
@@ -634,8 +723,8 @@ const UsageViewBase = Html.component({
       const environments = h.props.environments ?? [];
       const keys = selectedKeys(h.props);
       const primaryLabel = model.environment?.label ?? m(msg("This environment"));
-      const labelOf = (key: EnvironmentId) =>
-        environments.find((env) => env.environmentId === key)?.label ?? primaryLabel;
+      const labelOf = environmentLabelOf(h.props, model, primaryLabel);
+      const accessPrompts = accessPromptsOf(model, keys, labelOf);
       const statusOf = (key: EnvironmentId): EnvironmentUsageStatus => {
         const answer = model.answers[key] ?? { summary: null, loading: true, error: null };
         return {
@@ -643,7 +732,11 @@ const UsageViewBase = Html.component({
           label: labelOf(key),
           isPending: answer.loading,
           canReadDiagnostics: true,
-          accessRequests: [],
+          accessRequests: unansweredUsageAccessRequests({
+            canAnswer: model.access[key]?.canAnswer === true,
+            summary: answer.summary,
+            config: model.access[key] ?? null,
+          }),
           isConnected: true,
           error: answer.error,
           summary: answer.summary,
@@ -922,71 +1015,83 @@ const UsageViewBase = Html.component({
       );
 
       const body =
-        keys.length === 0
-          ? h.p
-              .class("text-sm text-muted-foreground")
-              .children(
-                environments.length === 0
-                  ? showingLimits
-                    ? m(msg("Connect an environment to see limits."))
-                    : m(msg("Connect an environment to see usage."))
-                  : showingLimits
-                    ? m(msg("Select an environment to see limits."))
-                    : m(msg("Select an environment to see usage.")),
-              )
-          : showingLimits
-            ? limitAnswers.every((answer) => answer === undefined)
-              ? null
-              : UsageLimits(
-                  h,
-                  {
-                    m,
-                    now: model.limitsNow,
-                    timestampFormat: model.timestampFormat,
-                    openSegment: model.openSegment,
-                    primaryEnvironmentId: model.environment?.environmentId ?? null,
-                    redeeming: h.isRunning(RedeemResetCredit),
-                    creditStatus: model.creditStatus,
-                  },
-                  limitPresentations(limitSources, hiddenDrivers),
-                  limitsError,
+        accessPrompts.length > 0
+          ? UsageAccessQuestion(h, {
+              m,
+              prompts: accessPrompts,
+              contexts: model.access,
+              declined: model.accessDeclined,
+              saving: h.isRunning(SaveUsageAccess),
+              onToggle: (key, checked) => UsageMessage.ToggledAccess({ key, checked }),
+              onAnswer: (allow) => UsageMessage.PressedAnswerAccess({ allow }),
+            })
+          : keys.length === 0
+            ? h.p
+                .class("text-sm text-muted-foreground")
+                .children(
+                  environments.length === 0
+                    ? showingLimits
+                      ? m(msg("Connect an environment to see limits."))
+                      : m(msg("Connect an environment to see usage."))
+                    : showingLimits
+                      ? m(msg("Select an environment to see limits."))
+                      : m(msg("Select an environment to see usage.")),
                 )
-            : merged === null || window === null
-              ? failed.length === statuses.length && failed.length > 0
-                ? h.div.class("space-y-2 py-12 text-center text-sm text-muted-foreground").children(
-                    failed.map((status) =>
-                      h.p.key(status.environmentId).children(
-                        failed.length > 1
-                          ? m(
-                              msg("{environment}: {error}", {
-                                environment: status.label,
-                                error: status.error,
-                              }),
-                            )
-                          : (status.error ?? ""),
-                      ),
-                    ),
+            : showingLimits
+              ? limitAnswers.every((answer) => answer === undefined)
+                ? null
+                : UsageLimits(
+                    h,
+                    {
+                      m,
+                      now: model.limitsNow,
+                      timestampFormat: model.timestampFormat,
+                      openSegment: model.openSegment,
+                      primaryEnvironmentId: model.environment?.environmentId ?? null,
+                      redeeming: h.isRunning(RedeemResetCredit),
+                      creditStatus: model.creditStatus,
+                    },
+                    limitPresentations(limitSources, hiddenDrivers),
+                    limitsError,
                   )
-                : UsageSkeleton(h, m)
-              : UsageOverview(h, {
-                  m,
-                  locale,
-                  hour12,
-                  data: merged,
-                  input: window,
-                  metric: chartMetric,
-                  breakdown: model.breakdown,
-                  hidden,
-                  loading: usageLoadingState(statuses),
-                  sourceMessages: usageSourceMessages(
-                    statuses
-                      .flatMap((status) => status.summary?.sources ?? [])
-                      .filter((source) => !hidden.has(source.fingerprint.provider)),
+              : merged === null || window === null
+                ? failed.length === statuses.length && failed.length > 0
+                  ? h.div
+                      .class("space-y-2 py-12 text-center text-sm text-muted-foreground")
+                      .children(
+                        failed.map((status) =>
+                          h.p.key(status.environmentId).children(
+                            failed.length > 1
+                              ? m(
+                                  msg("{environment}: {error}", {
+                                    environment: status.label,
+                                    error: status.error,
+                                  }),
+                                )
+                              : (status.error ?? ""),
+                          ),
+                        ),
+                      )
+                  : UsageSkeleton(h, m)
+                : UsageOverview(h, {
                     m,
-                  ),
-                  showChatGptSharing:
-                    model.environment?.chatGptSharing === true && !hidden.has("codex"),
-                });
+                    locale,
+                    hour12,
+                    data: merged,
+                    input: window,
+                    metric: chartMetric,
+                    breakdown: model.breakdown,
+                    hidden,
+                    loading: usageLoadingState(statuses),
+                    sourceMessages: usageSourceMessages(
+                      statuses
+                        .flatMap((status) => status.summary?.sources ?? [])
+                        .filter((source) => !hidden.has(source.fingerprint.provider)),
+                      m,
+                    ),
+                    showChatGptSharing:
+                      model.environment?.chatGptSharing === true && !hidden.has("codex"),
+                  });
 
       const selectedModel =
         merged === null || model.selectedModel === null || showingLimits || window === null
@@ -1068,6 +1173,7 @@ const UsageViewBase = Html.component({
     Component.provide(FetchUsageEnvironment.layer),
     Component.provide(SaveUsagePrices.layer),
     Component.provide(RedeemResetCredit.layer),
+    Component.provide(SaveUsageAccess.layer),
   );
 
 /** Summaries and limits come from every selected environment; prices and credits are the primary's. */

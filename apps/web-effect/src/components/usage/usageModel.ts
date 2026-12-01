@@ -1,6 +1,9 @@
 import { UiSchema } from "@effect/ui";
 import {
   ProviderConsumeResetCreditInput,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderUsageAccess,
   ResolvedKeybindingsConfig,
   ServerProvider,
   UsageModelPriceOverride,
@@ -36,6 +39,39 @@ export const LimitSource = Schema.Struct({
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
 });
 export type LimitSource = typeof LimitSource.Type;
+
+/**
+ * Whether this session may answer an environment's usage access question, and the live config
+ * that says which agents are still unanswered and turned on.
+ */
+export const UsageAccessContext = Schema.Struct({
+  canAnswer: Schema.Boolean,
+  settings: Schema.Struct({
+    providerInstances: Schema.Record(
+      ProviderInstanceId,
+      Schema.Struct({ usageAccess: Schema.optionalKey(ProviderUsageAccess) }),
+    ),
+  }),
+  providers: Schema.Array(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind,
+      enabled: Schema.Boolean,
+      displayName: Schema.optional(Schema.String),
+      accentColor: Schema.optional(Schema.String),
+    }),
+  ),
+});
+export type UsageAccessContext = typeof UsageAccessContext.Type;
+
+/** One agent's usage access answer, saved into its environment's provider instance. */
+export const UsageAccessAnswer = Schema.Struct({
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  access: ProviderUsageAccess,
+});
+export type UsageAccessAnswer = typeof UsageAccessAnswer.Type;
 
 export const ResetCreditChoiceView = Schema.Struct({
   key: Schema.String,
@@ -112,6 +148,10 @@ export const UsageModel = Schema.Struct({
     Schema.Struct({ account: Schema.String, choice: ResetCreditChoiceView }),
   ),
   creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
+  /** Each selected environment's usage access context. */
+  access: Schema.Record(EnvironmentId, UsageAccessContext),
+  /** Agents switched off in the usage access question, by prompt key. */
+  accessDeclined: Schema.Array(Schema.String),
 });
 export type UsageModel = typeof UsageModel.Type;
 
@@ -155,6 +195,11 @@ export const UsageMessage = UiSchema.TaggedEnum({
   RequestedCloseCreditDialog: {},
   PressedConfirmCredit: {},
   CompletedRedeemCredit: { account: Schema.String, status: Schema.String },
+  LoadedAccess: { key: EnvironmentId, context: UsageAccessContext },
+  ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
+  PressedAnswerAccess: { allow: Schema.Boolean },
+  SucceededSaveAccess: {},
+  FailedSaveAccess: { message: Schema.NullOr(Schema.String) },
 });
 export type UsageMessage = typeof UsageMessage.Type;
 

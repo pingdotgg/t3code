@@ -1,6 +1,7 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import {
+  EnvironmentId,
   ProviderInstanceId,
   ServerProviders,
   TimestampFormat,
@@ -27,7 +28,14 @@ import { formatUpcomingTimestamp } from "../../../lib/time.ts";
 import { AppRoute } from "../../../routes.ts";
 import * as ServerConfig from "../../../services/ServerConfig.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import { Tooltip } from "../../../ui/index.ts";
+import * as WorkflowsApi from "../../../services/WorkflowsApi.ts";
+import { Button, Toast, Tooltip } from "../../../ui/index.ts";
+import {
+  SaveUsageAccess,
+  UsageAccessDialog,
+  usageAccessAnswers,
+  type UsageAccessPrompt,
+} from "../../usage/UsageAccess.ts";
 import { SECTION, SECTION_RULE } from "../detailsStyles.ts";
 import { ContextWindow } from "../detailsData.ts";
 import {
@@ -48,6 +56,7 @@ const PACE_LABEL: Record<LimitPace, string> = {
 };
 
 const UsageSectionProps = Schema.Struct({
+  environmentId: EnvironmentId,
   providerInstanceId: Schema.NullOr(ProviderInstanceId),
   model: Schema.NullOr(Schema.String),
   context: Schema.NullOr(ContextWindow),
@@ -63,6 +72,12 @@ const UsageSectionMessage = UiSchema.TaggedEnum({
   },
   ReceivedTimestampFormat: { format: TimestampFormat },
   PressedRow: {},
+  ReceivedCanAnswerAccess: { canAnswer: Schema.Boolean },
+  PressedSetUpAccess: {},
+  RequestedCloseAccess: {},
+  ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
+  PressedAnswerAccess: { allow: Schema.Boolean },
+  CompletedSaveAccess: { error: Schema.NullOr(Schema.String) },
 });
 type UsageSectionMessage = typeof UsageSectionMessage.Type;
 type H = Html.H<UsageSectionMessage>;
@@ -262,6 +277,42 @@ function poolRow(
   };
 }
 
+/** The agent whose limits wait on usage access, as the dialog asks about it. */
+const accessPromptOf = (
+  props: typeof UsageSectionProps.Type,
+  providers: ServerProviders,
+): UsageAccessPrompt | null => {
+  const provider = providers.find((entry) => entry.instanceId === props.providerInstanceId);
+  return provider === undefined
+    ? null
+    : {
+        environmentId: props.environmentId,
+        environmentLabel: "",
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+      };
+};
+
+/** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
+const accessRow = (h: H, m: MFunctionType, canAnswer: boolean) =>
+  h.div
+    .key("usage-access")
+    .class("col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5")
+    .children(
+      h.span
+        .class("text-muted-foreground")
+        .children(m(msg("Limits", { $context: "usage limits row label" }))),
+      h.span.class("col-span-2 text-end").children(
+        canAnswer
+          ? Button(h, {
+              size: "micro",
+              variant: "outline",
+              onPress: UsageSectionMessage.PressedSetUpAccess(),
+            }).children(m(msg("Set up", { $context: "allow reading an agent's usage limits" })))
+          : h.span.class("text-muted-foreground").children(m(msg("Unavailable"))),
+      ),
+    );
+
 function contextRow(m: MFunctionType, locale: string | undefined, usage: ContextWindow): Row {
   const maxTokens = usage.maxTokens !== null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
@@ -323,112 +374,202 @@ export const UsageSection = Html.component({
     sources: UsageLimitSourceSnapshots,
     nowMs: Schema.Number,
     timestampFormat: TimestampFormat,
+    canAnswerAccess: Schema.Boolean,
+    accessOpen: Schema.Boolean,
+    accessDeclined: Schema.Array(Schema.String),
   }),
   message: UsageSectionMessage,
   reads: { i18n: { owner: I18n, optional: true } },
-}).make({
-  init: () => ({ providers: [], sources: [], nowMs: 0, timestampFormat: "locale" }),
-  update: {
-    ReceivedConfig: ($, { providers, sources, nowMs }) => $.evolve({ providers, sources, nowMs }),
-    ReceivedTimestampFormat: ($, { format }) => $.evolve({ timestampFormat: format }),
-    PressedRow: ($) => $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop)),
-  },
-  subscriptions: ({ props }) => [
-    props.showUsage &&
-      Subscription.make(
-        "usage-config",
-        Stream.unwrap(
-          Effect.map(ServerConfig.ServerConfig, (server) =>
-            server.config.pipe(
-              ServerConfig.selectConfig(["providers", "usageLimitSources"], (config) =>
-                UsageSectionMessage.ReceivedConfig({
-                  providers: config.providers,
-                  sources: config.usageLimitSources ?? [],
-                  nowMs: Date.now(),
-                }),
+})
+  .make({
+    init: () => ({
+      providers: [],
+      sources: [],
+      nowMs: 0,
+      timestampFormat: "locale",
+      canAnswerAccess: false,
+      accessOpen: false,
+      accessDeclined: [],
+    }),
+    update: {
+      ReceivedConfig: ($, { providers, sources, nowMs }) => $.evolve({ providers, sources, nowMs }),
+      ReceivedTimestampFormat: ($, { format }) => $.evolve({ timestampFormat: format }),
+      PressedRow: ($) => $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop)),
+      ReceivedCanAnswerAccess: ($, { canAnswer }) => $.evolve({ canAnswerAccess: canAnswer }),
+      PressedSetUpAccess: ($) => $.evolve({ accessOpen: true, accessDeclined: [] }),
+      RequestedCloseAccess: ($) => $.evolve({ accessOpen: false }),
+      ToggledAccess: ($, { key, checked }) =>
+        $.evolve({
+          accessDeclined: (declined) =>
+            checked
+              ? declined.filter((entry) => entry !== key)
+              : [...declined.filter((entry) => entry !== key), key],
+        }),
+      PressedAnswerAccess: ($, { allow }) => {
+        const prompt = accessPromptOf($.props, $.model.providers);
+        return prompt === null
+          ? $.model
+          : $.run(
+              SaveUsageAccess.make({
+                answers: usageAccessAnswers([prompt], $.model.accessDeclined, allow),
+              }).pipe(Command.map((error) => UsageSectionMessage.CompletedSaveAccess({ error }))),
+            );
+      },
+      CompletedSaveAccess: ($, { error }) =>
+        error === null
+          ? $.evolve({ accessOpen: false })
+          : $.send(
+              Toast.Owner,
+              Toast.add({
+                id: "usage-access",
+                variant: "error",
+                title: messagesFor($.reads.i18n?.locale)(msg("Could not save usage access")),
+                description: error,
+              }),
+            ),
+    },
+    subscriptions: ({ props }) => [
+      props.showUsage &&
+        Subscription.make(
+          "usage-config",
+          Stream.unwrap(
+            Effect.map(ServerConfig.ServerConfig, (server) =>
+              server.config.pipe(
+                ServerConfig.selectConfig(["providers", "usageLimitSources"], (config) =>
+                  UsageSectionMessage.ReceivedConfig({
+                    providers: config.providers,
+                    sources: config.usageLimitSources ?? [],
+                    nowMs: Date.now(),
+                  }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    props.showUsage &&
-      Subscription.make(
-        "usage-timestamp-format",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
-            core.clientSettings.pipe(
-              Stream.map((settings) => settings.timestampFormat),
-              Stream.changes,
-              Stream.map((format) => UsageSectionMessage.ReceivedTimestampFormat({ format })),
+      props.showUsage &&
+        Subscription.make(
+          "usage-access",
+          Stream.unwrap(
+            Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
+              api.usage.accessContext.pipe(
+                Stream.map((context) => context.canAnswer),
+                Stream.changes,
+                Stream.map((canAnswer) =>
+                  UsageSectionMessage.ReceivedCanAnswerAccess({ canAnswer }),
+                ),
+              ),
             ),
           ),
         ),
-      ),
-  ],
-  view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
-    const props = h.props;
-    const now = model.nowMs;
-    const resolved = props.showUsage
-      ? resolveThreadDetailsLimits(
-          props.providerInstanceId,
-          props.model,
-          model.providers,
-          model.sources,
-          now,
-        )
-      : null;
-    const quotas = props.showUsage
-      ? resolveThreadHttpQuotas(props.providerInstanceId, model.sources)
-      : [];
-    const limitRows: ReadonlyArray<Row> =
-      resolved?.kind === "pool"
-        ? resolved.windows.map((window) => poolRow(m, window, now, model.timestampFormat))
-        : resolved !== null && (quotas.length === 0 || limitsNotice(resolved.limits) === null)
-          ? limitsNotice(resolved.limits, m) !== null
-            ? [
-                {
-                  key: "notice",
-                  label: m(msg("Limits", { $context: "usage limits row label" })),
-                  fill: null,
-                  tone: null,
-                  tick: null,
-                  value: m(msg("Unavailable")),
-                  ariaValue: m(msg("Unavailable")),
-                  tooltip: [limitsNotice(resolved.limits, m) ?? ""],
-                  muted: false,
-                  opensUsage: true,
-                },
-              ]
-            : resolved.limits.windows.map((window) =>
-                limitRow(m, window, now, model.timestampFormat, window.id),
-              )
-          : [];
-    const rows = [
-      ...limitRows,
-      ...quotas.map(({ key, accountLabel, window }) =>
-        limitRow(m, window, now, model.timestampFormat, key, accountLabel),
-      ),
-    ];
-    const context =
-      props.showContext && props.context !== null
-        ? contextRow(m, h.reads.i18n?.locale, props.context)
+      props.showUsage &&
+        Subscription.make(
+          "usage-timestamp-format",
+          Stream.unwrap(
+            Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+              core.clientSettings.pipe(
+                Stream.map((settings) => settings.timestampFormat),
+                Stream.changes,
+                Stream.map((format) => UsageSectionMessage.ReceivedTimestampFormat({ format })),
+              ),
+            ),
+          ),
+        ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const props = h.props;
+      const now = model.nowMs;
+      const resolved = props.showUsage
+        ? resolveThreadDetailsLimits(
+            props.providerInstanceId,
+            props.model,
+            model.providers,
+            model.sources,
+            now,
+          )
         : null;
-    const section = (id: string, title: string, list: ReadonlyArray<Row>) =>
-      h.section
-        .key(id)
-        .attr("aria-label", title)
-        .class(SECTION, SECTION_RULE)
-        .children(
-          h.div
-            .class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs")
-            .children(list.map((row) => usageRow(h, m, row))),
-        );
-    return h.div
-      .class("contents")
-      .children(
-        rows.length > 0 && section("usage", m(msg("Usage limits")), rows),
+      const quotas = props.showUsage
+        ? resolveThreadHttpQuotas(props.providerInstanceId, model.sources)
+        : [];
+      const accessPrompt =
+        resolved?.kind === "instance" &&
+        resolved.limits.needsUsageAccess === true &&
+        props.providerInstanceId !== null
+          ? accessPromptOf(props, model.providers)
+          : null;
+      const limitRows: ReadonlyArray<Row> =
+        resolved?.kind === "pool"
+          ? resolved.windows.map((window) => poolRow(m, window, now, model.timestampFormat))
+          : accessPrompt !== null
+            ? []
+            : resolved !== null && (quotas.length === 0 || limitsNotice(resolved.limits) === null)
+              ? limitsNotice(resolved.limits, m) !== null
+                ? [
+                    {
+                      key: "notice",
+                      label: m(msg("Limits", { $context: "usage limits row label" })),
+                      fill: null,
+                      tone: null,
+                      tick: null,
+                      value: m(msg("Unavailable")),
+                      ariaValue: m(msg("Unavailable")),
+                      tooltip: [limitsNotice(resolved.limits, m) ?? ""],
+                      muted: false,
+                      opensUsage: true,
+                    },
+                  ]
+                : resolved.limits.windows.map((window) =>
+                    limitRow(m, window, now, model.timestampFormat, window.id),
+                  )
+              : [];
+      const rows = [
+        ...limitRows,
+        ...quotas.map(({ key, accountLabel, window }) =>
+          limitRow(m, window, now, model.timestampFormat, key, accountLabel),
+        ),
+      ];
+      const context =
+        props.showContext && props.context !== null
+          ? contextRow(m, h.reads.i18n?.locale, props.context)
+          : null;
+      const section = (
+        id: string,
+        title: string,
+        list: ReadonlyArray<Row>,
+        lead: View.Input<UsageSectionMessage> = null,
+      ) =>
+        h.section
+          .key(id)
+          .attr("aria-label", title)
+          .class(SECTION, SECTION_RULE)
+          .children(
+            h.div.class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs").children(
+              lead,
+              list.map((row) => usageRow(h, m, row)),
+            ),
+          );
+      return h.div.class("contents").children(
+        (accessPrompt !== null || rows.length > 0) &&
+          section(
+            "usage",
+            m(msg("Usage limits")),
+            rows,
+            accessPrompt === null ? null : accessRow(h, m, model.canAnswerAccess),
+          ),
         context !== null && section("context", m(msg("Context window")), [context]),
+        accessPrompt !== null &&
+          model.accessOpen &&
+          UsageAccessDialog(h, {
+            m,
+            prompts: [accessPrompt],
+            contexts: { [props.environmentId]: { providers: model.providers } },
+            declined: model.accessDeclined,
+            saving: h.isRunning(SaveUsageAccess),
+            onToggle: (key, checked) => UsageSectionMessage.ToggledAccess({ key, checked }),
+            onAnswer: (allow) => UsageSectionMessage.PressedAnswerAccess({ allow }),
+            onClose: () => UsageSectionMessage.RequestedCloseAccess(),
+          }),
       );
-  },
-});
+    },
+  })
+  .pipe(Component.provide(SaveUsageAccess.layer));

@@ -217,6 +217,7 @@ export interface WorkflowsMemoryState {
   readonly snapshot: WorkflowRunsSnapshot;
   readonly details: Readonly<Record<string, WorkflowRunDetail>>;
   readonly definitions: WorkflowDefinitionFiles;
+  readonly usage?: UsageApi.UsageMemoryOptions;
 }
 
 const triageRun = memoryRun({
@@ -444,7 +445,7 @@ export const makeMemory = (initial: WorkflowsMemoryState = defaultWorkflowsMemor
           }));
           return { changed: true, problems: [] };
         }),
-        usage: yield* UsageApi.makeMemory,
+        usage: yield* UsageApi.makeMemory(initial.usage),
       };
     }),
   );

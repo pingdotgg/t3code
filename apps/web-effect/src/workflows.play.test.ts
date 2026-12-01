@@ -2,8 +2,11 @@ import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { ProviderInstanceId, ServerProvider, type ProviderUsageAccess } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
 import { App } from "./components/App.ts";
@@ -11,7 +14,9 @@ import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
 import * as Layers from "./services/layers.ts";
+import * as OnboardingApi from "./services/OnboardingApi.ts";
 import * as T3Server from "./services/T3Server.ts";
+import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 
 const makeTestLayer = (url: string) =>
   Layer.mergeAll(
@@ -96,6 +101,37 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
 );
 
+it.effect("asks which agents' usage to read and saves the answer for each", () =>
+  Effect.gen(function* () {
+    const access = yield* SubscriptionRef.make<
+      Readonly<Record<ProviderInstanceId, ProviderUsageAccess>>
+    >({});
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+      yield* play.expect(Locator.text("Show agent usage?")).toExist();
+      yield* play.expect(Locator.text("Session history and sign-in")).toExist();
+      yield* play.click(HtmlLocator.role("switch", { name: "Codex" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Allow" }));
+      yield* play.expect(Locator.text("Show agent usage?")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makeTestLayer("/usage"),
+          WorkflowsApi.makeMemory({
+            ...WorkflowsApi.defaultWorkflowsMemoryState,
+            usage: { access },
+          }),
+        ),
+      ),
+    );
+    assert.deepStrictEqual(yield* SubscriptionRef.get(access), {
+      [ProviderInstanceId.make("claudeAgent")]: "allowed",
+      [ProviderInstanceId.make("codex")]: "denied",
+    });
+  }),
+);
+
 const onboardingLayer = Layer.mergeAll(Layers.layerMemory, T3Server.makeMemory(), TestHost.layer());
 
 it.effect("pairs with a token after a rejected one", () =>
@@ -128,14 +164,47 @@ it.effect("arms agent sign-in approval and follows the picked access level", () 
   }).pipe(Effect.provide(onboardingLayer)),
 );
 
-it.effect("welcome lists found projects and starts without an agent", () =>
+const readyClaude = Schema.decodeSync(ServerProvider)({
+  instanceId: "claudeAgent",
+  driver: "claudeAgent",
+  enabled: true,
+  installed: true,
+  version: "2.0.0",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-11-26T12:00:00.000Z",
+  models: [],
+});
+
+it.effect("welcome reads no agent history until asked, then lists the projects it found", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute)).pipe(
+      Effect.provide(
+        OnboardingApi.makeMemory({
+          ...OnboardingApi.defaultOnboardingMemoryState,
+          welcome: {
+            ...OnboardingApi.defaultOnboardingMemoryState.welcome,
+            providers: [readyClaude],
+          },
+        }),
+      ),
+    );
+
+    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /Review all/ })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Find my projects" }));
+    yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
+    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/welcome"))),
+);
+
+it.effect("welcome without an agent scans nothing and starts", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
-    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+    yield* play.expect(Locator.text("Find my projects")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
     assert.notStrictEqual(router.location().url, "/welcome");
   }).pipe(Effect.provide(makeTestLayer("/welcome"))),

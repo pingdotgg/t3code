@@ -1,8 +1,13 @@
 import {
+  AuthProvidersManageScope,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ServerProvider,
   UsageSummary,
   WS_METHODS,
+  withProviderUsageAccess,
   type ProviderConsumeResetCreditInput,
+  type ProviderUsageAccess,
   type ProviderConsumeResetCreditResult,
   type ServerConfig as ServerConfigValue,
   type UsageModelPriceOverride,
@@ -17,10 +22,12 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as Environments from "../../services/Environments.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
-import { type LimitSource, UsageEnvironment } from "./usageModel.ts";
+import { type LimitSource, type UsageAccessContext, UsageEnvironment } from "./usageModel.ts";
 
 class UsageConfigMissingError extends Schema.TaggedError<UsageConfigMissingError>()(
   "UsageConfigMissingError",
@@ -38,6 +45,7 @@ class UsageRequestError extends Schema.TaggedError<UsageRequestError>()("UsageRe
     "refreshProviders",
     "consumeResetCredit",
     "savePrices",
+    "saveAccess",
   ]),
   cause: Schema.Defect(),
 }) {
@@ -81,6 +89,14 @@ export interface UsageApi {
     readonly usagePriceOverrides?: Readonly<Record<string, UsageModelPriceOverride | null>>;
     readonly usageModelAliases?: Readonly<Record<string, string | null>>;
   }) => Effect.Effect<void, UsageRequestError>;
+  /** Whether this session may answer usage access, and which agents are answered, live. */
+  readonly accessContext: Stream.Stream<UsageAccessContext>;
+  /** Records the user's usage access answer on the agent's provider instance. */
+  readonly saveAccess: (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+    access: ProviderUsageAccess,
+  ) => Effect.Effect<void, UsageError>;
 }
 
 const SUMMARY_KEEP_MS = 60_000;
@@ -105,6 +121,25 @@ export const limitSourceOf = (config: ServerConfigValue): LimitSource => ({
     : { usageLimitSources: config.usageLimitSources }),
 });
 
+const accessContextOf = (config: ServerConfigValue, canAnswer: boolean): UsageAccessContext => ({
+  canAnswer,
+  settings: {
+    providerInstances: Object.fromEntries(
+      Object.entries(config.settings.providerInstances).map(([id, instance]) => [
+        id,
+        instance.usageAccess === undefined ? {} : { usageAccess: instance.usageAccess },
+      ]),
+    ),
+  },
+  providers: config.providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    driver: provider.driver,
+    enabled: provider.enabled,
+    displayName: provider.displayName,
+    accentColor: provider.accentColor,
+  })),
+});
+
 const environmentOf = (config: ServerConfigValue): UsageEnvironment => ({
   environmentId: config.environment.environmentId,
   label: config.environment.label,
@@ -115,7 +150,9 @@ const environmentOf = (config: ServerConfigValue): UsageEnvironment => ({
 });
 
 export const make = Effect.fn("UsageApi.make")(function* () {
-  const client = (yield* T3Rpc.T3Rpc).client;
+  const rpc = yield* T3Rpc.T3Rpc;
+  const client = rpc.client;
+  const environments = yield* Environments.Environments;
   const liveConfig = (yield* ServerConfig.ServerConfig).config;
   const kept = yield* Ref.make(
     new Map<string, { readonly at: number; readonly summary: UsageSummary }>(),
@@ -228,6 +265,46 @@ export const make = Effect.fn("UsageApi.make")(function* () {
       );
       yield* Ref.set(kept, new Map());
     }),
+    accessContext: Stream.unwrap(
+      Effect.gen(function* () {
+        const canAnswer = yield* rpc.environmentId.pipe(
+          Effect.flatMap(environments.sessionGrants),
+          Effect.map((grants) => grants.scopes.includes(AuthProvidersManageScope)),
+          Effect.orElseSucceed(() => false),
+        );
+        return liveConfig.pipe(
+          ServerConfig.selectConfig(["settings", "providers"], (config) =>
+            accessContextOf(config, canAnswer),
+          ),
+        );
+      }),
+    ),
+    saveAccess: Effect.fn("UsageApi.saveAccess")(function* (
+      instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind,
+      access: ProviderUsageAccess,
+    ) {
+      // The save rewrites the instance, so it starts from the live settings.
+      const config = yield* readConfig;
+      yield* client.pipe(
+        Effect.flatMap((c) =>
+          c[WS_METHODS.serverUpdateSettings]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: withProviderUsageAccess(
+                config.settings.providerInstances[instanceId],
+                driver,
+                access,
+              ),
+            },
+          }),
+        ),
+        Effect.mapError((cause) => new UsageRequestError({ operation: "saveAccess", cause })),
+      );
+      yield* Ref.set(kept, new Map());
+    }),
   } satisfies UsageApi;
 });
 
@@ -335,7 +412,33 @@ const memoryLimitProvider = (credits: number) =>
     },
   });
 
-export const makeMemory = Effect.gen(function* () {
+export interface UsageMemoryOptions {
+  /** Saved usage access answers; when given, the summary asks about Claude Code and Codex. */
+  readonly access?: SubscriptionRef.SubscriptionRef<
+    Readonly<Record<ProviderInstanceId, ProviderUsageAccess>>
+  >;
+}
+
+const MEMORY_ACCESS_AGENTS = [
+  { driver: "claudeAgent", provider: "claude" },
+  { driver: "codex", provider: "codex" },
+] as const;
+
+export const makeMemory = Effect.fn("UsageApi.makeMemory")(function* (
+  options: UsageMemoryOptions = {},
+) {
+  const access =
+    options.access ??
+    (yield* SubscriptionRef.make<Readonly<Record<ProviderInstanceId, ProviderUsageAccess>>>({}));
+  const accessRequests =
+    options.access === undefined
+      ? []
+      : MEMORY_ACCESS_AGENTS.map(({ driver, provider }) => ({
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          provider,
+          paths: [],
+        }));
   const prices = yield* Ref.make<Readonly<Record<string, UsageModelPriceOverride>>>({});
   const credits = yield* Ref.make(1);
   const environment = Effect.map(Ref.get(prices), (current) => ({
@@ -350,7 +453,12 @@ export const makeMemory = Effect.gen(function* () {
   return {
     environment,
     summary: (input: UsageSummaryInput) =>
-      Stream.make({ ...memorySummary, sinceDay: input.sinceDay, untilDay: input.untilDay }),
+      Stream.make({
+        ...memorySummary,
+        sinceDay: input.sinceDay,
+        untilDay: input.untilDay,
+        accessRequests,
+      }),
     limitSource: () =>
       Stream.fromEffect(
         Effect.map(Ref.get(credits), (left) => ({
@@ -375,5 +483,22 @@ export const makeMemory = Effect.gen(function* () {
         }
         return next;
       }),
+    accessContext: SubscriptionRef.changes(access).pipe(
+      Stream.map((answers): UsageAccessContext => ({
+        canAnswer: true,
+        settings: {
+          providerInstances: Object.fromEntries(
+            Object.entries(answers).map(([id, usageAccess]) => [id, { usageAccess }]),
+          ),
+        },
+        providers: MEMORY_ACCESS_AGENTS.map(({ driver }) => ({
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+        })),
+      })),
+    ),
+    saveAccess: (instanceId, _driver, answer) =>
+      SubscriptionRef.update(access, (answers) => ({ ...answers, [instanceId]: answer })),
   } satisfies UsageApi;
 });

@@ -1,7 +1,9 @@
 import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
-  type ServerConfig,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  type ServerProvider,
   type SessionGrantInput,
   type UsageAccessRequest,
   type UsageSummary,
@@ -49,6 +51,16 @@ export function resolveUsageAccess(
   };
 }
 
+/** The parts of an environment's config that say which agents were asked and are turned on. */
+export interface UsageAccessConfig {
+  readonly settings: {
+    readonly providerInstances: Readonly<
+      Record<ProviderInstanceId, Pick<ProviderInstanceConfig, "usageAccess">>
+    >;
+  };
+  readonly providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "enabled">>;
+}
+
 /**
  * The agents a session can still answer for. A summary lists who was unanswered when its scan
  * began, and a first scan can run long, so it is checked against the live settings.
@@ -57,7 +69,7 @@ export function unansweredUsageAccessRequests(input: {
   readonly canAnswer: boolean;
   readonly summary: Pick<UsageSummary, "accessRequests"> | null;
   /** Null until the environment's settings and provider list have loaded. */
-  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
+  readonly config: UsageAccessConfig | null;
 }): readonly UsageAccessRequest[] {
   const { config } = input;
   // An answer is saved by rewriting the instance from live settings, so nothing is asked before they load.
