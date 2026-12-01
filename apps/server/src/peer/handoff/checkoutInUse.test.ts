@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -8,12 +9,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { liveDispatchRunIn } from "./checkoutInUse.ts";
 
 // Liveness is read from /proc; without it every marker counts as alive.
-const hasProc = await Effect.runPromise(
-  FileSystem.FileSystem.pipe(
-    Effect.flatMap((fs) => fs.exists("/proc/self/stat")),
-    Effect.provide(NodeServices.layer),
-  ),
-);
+const hasProc = HostProcess.Platform.defaultValue() === "linux";
 
 /** The pid of a process that has already exited, so nothing can be running under it. */
 const exitedPid = Effect.gen(function* () {
