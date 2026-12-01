@@ -1768,6 +1768,11 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
     assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
     assert.equal(snippet(`${"👍🏽".repeat(10)}OKneedle`, "needle"), `…${"👍🏽".repeat(5)}OKneedle`);
+    // Nor after half a flag or a joined emoji, which would draw as a different character.
+    const flagCut = snippet(`needle${"a".repeat(230)}🇧🇩 tail`, "needle");
+    assert.equal(flagCut, `needle${"a".repeat(230)}…`);
+    const familyCut = snippet(`needle${"a".repeat(228)}👨\u200d👩\u200d👧 tail`, "needle");
+    assert.equal(familyCut, `needle${"a".repeat(228)}…`);
     // Emphasis and code marks go, as the thread shows the text.
     assert.equal(
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),
