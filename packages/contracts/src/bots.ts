@@ -59,9 +59,8 @@ export const ThreadBotConfig = Schema.Struct({
 export type ThreadBotConfig = typeof ThreadBotConfig.Type;
 
 /**
- * Whether the message that starts a Bot's turn belongs in its chat: the user's own, or one another
- * agent sent it. Only those turns answer in the chat; turns a wake or routine starts reach the user
- * through `send_to_user` alone.
+ * Whether the message that starts a Bot's turn belongs in its chat: only the user's own. Turns
+ * another agent, a wake or a routine starts reach the user through `send_to_user` alone.
  */
 export function isBotChatMessage(message: {
   readonly createdBy: string;
@@ -69,11 +68,11 @@ export function isBotChatMessage(message: {
   readonly senderThreadId?: string | undefined;
   readonly linkedSender?: unknown;
 }): boolean {
-  if (message.scheduledTaskId !== undefined) return false;
   return (
-    message.createdBy === "user" ||
-    message.senderThreadId !== undefined ||
-    message.linkedSender !== undefined
+    message.createdBy === "user" &&
+    message.scheduledTaskId === undefined &&
+    message.senderThreadId === undefined &&
+    message.linkedSender === undefined
   );
 }
 

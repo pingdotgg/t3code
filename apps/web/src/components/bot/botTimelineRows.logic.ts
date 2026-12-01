@@ -100,10 +100,11 @@ export function deriveBotTimelineRows(
   const rows: MessagesTimelineRow[] = greeting === null ? [] : [greetingRow(greeting)];
   for (const entry of input.timelineEntries) {
     if (entry.id === setupPromptId) continue;
+    // Another agent's message, like a routine's, is the Bot's business, not the user's chat.
     if (
       entry.kind === "message" &&
       entry.message.role === "user" &&
-      entry.message.scheduledTaskId !== undefined
+      !isBotChatMessage(chatSender(entry.message))
     )
       continue;
     const row = botRow(

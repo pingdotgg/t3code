@@ -247,7 +247,12 @@ export function createBotFeedDeriver() {
       if (entry.id === setupPromptId) continue;
       if (entry.type === "message") {
         const { message } = entry;
-        if (message.role === "user" && message.scheduledTaskId !== undefined) continue;
+        // Another agent's message, like a routine's, is the Bot's business, not the user's chat.
+        if (
+          message.role === "user" &&
+          !isBotChatMessage({ ...message, createdBy: message.createdBy ?? "user" })
+        )
+          continue;
         if (
           message.role === "assistant" &&
           (!replies.has(message.id) ||

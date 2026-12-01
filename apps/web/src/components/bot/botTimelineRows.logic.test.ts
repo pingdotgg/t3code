@@ -1,4 +1,4 @@
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
@@ -101,6 +101,8 @@ describe("deriveBotTimelineRows", () => {
 
   it("keeps a turn the user did not start private, except what the Bot sends them", () => {
     const wakeRun = RunId.make("turn-2");
+    const agentRun = RunId.make("turn-agent");
+    const fromAgent = message("from-agent", "user", 4, "Status report from a worker.", agentRun);
     const timelineEntries: TimelineEntry[] = [
       message("setup", "user", 0),
       message("ask", "user", 0),
@@ -110,6 +112,26 @@ describe("deriveBotTimelineRows", () => {
     ];
     expect(
       deriveBotTimelineRows({ timelineEntries, isWorking: false }).map((row) => row.id),
+    ).toEqual(["ask", "reply"]);
+    // Another agent's message and the Bot's answer to it stay out of the chat too.
+    expect(
+      deriveBotTimelineRows({
+        timelineEntries: [
+          ...timelineEntries,
+          fromAgent.kind === "message"
+            ? {
+                ...fromAgent,
+                message: {
+                  ...fromAgent.message,
+                  createdBy: "agent" as const,
+                  senderThreadId: ThreadId.make("worker"),
+                },
+              }
+            : fromAgent,
+          message("agent-reply", "assistant", 5, "Thanks, noted.", agentRun),
+        ],
+        isWorking: false,
+      }).map((row) => row.id),
     ).toEqual(["ask", "reply"]);
     const sent = deriveBotTimelineRows({
       timelineEntries: [
