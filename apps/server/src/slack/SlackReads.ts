@@ -30,7 +30,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import {
+  mentionNames,
+  SLACKBOT_ID,
+  SlackDirectory,
+  type SlackConversationInfo,
+} from "./SlackDirectory.ts";
 import { SlackGateway, type SlackToolArgs, type SlackToolResponse } from "./SlackGateway.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
@@ -94,6 +99,8 @@ interface TabCache {
 interface PreparedRow {
   readonly conversationKey: string;
   readonly degraded: boolean;
+  /** False when the conversation lookup failed; such a row is rebuilt on the next list call. */
+  readonly complete: boolean;
   readonly render: (seenTs: SlackTs | undefined) => SlackRow;
 }
 
@@ -255,7 +262,7 @@ export const make = Effect.gen(function* () {
   const historyAuthor = (message: HistoryMessage): Effect.Effect<SlackPerson | null> => {
     const id = Option.getOrUndefined(decodeUserId(message.user));
     const name = message.author_name?.trim();
-    const isBot = message.bot_id !== undefined;
+    const isBot = message.bot_id !== undefined || id === SLACKBOT_ID;
     if (name) {
       return Effect.succeed({ ...(id === undefined ? {} : { id }), name, isBot });
     }
@@ -425,6 +432,7 @@ export const make = Effect.gen(function* () {
       return {
         conversationKey: slackConversationKey(ref),
         degraded: infoDegraded,
+        complete: info !== undefined,
         render: (seenTs) => ({ ...rowFromSearchMessage({ ...context, seenTs }), ref }),
       };
     }
@@ -457,6 +465,7 @@ export const make = Effect.gen(function* () {
     return {
       conversationKey: slackConversationKey({ channelId: entry.channelId, threadTs }),
       degraded: infoDegraded || entry.degraded === true,
+      complete: info !== undefined,
       render: (seenTs) => {
         const row =
           lastReply === undefined
@@ -481,12 +490,16 @@ export const make = Effect.gen(function* () {
         const loaded = yield* loadCache(tab);
         const { cache, team } = loaded;
         const memo = (yield* Ref.get(state)).tabs[tab].prepared;
-        if (memo?.cache === cache && memo.team === team) {
-          return { ...loaded, prepared: memo.rows };
+        const memoRows = memo?.cache === cache && memo.team === team ? memo.rows : undefined;
+        if (memoRows?.every(({ complete }) => complete)) {
+          return { ...loaded, prepared: memoRows };
         }
         const prepared = yield* Effect.forEach(
           cache.entries,
-          (entry) => prepareListRow(tab, entry, team),
+          (entry, index) => {
+            const kept = memoRows?.[index];
+            return kept?.complete ? Effect.succeed(kept) : prepareListRow(tab, entry, team);
+          },
           { concurrency: INFO_CONCURRENCY },
         );
         yield* Ref.update(state, (current) => {

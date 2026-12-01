@@ -23,7 +23,17 @@ write the pinned sha into every command that needs it rather than relying on a v
 git status --porcelain   # must print nothing
 git fetch origin
 git fetch https://github.com/pingdotgg/t3code.git main:refs/remotes/upstream/main
-git switch -c sync/<YYYY-MM-DD> origin/main
+git symbolic-ref --short refs/remotes/origin/HEAD   # the base branch, for example origin/main
+```
+
+Call that branch `<base>`. If the command prints nothing, run `git remote set-head origin --auto`
+once; if it still prints nothing, ask the person which branch to base the sync on. Confirm the
+base carries this skill with `git cat-file -e <base>:.agents/skills/upstream-sync/SKILL.md`. If
+that fails the base predates the skill: ask the person for the branch that has it rather than
+switching to a tree without these scripts. Then cut the branch:
+
+```sh
+git switch -c sync/<YYYY-MM-DD> <base>
 ```
 
 Upstream is fetched by URL: read-only, and it works with or without an `upstream` remote.
@@ -104,6 +114,8 @@ node .agents/skills/upstream-sync/scripts/ledger.ts revert --ledger .agents/skil
 It reverts every `skip` row newest first, one commit each, with the reason and an
 `Upstream-Sync-Skip: <sha>` trailer in the message.
 
+- A skip that is already undone in the merge (an empty revert) gets an empty commit with the same
+  trailer and the note "Already undone, nothing to revert", so it is not tried again.
 - Exit 3: a revert conflicted. Resolve the files it names, `git add` them, run the
   `git commit -F` command it printed, then run `revert` again. Rows already reverted are skipped.
 - Exit 2: it refused before changing anything (uncommitted changes, upstream not merged, or a
@@ -122,7 +134,7 @@ node scripts/rucode-rebrand.ts --check                                # must exi
 ```sh
 vp i
 node .agents/skills/upstream-sync/scripts/register.ts check --upstream <pin>   # must exit 0
-vp run check:changed origin/main
+vp run check:changed <base>
 ```
 
 Commit any lockfile change `vp i` makes. Fix real failures on the sync branch in their own
@@ -134,12 +146,16 @@ commits. CI runs the full suites on the PR, so never run `vp check`, `vp run -r 
 Upstream's migrations are forward-only and RuCode adds none (see
 [RuCode's no-migration rule](../../../docs/internals/legacy-orchestration-migration.md#rucodes-no-migration-rule)),
 so a merged build upgrades a database in place and cannot take it back. Before any merged build
-touches real data, copy the live database read-only into a directory outside the repository and
-outside `~/.t3`:
+touches real data, quit the app and copy the live database into a directory outside the
+repository and outside `~/.t3`. Plain `cp` writes nothing next to the live file, while any
+`sqlite3` open of it, even `mode=ro`, creates `-shm` and `-wal` files there, and `immutable=1`
+can read a half-written state:
 
 ```sh
 mkdir -p <backup dir>
-sqlite3 -readonly "file:$HOME/.t3/userdata/statev2.sqlite?mode=ro" ".backup '<backup dir>/statev2-<YYYY-MM-DD>.sqlite'"
+cp "$HOME/.t3/userdata/statev2.sqlite" "<backup dir>/statev2-<YYYY-MM-DD>.sqlite"
+[ -e "$HOME/.t3/userdata/statev2.sqlite-wal" ] && cp "$HOME/.t3/userdata/statev2.sqlite-wal" "<backup dir>/statev2-<YYYY-MM-DD>.sqlite-wal"
+sqlite3 "<backup dir>/statev2-<YYYY-MM-DD>.sqlite" "PRAGMA integrity_check"   # must print ok
 ```
 
 Then rehearse the migrations on a copy inside the sync worktree:
@@ -174,7 +190,7 @@ Report:
 - the rehearsal: the backup path, the migration ids applied and whether the server started and a
   migrated thread opened.
 
-Push `sync/<YYYY-MM-DD>` to origin and open its PR into `main` only when the person says so.
+Push `sync/<YYYY-MM-DD>` to origin and open its PR into the base branch only when the person says so.
 
 ## Conflict policy
 

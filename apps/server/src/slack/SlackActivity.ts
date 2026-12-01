@@ -34,7 +34,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import {
+  mentionNames,
+  SLACKBOT_ID,
+  SlackDirectory,
+  type SlackConversationInfo,
+} from "./SlackDirectory.ts";
 import {
   SlackEventSource,
   SlackGateway,
@@ -413,7 +418,11 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     const id = Option.getOrUndefined(decodeUserId(input.userId));
     const name = input.name?.trim();
     if (name) {
-      return { ...(id === undefined ? {} : { id }), name, isBot: input.isBot };
+      return {
+        ...(id === undefined ? {} : { id }),
+        name,
+        isBot: input.isBot || id === SLACKBOT_ID,
+      };
     }
     if (id !== undefined) return yield* directory.person(id);
     return input.isBot ? { name: null, isBot: true } : null;

@@ -10,6 +10,15 @@ const RESULT_TEXT_BUDGET = 60_000;
 const FILE_BUDGET = RESULT_TEXT_BUDGET / 2;
 const TRUNCATION_MARK = "… [truncated]";
 
+const SEARCH_SOURCE = "slack:assistant.search.context";
+
+const frameOverhead = (source: string) => `<untrusted source="${source}"></untrusted>`.length;
+
+// Slack text is written by other people, so a literal frame tag in it must not close or reopen ours.
+const neutralizeFrameTags = (text: string) => text.replace(/<(\/?untrusted)/gi, "&lt;$1");
+
+const frame = (source: string, text: string) => `<untrusted source="${source}">${text}</untrusted>`;
+
 const fitTexts = (texts: ReadonlyArray<string>, budget: number): ReadonlyArray<string> => {
   if (texts.reduce((sum, text) => sum + text.length, 0) <= budget) return texts;
   const lengths = texts.map((text) => text.length).toSorted((a, b) => a - b);
@@ -33,7 +42,7 @@ const fitTexts = (texts: ReadonlyArray<string>, budget: number): ReadonlyArray<s
 const fileChars = (file: SlackMessage["files"][number]) =>
   file.name.length + (file.permalink?.length ?? 0);
 
-const fitMessages = (messages: ReadonlyArray<SlackMessage>) => {
+const fitMessages = (messages: ReadonlyArray<SlackMessage>, source: string) => {
   let usedFileChars = 0;
   const kept = messages.map((message) => ({
     ...message,
@@ -46,14 +55,15 @@ const fitMessages = (messages: ReadonlyArray<SlackMessage>) => {
     (sum, message) => sum + message.files.reduce((n, file) => n + fileChars(file), 0),
     0,
   );
+  const safeTexts = kept.map((message) => neutralizeFrameTags(message.text));
   const texts = fitTexts(
-    kept.map((message) => message.text),
-    RESULT_TEXT_BUDGET - keptFileChars,
+    safeTexts,
+    RESULT_TEXT_BUDGET - keptFileChars - kept.length * frameOverhead(source),
   );
   return {
-    messages: kept.map((message, index) => ({ ...message, text: texts[index]! })),
+    messages: kept.map((message, index) => ({ ...message, text: frame(source, texts[index]!) })),
     truncated:
-      usedFileChars > keptFileChars || texts.some((text, index) => text !== messages[index]!.text),
+      usedFileChars > keptFileChars || texts.some((text, index) => text !== safeTexts[index]),
   };
 };
 
@@ -78,7 +88,10 @@ const make = Effect.gen(function* () {
           Effect.catchTags({ SlackError: (error) => toolError("read", error) }),
         );
         const { ref, conversation, permalink, nextCursor } = page;
-        const { messages, truncated } = fitMessages(page.messages);
+        const { messages, truncated } = fitMessages(
+          page.messages,
+          threadTs === undefined ? "slack:conversations.history" : "slack:conversations.replies",
+        );
         return {
           note: SLACK_REFERENCE_NOTE,
           ref,
@@ -95,8 +108,13 @@ const make = Effect.gen(function* () {
         const result = yield* slack
           .search({ query, limit, cursor }, { fullText: true })
           .pipe(Effect.catchTags({ SlackError: (error) => toolError("search", error) }));
-        const fullTexts = result.hits.map(({ row, text }) => text ?? row.preview);
-        const texts = fitTexts(fullTexts, RESULT_TEXT_BUDGET);
+        const fullTexts = result.hits.map(({ row, text }) =>
+          neutralizeFrameTags(text ?? row.preview),
+        );
+        const texts = fitTexts(
+          fullTexts,
+          RESULT_TEXT_BUDGET - fullTexts.length * frameOverhead(SEARCH_SOURCE),
+        );
         return {
           note: SLACK_REFERENCE_NOTE,
           query: result.query,
@@ -106,7 +124,7 @@ const make = Effect.gen(function* () {
             author,
             ts,
             permalink,
-            text: texts[index]!,
+            text: frame(SEARCH_SOURCE, texts[index]!),
           })),
           ...(texts.some((text, index) => text !== fullTexts[index])
             ? { truncated: true as const }
