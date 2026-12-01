@@ -13297,7 +13297,7 @@
   "e3588d60727537d6": "Impossible de déplacer le message en file d’attente vers le stash",
   "4cc9772e657ae667": "Le message est toujours en file d’attente.",
   "18ed3e1af363c529": "Dépôt de l’espace de travail",
-  "332d417f22d1e83e": "La détection a atteint la limite de dépôts.",
+  "e0218acd571b6261": "La détection des dépôts est incomplète.",
   "9bdaf65c667dedf2": "Examiner le dépôt du fil",
   "b781f558378592af": "Aucun dépôt correspondant.",
   "e2e33c27c4a3af4c": "Rechercher un dépôt..."

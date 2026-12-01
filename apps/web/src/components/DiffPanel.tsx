@@ -386,12 +386,12 @@ export default function DiffPanel({
     requestedRepositoryCwd !== undefined &&
     requestedRepositoryCwd !== activeCwd &&
     !gitRepositories.some((repository) => repository.cwd === requestedRepositoryCwd);
-  const repositoryTruncated = repositoryUnavailable && repositoriesQuery.data?.truncated === true;
+  const repositoryPartial = repositoriesQuery.data?.truncated === true;
   const repositoryMissing =
     repositoryUnavailable &&
     repositoriesQuery.isSuccess &&
     !repositoriesQuery.isPending &&
-    !repositoryTruncated &&
+    !repositoryPartial &&
     (!readsTaskFolder || taskFolderQuery.data !== null) &&
     (!readsProjectFolders || projectFoldersQuery.data !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears a persisted checkout and refs after discovery confirms it is gone
@@ -407,12 +407,12 @@ export default function DiffPanel({
     (repositoriesQuery.isPending || taskFolderQuery.isPending || projectFoldersQuery.isPending);
   const repositoryError =
     repositoryUnresolved && !repositoryPending
-      ? (repositoriesQuery.error ??
-        taskFolderQuery.error ??
-        projectFoldersQuery.error ??
-        (repositoryTruncated ? gt("Repository discovery reached its limit.") : null))
+      ? (repositoriesQuery.error ?? taskFolderQuery.error ?? projectFoldersQuery.error)
       : null;
-  const repositoryNotice = repositoryError ?? repositoriesQuery.error;
+  const repositoryNotice =
+    repositoryError ??
+    repositoriesQuery.error ??
+    (repositoryPartial ? gt("Repository discovery is incomplete.") : null);
   const refreshRepositories = () => {
     repositoriesQuery.refresh();
     taskFolderQuery.refresh();
@@ -432,9 +432,8 @@ export default function DiffPanel({
   const hasRepositoryChanges = turnDiffSummaries.some(
     (summary) => summary.repositories !== undefined,
   );
-  // A plain folder holding tracked repositories has no branch or working tree of its own; every
-  // way into the panel lands on its latest turn.
-  const turnDiffsOnly = !isGitRepo && hasRepositoryChanges;
+  // A plain folder lands on its latest turn unless a saved Git selection needs recovery.
+  const turnDiffsOnly = !isGitRepo && hasRepositoryChanges && !repositoryUnresolved;
   const diffSelection: DiffPanelSelection =
     turnDiffsOnly &&
     latestTurn !== undefined &&
@@ -780,13 +779,13 @@ export default function DiffPanel({
     return currentLoadDiffFiles(fileDiff);
   });
   const canSelectBranchBase = canReadFiles && canRefreshGitDiff && selectedGitScope === "branch";
-  const branchRefsCwd = branchDiffPreview.data?.cwd ?? gitCwd;
   const localBranchRefs = useEnvironmentQuery(
-    canSelectBranchBase && activeThread && branchRefsCwd
+    canSelectBranchBase && activeThread && gitCwd
       ? vcsEnvironment.listRefs({
           environmentId: activeThread.environmentId,
           input: {
-            cwd: branchRefsCwd,
+            cwd: gitCwd,
+            ...(requireRepositoryRoot ? { requireRepositoryRoot: true } : {}),
             includeMatchingRemoteRefs: true,
             refKind: "local",
             ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
@@ -796,11 +795,12 @@ export default function DiffPanel({
       : null,
   );
   const remoteBranchRefs = useEnvironmentQuery(
-    canSelectBranchBase && activeThread && branchRefsCwd
+    canSelectBranchBase && activeThread && gitCwd
       ? vcsEnvironment.listRefs({
           environmentId: activeThread.environmentId,
           input: {
-            cwd: branchRefsCwd,
+            cwd: gitCwd,
+            ...(requireRepositoryRoot ? { requireRepositoryRoot: true } : {}),
             includeMatchingRemoteRefs: true,
             refKind: "remote",
             ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
@@ -1409,11 +1409,6 @@ export default function DiffPanel({
                   );
                 }}
               </ComboboxList>
-              {repositoriesQuery.data?.truncated && (
-                <p className="px-3 py-2 text-xs text-muted-foreground">
-                  {gt("Repository discovery reached its limit.")}
-                </p>
-              )}
             </ComboboxPopup>
           </Combobox>
         )}

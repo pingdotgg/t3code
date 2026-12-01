@@ -66,8 +66,9 @@ vi.mock("~/state/review", () => ({
     }: {
       input: { cwd: string; baseRef?: string; requireRepositoryRoot?: boolean };
     }) =>
-      state.repositoryPreviews.get(`${input.cwd}:${input.requireRepositoryRoot === true}`) ??
-      state.previews.get(input.baseRef ?? null)!,
+      state.repositoryPreviews.get(
+        JSON.stringify([input.cwd, input.requireRepositoryRoot === true, input.baseRef ?? null]),
+      ) ?? state.previews.get(input.baseRef ?? null)!,
     repositories: () => state.repositories,
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
@@ -506,18 +507,19 @@ it.each(["saved", "draft"] as const)(
         truncated: false,
       }),
     );
-    for (const [path, requiresRoot, baseRef] of [
-      [workspace, false, "workspace-base"],
-      [childCwd, true, "auth-base"],
+    for (const [path, requiresRoot, requestBase, resolvedBase] of [
+      [workspace, false, "main", "workspace-base"],
+      [workspace, false, null, "workspace-base"],
+      [childCwd, true, null, "auth-base"],
     ] as const) {
       const diff = preview();
       state.repositoryPreviews.set(
-        `${path}:${requiresRoot}`,
+        JSON.stringify([path, requiresRoot, requestBase]),
         Atom.make(
           AsyncResult.success({
             ...diff,
             cwd: path,
-            sources: diff.sources.map((source) => ({ ...source, baseRef })),
+            sources: diff.sources.map((source) => ({ ...source, baseRef: resolvedBase })),
           }),
         ),
       );
@@ -571,8 +573,7 @@ it.each(["failed", "truncated"] as const)(
     using context = setup(null);
     const childCwd = `${cwd}/packages/auth`;
     const key = scopedThreadKey(context.threadRef);
-    const error =
-      outcome === "failed" ? "discovery failed" : "Repository discovery reached its limit.";
+    const error = outcome === "failed" ? "discovery failed" : "Repository discovery is incomplete.";
     state.repositories = Atom.make(
       outcome === "failed"
         ? AsyncResult.fail(new Error(error))
@@ -599,28 +600,66 @@ it.each(["failed", "truncated"] as const)(
   },
 );
 
-it("shows a repository discovery error and retry without a saved child", async () => {
-  using context = setup("origin/orphan");
-  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-  state.repositories = Atom.make(AsyncResult.fail(new Error("discovery failed")));
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
-    </RegistryContext.Provider>,
-  );
-  await expect.element(screen.getByText("discovery failed", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
-  await expect.element(screen.getByLabelText("Comparing dev against main")).toBeVisible();
-});
+it.each(["failed", "partial", "complete"] as const)(
+  "shows the appropriate repository notice without a child picker when discovery is %s",
+  async (outcome) => {
+    using context = setup("origin/orphan");
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+    state.repositories = Atom.make(
+      outcome === "failed"
+        ? AsyncResult.fail(new Error("discovery failed"))
+        : AsyncResult.success({
+            repositories: [{ cwd, name: "workspace", path: "", branch: "dev" }],
+            truncated: outcome === "partial",
+          }),
+    );
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByRole("combobox", { name: /^Repository:/ }))
+      .not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry", exact: true });
+    if (outcome === "complete") {
+      await expect.element(retry).not.toBeInTheDocument();
+    } else {
+      const notice =
+        outcome === "failed" ? "discovery failed" : "Repository discovery is incomplete.";
+      await expect.element(screen.getByText(notice, { exact: true })).toBeVisible();
+      await expect.element(retry).toBeEnabled();
+    }
+    await expect.element(screen.getByLabelText("Comparing dev against main")).toBeVisible();
+  },
+);
 
-it.each([true, false])(
-  "preserves a saved tracked repository when its folder list cannot load (workspace is a Git repo: %s)",
-  async (isRepo) => {
+it.each([
+  { workspace: "Git checkout", isRepo: true, hasTurn: false },
+  { workspace: "plain folder", isRepo: false, hasTurn: false },
+  { workspace: "plain folder with a completed turn", isRepo: false, hasTurn: true },
+])(
+  "preserves a saved tracked repository when its folder list cannot load in a $workspace",
+  async ({ isRepo, hasTurn }) => {
     using context = setup(null);
     const status = AsyncResult.getOrThrow(context.registry.get(state.status));
     state.status = Atom.make(AsyncResult.success({ ...status, isRepo }));
     state.project.trackedFolders = ["/tracked"];
     state.taskFolder = Atom.make(AsyncResult.fail(new Error("task folder query failed")));
+    if (hasTurn) {
+      state.checkpoints = [
+        {
+          runId: RunId.make("previous-turn"),
+          checkpointTurnCount: 1,
+          checkpointRef: CheckpointRef.make("refs/t3/previous-turn"),
+          status: "ready",
+          files: [],
+          repositories: [],
+          assistantMessageId: null,
+          completedAt: "2026-11-10T00:00:00.000Z",
+        },
+      ];
+    }
     const key = scopedThreadKey(context.threadRef);
     useDiffPanelStore.getState().selectRepository(context.threadRef, "/tracked/worktree");
     useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
@@ -637,13 +676,10 @@ it.each([true, false])(
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
     if (!isRepo) {
       await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
-      await expect
-        .element(
-          screen.getByText(
-            "Turn diffs are unavailable because this project is not a git repository.",
-          ),
-        )
-        .toBeVisible();
+      const fallback = hasTurn
+        ? "Latest turn"
+        : "Turn diffs are unavailable because this project is not a git repository.";
+      await expect.element(screen.getByText(fallback, { exact: true })).toBeVisible();
       expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
     }
   },

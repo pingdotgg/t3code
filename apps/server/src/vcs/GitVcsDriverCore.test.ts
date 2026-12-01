@@ -988,15 +988,14 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       const tracked = yield* driver.getReviewDiffPreview({ cwd, trackedOnly: true });
       assert.isDefined(tracked.completionToken);
       assert.equal(lookups(), 1);
-      // The complete pass validates HEAD around the untracked listing and reuses the tracked diff.
+      // The complete pass checks the effective comparison and reuses the tracked diff.
       const complete = yield* driver.getReviewDiffPreview({
         cwd,
         completionToken: tracked.completionToken!,
       });
-      assert.deepStrictEqual(
-        spawnedArgs.map((args) => args.find((arg) => !arg.startsWith("-") && !arg.includes("="))),
-        ["rev-parse", "ls-files", "rev-parse"],
-      );
+      assert.isTrue(spawnedArgs.some((args) => args.includes("merge-base")));
+      assert.isFalse(spawnedArgs.some((args) => args.includes("diff")));
+      assert.equal(lookups(), 0);
       assert.isUndefined(complete.incomplete);
       assert.deepStrictEqual(complete.sources, tracked.sources);
       spawnedArgs.length = 0;
@@ -4048,6 +4047,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             );
             yield* git(cwd, ["update-index", "--force-remove", "--", "escape-link"]);
             yield* fs.remove(NodePath.join(cwd, "escape-link"));
+
+            const unrelated = NodePath.join(cwd, "local-checkout");
+            yield* fs.makeDirectory(unrelated);
+            yield* initRepoWithCommit(unrelated);
+            const indexed = NodePath.join(cwd, "aliased-gitlink");
+            yield* fs.symlink(unrelated, indexed);
+            yield* git(cwd, [
+              "config",
+              "-f",
+              ".gitmodules",
+              "submodule.aliased.path",
+              "aliased-gitlink",
+            ]);
+            yield* git(cwd, [
+              "update-index",
+              "--add",
+              "--cacheinfo",
+              `160000,${sha},aliased-gitlink`,
+            ]);
+            assert.deepStrictEqual(yield* driver.getReviewRepositories({ cwd }), repos);
+            yield* git(cwd, ["update-index", "--force-remove", "--", "aliased-gitlink"]);
+            yield* fs.remove(indexed);
+            yield* fs.remove(unrelated, { recursive: true });
           }
           assert.deepStrictEqual(
             (yield* driver.getReviewRepositories({ cwd })).repositories,
@@ -4055,6 +4077,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
 
           const rootOnly = { cwd: child, requireRepositoryRoot: true } as const;
+          assert.include(
+            (yield* driver.listRefs(rootOnly)).refs.map((ref) => ref.name),
+            "feature/auth",
+          );
+          // A normal ref read can cache the discovered child. Root-required reads have to revalidate.
+          assert.isTrue((yield* driver.listRefs({ cwd: child })).isRepo);
           const tracked = yield* driver.getReviewDiffPreview({
             ...rootOnly,
             sourceKind: "working-tree",
@@ -4074,6 +4102,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
           assert.deepStrictEqual(patch.sources, []);
           assert.deepStrictEqual((yield* driver.getReviewBranchCommits(rootOnly)).commits, []);
+          const staleRefs = yield* driver.listRefs(rootOnly);
+          assert.isFalse(staleRefs.isRepo);
+          assert.isEmpty(staleRefs.refs);
+          const enclosingRefs = yield* driver.listRefs({ cwd: child, refresh: true });
+          assert.isTrue(enclosingRefs.isRepo);
+          assert.include(
+            enclosingRefs.refs.map((ref) => ref.name),
+            initialBranch,
+          );
           const contentsError = yield* driver
             .getReviewDiffFileContents(makeReviewDiffFileContentsInput(child, rootOnly))
             .pipe(Effect.flip);
@@ -4086,6 +4123,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
       ),
     );
+    it.effect("recomputes a tracked comparison when its base advances and HEAD stays put", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "comparison"]);
+        yield* writeTextFile(cwd, "feature.txt", "feature change\n");
+        yield* git(cwd, ["add", "feature.txt"]);
+        yield* git(cwd, ["commit", "-m", "Feature change"]);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const input = { cwd, sourceKind: "branch-range", baseRef: "comparison" } as const;
+        const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+        assert.isDefined(tracked.completionToken);
+        assert.include(tracked.sources[0]?.diff, "+feature change");
+
+        yield* git(cwd, ["branch", "-f", "comparison", "HEAD"]);
+        const complete = yield* driver.getReviewDiffPreview({
+          ...input,
+          completionToken: tracked.completionToken!,
+        });
+        assert.equal(complete.sources[0]?.mergeBase, head);
+        assert.isEmpty(complete.sources[0]?.files);
+        assert.deepStrictEqual(
+          complete.sources,
+          (yield* driver.getReviewDiffPreview(input)).sources,
+        );
+      }),
+    );
+
     it.effect("discards a tracked preview when another checkout replaces its directory", () =>
       Effect.gen(function* () {
         const parent = yield* makeTmpDir();

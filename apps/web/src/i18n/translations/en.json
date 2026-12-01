@@ -13305,7 +13305,7 @@
   "e3588d60727537d6": "Could not move the queued message to the stash",
   "4cc9772e657ae667": "The message is still queued.",
   "18ed3e1af363c529": "Workspace repository",
-  "332d417f22d1e83e": "Repository discovery reached its limit.",
+  "e0218acd571b6261": "Repository discovery is incomplete.",
   "9bdaf65c667dedf2": "Review the thread's repository",
   "b781f558378592af": "No matching repository.",
   "e2e33c27c4a3af4c": "Find repository..."

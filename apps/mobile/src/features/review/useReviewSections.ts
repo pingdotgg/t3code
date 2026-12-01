@@ -85,9 +85,9 @@ export function useReviewSections(input: {
   const requestedRepository = repositories.find((repo) => repo.cwd === requestedCwd);
   const repositoryUnavailable =
     requestedCwd !== undefined && requestedCwd !== selectedThreadCwd && !requestedRepository;
-  const repositoryTruncated = repositoryUnavailable && repositoriesQuery.data?.truncated === true;
+  const repositoryPartial = repositoriesQuery.data?.truncated === true;
   const repositoryMissing =
-    repositoryUnavailable && repositoriesQuery.successResult !== null && !repositoryTruncated;
+    repositoryUnavailable && repositoriesQuery.successResult !== null && !repositoryPartial;
   if (repositoryMissing) {
     setRepositoryChoice(null);
   }
@@ -270,7 +270,7 @@ export function useReviewSections(input: {
     error:
       (repositoryErrorVisible
         ? (repositoriesQuery.error ??
-          (repositoryTruncated ? messages(msg("Repository discovery reached its limit.")) : null))
+          (repositoryPartial ? messages(msg("Repository discovery is incomplete.")) : null))
         : null) ??
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error

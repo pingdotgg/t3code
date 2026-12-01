@@ -25,7 +25,7 @@ describe("WebSocket RPC contracts", () => {
     for (const [method, fields] of [
       [WS_METHODS.subscribeVcsBranch, {}],
       [WS_METHODS.subscribeVcsStatus, { includeRemote: false }],
-      [WS_METHODS.vcsListRefs, { refKind: "local" }],
+      [WS_METHODS.vcsListRefs, { refKind: "local", requireRepositoryRoot: true }],
       [WS_METHODS.reviewGetRepositories, {}],
       [WS_METHODS.reviewGetBranchCommits, { requireRepositoryRoot: true }],
       [WS_METHODS.reviewGetDiffPreview, { requireRepositoryRoot: true }],
@@ -46,7 +46,7 @@ describe("WebSocket RPC contracts", () => {
       if (rpc === undefined) throw new Error(`Missing RPC ${method}`);
       const decode = Schema.decodeUnknownExit(rpc.payloadSchema);
       const valid = decode({ cwd: repository.cwd, ...fields });
-      expect(Exit.isSuccess(valid) && valid.value).toMatchObject({ cwd });
+      expect(Exit.isSuccess(valid) && valid.value).toMatchObject({ cwd, ...fields });
       expect(Exit.isFailure(decode({ cwd: "", ...fields }))).toBe(true);
     }
 
