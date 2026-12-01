@@ -464,7 +464,7 @@ describe("root reopen shortcut", () => {
     });
   });
 
-  it("keeps a closed workflow run retryable when navigation is canceled", async () => {
+  it("keeps a closed workflow run in history when navigation is canceled", async () => {
     setup();
     useClosedViewStore.getState().remember({
       kind: "panel-tab",
@@ -508,6 +508,9 @@ describe("root reopen shortcut", () => {
     expect(useClosedViewStore.getState().entries).toHaveLength(1);
 
     block = false;
+    await act(async () => {
+      await router.navigate({ to: "/workflows", search: { env: "local" } });
+    });
     await act(() => {
       press();
     });
