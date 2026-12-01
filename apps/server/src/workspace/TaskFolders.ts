@@ -77,13 +77,19 @@ export interface TaskFolderPlan {
 }
 
 /**
- * Refuses a plan that leaves out every tracked repository, so an agent's worktree does not
- * start as a folder with none of them.
+ * Refuses a plan for a plain project folder that leaves out every tracked repository, so an
+ * agent's worktree does not start as a folder with none of them. A project that is a repository
+ * always gets its own worktree.
  */
 export const requireSomeRepository = (
   plan: TaskFolderPlan | null,
 ): Effect.Effect<void, TaskFolderError> => {
-  if (plan === null || plan.repositories.length > 0 || plan.trackedRepositories.length === 0)
+  if (
+    plan === null ||
+    plan.projectIsRepository ||
+    plan.repositories.length > 0 ||
+    plan.trackedRepositories.length === 0
+  )
     return Effect.void;
   const tracked = plan.trackedRepositories.length;
   return Effect.fail(

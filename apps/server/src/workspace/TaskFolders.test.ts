@@ -254,6 +254,23 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
+it.effect.each([{ projectIsRepository: false }, { projectIsRepository: true }])(
+  "refuses a plan with none of nine repositories only for a plain folder (repository: $projectIsRepository)",
+  ({ projectIsRepository }) =>
+    Effect.gen(function* () {
+      const result = yield* TaskFolders.requireSomeRepository({
+        projectId,
+        projectRoot: "/work/shop",
+        projectIsRepository,
+        anchor: "/work/shop",
+        repositories: [],
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/work/shop/r${index}`),
+      }).pipe(Effect.exit);
+      // A repository's task folder always holds the project's own worktree.
+      assert.equal(Exit.isFailure(result), !projectIsRepository);
+    }),
+);
+
 it.effect("finds no common folder for two Windows drives instead of climbing forever", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
