@@ -352,7 +352,7 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
     colors,
     ...(Array.isArray(value.tokenColors)
       ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
-      : typeof value.tokenColors === "string"
+      : typeof value.tokenColors === "string" && value.tokenColors.trim()
         ? { tokenColors: value.tokenColors }
         : {}),
   };
@@ -595,6 +595,7 @@ async function loadThemeObject(
   zip: JSZip,
   path: string,
   cache: Map<string, Record<string, unknown>>,
+  textMateCache: Map<string, unknown[]>,
   budget: { files: number },
   ancestors: ReadonlySet<string> = new Set(),
   signal?: AbortSignal,
@@ -615,26 +616,18 @@ async function loadThemeObject(
   );
   if (typeof value.tokenColors === "string") {
     const tokenColorsPath = normalizePackagePath(value.tokenColors, path);
-    if (/\.jsonc?$/i.test(tokenColorsPath)) {
-      const nextAncestors = new Set(ancestors).add(path);
-      const tokenTheme = await loadThemeObject(
-        zip,
-        tokenColorsPath,
-        cache,
-        budget,
-        nextAncestors,
-        signal,
-      );
-      value.tokenColors = tokenTheme.tokenColors;
-    } else {
+    let tokenColors = textMateCache.get(tokenColorsPath);
+    if (!tokenColors) {
       budget.files += 1;
       if (budget.files > MAX_RESOLVED_THEME_FILES) {
         throw new Error(m(msg("That extension references too many theme files.")));
       }
-      value.tokenColors = parseTextMateTokenColors(
+      tokenColors = parseTextMateTokenColors(
         await readZipText(zip, tokenColorsPath, tokenColorsPath, signal),
       );
+      textMateCache.set(tokenColorsPath, tokenColors);
     }
+    value.tokenColors = tokenColors;
   }
   if (typeof value.include !== "string") {
     cache.set(path, value);
@@ -644,7 +637,15 @@ async function loadThemeObject(
   const includePath = normalizePackagePath(value.include, path);
   const nextAncestors = new Set(ancestors);
   nextAncestors.add(path);
-  const base = await loadThemeObject(zip, includePath, cache, budget, nextAncestors, signal);
+  const base = await loadThemeObject(
+    zip,
+    includePath,
+    cache,
+    textMateCache,
+    budget,
+    nextAncestors,
+    signal,
+  );
   const resolved = {
     ...base,
     ...value,
@@ -800,6 +801,7 @@ export async function importOpenVsxThemeExtension(
   const parsed: Array<{ theme: ThemeDefinition; sourceName: string; sourcePath: string }> = [];
   const failures: string[] = [];
   const themeCache = new Map<string, Record<string, unknown>>();
+  const textMateCache = new Map<string, unknown[]>();
   const themeBudget = { files: 0 };
   for (const contribution of contributions) {
     signal?.throwIfAborted();
@@ -813,6 +815,7 @@ export async function importOpenVsxThemeExtension(
         zip,
         path,
         themeCache,
+        textMateCache,
         themeBudget,
         new Set(),
         signal,
