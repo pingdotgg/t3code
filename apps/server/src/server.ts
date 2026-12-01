@@ -222,6 +222,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ClusterNode from "./cluster/ClusterNode.ts";
+import * as ThreadCopies from "./cluster/ThreadCopies.ts";
 import * as EnvironmentHealth from "./cluster/EnvironmentHealth.ts";
 import * as ClusterRegistry from "./cluster/ClusterRegistry.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -976,6 +977,8 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(EnvironmentHealth.layer.pipe(Layer.provide(ClusterRegistry.layer))),
     ),
   ),
+  // Copies of linked hosts' open threads, read through a link while their host is down.
+  Layer.provide(ThreadCopies.layer.pipe(Layer.provide(ClusterRegistry.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.

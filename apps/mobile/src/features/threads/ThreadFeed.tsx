@@ -3100,6 +3100,7 @@ function ThreadFeedPlaceholder(props: {
   readonly horizontalPadding: number;
   readonly title: string;
   readonly topInset: number;
+  readonly action?: { readonly label: string; readonly onPress: () => void };
 }) {
   return (
     <View
@@ -3118,6 +3119,16 @@ function ThreadFeedPlaceholder(props: {
         <Text className="text-center text-sm leading-normal text-foreground-secondary">
           {props.detail}
         </Text>
+        {props.action === undefined ? null : (
+          <View className="mt-2">
+            <Button
+              size="compact"
+              tone="secondary"
+              label={props.action.label}
+              onPress={props.action.onPress}
+            />
+          </View>
+        )}
       </View>
     </View>
   );
@@ -4452,6 +4463,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <ThreadFeedPlaceholder
           title={props.contentPresentation.title}
           detail={props.contentPresentation.detail}
+          {...(props.contentPresentation.action === undefined
+            ? {}
+            : { action: props.contentPresentation.action })}
           topInset={topContentInset}
           bottomInset={bottomContentInset}
           horizontalPadding={horizontalPadding}

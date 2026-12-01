@@ -1,6 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
+import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { useLinkedReader } from "../../state/peerLinks";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
@@ -528,6 +530,7 @@ function ThreadRouteContent(
     if (previewTarget) revealPreview();
   }, [previewTarget]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
+  const openLinkedThreadRead = useOpenLinkedThreadRead();
   const routeConnectionState =
     routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
   const routeConnectionError = routeEnvironmentRuntime
@@ -974,7 +977,7 @@ function ThreadRouteContent(
     };
   })();
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
-  const contentPresentation =
+  const ownContentPresentation =
     creationState !== null
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
@@ -984,6 +987,27 @@ function ThreadRouteContent(
           connectionState: routeConnectionState,
           resolve: m,
         });
+  // Out of reach, the thread may still be read through an environment linked to its own.
+  const offline =
+    ownContentPresentation.kind === "unavailable" &&
+    selectedThreadDetailState.status !== "deleted" &&
+    routeConnectionState !== "connected";
+  const linkedReader = useLinkedReader(offline ? environmentId : null);
+  const contentPresentation =
+    offline && linkedReader !== null && selectedThread !== null && environmentId !== null
+      ? {
+          ...ownContentPresentation,
+          action: {
+            label: gt("Read through {via}", { via: linkedReader.via }),
+            onPress: () =>
+              openLinkedThreadRead(
+                { environmentId, threadId: selectedThread.id },
+                { viaEnvironmentId: linkedReader.viaEnvironmentId, label: linkedReader.label },
+                selectedThread.title,
+              ),
+          },
+        }
+      : ownContentPresentation;
   const connectionRetrying =
     routeConnectionState === "connecting" || routeConnectionState === "reconnecting";
   // Connection failures survive retries and app suspension.

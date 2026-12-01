@@ -11,6 +11,8 @@ export type ThreadContentPresentation =
       readonly kind: "unavailable";
       readonly title: string;
       readonly detail: string;
+      /** Another way to the conversation, such as reading it through a linked environment. */
+      readonly action?: { readonly label: string; readonly onPress: () => void };
     };
 
 // Shared so the thread screen's props keep their identity across renders.

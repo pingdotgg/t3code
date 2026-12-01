@@ -4487,6 +4487,13 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
   ),
 );
 
+/** Where a copy of a thread came from: kept by another environment while the owner answered. */
+export const OrchestrationV2ThreadCopy = Schema.Struct({
+  /** When the copy last heard from the owner, in epoch milliseconds. */
+  copiedAt: NonNegativeInt,
+});
+export type OrchestrationV2ThreadCopy = typeof OrchestrationV2ThreadCopy.Type;
+
 export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
@@ -4500,6 +4507,11 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+      /**
+       * Set when another environment answers with its copy of the thread because the owner does
+       * not: the thread as it was when copied, read-only until the owner answers again.
+       */
+      copy: Schema.optionalKey(OrchestrationV2ThreadCopy),
       idTable: IdTableMarker,
     }),
     Schema.Struct({
