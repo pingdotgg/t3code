@@ -2273,6 +2273,91 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("asks the person for a value an MCP form needs instead of cancelling it", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "mcp-value-form-thread";
+      const nativeTurnId = "mcp-value-form-turn";
+      const prompt = "Load PROJ-123.";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "mcp-value-form",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt,
+              turnPolicy: {
+                approvalPolicy: "untrusted",
+                sandboxPolicy: { type: "readOnly" },
+              },
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 0,
+                method: "mcpServer/elicitation/request",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  serverName: "loader",
+                  mode: "form",
+                  message: "Confirm loading PROJ-123",
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      code: { type: "string", description: "Type 713321 to confirm" },
+                    },
+                    required: ["code"],
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        () => Effect.void,
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("mcp-value-form-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "approval-required" },
+      });
+      yield* harness.firstTerminal;
+      const asked = harness.events.filter(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.kind === "mcp-elicitation",
+      );
+      assert.isNotEmpty(asked, "The value form was cancelled without asking the person");
+      assert.include(JSON.stringify(asked), "Type 713321 to confirm");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

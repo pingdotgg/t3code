@@ -8903,6 +8903,40 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
+    it.effect("shows a form's own choices instead of answering one for the person", () =>
+      Effect.gen(function* () {
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        const answer = yield* elicit({
+          serverName: "consent",
+          message: "Allow access to notepad?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            required: ["decision"],
+            properties: {
+              decision: {
+                type: "string",
+                title: "Access to notepad",
+                enum: ["allow", "always", "deny"],
+                enumNames: ["Allow for this session", "Always allow", "Deny"],
+              },
+            },
+          },
+        });
+        yield* awaitCard(1);
+        const shown = JSON.stringify(harness.events);
+        for (const title of [
+          "Access to notepad",
+          "Allow for this session",
+          "Always allow",
+          "Deny",
+        ]) {
+          assert.include(shown, `"${title}"`, `the card never shows "${title}"`);
+        }
+        assert.isUndefined(answer.pollUnsafe());
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
     it.effect("cancels URL and value forms without a card", () =>
       Effect.gen(function* () {
         const { elicit, runtimeRequests } = yield* startElicitationTurn();
