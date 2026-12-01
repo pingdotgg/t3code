@@ -15,6 +15,7 @@ type MarkdownNode = {
       }
     | undefined;
   readonly children?: readonly MarkdownNode[] | undefined;
+  readonly referenceType?: string | undefined;
 };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
@@ -48,7 +49,9 @@ export function nativePullRequestMarkdown(
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
-    if (node.type === "link" && labelled && !inLink) {
+    // A full reference's label is prose; a shortcut or collapsed reference's label is its lookup key.
+    const fullReference = node.type === "linkReference" && node.referenceType === "full";
+    if ((fullReference || (node.type === "link" && labelled)) && !inLink) {
       node.children?.forEach((child) => visit(child, true));
       return;
     }
