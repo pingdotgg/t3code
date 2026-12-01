@@ -1,4 +1,5 @@
 import {
+  failedRunIsResumable,
   latestExecutedRun,
   latestRootProviderFailure,
   latestRootProviderFailureItem,
@@ -451,12 +452,12 @@ export function deriveResumableRunId(
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
+  const failure = latestRootProviderFailure(run, projection.turnItems);
   const resumable =
     run?.status === "interrupted" ||
-    (run?.status === "failed" &&
-      runtime?.lastErrorClass === "usage_limit" &&
-      latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
-  if (!resumable) return null;
+    (failedRunIsResumable(failure) &&
+      (failure?.class !== "usage_limit" || runtime?.lastErrorClass === "usage_limit"));
+  if (run === null || !resumable) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
@@ -942,7 +943,7 @@ export function presentProviderGoal(
         : resolve(PROVIDER_GOAL_TITLES[goal.status]),
     objective: goal.objective,
     usage: usage.length === 0 ? null : usage.join(" · "),
-    canResume: goal.status !== "active" && goal.status !== "complete",
+    canResume: goal.status === "active" ? !working : goal.status !== "complete",
   };
 }
 

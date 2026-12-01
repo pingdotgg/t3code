@@ -44,6 +44,18 @@ export function latestRootProviderFailureItem(
   return latest;
 }
 
+/**
+ * A failed run Resume may continue: a usage limit, or a turn cut off by a dropped provider
+ * connection. A provider that rejected the request would only reject it again.
+ */
+export function failedRunIsResumable(failure: OrchestrationV2ProviderFailure | null): boolean {
+  return (
+    failure?.class === "usage_limit" ||
+    failure?.class === "transport_error" ||
+    failure?.class === "unknown"
+  );
+}
+
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,
