@@ -1129,6 +1129,41 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
   }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
 );
 
+it.effect("finds the project that holds a linked worktree's repository", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const fixture = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-linked-worktree-" }),
+    );
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      processRunner.run({
+        command: "git",
+        args: ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args],
+      });
+    const repo = `${fixture}/app`;
+    const worktree = `${fixture}/app-feature`;
+    yield* fileSystem.makeDirectory(`${repo}/packages`, { recursive: true });
+    yield* git(repo, "init", "-b", "main");
+    yield* git(repo, "commit", "--allow-empty", "-m", "init");
+    yield* git(repo, "worktree", "add", "-b", "feature", worktree);
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      assert.isTrue(Option.isNone(yield* service.linkedWorktreeOwner(worktree)));
+      const project = yield* service.create({
+        commandId: CommandId.make("command:linked-worktree:repo"),
+        projectId: ProjectId.make("project:linked-worktree:repo"),
+        title: "App",
+        workspaceRoot: repo,
+      });
+      assert.equal(Option.getOrThrow(yield* service.linkedWorktreeOwner(worktree)).id, project.id);
+      assert.isTrue(Option.isNone(yield* service.linkedWorktreeOwner(repo)));
+      assert.isTrue(Option.isNone(yield* service.linkedWorktreeOwner(`${repo}/packages`)));
+    }).pipe(Effect.provide(layerTest));
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
 it.effect("serializes two projects claiming the same workspace root", () =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;

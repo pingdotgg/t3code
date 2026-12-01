@@ -41,6 +41,8 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProcessRunner from "../../../processRunner.ts";
+import { makeLinkedWorktreeMain } from "../../../project/worktreeContainer.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
@@ -1452,13 +1454,23 @@ it.effect("creating a project in a worktree of a registered project points to a 
       deletedAt: null,
     };
     const created: Array<string> = [];
+    const linkedWorktreeMain = yield* makeLinkedWorktreeMain.pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    const getByWorkspaceRoot = (workspaceRoot: string) =>
+      Effect.succeed(workspaceRoot === repo ? Option.some(registered) : Option.none());
     const dependencies = Layer.merge(
       harness.dependencies,
       Layer.mock(Project.ProjectService)({
         getById: (id) =>
           Effect.succeed(id === harness.projectId ? Option.some(registered) : Option.none()),
-        getByWorkspaceRoot: (workspaceRoot) =>
-          Effect.succeed(workspaceRoot === repo ? Option.some(registered) : Option.none()),
+        getByWorkspaceRoot,
+        linkedWorktreeOwner: (workspaceRoot) =>
+          linkedWorktreeMain(workspaceRoot).pipe(
+            Effect.flatMap((main) =>
+              main === undefined ? Effect.succeedNone : getByWorkspaceRoot(main),
+            ),
+          ),
         listPage: () => Effect.succeed({ projects: [registered], nextCursor: null }),
         workspaceScanDirectory: Effect.succeed,
         create: (input) =>

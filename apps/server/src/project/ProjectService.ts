@@ -44,7 +44,7 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer, makeLinkedWorktreeMain } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
@@ -164,6 +164,10 @@ export class ProjectService extends Context.Service<
       workspaceRoot: string,
       options?: { readonly includeDeleted?: boolean },
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
+    /** The active project holding the main worktree when `workspaceRoot` is a linked worktree. */
+    readonly linkedWorktreeOwner: (
+      workspaceRoot: string,
+    ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
     /**
      * Where to scan `cwd`'s workspace inventory. A thread's removed managed worktree scans its
      * project, which turn start recreates the worktree from; anything else, or a failure, is `cwd`.
@@ -206,6 +210,9 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
+    Effect.provide(ProcessRunner.layer),
+  );
+  const linkedWorktreeMain = yield* makeLinkedWorktreeMain.pipe(
     Effect.provide(ProcessRunner.layer),
   );
   const scope = yield* Effect.scope;
@@ -543,6 +550,13 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
     );
     return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
+  });
+
+  const linkedWorktreeOwner: ProjectService["Service"]["linkedWorktreeOwner"] = Effect.fn(
+    "ProjectService.linkedWorktreeOwner",
+  )(function* (workspaceRoot) {
+    const main = yield* linkedWorktreeMain(workspaceRoot);
+    return main === undefined ? Option.none() : yield* getByWorkspaceRoot(main);
   });
 
   // Once project settings are folded, project defaults resolve from Settings only, where the app's editor saves them.
@@ -918,6 +932,7 @@ export const make = Effect.gen(function* () {
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,
+    linkedWorktreeOwner,
     workspaceScanDirectory,
     snapshot,
     listPage,
