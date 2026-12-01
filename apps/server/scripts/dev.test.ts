@@ -29,7 +29,7 @@ it.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     NodeFS.writeFileSync(
       NodePath.join(root, "src", "bin.ts"),
       `import * as fs from "node:fs";
-console.log("BOOT", fs.existsSync(new URL("./incoming/module.ts", import.meta.url)));
+console.log("BOOT " + fs.existsSync(new URL("./incoming/module.ts", import.meta.url)));
 setInterval(() => {}, 1000);
 `,
     );
