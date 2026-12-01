@@ -46,6 +46,7 @@ import { makeKinBankSenderHandlers } from "./work/statements/bankSenderRpcHandle
 import { makeKinRecommendHandlers } from "./recommend/rpcHandlers.ts";
 import { makeKinHostHandlers } from "./host/rpcHandlers.ts";
 import { makeKinWorkHandlers } from "./work/rpcHandlers.ts";
+import { makeKinFilesHandlers } from "./files/rpcHandlers.ts";
 import { makeKinTasksKeyHandlers } from "./tasksKey/rpcHandlers.ts";
 import { makeKinNumbersHandlers } from "./numbers/rpcHandlers.ts";
 import { makeKinShellHandlers } from "./shell/rpcHandlers.ts";
@@ -153,6 +154,7 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
     ...(yield* makeKinRetiredApprovalHandlers(session, services)),
     ...(yield* makeKinMemoryHandlers(session)),
     ...(yield* makeKinWorkHandlers(session)),
+    ...(yield* makeKinFilesHandlers(session)),
     ...(yield* makeKinPushHandlers(session)),
     ...(yield* makeKinConnectionHandlers(session)),
     ...(yield* makeKinMailRuleHandlers(session)),

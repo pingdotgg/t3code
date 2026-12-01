@@ -100,6 +100,23 @@ const MEMBER = [
   // A teammate's own draft card: `sendUp` checks the card, the chat and the doc from stored rows.
   "kin.docs.sendUp",
   "kin.docs.subscribe",
+  // Files: the gate lets a person through, and `KinFiles` decides every item from stored rows:
+  // what their folders' audiences don't give them reads as not found (`files/KinFiles.test.ts`).
+  "kin.files.activity",
+  "kin.files.chips",
+  "kin.files.copy",
+  "kin.files.get",
+  "kin.files.list",
+  "kin.files.makeFolder",
+  "kin.files.move",
+  "kin.files.reach",
+  "kin.files.rename",
+  "kin.files.restore",
+  "kin.files.search",
+  "kin.files.subscribe",
+  "kin.files.trash",
+  "kin.files.undo",
+  "kin.files.upload",
   "kin.goals.list",
   "kin.leads.list",
   "kin.messages.markRead",
@@ -361,6 +378,51 @@ it.layer(accessLayer)("KIN_RPC_ACCESS", (it) => {
           assert.strictEqual(CLIENT_GUARDED_RPC_SCOPES[method], AuthKinChatScope);
         }
         assert.strictEqual(KIN_RPC_AGGREGATES["kin.mailRules.setLimit"], "kin-connections");
+        // Files: deleting for good, who may open a folder or a file, and the disk check are the
+        // owner level's own; no API key without a person, no tasks key, no teammate reaches them.
+        const filesOwnerLevel = [
+          "kin.files.emptyTrash",
+          "kin.files.setAudience",
+          "kin.files.label",
+          "kin.files.check",
+        ] as const;
+        for (const method of filesOwnerLevel) {
+          assert.strictEqual(kinRpcAccess(method), "owner_level");
+          assert.strictEqual(CLIENT_GUARDED_RPC_SCOPES[method], AuthKinChatScope);
+          assert.include(table.owner, method);
+          assert.include(table.coOwner, method);
+          assert.notInclude(table.member, method);
+          assert.isFalse(yield* allowed("stranger", method));
+          assert.isFalse(yield* allowed("agent:finance", method));
+          assert.isTrue(
+            yield* Effect.isFailure(admits(unpairedApiSession, services, kinRpcAccess(method))),
+            method,
+          );
+          for (const scopes of [[], [AuthKinTasksScope]])
+            assert.strictEqual(
+              (yield* authorizeRpc(scopes, method, {}).pipe(Effect.exit))._tag,
+              "Failure",
+              method,
+            );
+        }
+        const filesMethods = methods.filter((method) => method.startsWith("kin.files."));
+        assert.lengthOf(filesMethods, 19);
+        for (const method of filesMethods) {
+          assert.strictEqual(Reflect.get(CLIENT_GUARDED_RPC_SCOPES, method), AuthKinChatScope);
+          assert.strictEqual(
+            KIN_RPC_AGGREGATES[method as keyof typeof KIN_RPC_AGGREGATES],
+            "kin-files",
+          );
+          assert.strictEqual(
+            (yield* authorizeRpc([AuthKinTasksScope], method, {}).pipe(Effect.exit))._tag,
+            "Failure",
+            method,
+          );
+        }
+        assert.deepStrictEqual(
+          filesMethods.filter((method) => !filesOwnerLevel.includes(method as never)),
+          MEMBER.filter((method) => method.startsWith("kin.files.")),
+        );
         // Bills become the company's expenses: the owner level's, never a member's.
         const bills = methods.filter((method) => method.startsWith("kin.bills."));
         assert.lengthOf(bills, 7);
