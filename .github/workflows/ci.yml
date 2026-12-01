@@ -473,10 +473,38 @@ jobs:
           fi
 
       - name: Test
+        env:
+          DEBUG: vitest:browser:playwright,vitest:browser:pool,pw:browser,vite:deps
         run: |
           echo "Disk before tests:"
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
-          trap 'echo "Disk after tests:"; df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"' EXIT
+          samples="$RUNNER_TEMP/web-memory.log"
+          : > "$samples"
+          (
+            trap 'if [[ -n "${delay:-}" ]]; then kill "$delay" 2>/dev/null || true; fi; exit' TERM
+            while true; do
+              memory=$(awk '/^(MemAvailable|SwapFree):/ { sub(/:$/, "", $1); printf "%s=%sKiB ", $1, $2 }' /proc/meminfo)
+              chromium=$(ps -eo comm=,rss= | awk '$1 ~ /^(chrome|chromium)($|[-_])/ { count++; rss += $2 }
+                END { printf "chromium_processes=%d chromium_rss=%dKiB", count, rss }')
+              printf '%s %s%s\n' "$(date -u +%FT%TZ)" "$memory" "$chromium"
+              sleep 10 &
+              delay=$!
+              wait "$delay"
+              unset delay
+            done
+          ) >> "$samples" &
+          sampler=$!
+          report_web_diagnostics() {
+            kill "$sampler" 2>/dev/null || true
+            wait "$sampler" 2>/dev/null || true
+            echo "Web memory samples:"
+            tail -n 60 "$samples" || true
+            echo "Recent kernel messages:"
+            (set -o pipefail; dmesg 2>/dev/null | tail -n 40) || journalctl -k -n 40 --no-pager 2>/dev/null || true
+            echo "Disk after tests:"
+            df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" || true
+          }
+          trap report_web_diagnostics EXIT
           vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
