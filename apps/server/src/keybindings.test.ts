@@ -314,7 +314,9 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       ]);
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;
-      const expected = [{ key: "mod+alt+d", command: "board.open", when: "!terminalFocus" }];
+      const expected = [
+        { key: "mod+alt+d", command: "board.open", when: "!terminalFocus" } as const,
+      ];
       assert.deepStrictEqual(yield* boardRules, expected);
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;
