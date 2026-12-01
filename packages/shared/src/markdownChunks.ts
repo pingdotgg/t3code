@@ -800,12 +800,13 @@ function splitMarkdownBlocks(
               itemFenceIndent = paddedColumn;
               let nestedMarkerEnd = 0;
               let nestedMarkerColumn = 0;
-              const contentEnd = itemContent.endsWith("\r")
-                ? itemContent.length - 1
-                : itemContent.length;
               for (const [matched, marker, padding] of itemContent.matchAll(NESTED_LIST_MARKER)) {
                 // A trailing empty marker stays as paragraph text when the list interrupts prose.
-                if (interruptsProse && nestedMarkerEnd + matched.length === contentEnd) break;
+                if (
+                  interruptsProse &&
+                  BLANK_LINE.test(itemContent.slice(nestedMarkerEnd + matched.length))
+                )
+                  break;
                 nestedMarkerEnd += matched.length;
                 nestedMarkerColumn = itemFenceIndent + marker!.length;
                 itemFenceIndent = indentationColumn(padding!, nestedMarkerColumn);
