@@ -341,6 +341,7 @@ function projectForPullRequest(
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
+const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
 
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
@@ -1406,7 +1407,14 @@ const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.mapError((error) =>
-                isPushHooksUnapproved(error) ? error : forgeFailure(error),
+                isPushHooksUnapproved(error)
+                  ? error
+                  : isPullRequestNotOpened(error)
+                    ? new PullRequestForgeError({
+                        detail: `${error.message} ${error.cause.message}`,
+                        cause: error,
+                      })
+                    : forgeFailure(error),
               ),
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
@@ -1473,8 +1481,7 @@ const make = Effect.gen(function* () {
           : createOnceApproved;
         if (created.url === undefined) {
           return yield* new PullRequestForgeError({
-            detail:
-              "The host accepted the PR but does not list it yet. Find it with pull_request_list.",
+            detail: `The host accepted the PR but does not list it yet. Find it with pull_request_list.${created.notDrafted === undefined ? "" : " It was not made a draft."}`,
           });
         }
         const target = yield* resolveTarget({ url: created.url }, project);
@@ -1499,6 +1506,11 @@ const make = Effect.gen(function* () {
             ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
             : []),
           ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
+          ...(created.notDrafted === undefined
+            ? []
+            : [
+                `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
+              ]),
         ];
         return {
           ...identityOf(target),
