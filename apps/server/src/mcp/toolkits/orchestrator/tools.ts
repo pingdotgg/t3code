@@ -17,6 +17,8 @@ import {
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpRequestSecretInput,
+  OrchestratorMcpMcpSignInInput,
+  OrchestratorMcpMcpSignInResult,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
@@ -226,6 +228,19 @@ const RequestSecretTool = Tool.make("request_secret", {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const McpSignInTool = Tool.make("t3_mcp_sign_in", {
+  description:
+    "Put a Sign in card for one of your MCP servers in the user's chat and wait until they sign in. Use it after adding a server that needs a login, or when its tools say you aren't signed in; never build your own sign-in.",
+  parameters: OrchestratorMcpMcpSignInInput,
+  success: OrchestratorMcpMcpSignInResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Sign in to an MCP server")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
     "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
@@ -392,6 +407,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
+  McpSignInTool,
   CreateThreadsTool,
   ThreadListTool,
   ThreadReadTool,

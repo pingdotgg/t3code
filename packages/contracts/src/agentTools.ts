@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderMcpSignInState } from "./provider.ts";
 
 /**
  * MCP servers and skill switches that T3 applies to every provider session.
@@ -200,6 +201,8 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  /** Its sign-in, when the thread's live session can tell. */
+  signIn: Schema.optional(ProviderMcpSignInState),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 

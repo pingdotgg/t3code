@@ -1096,6 +1096,22 @@ const codexMcpStartupNeedsSignIn = (payload: {
   payload.failureReason === "reauthenticationRequired" ||
   (payload.error ?? "").includes("mcp login");
 
+/**
+ * Codex calls a server that answers without a login "not logged in" even while it connects, as
+ * Google's do; only its tool calls fail.
+ */
+function codexMcpSignInStatus(entry: {
+  readonly authStatus: string;
+  readonly runtimeStatus?: string | null;
+}): "signedIn" | "signedOut" | undefined {
+  if (entry.authStatus === "notLoggedIn" || entry.runtimeStatus === "authenticationRequired") {
+    return "signedOut";
+  }
+  return entry.authStatus === "oAuth" || entry.authStatus === "bearerToken"
+    ? "signedIn"
+    : undefined;
+}
+
 /** A sign-in Codex started, waiting for its callback page on this machine to be opened. */
 interface CodexMcpSignIn {
   readonly redirectUri: string;
@@ -8720,6 +8736,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
             ),
           );
+        /** The server as the thread's Codex sees it, or undefined when the thread doesn't have it. */
+        const mcpServerAuth = Effect.fn("CodexAdapterV2.mcpServerAuth")(
+          function* (providerThread: OrchestrationV2ProviderThread, server: string) {
+            const threadId = yield* getNativeThreadId(providerThread);
+            const response = yield* withLoadedThread(
+              providerThread,
+              threadId,
+              ensureInitialized.pipe(
+                Effect.andThen(
+                  client.request("mcpServerStatus/list", {
+                    threadId,
+                    serverName: server,
+                    detail: "toolsAndAuthOnly",
+                  }),
+                ),
+              ),
+            );
+            return response.data.find((entry) => entry.name === server);
+          },
+        );
         const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
           listTools: Effect.fn("CodexAdapterV2.listTools")(
             function* (toolsInput) {
@@ -9833,34 +9869,53 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
             }),
-            start: Effect.fn("CodexAdapterV2.mcpSignIn.start")(
+            status: Effect.fn("CodexAdapterV2.mcpSignIn.status")(
               function* ({ providerThread, server }) {
+                const entry = yield* mcpServerAuth(providerThread, server);
+                return entry === undefined ? undefined : codexMcpSignInStatus(entry);
+              },
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Failed to read a Codex MCP server's sign-in.",
+                    payload: cause,
+                  }),
+              ),
+            ),
+            start: Effect.fn("CodexAdapterV2.mcpSignIn.start")(
+              function* ({ providerThread, server, config }) {
                 const threadId = yield* getNativeThreadId(providerThread);
                 // A notice can outlive its problem, as when another client signed the server in.
-                const status = yield* ensureInitialized.pipe(
-                  Effect.andThen(
-                    withLoadedThread(
-                      providerThread,
-                      threadId,
-                      client.request("mcpServerStatus/list", {
-                        serverName: server,
-                        threadId,
-                        detail: "toolsAndAuthOnly",
-                      }),
-                    ),
-                  ),
-                  Effect.orElseSucceed(() => ({ data: [] })),
+                const entry = yield* mcpServerAuth(providerThread, server).pipe(
+                  Effect.orElseSucceed(() => undefined),
                 );
-                if (status.data.some((entry) => entry.runtimeStatus === "connected")) {
+                if (entry?.runtimeStatus === "connected" && entry.authStatus !== "notLoggedIn") {
                   return { authorizationUrl: null };
                 }
+                // A server added since the thread started isn't in its config yet; a throwaway
+                // thread carries it. Codex keeps the sign-in by server name and URL for every thread.
+                const loginThreadId =
+                  entry === undefined && config !== undefined
+                    ? (yield* ensureInitialized.pipe(
+                        Effect.andThen(
+                          client.request("thread/start", {
+                            ephemeral: true,
+                            config: codexUserMcpServers([config]),
+                          }),
+                        ),
+                      )).thread.id
+                    : threadId;
                 // With the thread, Codex reconnects the server there once the sign-in succeeds.
                 const { authorizationUrl } = yield* ensureInitialized.pipe(
                   Effect.andThen(
                     withLoadedThread(
                       providerThread,
                       threadId,
-                      client.request("mcpServer/oauth/login", { name: server, threadId }),
+                      client.request("mcpServer/oauth/login", {
+                        name: server,
+                        threadId: loginThreadId,
+                      }),
                     ),
                   ),
                 );

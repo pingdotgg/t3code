@@ -1033,6 +1033,30 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
 ]);
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
 
+export const OrchestratorMcpMcpSignInInput = Schema.Struct({
+  server: TrimmedNonEmptyString.annotate({
+    description: "The MCP server's name, as in `t3_mcp_servers_read`.",
+  }),
+  reason: TrimmedNonEmptyString.annotate({
+    description: "Shown on the card: what you'll use it for.",
+  }),
+});
+export type OrchestratorMcpMcpSignInInput = typeof OrchestratorMcpMcpSignInInput.Type;
+
+export const OrchestratorMcpMcpSignInResult = Schema.Struct({
+  status: Schema.Literals([
+    "signed_in",
+    "unavailable",
+    "cancelled",
+    "timed_out",
+  ]).annotate({
+    description:
+      "signed_in: its tools work from your next turn. unavailable: this model can't use it; `note` says why. cancelled: the user replied or the run ended.",
+  }),
+  note: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpMcpSignInResult = typeof OrchestratorMcpMcpSignInResult.Type;
+
 export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId).annotate({
     description:

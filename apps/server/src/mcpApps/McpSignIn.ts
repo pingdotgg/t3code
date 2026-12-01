@@ -101,6 +101,14 @@ const isSignInError = Schema.is(ProviderMcpSignInError);
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const signedIn = new Map<string, DateTime.Utc>();
+  const signInKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
+  const markSignedIn = (threadId: ThreadId, server: string) =>
+    DateTime.now.pipe(
+      Effect.tap((now) => Effect.sync(() => signedIn.set(signInKey(threadId, server), now))),
+    );
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
@@ -265,22 +273,43 @@ const make = Effect.gen(function* () {
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
-  const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
+  /** The thread's live session: the one named, or else the newest one still running. */
+  const live = Effect.fn("McpSignIn.live")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly providerThreadId?: ProviderMcpSignInStartInput["providerThreadId"];
+  }) {
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
     ]);
-    const providerThread = projection.providerThreads.find(
-      (candidate) => candidate.id === input.providerThreadId,
+    const candidates = projection.providerThreads.filter(
+      (candidate) =>
+        candidate.providerSessionId !== null &&
+        (input.providerThreadId === undefined || candidate.id === input.providerThreadId),
     );
-    if (providerThread?.providerSessionId == null) return yield* stopped(input.server);
-    const runtime = Option.getOrUndefined(
-      yield* providerSessions.get(providerThread.providerSessionId),
+    for (const providerThread of candidates.toReversed()) {
+      const runtime = Option.getOrUndefined(
+        yield* providerSessions.get(providerThread.providerSessionId!),
+      );
+      if (runtime !== undefined) return { providerThread, runtime };
+    }
+    return undefined;
+  });
+
+  /** The server as the thread's agents get it now, so a just-added one can sign in too. */
+  const config = (threadId: ThreadId, server: string) =>
+    providerSessions.agentTools(threadId).pipe(
+      Effect.map((tools) => tools.servers.find((candidate) => candidate.name === server)),
+      Effect.orElseSucceed(() => undefined),
     );
-    if (runtime === undefined) return yield* stopped(input.server);
-    if (runtime.mcpSignIn === undefined) {
+
+  const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
+    const session = yield* live(input);
+    if (session === undefined) return yield* stopped(input.server);
+    const { mcpSignIn } = session.runtime;
+    if (mcpSignIn === undefined) {
       return yield* fail(input.server, "This agent can't sign MCP servers in from T3 Code.");
     }
-    return { providerThread, mcpSignIn: runtime.mcpSignIn };
+    return { providerThread: session.providerThread, mcpSignIn };
   });
 
   /** Adapter and lookup failures can echo URLs or tokens, so callers see only a generic line. */
@@ -320,11 +349,11 @@ const make = Effect.gen(function* () {
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
+        ...(server === undefined ? {} : { config: server }),
       });
-      return {
-        authorizationUrl,
-        signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
-      };
+      if (authorizationUrl !== null) return { authorizationUrl, signedInAt: null };
+      const now = yield* markSignedIn(input.threadId, input.server);
+      return { authorizationUrl, signedInAt: DateTime.formatIso(now) };
     },
     (effect, input) =>
       effect.pipe(
@@ -405,7 +434,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
+      return { signedInAt: DateTime.formatIso(yield* markSignedIn(input.threadId, input.server)) };
     },
     (effect, input) =>
       effect.pipe(

@@ -40,10 +40,11 @@ export type ProviderUploadFeedbackResult = typeof ProviderUploadFeedbackResult.T
 
 const McpServerName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 
-/** One of an agent's MCP servers, in the thread whose session asked for a sign-in. */
+/** One of an agent's MCP servers, signed in through the thread's live session. */
 export const ProviderMcpSignInStartInput = Schema.Struct({
   threadId: ThreadId,
-  providerThreadId: ProviderThreadId,
+  /** The session that asked; without it, the thread's newest live one. */
+  providerThreadId: Schema.optional(ProviderThreadId),
   server: McpServerName,
 });
 export type ProviderMcpSignInStartInput = typeof ProviderMcpSignInStartInput.Type;
@@ -68,6 +69,14 @@ export const ProviderMcpSignInCompleteResult = Schema.Struct({
   signedInAt: IsoDateTime,
 });
 export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
+
+/** Whether an agent can use one of its MCP servers, as its live session knows. */
+export const ProviderMcpSignInState = Schema.Struct({
+  status: Schema.Literals(["signedIn", "signedOut", "unavailable"]),
+  /** Why the agent can't sign in to it, for `unavailable`. */
+  detail: Schema.optional(Schema.String),
+});
+export type ProviderMcpSignInState = typeof ProviderMcpSignInState.Type;
 
 /** Safe to show: never carries the callback URL, codes or tokens. */
 export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignInError>()(

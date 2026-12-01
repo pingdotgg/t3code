@@ -431,6 +431,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
       McpSignInNotices.layer.pipe(
         Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
       ),
+      layerEventSink,
+      IdAllocator.layer,
     ),
   ),
 );

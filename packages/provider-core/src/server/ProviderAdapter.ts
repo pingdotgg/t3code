@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type { OrchestrationV2HistoricalMessage, ResolvedMcpServer } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -751,9 +751,18 @@ export interface ProviderAdapterV2McpApps {
  * usually a localhost page that may sit on another machine, and finishes here.
  */
 export interface ProviderAdapterV2McpSignIn {
+  /** Why this agent can't sign in to the server at all, such as a client secret it can't use. */
+  readonly unsupported?: (config: ResolvedMcpServer) => string | undefined;
+  /** Whether the agent can use the server now; undefined when the provider can't tell. */
+  readonly status: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+  }) => Effect.Effect<"signedIn" | "signedOut" | undefined, ProviderAdapterV2Error>;
   readonly start: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
+    /** The server as configured now, for one the session hasn't loaded, such as one just added. */
+    readonly config?: ResolvedMcpServer;
   }) => Effect.Effect<
     { readonly authorizationUrl: string | null },
     ProviderMcpSignInError | ProviderAdapterV2Error

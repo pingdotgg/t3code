@@ -27,6 +27,8 @@ import {
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
+  type OrchestratorMcpMcpSignInInput,
+  type OrchestratorMcpMcpSignInResult,
   type OrchestratorMcpDeleteScheduledTaskResult,
   type OrchestratorMcpListScheduledTasksResult,
   type OrchestratorMcpScheduledTask,
@@ -150,6 +152,7 @@ import {
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
@@ -244,6 +247,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpRequestSecretInput,
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
+  /** Waits on a Sign in card in the caller's chat. */
+  readonly requestMcpSignIn: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpMcpSignInInput,
+  ) => Effect.Effect<OrchestratorMcpMcpSignInResult, OrchestratorMcpFailure>;
   readonly listThreads: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
@@ -1501,6 +1509,8 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  // Optional, so the MCP tools still run where no session runtime exists, as in tests.
+  const mcpSignIn = yield* Effect.serviceOption(McpSignIn.McpSignIn);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -2967,6 +2977,86 @@ const make = Effect.gen(function* () {
         );
       }
       return { status, secretRef: secretRef.value };
+    }),
+
+    requestMcpSignIn: Effect.fn("OrchestratorMcpService.requestMcpSignIn")(function* (scope, input) {
+      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "t3_mcp_sign_in");
+      const threadId = threadScope.thread.threadId;
+      const run = ThreadManagementService.latestActiveRun(parent);
+      if (run === undefined || run.rootNodeId === null) {
+        return yield* failure("parent_not_active", "Signing in requires an active run.");
+      }
+      if (Option.isNone(mcpSignIn)) {
+        return yield* failure("orchestration_error", "This server can't sign MCP servers in.");
+      }
+      const signIn = mcpSignIn.value;
+      const server = input.server;
+      const state = yield* signIn.state({ threadId, server });
+      if (state?.status === "signedIn") return { status: "signed_in" as const };
+      if (state?.status === "unavailable") {
+        const note = state.detail ?? `This model can't sign in to ${server}.`;
+        yield* signIn.notify({
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          server,
+          message: note,
+          signIn: false,
+        });
+        return { status: "unavailable" as const, note };
+      }
+      const askedAt = yield* DateTime.now;
+      yield* signIn.notify({
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        server,
+        message: input.reason,
+        signIn: true,
+      });
+      const nodeId = run.rootNodeId;
+      const outcome = yield* Effect.gen(function* () {
+        while (true) {
+          const at = yield* signIn.signedInAt({ threadId, server });
+          if (Option.isSome(at) && DateTime.isGreaterThanOrEqualTo(at.value, askedAt)) {
+            return "signed_in" as const;
+          }
+          const projection = yield* threadManagement
+            .getThreadRecords(threadId, ["runs", "messages"], {
+              messageRoles: ["user"],
+              recentMessageLimit: 3,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (projection === undefined) return "cancelled" as const;
+          // The agent reads what the user typed only once this call returns.
+          if (
+            projection.messages.some(
+              (message) =>
+                message.createdBy === "user" &&
+                message.scheduledTaskId === undefined &&
+                DateTime.isGreaterThan(message.createdAt, askedAt),
+            )
+          ) {
+            return "user_replied" as const;
+          }
+          const current = projection.runs.find((candidate) => candidate.id === run.id);
+          if (
+            current === undefined ||
+            ThreadManagementService.isTerminalRunStatus(current.status) ||
+            current.rootNodeId !== nodeId
+          ) {
+            return "cancelled" as const;
+          }
+          yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
+        }
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(DEFAULT_SECRET_REQUEST_TIMEOUT_MS)),
+        Effect.map(Option.getOrElse(() => "timed_out" as const)),
+      );
+      if (outcome === "user_replied") {
+        return { status: "cancelled" as const, note: SECRET_REQUEST_USER_REPLIED_NOTE };
+      }
+      return { status: outcome };
     }),
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {

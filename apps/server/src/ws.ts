@@ -3059,13 +3059,30 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
-          return listAgentTools({
-            settings: yield* serverSettings.getSettings,
+          const settings = yield* serverSettings.getSettings;
+          const list = listAgentTools({
+            settings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
           });
+          const threadId = input.threadId;
+          if (threadId === undefined) return list;
+          // Only a live session knows its sign-ins; servers on the command line never need one.
+          const mcpServers = yield* Effect.forEach(
+            list.mcpServers,
+            (server) =>
+              !server.enabled || server.summary.match(/^https?:\/\//) === null
+                ? Effect.succeed(server)
+                : mcpSignIn
+                    .state({ threadId, server: server.name })
+                    .pipe(
+                      Effect.map((signIn) => (signIn === undefined ? server : { ...server, signIn })),
+                    ),
+            { concurrency: 4 },
+          );
+          return { ...list, mcpServers };
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(

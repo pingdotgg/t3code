@@ -272,6 +272,13 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
+
+/** Claude Code signs in with a client secret only when `claude mcp add` stored it, not one T3 passes. */
+function claudeMcpSignInUnsupported(config: ResolvedMcpServer): string | undefined {
+  return config.transport.type === "http" && config.transport.oauth?.clientSecret?.value
+    ? `Claude can't sign in to ${config.name}: it needs a client secret, and Claude Code only takes one from its own MCP settings. A Codex model can use it.`
+    : undefined;
+}
 /** The query exited before the turn attached, so the prompt was never offered. */
 export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
@@ -16160,11 +16167,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* applySessionTitle(live.query, live.nativeThreadId, title);
           }),
           mcpSignIn: {
-            start: Effect.fn("ClaudeAdapterV2.mcpSignIn.start")(function* ({
+            unsupported: claudeMcpSignInUnsupported,
+            status: Effect.fn("ClaudeAdapterV2.mcpSignIn.status")(function* ({
               providerThread,
               server,
             }) {
               const liveQuery = yield* liveQueryForThread(providerThread);
+              const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+                Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
+              );
+              const status = statuses.find((entry) => entry.name === server)?.status;
+              return status === "needs-auth" ? "signedOut" : undefined;
+            }),
+            start: Effect.fn("ClaudeAdapterV2.mcpSignIn.start")(function* ({
+              providerThread,
+              server,
+              config,
+            }) {
+              const unsupported = config === undefined ? undefined : claudeMcpSignInUnsupported(config);
+              if (unsupported !== undefined) {
+                return yield* new ProviderMcpSignInError({ server, detail: unsupported });
+              }
+              const liveQuery = yield* liveQueryForThread(providerThread);
+              if (config !== undefined) {
+                const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+                  Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
+                );
+                if (!statuses.some((entry) => entry.name === server)) {
+                  return yield* new ProviderMcpSignInError({
+                    server,
+                    detail: `Claude loads ${server} when its next turn starts. Sign in then.`,
+                  });
+                }
+              }
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
                 Effect.mapError(
                   () =>
