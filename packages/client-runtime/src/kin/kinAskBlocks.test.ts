@@ -147,12 +147,19 @@ describe("kinAskView", () => {
     expect(kinAskView(answered, rhea, to("zoya")).told).toBe("Dispatch is told Zoya answered.");
     expect(kinAskView(card(payment), zoya, to("zoya")).told).toBeNull();
 
-    const line = (ended?: { ending: string; at: string }) =>
+    const line = (ended?: { ending: string; at: string; stale?: true }) =>
       ({
         askRef: { askId: "ASK-3", personId: "zoya", ...(ended === undefined ? {} : { ended }) },
       }) as Parameters<typeof kinAskRefStatus>[0];
     expect(kinAskRefStatus(line())).toBeNull();
     expect(kinAskRefStatus({})).toBeNull();
+    // A tap that found its record changed reads apart from a card no longer needed.
+    expect(kinAskRefStatus(line({ ending: "moot", at: "2026-11-30T08:00:00.000Z" }))).toBe(
+      "No longer needed",
+    );
+    expect(
+      kinAskRefStatus(line({ ending: "moot", at: "2026-11-30T08:00:00.000Z", stale: true })),
+    ).toBe("Nothing was done");
     expect(kinAskRefStatus(line({ ending: "answered", at: "2026-11-30T08:00:00.000Z" }))).toBe(
       "Answered",
     );

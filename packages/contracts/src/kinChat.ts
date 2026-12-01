@@ -333,6 +333,11 @@ export type KinAskId = typeof KinAskId.Type;
 export const KinAskRefEnded = Schema.Struct({
   ending: Schema.Literals(["answered", "withdrawn", "replaced", "expired", "moot"]),
   at: IsoDateTime,
+  /**
+   * On a `moot` ending: the person tapped, but what the card would do had changed since, so
+   * nothing was done. Clients that don't read it show the moot.
+   */
+  stale: Schema.optionalKey(Schema.Literal(true)),
 });
 export type KinAskRefEnded = typeof KinAskRefEnded.Type;
 

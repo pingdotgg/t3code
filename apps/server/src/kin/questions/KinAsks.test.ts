@@ -887,7 +887,7 @@ it.effect(
         "reason",
         "widget_changed",
       );
-      assert.deepStrictEqual(yield* outcomeRows, laneRows(result.askId, "moot"));
+      assert.deepStrictEqual(yield* outcomeRows, laneRows(result.askId, "stale"));
       const second = yield* open({
         clientId: "next-payment",
         to: { level: "owner" },
@@ -934,7 +934,7 @@ it.effect(
         `Raised from: another chat.\nMeera answered "Which shipment should we move?": Record payment.\nRecorded.`,
       );
       assert.deepStrictEqual(yield* outcomeRows, [
-        ...laneRows(result.askId, "moot"),
+        ...laneRows(result.askId, "stale"),
         ...laneRows(second.askId, "answered"),
       ]);
     }).pipe(Effect.provide(layer)),
@@ -2131,56 +2131,94 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { asks, chat, records, sql } = yield* seed();
-      const { row } = yield* records.create(orgId, writer, {
-        title: "Book the Harbor Ice Works pickup",
-        originKey: "harbor-pickup",
-        owner: { _tag: "person", personId: rhea.personId },
-      });
-      const asked = yield* asks.open({
-        source: "host",
-        orgId,
-        agentId,
-        to: rhea.personId,
-        about: [],
-        clientId: "stale",
-        render: () => ({
-          question: "Done with the Harbor Ice Works pickup?",
-          options: [{ label: "Done" }, { label: "Not yet" }],
-          plans: [
-            {
-              plan: {
-                kind: "done" as const,
-                draw,
-                recordId: row.recordId,
-                key: row.key,
-                title: row.title,
-                rev: row.rev,
+      const task = (title: string) =>
+        records.create(orgId, writer, {
+          title,
+          originKey: title,
+          owner: { _tag: "person", personId: rhea.personId },
+        });
+      const { row: harbor } = yield* task("Book the Harbor Ice Works pickup");
+      const { row: juniper } = yield* task("Book the Juniper pickup");
+      // Asked from the team chat for Rhea, so the asking chat has a line and the agent a lane.
+      const card = (row: typeof harbor, about: ReadonlyArray<string>, clientId: string) =>
+        asks.open({
+          source: "host",
+          orgId,
+          agentId,
+          askerChatId: groupId,
+          to: rhea.personId,
+          about,
+          clientId,
+          render: () => ({
+            question: `Done with ${row.title}?`,
+            options: [{ label: "Done" }, { label: "Not yet" }],
+            plans: [
+              {
+                plan: {
+                  kind: "done" as const,
+                  draw,
+                  recordId: row.recordId,
+                  key: row.key,
+                  title: row.title,
+                  rev: row.rev,
+                },
+                label: "Done",
+                line: `Mark ${row.key} done`,
               },
-              label: "Done",
-              line: `Mark ${row.key} done`,
-            },
-          ],
-        }),
-      });
-      yield* records.update(orgId, writer, row.key, {
+            ],
+          }),
+        });
+      const stale = yield* card(harbor, [], "stale");
+      const mooted = yield* card(juniper, [juniper.key], "mooted");
+      yield* records.update(orgId, writer, harbor.key, {
         title: "Book the Harbor Ice Works pickup early",
       });
       const refused = yield* Effect.flip(
-        chat.act(rhea, tap((yield* asks.read(asked.askId, [rhea])).widget)),
+        chat.act(rhea, tap((yield* asks.read(stale.askId, [rhea])).widget)),
       );
       assert.propertyVal(refused, "reason", "widget_changed");
-      const outcome = decode((yield* asks.read(asked.askId, [rhea])).widget.state).outcome;
+      yield* asks.moot({ orgId, reason: { kind: "record", key: juniper.key, state: "done" } });
+      // The card.
+      const outcome = decode((yield* asks.read(stale.askId, [rhea])).widget.state).outcome;
       assert.strictEqual(outcome?.title, "Nothing was done");
       assert.strictEqual(outcome?.refused, true);
-      assert.notStrictEqual(outcome?.title, "No longer needed");
-      assert.deepStrictEqual(
-        yield* sql`SELECT ending FROM kin_asks WHERE ask_id = ${asked.askId}`,
-        [{ ending: "moot" }],
-      );
       assert.notStrictEqual(
-        (yield* sql<{ state: string }>`SELECT state FROM kin_records WHERE key = ${row.key}`)[0]
+        (yield* sql<{ state: string }>`SELECT state FROM kin_records WHERE key = ${harbor.key}`)[0]
           ?.state,
         "done",
+      );
+      // The asking chat's line: a stale tap is marked as such; a moot is not.
+      const ended = (askId: string) =>
+        sql<{ ended: string | null }>`SELECT json_extract(ask_ref_json, '$.ended') AS ended
+          FROM kin_messages WHERE chat_id = ${groupId}
+            AND message_id = ${`kin-ask-ref:${orgId}:${askId}`}`.pipe(
+          Effect.map((rows) => JSON.parse(rows[0]!.ended!) as Record<string, unknown>),
+        );
+      assert.include(yield* ended(stale.askId), { ending: "moot", stale: true });
+      assert.notProperty(yield* ended(mooted.askId), "stale");
+      // The asking agent: its own event, in its home lane and the asking chat's, and its own words.
+      const told = yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${stale.askId}:%`} ORDER BY rowid`;
+      assert.deepStrictEqual(
+        told.map(({ key }) => key),
+        [`ask:${stale.askId}:stale`, `ask:${stale.askId}:stale:receipt`],
+      );
+      const home = (yield* asks.read(stale.askId, [rhea])).chatId;
+      const words = (askId: string, chatId: typeof home, ending: "stale" | "moot") =>
+        askTurnText({ orgId, agentId, askId, chatId, ending }).pipe(
+          Effect.map((text) => text?.replace(askId, "ASK-?")),
+        );
+      assert.notStrictEqual(
+        yield* words(stale.askId, home, "stale"),
+        yield* words(mooted.askId, home, "moot"),
+      );
+      assert.notStrictEqual(
+        yield* words(stale.askId, groupId, "stale"),
+        yield* words(mooted.askId, groupId, "moot"),
+      );
+      assert.include(
+        (yield* words(stale.askId, home, "stale")) ?? "",
+        "nothing was done: it changed before the tap",
       );
     }).pipe(Effect.provide(layer)),
 );

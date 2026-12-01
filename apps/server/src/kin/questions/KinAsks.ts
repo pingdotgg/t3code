@@ -57,6 +57,13 @@ import { personClock, personOfChat } from "./openQuestions.ts";
 
 type Recipient = KinPersonId | { readonly level: "owner" };
 type Ending = "answered" | "withdrawn" | "replaced" | "expired" | "moot";
+/**
+ * How an ask ended, as its readers are told: a stored ending, or `stale`, a tap whose record
+ * changed before it ran, so nothing was done. Stored as `moot`; told apart everywhere else.
+ */
+type Told = Ending | "stale";
+const storedEnding = (ending: Told): Ending => (ending === "stale" ? "moot" : ending);
+const STALE_WORDS = "nothing was done: it changed before the tap";
 type CardContent = Pick<AskInput, "question" | "detail" | "options"> & {
   readonly blocks?: KinAskBlocks;
   readonly plans?: ReadonlyArray<
@@ -380,7 +387,7 @@ const make = Effect.gen(function* () {
 
   const outbox = Effect.fn("KinAsks.outbox")(function* (
     row: AskRow,
-    ending: Ending | "due",
+    ending: Told | "due",
     now: number,
   ) {
     // No agent asked Kin's own card, so none is told of it. The one named exception is not the
@@ -418,8 +425,8 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const beginEnding = Effect.fn("KinAsks.beginEnding")(function* (row: AskRow, ending: Ending) {
-    const updated = yield* sql`UPDATE kin_asks SET ending = ${ending}
+  const beginEnding = Effect.fn("KinAsks.beginEnding")(function* (row: AskRow, ending: Told) {
+    const updated = yield* sql`UPDATE kin_asks SET ending = ${storedEnding(ending)}
       WHERE org_id = ${row.orgId} AND ask_id = ${row.askId} AND ending IS NULL RETURNING ask_id`;
     if (updated.length === 0) return yield* changed;
   });
@@ -435,12 +442,17 @@ const make = Effect.gen(function* () {
   /** The asking chat's line says how the ask ended, never the answer. */
   const markRefEnded = Effect.fn("KinAsks.markRefEnded")(function* (
     row: AskRow,
-    ending: Ending,
+    ending: Told,
     at: string,
   ) {
     const messageId = KinMessageId.make(`kin-ask-ref:${row.orgId}:${row.askId}`);
+    // A stale tap keeps `moot` for clients that know only the stored endings, and says `stale`.
+    const ended =
+      ending === "stale"
+        ? sql`json_object('ending', 'moot', 'at', ${at}, 'stale', json('true'))`
+        : sql`json_object('ending', ${ending}, 'at', ${at})`;
     const marked = yield* sql`UPDATE kin_messages
-      SET ask_ref_json = json_set(ask_ref_json, '$.ended', json_object('ending', ${ending}, 'at', ${at}))
+      SET ask_ref_json = json_set(ask_ref_json, '$.ended', ${ended})
       WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId} AND message_id = ${messageId}
         AND ask_ref_json IS NOT NULL RETURNING message_id`;
     if (marked.length === 0) return;
@@ -453,7 +465,7 @@ const make = Effect.gen(function* () {
 
   const finishEnding = Effect.fn("KinAsks.finishEnding")(function* (
     row: AskRow,
-    ending: Ending,
+    ending: Told,
     now: number,
     outcome: KinChoiceOutcome,
     extra?: {
@@ -525,7 +537,7 @@ const make = Effect.gen(function* () {
     }
     if (elsewhere) yield* markRefEnded(row, ending, ending === "expired" ? iso(row.expiresAt) : at);
     for (const item of yield* repo.waitingForWidget(row)) {
-      const resolved = { ...item, resolution: ending, resolvedAt: at };
+      const resolved = { ...item, resolution: storedEnding(ending), resolvedAt: at };
       if (yield* repo.resolveWaiting(resolved))
         yield* sql.afterCommit(
           hub.publish({ type: "waiting.updated", orgId: row.orgId, item: resolved }),
@@ -1156,7 +1168,11 @@ const make = Effect.gen(function* () {
         : undefined;
     if (ran !== undefined && "_tag" in ran) {
       // Distinct from a moot: the card was asked, and its tap found its record changed.
-      yield* end(row, "moot", now, { title: "Nothing was done", text: ran.message, refused: true });
+      yield* end(row, "stale", now, {
+        title: "Nothing was done",
+        text: ran.message,
+        refused: true,
+      });
       return ran;
     }
     if (ran === undefined) yield* beginEnding(row, "answered");
@@ -1374,7 +1390,7 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
   readonly agentId: KinAgentId;
   readonly askId: KinAskId;
   readonly chatId: KinChatId;
-  readonly ending: Ending | "due";
+  readonly ending: Told | "due";
 }) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
@@ -1387,7 +1403,9 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
   if (row === undefined || (input.ending === "due" && row.ending !== null)) return undefined;
   // An outcome in a different chat is only a receipt for the reference line, not the answer.
   if (row.chatId !== input.chatId || (yield* personOfChat(row.orgId, row.chatId)) !== row.personId)
-    return `${row.askId}: the private ask is ${input.ending === "due" ? "still waiting" : input.ending}.`;
+    return input.ending === "stale"
+      ? `${row.askId}: the private ask ended: ${STALE_WORDS}.`
+      : `${row.askId}: the private ask is ${input.ending === "due" ? "still waiting" : input.ending}.`;
   let raisedFrom: string | undefined;
   if (row.askerChatId !== row.chatId) {
     // A group is named; someone's own chat never is, to another person's lane.
@@ -1409,7 +1427,10 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
       ? yield* decodeAnswer(row.answer)
       : undefined;
   if (answer === undefined)
-    return [raisedFrom, `${row.askId}: "${row.question}" ended: ${input.ending}.`]
+    return [
+      raisedFrom,
+      `${row.askId}: "${row.question}" ended: ${input.ending === "stale" ? STALE_WORDS : input.ending}.`,
+    ]
       .filter(Boolean)
       .join("\n");
   return [
