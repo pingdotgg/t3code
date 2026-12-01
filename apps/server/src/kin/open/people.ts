@@ -63,8 +63,8 @@ export const read = Effect.fn("KinOpenPeople.read")(function* (
 
 /**
  * Whether a change to someone else's waiting row may move this person's list: an ask to the
- * owner level, for a co-owner, who answers it too. Her chat events never carry it, since the
- * row is the owner's; nothing of it is forwarded. Per waiting change, so untraced.
+ * owner level, for a co-owner, who answers it too. A co-owner's chat events never carry it, since
+ * the row is the owner's; nothing of it is forwarded. Per waiting change, so untraced.
  */
 export const answersOwnersAsk = Effect.fnUntraced(function* (
   person: PersonIdentity,
@@ -144,7 +144,7 @@ export const subscribe = (people: ReadonlyArray<PersonIdentity>, input: KinOpenS
         Stream.map(() => -2),
         Stream.catch(() => Stream.make(-2).pipe(Stream.concat(Stream.suspend(() => waiting)))),
       );
-      // A teammate never hears of them, and the owner's are her own events above.
+      // A teammate never hears of them, and the owner's arrive as the owner's own events above.
       const owners: Stream.Stream<number> = Stream.unwrap(chats.subscribeWaiting(input.orgId)).pipe(
         Stream.filterEffect((item) =>
           member
