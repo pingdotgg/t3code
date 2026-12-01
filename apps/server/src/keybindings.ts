@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -630,7 +631,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => keybindingsConfigPathResolved),
     );
     const linkTargetReady = yield* Deferred.make<void>();
-    const linkTargetWatch = Stream.unwrap(
+    const watchLinkTargetOnce = Stream.unwrap(
       Effect.gen(function* () {
         const linkTargetPath = yield* resolveLinkTarget;
         if (linkTargetPath === keybindingsConfigPathResolved) {
@@ -660,6 +661,24 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+    // A link further along the chain is replaced where no watch here sees it, so poll for it.
+    const linkTargetWatch = Stream.unwrap(
+      Effect.gen(function* () {
+        const linkTargetPath = yield* resolveLinkTarget;
+        const retargeted =
+          linkTargetPath === keybindingsConfigPathResolved
+            ? Stream.never
+            : Stream.tick("1 second").pipe(
+                Stream.mapEffect(() => resolveLinkTarget),
+                Stream.filter((next) => next !== linkTargetPath),
+                Stream.as(true),
+              );
+        return Stream.merge(watchLinkTargetOnce.pipe(Stream.as(false)), retargeted).pipe(
+          Stream.takeUntil((moved) => moved),
+          Stream.as(undefined),
+        );
+      }),
+    ).pipe(Stream.repeat(Schedule.forever));
     const linkTargetEvents = watchDirectoryReplacements(
       (ready) => watchFileChanges(keybindingsConfigPath, ready),
       linkTargetWatch,
