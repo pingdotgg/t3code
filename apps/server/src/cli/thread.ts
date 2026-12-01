@@ -1184,9 +1184,100 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+/** Local automation uses the same short-lived owner session as start/send. */
+const localThreadTools = [
+  "t3_environment_read",
+  "t3_project_list",
+  "t3_thread_list",
+  "t3_thread_read",
+  "t3_thread_launch",
+  "t3_thread_send",
+  "t3_thread_interrupt",
+  "t3_thread_wait",
+  "t3_queue",
+  "t3_pending_request",
+  "t3_thread_configure",
+  "t3_thread_organize",
+  "t3_thread_transfer",
+  "orchestrator_capabilities",
+] as const;
+
+const localCallInput = Schema.Struct({
+  environmentId: TrimmedNonEmptyString,
+  tool: Schema.Literals(localThreadTools),
+  arguments: Schema.Record(Schema.String, Schema.Json),
+});
+
+const threadCapabilitiesCommand = Command.make("capabilities", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Describe the owner-local automation interface without OAuth."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      flags,
+      Effect.fn(function* (tools) {
+        const environment = yield* tools.call(
+          "t3_environment_read",
+          {},
+          Schema.Struct({
+            environmentId: TrimmedNonEmptyString,
+          }),
+        );
+        yield* printJson({
+          interface: "t3-local-thread/v1",
+          environmentId: environment.environmentId,
+          tools: localThreadTools,
+        });
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const threadCallCommand = Command.make("call", {
+  ...projectLocationFlags,
+  input: Argument.String("input").pipe(Argument.withDescription("JSON request, or - for stdin.")),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Call a thread control on this host using a short-lived owner session."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const text = yield* readMessageArgument(flags.input);
+      const input = yield* Schema.decodeEffect(Schema.fromJsonString(localCallInput))(text).pipe(
+        Effect.mapError(() => new ThreadUsageError({ detail: "Invalid local thread request." })),
+      );
+      // This interface is host-local. Linked environments keep their own authorization.
+      if ("environmentId" in input.arguments) {
+        return yield* new ThreadUsageError({
+          detail: "Local calls cannot select another environment.",
+        });
+      }
+      yield* withThreadTools(
+        flags,
+        Effect.fn(function* (tools) {
+          const environment = yield* tools.call(
+            "t3_environment_read",
+            {},
+            Schema.Struct({
+              environmentId: TrimmedNonEmptyString,
+            }),
+          );
+          if (environment.environmentId !== input.environmentId) {
+            return yield* new ThreadUsageError({ detail: "The local T3 environment changed." });
+          }
+          // One dispatch; refusal or transport uncertainty never triggers another call.
+          yield* printJson(yield* tools.call(input.tool, input.arguments, Schema.Json));
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
+    threadCapabilitiesCommand,
+    threadCallCommand,
     threadListCommand,
     threadStartCommand,
     threadSendCommand,

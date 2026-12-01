@@ -53,3 +53,34 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+
+### Complete owner-local thread controls
+
+`t3 thread capabilities --json` reports the `t3-local-thread/v1` interface, the
+local environment ID and available control names. `t3 thread call - --json`
+reads one JSON request from stdin:
+
+```json
+{
+  "environmentId": "<local environment>",
+  "tool": "t3_thread_send",
+  "arguments": {
+    "threadId": "<thread>",
+    "message": "Continue with the corrected requirement",
+    "mode": "steer",
+    "clientRequestId": "<stable command ID>"
+  }
+}
+```
+
+The CLI reuses the short-lived owner session used by `thread start` and `send`,
+revokes it on exit, verifies the environment before dispatch, and leaves tool
+argument validation and permissions to the server. Requests cannot redirect to
+a linked environment. The interface covers launch, follow-ups, steering, queue
+management, user questions, model selection, interruptions, organization and
+observation. It excludes authentication management and tools requiring an active
+agent turn. No OAuth approval or exported bearer credential is needed.
+
+A failed or disconnected mutation has an uncertain outcome. Reconcile using its
+original request identity and observed thread state; never switch transports or
+resubmit under a new identity. The CLI does not retry a mutation.

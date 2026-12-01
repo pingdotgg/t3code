@@ -38,18 +38,26 @@ import {
   waitForRun,
 } from "./thread.ts";
 
+const localSessionCalls = vi.hoisted(() => ({ issued: [] as Array<unknown>, revoked: 0 }));
+
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
+      issueMcpClientSession: (input) => {
+        localSessionCalls.issued.push(input);
+        return Effect.map(DateTime.now, (expiresAt) => ({
           sessionId: AuthSessionId.make("test-session"),
           token: "synthetic-token",
           expiresAt,
-        })),
-      revokeSession: () => Effect.succeed(true),
+        }));
+      },
+      revokeSession: () =>
+        Effect.sync(() => {
+          localSessionCalls.revoked++;
+          return true;
+        }),
     }),
   };
 });
@@ -591,7 +599,17 @@ it.effect("--output-schema reads a ~/ path from the home directory", () =>
     );
 
     assert.deepStrictEqual(output, { outputSchema: { type: "object" } });
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
 );
 
 /** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
@@ -926,4 +944,86 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("local calls bind the environment, dispatch once, and expose no remote selection", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-call-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const issuedBefore = localSessionCalls.issued.length;
+    const revokedBefore = localSessionCalls.revoked;
+    const calls: Array<{ tool: string; args: Readonly<Record<string, unknown>> }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          return Effect.succeed({
+            structuredContent:
+              tool === "t3_environment_read" ? { environmentId: "env-1" } : { accepted: true },
+          });
+        },
+      }),
+    );
+    const invoke = (request: unknown) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "call",
+        JSON.stringify(request),
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]);
+    yield* invoke({
+      environmentId: "env-1",
+      tool: "t3_thread_send",
+      arguments: { threadId, message: "keep going", mode: "steer" },
+    });
+    assert.deepStrictEqual(
+      calls.map((call) => call.tool),
+      ["t3_environment_read", "t3_thread_send"],
+    );
+    assert.strictEqual(calls[1]?.args.mode, "steer");
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), '{"accepted":true}');
+    calls.length = 0;
+    yield* invoke({ environmentId: "foreign", tool: "t3_thread_send", arguments: {} }).pipe(
+      Effect.flip,
+    );
+    assert.deepStrictEqual(
+      calls.map((call) => call.tool),
+      ["t3_environment_read"],
+    );
+    calls.length = 0;
+    yield* invoke({
+      environmentId: "env-1",
+      tool: "t3_thread_send",
+      arguments: { environmentId: "remote" },
+    }).pipe(Effect.flip);
+    yield* invoke({ environmentId: "env-1", tool: "t3_environment_link", arguments: {} }).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(localSessionCalls.issued.length - issuedBefore, 2);
+    assert.strictEqual(localSessionCalls.revoked - revokedBefore, 2);
+    assert.strictEqual(
+      (localSessionCalls.issued.at(-1) as { access: string }).access,
+      "full-access",
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
 );
