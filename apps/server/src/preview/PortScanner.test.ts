@@ -889,45 +889,67 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
-effectIt.effect("on macOS, keeps an agent's server whose forks retitled themselves", () => {
-  const serverPort = 43_128;
-  const sharedPort = 43_129;
-  // Puma (4242) forks a supervisor (4250) that forks a worker (4251); retitling erased their
-  // environment. 6001 shares 6000's port without descending from it, so that port stays hidden.
-  const lsof =
-    `p4242\ncruby\nn*:${serverPort}\np4250\ncruby\nn*:${serverPort}\n` +
-    `p4251\ncruby\nn*:${serverPort}\np6000\ncnode\nn127.0.0.1:${sharedPort}\n` +
-    `p6001\ncnode\nn127.0.0.1:${sharedPort}\n`;
-  const env = `PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent`;
-  const ps =
-    `  4242 1 ruby bin/rails s ${env}\n` +
-    "  4250 4242 solid-queue-supervisor: supervising 4251\n" +
-    "  4251 4250 solid-queue-worker: waiting for jobs\n" +
-    `  6000 1 node server.js ${env}\n` +
-    "  6001 1 node other.js PATH=/usr/bin\n";
-  const layer = layerScanner.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerNoProc,
-        Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => Effect.succeed(processOutput(input.command === "lsof" ? lsof : ps)),
-        }),
-        Layer.succeed(HostProcess.Platform, "darwin"),
-        FetchHttpClient.layer.pipe(
-          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, () => Promise.reject(new Error()))),
+effectIt.effect.each(["linux", "darwin"] as const)(
+  "keeps an agent's server whose forks retitled themselves on %s",
+  (platform) => {
+    const serverPort = 43_128;
+    const sharedPort = 43_129;
+    // Puma (4242) forks a supervisor (4250) that forks a worker (4251); retitling erased their
+    // environment. 6001 shares 6000's port without descending from it, so that port stays hidden.
+    const lsof =
+      `p4242\ncruby\nn*:${serverPort}\np4250\ncruby\nn*:${serverPort}\n` +
+      `p4251\ncruby\nn*:${serverPort}\np6000\ncnode\nn127.0.0.1:${sharedPort}\n` +
+      `p6001\ncnode\nn127.0.0.1:${sharedPort}\n`;
+    const env = `PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent`;
+    const ps =
+      `  4242 1 ruby bin/rails s ${env}\n` +
+      "  4250 4242 solid-queue-supervisor: supervising 4251\n" +
+      "  4251 4250 solid-queue-worker: waiting for jobs\n" +
+      `  6000 1 node server.js ${env}\n` +
+      "  6001 1 node other.js PATH=/usr/bin\n";
+    const agentEnvironment = `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`;
+    const procFiles: Record<string, string> = {
+      "/proc/4242/environ": agentEnvironment,
+      "/proc/4242/stat": "4242 (ruby) S 1",
+      "/proc/4250/environ": "",
+      "/proc/4250/stat": "4250 (ruby) S 4242",
+      "/proc/4251/environ": "",
+      "/proc/4251/stat": "4251 (ruby) S 4250",
+      "/proc/6000/environ": agentEnvironment,
+      "/proc/6000/stat": "6000 (node) S 1",
+      "/proc/6001/environ": "PATH=/usr/bin\0",
+      "/proc/6001/stat": "6001 (node) S 1",
+    };
+    const missing = FileSystem.makeNoop({});
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => Effect.succeed(processOutput(input.command === "lsof" ? lsof : ps)),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, () => Promise.reject(new Error()))),
+          ),
         ),
       ),
-    ),
-  );
+    );
 
-  return Effect.gen(function* () {
-    const scanner = yield* PortScanner.PortDiscovery;
-    scanner.trackAgent();
-    expect(yield* scanner.scan()).toMatchObject([
-      { port: serverPort, pid: 4242, agent: { threadId: "thread-agent" } },
-    ]);
-  }).pipe(Effect.provide(layer));
-});
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: serverPort, pid: 4242, agent: { threadId: "thread-agent" } },
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 effectIt.effect.each(["linux", "darwin"] as const)(
   "attributes listeners to the agent thread in their environment on %s, after the agent exits",

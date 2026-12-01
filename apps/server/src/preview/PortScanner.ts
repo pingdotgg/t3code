@@ -625,9 +625,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     ReadonlyMap<string, { readonly pid: number; readonly processName: string | null }>
   >(new Map());
   const socketOwnerMissesRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-  // Each current listener pid's agent thread, or null without one. A process keeps its launch
-  // environment, so a pid is read once while it listens. Cleared while no client retains the
-  // scanner, since unscanned pids can be reused.
+  // Each current listener pid's agent thread, or null without one, and its parent. A process
+  // keeps its launch environment, so a pid is read once while it listens. Cleared while no client
+  // retains the scanner, since unscanned pids can be reused.
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentProcess>>(new Map());
   const agentCommandStopWatchers = new Set<AgentCommandStopWatcher>();
   let runningAgents = 0;
