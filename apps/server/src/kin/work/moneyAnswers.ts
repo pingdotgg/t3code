@@ -4,6 +4,7 @@ import {
   type KinFigureEntry,
   type KinNamedFigure,
   type KinOrgId,
+  KinPersonId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -603,15 +604,16 @@ export const cashAnswer = (cash: CashPosition) => {
   };
 };
 
-const FIGURE_KEYS = 20;
+const FIGURE_ROWS = 20;
 /** What a figure is made of: its first entries' keys, each in a person's words, and how many more. */
 const entriesBehind = (entries: ReadonlyArray<KinFigureEntry>) => {
   const distinct = [...new Set(entries.map((one) => one.key))];
+  const rows = entries.slice(0, FIGURE_ROWS);
   return {
     _tag: "entries" as const,
-    keys: distinct.slice(0, FIGURE_KEYS),
-    more: Math.max(distinct.length - FIGURE_KEYS, 0),
-    rows: entries.slice(0, FIGURE_KEYS),
+    keys: distinct.slice(0, FIGURE_ROWS),
+    more: entries.length - rows.length,
+    rows,
   };
 };
 /** `2 Oct`: a day in the company's own words. */
@@ -712,6 +714,7 @@ export const partnerFiguresShown = (
 ) =>
   partners.flatMap((partner) => {
     if (partner.personId === null) return [];
+    const partnerPersonId = KinPersonId.make(partner.personId);
     const side = (owed: boolean) => {
       // Signed as the outlook signs them: what a partner holds is negative.
       const values = partner.owed.filter((money) => (owed ? money.minor > 0 : money.minor < 0));
@@ -733,6 +736,7 @@ export const partnerFiguresShown = (
         {
           name: owed ? "partners.owed" : "partners.holds",
           label: partner.name,
+          partnerPersonId,
           values,
           asOf: iso(asOf),
           basis: "recorded" as const,

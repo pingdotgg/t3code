@@ -5,6 +5,8 @@ import {
   sessionGrantsScope,
   authScopeRequiredResponse,
   EnvironmentAuthorizationError,
+  KIN_APP_LEVEL_BOUNDS,
+  parseKinAppLevel,
   type AssetResource,
   type ClientSurface,
 } from "@t3tools/contracts";
@@ -44,13 +46,6 @@ export interface KinAppConnection {
   readonly requirement: KinAppRequirementSettings;
 }
 
-const MAX_LEVEL = 1_000_000;
-
-const positiveLevel = (raw: string) => {
-  const level = Number(raw);
-  return /^\d{1,7}$/.test(raw) && level >= 1 && level <= MAX_LEVEL ? level : null;
-};
-
 const httpsLink = (raw: string) => (URL.parse(raw)?.protocol === "https:" ? raw : null);
 
 const setting = Effect.fn("KinAppRequirement.setting")(function* <A>(
@@ -75,8 +70,8 @@ export const loadAppRequirement = Effect.fn("KinAppRequirement.load")(function* 
   return {
     minimumLevel: yield* setting(
       "KIN_MIN_PHONE_LEVEL",
-      positiveLevel,
-      `a whole number from 1 to ${MAX_LEVEL}`,
+      parseKinAppLevel,
+      `a whole number from ${KIN_APP_LEVEL_BOUNDS.minimum} to ${KIN_APP_LEVEL_BOUNDS.maximum}`,
     ),
     ios: yield* setting("KIN_PHONE_UPDATE_LINK_IOS", httpsLink, "an https link"),
     android: yield* setting("KIN_PHONE_UPDATE_LINK_ANDROID", httpsLink, "an https link"),

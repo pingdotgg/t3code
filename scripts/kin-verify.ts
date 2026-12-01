@@ -112,6 +112,7 @@ function parse(argv: ReadonlyArray<string>): Args {
     "dark",
     "light",
     "back",
+    "fail",
   ]);
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!;

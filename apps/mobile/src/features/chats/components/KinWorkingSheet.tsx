@@ -36,7 +36,12 @@ export interface KinWorkingStop {
 }
 
 /** One stop path for the pill and the sheet: `kin.lead.interrupt`, which the host allows or refuses. */
-export function useKinWorkingStop(environmentId: EnvironmentId, orgId: string): KinWorkingStop {
+export function useKinWorkingStop(
+  environmentId: EnvironmentId,
+  orgId: string,
+  /** Told first when a stop is confirmed, before it goes to the host. */
+  onStopping?: (wakeupId: string) => void,
+): KinWorkingStop {
   const interrupt = useAtomCommand(kinClient.leadInterrupt, { reportFailure: false });
   const [stopping, setStopping] = useState<string | null>(null);
   const [failed, setFailed] = useState<KinWorkingStop["failed"]>(null);
@@ -68,7 +73,10 @@ export function useKinWorkingStop(environmentId: EnvironmentId, orgId: string): 
         message: KIN_WORKING_COPY.stopMessage,
         confirmText: KIN_WORKING_COPY.stop,
         destructive: true,
-        onConfirm: () => void stop(item, wakeupId, failure),
+        onConfirm: () => {
+          onStopping?.(wakeupId);
+          void stop(item, wakeupId, failure);
+        },
       });
     },
   };

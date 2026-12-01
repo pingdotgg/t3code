@@ -19,6 +19,7 @@ import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";
 import { kinClient } from "./kinClient";
+import { kinWaiting } from "./kinWaiting";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
 
 const OUTBOX_KEY = "t3code:kin:outbox";
@@ -129,6 +130,7 @@ export async function syncKinOutboxIdentity(
       );
     } catch {}
   }
+  void kinWaiting.keepPerson(environmentId, identity);
   // A browser that never noted a person here held only that session's messages.
   await kinOutbox.syncIdentity(
     environmentId,

@@ -10,6 +10,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   KinAgentId,
+  KinCash,
   KinListDefinition,
   KinListField,
   type KinNamedFigure,
@@ -105,6 +106,8 @@ import { agentPaid, agentPaymentTap, agentTook } from "./agentPayment.testkit.ts
 import { SHARED_REFUSAL } from "../lead/Audience.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 import { withFixtureClock } from "../fixtureClock.testkit.ts";
+
+const decodeCash = Schema.decodeUnknownSync(KinCash);
 
 // Invented org, people, amounts and files only; nothing here reads a real database.
 const orgId = KinOrgId.make("org");
@@ -7732,10 +7735,8 @@ describe("money answers", () => {
         VALUES (${orgId}, ${id}, 'inbox', ${id}, ${sentAt}, 'recorded', ${bank}, ${account},
           ${currency}, ${minor}, ${sentAt})`;
     });
-  const named = (
-    cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>,
-    name: string,
-  ): ReadonlyArray<KinNamedFigure> => (cash.figures ?? []).filter((one) => one.name === name);
+  const named = (cash: Pick<KinCash, "figures">, name: string): ReadonlyArray<KinNamedFigure> =>
+    (cash.figures ?? []).filter((one) => one.name === name);
   const hdfc = (to: string, closing: number) =>
     statement(`st_${to}`, {
       bank: "HDFC Bank",
@@ -7894,6 +7895,37 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("counts every omitted payment row, even on the same invoice", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* defined(1, { template: "invoices" });
+      const records = yield* KinRecords.KinRecords;
+      const { row: invoice } = yield* records.create(orgId, system, {
+        list: "invoices",
+        title: "Invented instalments",
+        owner,
+        amount: inr(50),
+        originKey: "instalments",
+      });
+      for (let index = 0; index < 21; index += 1) {
+        yield* records.pay(orgId, system, invoice.key, {
+          amount: inr(1),
+          paidOn: "2026-11-06",
+          originKey: `instalment-${index}`,
+        });
+      }
+      yield* hdfc("2026-11-04", 100_000_00);
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      const [moved] = named(cash, "cash.moved_since");
+      assert.deepStrictEqual(moved?.values, [inr(21)]);
+      const behind = moved?.behind;
+      if (behind?._tag !== "entries") return assert.fail("expected the counted payments");
+      assert.deepStrictEqual(behind.keys, [invoice.key]);
+      assert.lengthOf(behind.rows ?? [], 20);
+      assert.strictEqual(behind.more, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("partner totals are their own figures", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -7918,7 +7950,7 @@ describe("money answers", () => {
       const { row: fonts } = yield* spend("fonts", "2026-10-05", 1_800, "meera");
       const { row: refund } = yield* spend("refund", "2026-10-07", -3_000, "zoya");
       const now = yield* Clock.currentTimeMillis;
-      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      const cash = decodeCash(yield* OwnerMoneyAnswers.cash(people, { orgId }));
       const shared = {
         asOf: DateTime.formatIso(DateTime.makeUnsafe(now)),
         basis: "recorded" as const,
@@ -7927,6 +7959,7 @@ describe("money answers", () => {
         {
           name: "partners.owed",
           label: "Meera Iyer",
+          partnerPersonId: KinPersonId.make("meera"),
           values: [inr(6_000)],
           ...shared,
           source: "recorded in Kin",
@@ -7946,6 +7979,7 @@ describe("money answers", () => {
         {
           name: "partners.holds",
           label: "Zoya Rao",
+          partnerPersonId: KinPersonId.make("zoya"),
           values: [inr(-3_000)],
           ...shared,
           source: "recorded in Kin",
@@ -7958,7 +7992,11 @@ describe("money answers", () => {
           },
         },
       ]);
-      // The entries' words ride on the owner's read: Zoya, a teammate, is refused all of it.
+      const meera = [{ _tag: "person" as const, orgId, personId: KinPersonId.make("meera") }];
+      const coOwnerCash = decodeCash(yield* OwnerMoneyAnswers.cash(meera, { orgId }));
+      assert.deepStrictEqual(coOwnerCash.figures, cash.figures);
+      // The entries' words and partner IDs ride on the owner-level read.
+      // Zoya, a teammate, is refused all of it.
       const zoya = [{ _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") }];
       assert.include(yield* Effect.flip(OwnerMoneyAnswers.cash(zoya, { orgId })), {
         reason: "not_allowed",
