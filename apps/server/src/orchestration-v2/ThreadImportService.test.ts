@@ -118,6 +118,7 @@ const layerFor = (
                   rejectingMessage > 0 ||
                   (command.type === "message.dispatch" &&
                     options.configuredInstances !== undefined &&
+                    command.modelSelection !== undefined &&
                     !options.configuredInstances.includes(command.modelSelection.instanceId))
                     ? Effect.fail(
                         new OrchestratorDispatchError({
@@ -754,7 +755,7 @@ const busyId = ThreadId.make("thread:laptop-busy");
 const returnWhile = (input: {
   readonly departure: typeof leftAsItWas;
   readonly runStatuses?: ReadonlyMap<ThreadId, string>;
-  readonly setup: Effect.Effect<void, unknown, EventSink.EventSinkV2>;
+  readonly setup: ReturnType<typeof writeDepartedThread> | Effect.Effect<void>;
   readonly originalWorktreePath?: string | null;
 }) =>
   Effect.gen(function* () {
