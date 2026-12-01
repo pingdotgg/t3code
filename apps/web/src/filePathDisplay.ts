@@ -1,4 +1,5 @@
 import {
+  fileBasename,
   stripSlashPrefixedWindowsDrive,
   isHostPath,
   isWindowsAbsolutePath,
@@ -7,6 +8,10 @@ import { formatFilePathPosition, splitFilePathPosition } from "@t3tools/shared/f
 
 function normalizePathSeparators(path: string): string {
   return path.replaceAll("\\", "/");
+}
+
+function trimTrailingPathSeparators(path: string): string {
+  return path.replace(/[\\/]+$/, "");
 }
 
 function stripRelativePrefixes(path: string): string {

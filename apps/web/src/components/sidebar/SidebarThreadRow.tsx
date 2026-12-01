@@ -864,7 +864,7 @@ export function sidebarCardSharedItem(
 function sidebarCardHeightRem(input: {
   middleFolds: boolean;
   bottomFolds: boolean;
-  titleLine: Exclude<SidebarRowLine, "hidden">;
+  titleLine: SidebarRowVisibleLine;
   reservesWrappedTitle: boolean;
 }): number {
   return (

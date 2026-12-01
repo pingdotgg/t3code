@@ -328,7 +328,8 @@ describe("scheduled task scope navigation", () => {
     await router.navigate({
       from: "/settings",
       to: "/settings/source-control",
-      search: (prev) => prev,
+      // Layer 6's settings and workflows panes share the `pane` key, so the merged type needs a cast.
+      search: (prev) => prev as never,
     });
     expect(router.state.location.search).toEqual({ machine: "remote-server" });
   });
