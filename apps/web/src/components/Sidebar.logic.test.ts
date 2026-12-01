@@ -899,6 +899,32 @@ describe("sortScopedProjectsForSidebar", () => {
       "Archived-only project",
     ]);
   });
+
+  it("puts pinned projects first and archived projects last", () => {
+    const projects = [
+      {
+        ...makeProject({ id: ProjectId.make("project-middle"), title: "Middle project" }),
+        updatedAt: "2026-03-09T10:10:00.000Z",
+      },
+      {
+        ...makeProject({ id: ProjectId.make("project-pinned"), title: "Pinned project" }),
+        updatedAt: "2026-03-09T10:00:00.000Z",
+        pinned: true,
+      },
+      {
+        ...makeProject({ id: ProjectId.make("project-archived"), title: "Archived project" }),
+        updatedAt: "2026-03-09T10:20:00.000Z",
+        archived: true,
+      },
+    ];
+
+    expect(
+      sortScopedProjectsForSidebar(projects, [], "updated_at").map((project) => project.title),
+    ).toEqual(["Pinned project", "Middle project", "Archived project"]);
+    expect(
+      sortScopedProjectsForSidebar(projects, [], "manual").map((project) => project.title),
+    ).toEqual(["Pinned project", "Middle project", "Archived project"]);
+  });
 });
 
 describe("sortSidebarV2ProjectGroups", () => {

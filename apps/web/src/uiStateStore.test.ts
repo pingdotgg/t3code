@@ -84,12 +84,44 @@ describe("uiStateStore pure functions", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
+    const keyCLocal = "env-local:proj-c";
+    const keyCRemote = "env-remote:proj-c";
+    const disconnected = "env-disconnected:proj-d";
+    const currentOrder = [keyALocal, keyARemote, keyB, keyCLocal, keyCRemote];
+
+    const next = reorderProjects(
+      makeUiState({ projectOrder: [disconnected] }),
+      currentOrder,
+      [keyALocal, keyARemote],
+      [keyCLocal, keyCRemote],
+    );
+
+    expect(next.projectOrder).toEqual([
+      keyB,
+      keyCLocal,
+      keyCRemote,
+      keyALocal,
+      keyARemote,
+      disconnected,
+    ]);
+  });
+
+  it("drops a project above the target when dragging up and below it when dragging down", () => {
+    const keyA = "env-local:proj-a";
+    const keyB = "env-local:proj-b";
     const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
+    const currentOrder = [keyA, keyB, keyC];
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
-
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(reorderProjects(makeUiState(), currentOrder, [keyC], [keyA]).projectOrder).toEqual([
+      keyC,
+      keyA,
+      keyB,
+    ]);
+    expect(reorderProjects(makeUiState(), currentOrder, [keyA], [keyC]).projectOrder).toEqual([
+      keyB,
+      keyC,
+      keyA,
+    ]);
   });
 });
 
