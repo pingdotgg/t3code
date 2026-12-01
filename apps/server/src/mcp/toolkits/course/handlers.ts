@@ -13,12 +13,12 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
+import { makePrepBrief } from "./prepBrief.ts";
 import { COURSE_PROGRESS_NOTE } from "./tools.ts";
 import { loadCaller, readThread } from "../../threadAccess.ts";
 import { openLessonCardItemId } from "@t3tools/shared/quizCard";
 import { CourseReferenceToolkit, CourseToolkit } from "./tools.ts";
 
-const PREP_BRIEF = `You are a course preparation thread. Work only on the requested units for course {{courseId}} (units: {{units}}). For each unit, call course_read with courseId and its unit number. Write 2–3 likely sticking points, ranked by what the unit needs that knowledge_map_read lacks, what the learner asked before, the transcript, and common misconceptions. Write a four-question quiz with answers first and save both with course_update using courseId. Do not put quiz or problem-set answers in any visible message; save them only through course_update. End your visible response with exactly: Preparation complete. Use only T3 tools; never run shell commands or read files. Do not message, wake, or delegate into the lesson thread; this is background preparation.{{solutionLeads}}`;
 const isCourseIngestError = Schema.is(CourseIngestError);
 const isCourseReferenceFetchError = Schema.is(CourseReferenceFetchError);
 const fail = (e: { readonly message: string }) =>
@@ -304,13 +304,20 @@ const handlers = {
               .map((pset, index) => ({ pset, number: index + 1 }))
               .filter(({ pset }) => !pset.hasSolution && pset.references === undefined)
           : [];
-      const solutionBrief =
-        solutionLeads.length > 0
-          ? ` Problem sets to find solutions for: ${pendingSolutionPsets.map(({ number, pset }) => `${number} (${pset.title})`).join(", ") || "none"}. Open each solution lead with course_reference_fetch (follow index-page links to the matching named pset's solution file), read PDF page images, and for each problem record the given values exactly as read from the scan with page numbers. Compare them with the pset text from course_problems for that pset; when they differ, re-fetch that page with course_reference_fetch {pages} and read it again. If they still differ, write "values differ from the pset text (scan may be misread): …" in answers instead of silently using them. Transcribe each problem's final answers and key steps, and save them with course_update {pset, references} for each named pset you find. Save references [] for each named pset you do not find. Leads: ${solutionLeads.join(", ")}.`
-          : "";
-      const prompt = PREP_BRIEF.replace("{{courseId}}", course.id)
-        .replace("{{units}}", units.join(", "))
-        .replace("{{solutionLeads}}", solutionBrief);
+      // The learner's current pset first, so its reference is in before the first grading.
+      const orderedPendingSolutionPsets = pendingSolutionPsets.toSorted(
+        (a, b) =>
+          Number(b.number === course.position?.pset) - Number(a.number === course.position?.pset),
+      );
+      const prompt = makePrepBrief({
+        courseId: course.id,
+        units,
+        pendingSolutionPsets: orderedPendingSolutionPsets.map(({ number, pset }) => ({
+          number,
+          title: pset.title,
+        })),
+        solutionLeads,
+      });
       const clientRequestId = `course-prep:${course.id}:${DateTime.toEpochMillis(yield* DateTime.now)}`;
       // Recorded before the prep turn starts, so its first course_read is already allowed.
       yield* service
