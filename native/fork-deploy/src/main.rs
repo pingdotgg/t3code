@@ -1,3 +1,4 @@
+mod distributor;
 mod drain;
 
 use serde_json::{Value, json};
@@ -8,7 +9,6 @@ use std::{
     error::Error,
     fs,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -328,6 +328,15 @@ fn runtime_ready(ver: &str) -> Result<()> {
     }
     Ok(())
 }
+fn runtime_matches_source(ver: &str, source: &str) -> Result<()> {
+    runtime_ready(ver)?;
+    let installed: Value =
+        serde_json::from_slice(&fs::read(runtime(ver)?.join(".fleet-source.json"))?)?;
+    if installed["source"] != source || installed["version"] != ver {
+        return Err(format!("Staged runtime {ver} was built from different source").into());
+    }
+    Ok(())
+}
 fn idle_at(db: &Path) -> Result<()> {
     let count = active_turns_at(db)?;
     if count != 0 {
@@ -423,18 +432,29 @@ fn stage_at(ver: &str, archive: &Path, target: &Path) -> Result<()> {
     }) {
         return Err("Unsafe archive path".into());
     }
-    fs::create_dir_all(target)?;
-    run(
-        "tar",
-        &["-xf", s(archive), "--strip-components=1", "-C", s(target)],
-    )?;
-    if output(s(&target.join("t3")), &["--version"])? != format!("t3 v{ver}") {
-        return Err("Staged CLI version mismatch".into());
+    let directory = target.parent().ok_or("Runtime directory")?;
+    fs::create_dir_all(directory)?;
+    let staging = directory.join(format!(".fleet-stage-{}-{}", std::process::id(), now_ms()));
+    fs::create_dir(&staging)?;
+    let result = (|| -> Result<()> {
+        run(
+            "tar",
+            &["-xf", s(archive), "--strip-components=1", "-C", s(&staging)],
+        )?;
+        if output(s(&staging.join("t3")), &["--version"])? != format!("t3 v{ver}") {
+            return Err("Staged CLI version mismatch".into());
+        }
+        if !staging.join("client/index.html").is_file() {
+            return Err("Missing client entry".into());
+        }
+        fs::write(staging.join(".install-complete"), format!("{ver}\n"))?;
+        fs::rename(&staging, target)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
     }
-    if !target.join("client/index.html").is_file() {
-        return Err("Missing client entry".into());
-    }
-    fs::write(target.join(".install-complete"), format!("{ver}\n"))?;
+    result?;
     println!("Staged {ver}");
     Ok(())
 }
@@ -657,27 +677,38 @@ fn activate(ver: &str, force: bool) -> Result<()> {
         &InstalledService,
     )
 }
+fn current_environment(ver: &str) -> Option<Value> {
+    let descriptor = output(
+        "curl",
+        &[
+            "-fsS",
+            "--max-time",
+            "4",
+            "http://127.0.0.1:3773/.well-known/t3/environment",
+        ],
+    )
+    .ok()?;
+    let value = serde_json::from_str::<Value>(&descriptor).ok()?;
+    (value["serverVersion"] == ver).then_some(value)
+}
+
+fn version_is_live(ver: &str) -> Result<bool> {
+    if current_environment(ver).is_none() || runtime_ready(ver).is_err() {
+        return Ok(false);
+    }
+    Ok(output(s(&home()?.join(".local/bin/t3")), &["--version"])
+        .is_ok_and(|version| version == format!("t3 v{ver}")))
+}
+
 fn verify(ver: &str) -> Result<()> {
     if output(s(&home()?.join(".local/bin/t3")), &["--version"])? != format!("t3 v{ver}") {
         return Err("Launcher version mismatch".into());
     }
-    if fs::read_to_string(runtime(ver)?.join(".install-complete"))?.trim() != ver {
-        return Err("Runtime marker mismatch".into());
-    }
+    runtime_ready(ver)?;
     // Long enough for migrations, which run before the server listens.
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
-        if let Ok(text) = output(
-            "curl",
-            &[
-                "-fsS",
-                "--max-time",
-                "4",
-                "http://127.0.0.1:3773/.well-known/t3/environment",
-            ],
-        ) && let Ok(value) = serde_json::from_str::<Value>(&text)
-            && value["serverVersion"] == ver
-        {
+        if let Some(value) = current_environment(ver) {
             println!("Verified {}: {ver}", value["label"]);
             return Ok(());
         }
@@ -687,220 +718,60 @@ fn verify(ver: &str) -> Result<()> {
         thread::sleep(Duration::from_secs(2));
     }
 }
-// An unreachable M3, K or R can be left behind; its next rollout must use a new version.
-fn remote_hosts() -> Vec<&'static str> {
-    [
-        ("m3", "T3CODE_FLEET_SKIP_M3"),
-        ("j", ""),
-        ("k", "T3CODE_FLEET_SKIP_K"),
-        ("r", "T3CODE_FLEET_SKIP_R"),
-    ]
-    .into_iter()
-    .filter(|(_, skip)| skip.is_empty() || env::var_os(skip).is_none())
-    .map(|(host, _)| host)
-    .collect()
-}
-/// Linux hosts without a Rust toolchain run the helper J compiled.
-const HELPER_FROM_J: &[&str] = &["k", "r"];
-/// Hosts off M5's LAN take the Linux package from J's copy instead of M5's uplink.
-const PACKAGE_FROM_J: &[&str] = &["r"];
-fn route(host: &str) -> String {
-    if host == "m3" {
-        env::var("T3CODE_FLEET_M3_SSH_HOST").unwrap_or_else(|_| host.into())
-    } else {
-        host.into()
-    }
-}
-fn ssh(host: &str, command: &str) -> Result<String> {
-    output(
-        "ssh",
-        &[
-            "-o",
-            "ConnectTimeout=8",
-            "-o",
-            "ServerAliveInterval=10",
-            "-o",
-            "ServerAliveCountMax=3",
-            &route(host),
-            command,
-        ],
-    )
-}
-fn remote(host: &str, helper: &str, args: &[&str]) -> Result<()> {
-    let result = ssh(
-        host,
-        &std::iter::once(helper)
-            .chain(args.iter().copied())
-            .map(quote)
-            .collect::<Vec<_>>()
-            .join(" "),
-    )?;
-    if !result.is_empty() {
-        println!("{host}: {result}");
-    }
-    Ok(())
-}
-const SSH_TRANSPORT: &str =
-    "ssh -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=3";
-fn prepare_helpers(ver: &str) -> Result<String> {
-    let directory = format!("/tmp/t3-fork-deploy-{ver}");
-    ssh("j", &format!("mkdir -p {}", quote(&directory)))?;
-    let source = root().join("native/fork-deploy/");
-    run(
-        "rsync",
-        &[
-            "-azc",
-            "-e",
-            SSH_TRANSPORT,
-            "--exclude",
-            "target",
-            &format!("{}/", s(&source)),
-            &format!("j:{directory}/"),
-        ],
-    )?;
-    if remote_hosts().contains(&"m3") {
-        ssh(
-            "m3",
-            &format!(
-                "rsync -azc --exclude target {} /tmp/",
-                quote(&format!("j:{directory}"))
-            ),
-        )?;
-    }
-    let helper = format!("{directory}/target/release/t3-fork-deploy");
-    // Select an already installed toolchain on hosts whose rustup default is unset.
-    let compile = format!(
-        "set -e; for tc in \"$HOME\"/.rustup/toolchains/*; do if [ -x \"$tc/bin/cargo\" ]; then export PATH=\"$tc/bin:$PATH\"; break; fi; done; cargo build --locked --release --manifest-path {}",
-        quote(&format!("{directory}/Cargo.toml"))
-    );
-    let hosts = remote_hosts();
-    for host in hosts.iter().filter(|host| !HELPER_FROM_J.contains(host)) {
-        println!("Compiling deployment helper on {host}");
-        println!("{}", ssh(host, &compile)?);
-    }
-    for host in hosts.iter().filter(|host| HELPER_FROM_J.contains(host)) {
-        println!("Copying deployment helper from j to {host}");
-        ssh(
-            host,
-            &format!("mkdir -p {}", quote(&format!("{directory}/target/release"))),
-        )?;
-        ssh(
-            "j",
-            &format!(
-                "scp -q -o BatchMode=yes {} {}",
-                quote(&helper),
-                quote(&format!("{host}:{helper}"))
-            ),
-        )?;
-    }
-    Ok(helper)
-}
-fn distribute(ver: &str, builds: &Path, stage_only: bool, activation: Activation) -> Result<()> {
-    let helper = prepare_helpers(ver)?;
-    let transport = SSH_TRANSPORT;
-    for platform in ["linux-x64", "darwin-arm64"] {
-        if platform == "darwin-arm64" && !remote_hosts().contains(&"m3") {
-            continue;
+
+fn checked_hold(owner: Option<&String>) -> Result<bool> {
+    use drain::DrainHost;
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    let host = drain::LocalHost::current("host")?;
+    match host.probe(owner)? {
+        drain::Probe::Active(0) => Ok(true),
+        drain::Probe::Active(count) => {
+            Err(format!("{count} running turns; retry activation after they finish").into())
         }
-        let archive = builds.join(format!("fleet-{platform}.tar"));
-        let destination = format!("/tmp/t3-fleet-{ver}-{platform}.tar");
-        run(
-            "rsync",
-            &[
-                "-azc",
-                "--whole-file",
-                "--partial",
-                "--inplace",
-                "-e",
-                transport,
-                s(&archive),
-                &format!("j:{destination}"),
-            ],
-        )?;
-        let hosts: Vec<&str> = if platform == "darwin-arm64" {
-            vec!["m3"]
-        } else {
-            remote_hosts()
-                .into_iter()
-                .filter(|host| *host != "m3")
-                .collect()
-        };
-        for host in hosts {
-            if host == "m3" {
-                ssh(
-                    host,
-                    &format!(
-                        "rsync -azc --whole-file --partial --inplace -e {} {} /tmp/",
-                        quote(transport),
-                        quote(&format!("j:{destination}"))
-                    ),
-                )?;
-            } else if PACKAGE_FROM_J.contains(&host) {
-                ssh(
-                    "j",
-                    &format!(
-                        "rsync -azc --whole-file --partial --inplace -e {} {} {}",
-                        quote(transport),
-                        quote(&destination),
-                        quote(&format!("{host}:{destination}"))
-                    ),
-                )?;
-            } else if host != "j" {
-                run(
-                    "rsync",
-                    &[
-                        "-azc",
-                        "--whole-file",
-                        "--partial",
-                        "--inplace",
-                        "-e",
-                        transport,
-                        s(&archive),
-                        &format!("{host}:{destination}"),
-                    ],
-                )?;
-            }
-            let remote_hash = ssh(
-                host,
-                &format!("{} hash --archive {}", quote(&helper), quote(&destination)),
-            )?;
-            if remote_hash != digest(&archive)? {
-                return Err(format!("{host}: archive checksum mismatch").into());
-            }
-            remote(
-                host,
-                &helper,
-                &["host-stage", "--version", ver, "--archive", &destination],
-            )?;
-        }
+        drain::Probe::HoldLost => Err("The coordinator no longer holds new turns".into()),
     }
-    stage(ver, &builds.join("fleet-darwin-arm64.tar"))?;
-    // J's /tmp is RAM-backed; a staged runtime no longer needs its archive.
-    for host in remote_hosts() {
-        ssh(host, "rm -f /tmp/t3-fleet-*")?;
-    }
-    if stage_only {
-        println!("Fleet {ver} staged; no running server or desktop was changed.");
-        return Ok(());
-    }
-    activate_with(ver, builds, &helper, activation)
 }
 
-fn fleet_active_runs(helper: &str) -> Result<Vec<Value>> {
-    let mut active = Vec::new();
-    let mut collect = |host: &str, runs: Vec<Value>| {
-        active.extend(runs.into_iter().map(|mut run| {
-            run["host"] = host.into();
-            run
-        }));
-    };
-    collect("m5", active_runs(&state_db()?)?);
-    for host in remote_hosts() {
-        let text = ssh(host, &format!("{} host-active", quote(helper)))?;
-        collect(host, serde_json::from_str(&text)?);
-    }
-    Ok(active)
+const SSH_TRANSPORT: &str =
+    "ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=10 -o ServerAliveCountMax=3";
+
+fn ssh(host: &str, command: &str) -> Result<String> {
+    ssh_input(SSH_TRANSPORT, host, command, None)
 }
+
+fn ssh_input(transport: &str, host: &str, command: &str, input: Option<&[u8]>) -> Result<String> {
+    let mut process = Command::new("ssh")
+        .args(transport.split_ascii_whitespace().skip(1))
+        .args(["--", host, command])
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let sent = match input {
+        Some(bytes) => process.stdin.take().ok_or("SSH input")?.write_all(bytes),
+        None => Ok(()),
+    };
+    let result = process.wait_with_output()?;
+    if !result.status.success() {
+        let message = format!(
+            "ssh {host}: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        );
+        if result.status.code() == Some(255) {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotConnected, message).into());
+        }
+        return Err(message.into());
+    }
+    sent?;
+    Ok(String::from_utf8(result.stdout)?.trim().to_string())
+}
+
 fn describe_runs(runs: &[Value]) -> String {
     runs.iter()
         .map(|run| {
@@ -951,7 +822,21 @@ fn replace_desktop(built: &Path, aside: &Path) -> Result<()> {
     }
     Ok(())
 }
+fn desktop_gui_ready() -> Result<()> {
+    let console_uid = output("/usr/bin/stat", &["-f", "%u", "/dev/console"])?;
+    if console_uid != output("/usr/bin/id", &["-u"])? {
+        return Err("Waiting for the desktop user to log in on M5".into());
+    }
+    Ok(())
+}
+
+fn desktop_is_installed(ver: &str) -> bool {
+    installed_version(Path::new(&format!("/Applications/{DESKTOP_APP}.app"))).as_deref()
+        == Some(ver)
+}
+
 fn activate_local(ver: &str, builds: &Path, force: bool) -> Result<()> {
+    desktop_gui_ready()?;
     let built = builds.join(format!("desktop/{DESKTOP_APP}.app"));
     let installed = PathBuf::from(format!("/Applications/{DESKTOP_APP}.app"));
     let saved = backup_dir(ver)?;
@@ -963,11 +848,17 @@ fn activate_local(ver: &str, builds: &Path, force: bool) -> Result<()> {
         ver,
         aside.exists(),
     )? {
-        return link_cli(ver).and_then(|()| verify(ver));
+        link_cli(ver)?;
+        if current_environment(ver).is_none() && !desktop_running()? {
+            run("open", &[s(&installed)])?;
+        }
+        return verify(ver);
     }
     if !force {
         idle()?;
     }
+    runtime_ready(ver)?;
+    distributor::desktop_ready(ver)?;
     let db = state_db()?;
     quit_desktop()?;
     backup_at(&db, &saved)?;
@@ -987,125 +878,6 @@ fn activate_local(ver: &str, builds: &Path, force: bool) -> Result<()> {
     }
     run("open", &[s(&installed)])?;
     Err(format!("M5 failed ({failure}); restored the previous app and database").into())
-}
-/// `drained`: the caller paused new turns and saw no running turn, so per-host idle checks
-/// (which also count runs waiting on a person) are skipped.
-fn activate_fleet(ver: &str, builds: &Path, helper: &str, drained: bool) -> Result<()> {
-    env::set_current_dir(root())?;
-    if fs::read_to_string(runtime(ver)?.join(".install-complete"))?.trim() != ver {
-        return Err("Local staged runtime is incomplete".into());
-    }
-    let app = builds.join(format!("desktop/{DESKTOP_APP}.app"));
-    run("codesign", &["--verify", "--deep", "--strict", s(&app)])?;
-    for host in remote_hosts() {
-        remote(host, helper, &["host-ready", "--version", ver])?;
-    }
-    let interrupted = if drained {
-        let runs = fleet_active_runs(helper)?;
-        if !runs.is_empty() {
-            println!(
-                "These threads wait for a person; the restart interrupts them and they resume \
-                 where supported:\n{}",
-                describe_runs(&runs)
-            );
-        }
-        runs
-    } else {
-        if installed_version(Path::new(&format!("/Applications/{DESKTOP_APP}.app"))).as_deref()
-            != Some(ver)
-        {
-            idle()?;
-        }
-        for host in remote_hosts() {
-            remote(host, helper, &["host-idle", "--version", ver])?;
-        }
-        Vec::new()
-    };
-    for host in remote_hosts() {
-        let mut arguments = vec!["host-activate", "--version", ver];
-        if drained {
-            arguments.push("--force");
-        }
-        remote(host, helper, &arguments)?;
-        let runner = output(
-            "node",
-            &[
-                "--input-type=module",
-                "-e",
-                &format!(
-                    "import {{buildRemoteT3RunnerScript}} from './packages/ssh/src/tunnel.ts';process.stdout.write(buildRemoteT3RunnerScript({{archiveVersion:{}}}));",
-                    serde_json::to_string(ver)?
-                ),
-            ],
-        )?;
-        let mut process = Command::new("ssh")
-            .args([&route(host), "sh -s -- --version"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        process
-            .stdin
-            .take()
-            .ok_or("SSH input")?
-            .write_all(runner.as_bytes())?;
-        let result = process.wait_with_output()?;
-        if !result.status.success()
-            || String::from_utf8(result.stdout)?.trim() != format!("t3 v{ver}")
-        {
-            return Err(format!(
-                "{host}: SSH runner version mismatch; earlier hosts already run {ver}"
-            )
-            .into());
-        }
-    }
-    activate_local(ver, builds, drained)?;
-    link_cli(ver)?;
-    verify(ver)?;
-    let source: Value =
-        serde_json::from_slice(&fs::read(runtime(ver)?.join(".fleet-source.json"))?)?;
-    fs::write(
-        builds.join("fleet-complete.json"),
-        serde_json::to_vec_pretty(&json!({
-            "version": ver,
-            "hosts": std::iter::once("m5").chain(remote_hosts()).collect::<Vec<_>>(),
-            "source": source["source"],
-            "drained": drained,
-            "interrupted": interrupted,
-        }))?,
-    )?;
-    println!(
-        "Fleet complete: M5 and {} run {ver}",
-        remote_hosts().join(", ")
-    );
-    Ok(())
-}
-/// A T3 turn's process dies with the restart it requested, and that turn alone keeps the fleet
-/// busy. Leaving the process group and parent frees it from both once the turn ends.
-fn detach(ver: &str) -> Result<()> {
-    let log_path = home()?.join(format!(".t3/logs/fleet-{ver}.log"));
-    fs::create_dir_all(log_path.parent().ok_or("Log directory")?)?;
-    let log = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)?;
-    let child = Command::new(env::current_exe()?)
-        .args(
-            env::args()
-                .skip(1)
-                .filter(|argument| argument != "--detach"),
-        )
-        .env_remove("T3CODE_THREAD_ID")
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
-    println!(
-        "Activating in the background as pid {}; log: {}\nEnd this turn so the fleet can go idle.",
-        child.id(),
-        log_path.display()
-    );
-    Ok(())
 }
 fn parse_activation(flags: &BTreeMap<String, String>) -> Result<Activation> {
     let idle_timeout = flags
@@ -1129,133 +901,6 @@ fn parse_activation(flags: &BTreeMap<String, String>) -> Result<Activation> {
         force,
     })
 }
-/// Returns true when this process handed the work to a detached copy of itself.
-fn leave_t3_turn(ver: &str, flags: &BTreeMap<String, String>) -> Result<bool> {
-    if flags.contains_key("detach") {
-        // Its own turn is still running when the copy starts, so a plain idle check always refuses.
-        if !flags.contains_key("when-idle-timeout") && !flags.contains_key("force") {
-            return Err("--detach needs --when-idle-timeout or --force".into());
-        }
-        detach(ver)?;
-        return Ok(true);
-    }
-    if env::var_os("T3CODE_THREAD_ID").is_some() {
-        return Err(
-            "This runs inside a T3 turn, which the restart would kill and which keeps the fleet \
-             busy. Add --detach, then end the turn, or run from a terminal outside T3."
-                .into(),
-        );
-    }
-    Ok(false)
-}
-
-fn receipt_covers(receipt: &str, ver: &str, hosts: &[&str]) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(receipt) else {
-        return false;
-    };
-    value["version"] == ver
-        && hosts.iter().all(|host| {
-            value["hosts"]
-                .as_array()
-                .is_some_and(|recorded| recorded.iter().any(|entry| entry == host))
-        })
-}
-fn fleet_already_active(builds: &Path, ver: &str) -> bool {
-    let hosts: Vec<&str> = std::iter::once("m5")
-        .chain(remote_hosts().iter().copied())
-        .collect();
-    fs::read_to_string(builds.join("fleet-complete.json"))
-        .is_ok_and(|receipt| receipt_covers(&receipt, ver, &hosts))
-        && installed_version(Path::new("/Applications/T3 Code (Beta).app")).as_deref() == Some(ver)
-}
-/// Everything that activates comes through here, so a retry of an installed fleet changes nothing.
-fn activate_with(ver: &str, builds: &Path, helper: &str, activation: Activation) -> Result<()> {
-    if fleet_already_active(builds, ver) {
-        println!("Fleet {ver} is already active; no host was changed.");
-        return Ok(());
-    }
-    if !activation.drains() {
-        return activate_fleet(ver, builds, helper, false);
-    }
-    let timeout_seconds = activation.idle_timeout;
-    drain::install_signal_handlers();
-    let local = drain::LocalHost::current("m5")?;
-    let remotes: Vec<drain::RemoteHost> = remote_hosts()
-        .iter()
-        .map(|name| drain::RemoteHost {
-            name,
-            helper: helper.to_string(),
-        })
-        .collect();
-    let mut hosts: Vec<&dyn drain::DrainHost> = vec![&local];
-    hosts.extend(remotes.iter().map(|host| host as &dyn drain::DrainHost));
-    let owner = format!("fleet:{ver}:{}", std::process::id());
-    let wait = local.wait_path();
-    let ttl = drain::ACTIVATION_GRACE_SECONDS;
-    drain::acquire_hold(&wait, &owner, ttl, now_ms())?;
-    for host in remote_hosts() {
-        remote(host, helper, &["host-ready", "--version", ver])?;
-    }
-    match timeout_seconds {
-        Some(seconds) => println!(
-            "Pausing new turns on every host and waiting up to {seconds} seconds for running turns."
-        ),
-        None => println!(
-            "Pausing new turns on every host and waiting for running turns to finish, however long \
-             they take. `fork-deploy fleet-activate-cancel` ends the wait."
-        ),
-    }
-    // A cancel removes the marker; while it is ours, each poll extends it.
-    let cancelled = || {
-        drain::interrupted()
-            || !drain::holds(&wait, &owner, now_ms())
-            || drain::acquire_hold(&wait, &owner, ttl, now_ms()).is_err()
-    };
-    let end = drain::drain_and_activate(
-        &hosts,
-        &owner,
-        timeout_seconds,
-        &drain::SystemClock,
-        &cancelled,
-        &mut || activate_fleet(ver, builds, helper, true),
-    );
-    let _ = drain::release_hold(&wait, &owner);
-    let end = end?;
-    match end {
-        drain::DrainEnd::Activated => Ok(()),
-        drain::DrainEnd::TimedOut(waiting) => Err(format!(
-            "Timed out waiting for {}. New turns are allowed again and nothing was switched.",
-            waiting.join(", ")
-        )
-        .into()),
-        drain::DrainEnd::Cancelled(reason) => Err(format!(
-            "Cancelled: {reason}. New turns are allowed again and nothing was switched."
-        )
-        .into()),
-    }
-}
-fn cancel_when_idle() -> Result<()> {
-    let local = drain::LocalHost::current("m5")?;
-    let Some(owner) =
-        drain::hold_owner(&local.wait_path()).or_else(|| drain::hold_owner(&local.hold_path()))
-    else {
-        println!("No rollout is waiting or holding new turns on M5.");
-        return Ok(());
-    };
-    drain::release_hold(&local.wait_path(), &owner)?;
-    drain::release_hold(&local.hold_path(), &owner)?;
-    // A dead rollout can't release the others, whose holds could otherwise last hours.
-    let ver = owner.split(':').nth(1).ok_or("Unexpected hold owner")?;
-    let helper = format!("/tmp/t3-fork-deploy-{ver}/target/release/t3-fork-deploy");
-    for host in remote_hosts() {
-        if let Err(error) = remote(host, &helper, &["host-release", "--owner", &owner]) {
-            eprintln!("{host}: hold not released, it will expire: {error}");
-        }
-    }
-    println!("Cancelled {owner}.");
-    Ok(())
-}
-
 struct RestoreFile {
     path: PathBuf,
     original: String,
@@ -1267,7 +912,7 @@ impl Drop for RestoreFile {
         }
     }
 }
-fn fleet(ver: &str, upstream: &str, stage_only: bool, activation: Activation) -> Result<()> {
+fn build_fleet(ver: &str, upstream: &str) -> Result<PathBuf> {
     runtime(ver)?;
     let connect = connect_build_environment()?;
     env::set_current_dir(root())?;
@@ -1300,15 +945,6 @@ fn fleet(ver: &str, upstream: &str, stage_only: bool, activation: Activation) ->
     let mut document: Value = serde_json::from_str(&original)?;
     if base["dependencies"] != document["dependencies"] {
         return Err("Server dependencies differ from upstream runtime".into());
-    }
-    if !stage_only && !activation.drains() {
-        idle()?;
-    }
-    for host in remote_hosts() {
-        ssh(host, "true")?;
-    }
-    if remote_hosts().contains(&"m3") {
-        ssh("m3", "ssh -o BatchMode=yes -o ConnectTimeout=8 j true")?;
     }
     let builds = home()?.join(".t3/builds").join(ver);
     fs::create_dir(&builds)?;
@@ -1451,7 +1087,7 @@ fn fleet(ver: &str, upstream: &str, stage_only: bool, activation: Activation) ->
             ],
         )?;
     }
-    distribute(ver, &builds, stage_only, activation)
+    Ok(builds)
 }
 
 fn ui(args: &BTreeMap<String, String>) -> Result<()> {
@@ -1566,7 +1202,7 @@ fn parse() -> Result<(String, BTreeMap<String, String>)> {
             return Err(format!("Expected flag, got {key}").into());
         }
         let key = key.trim_start_matches("--").to_string();
-        if ["force", "detach"].contains(&key.as_str()) {
+        if ["force", "detach", "desktop"].contains(&key.as_str()) {
             flags.insert(key, String::new());
             continue;
         }
@@ -1575,6 +1211,8 @@ fn parse() -> Result<(String, BTreeMap<String, String>)> {
             "upstream-tag",
             "archive",
             "platform",
+            "operation",
+            "source",
             "app",
             "base-dir",
             "built-client",
@@ -1606,21 +1244,33 @@ fn main() {
         };
         match action.as_str() {
             "ui" => ui(&flags),
-            "fleet" => {
+            "fleet" | "fleet-stage" => {
                 let ver = get("version")?;
-                let activation = parse_activation(&flags)?;
-                if leave_t3_turn(ver, &flags)? {
-                    return Ok(());
+                if action == "fleet" {
+                    distributor::validate_submission(&flags)?;
                 }
-                fleet(ver, get("upstream-tag")?, false, activation)
+                let builds = build_fleet(ver, get("upstream-tag")?)?;
+                distributor::publish(ver, &builds)?;
+                distributor::submit(&action, ver, &flags)
             }
-            "fleet-stage" => fleet(
+            "fleet-publish" => distributor::publish(
                 get("version")?,
-                get("upstream-tag")?,
-                true,
-                Activation::default(),
+                &home()?.join(".t3/builds").join(get("version")?),
             ),
-            "fleet-activate-cancel" => cancel_when_idle(),
+            "fleet-activate" | "fleet-verify" => {
+                distributor::submit(&action, get("version")?, &flags)
+            }
+            "fleet-activate-cancel" => distributor::cancel(),
+            "coordinator-upload" => distributor::begin_upload(),
+            "coordinator-publish" => {
+                distributor::finish_upload(get("version")?, Path::new(get("archive")?))
+            }
+            "coordinator-submit" => distributor::launch(get("operation")?, get("version")?, &flags),
+            "coordinator-run" => distributor::coordinate(
+                get("operation")?,
+                get("version")?,
+                parse_activation(&flags)?,
+            ),
             "host-hold" => drain::LocalHost::current("host").and_then(|host| {
                 drain::acquire_hold(
                     &host.hold_path(),
@@ -1633,20 +1283,12 @@ fn main() {
                 .and_then(|host| drain::release_hold(&host.hold_path(), get("owner")?)),
             "host-probe" => {
                 use drain::DrainHost;
+                if flags.contains_key("desktop") {
+                    desktop_gui_ready()?;
+                }
                 let probe = drain::LocalHost::current("host")?.probe(get("owner")?)?;
                 println!("{}", drain::format_probe(&probe));
                 Ok(())
-            }
-            "fleet-activate" => {
-                let ver = get("version")?;
-                runtime(ver)?;
-                let activation = parse_activation(&flags)?;
-                if leave_t3_turn(ver, &flags)? {
-                    return Ok(());
-                }
-                let builds = home()?.join(".t3/builds").join(ver);
-                let helper = prepare_helpers(ver)?;
-                activate_with(ver, &builds, &helper, activation)
             }
             "host-stage" => stage(get("version")?, Path::new(get("archive")?)),
             // A host a previous attempt already moved is not what a retry waits for.
@@ -1658,8 +1300,37 @@ fn main() {
                 println!("{}", Value::from(active_runs(&state_db()?)?));
                 Ok(())
             }
-            "host-activate" => activate(get("version")?, flags.contains_key("force")),
-            "host-ready" => runtime_ready(get("version")?),
+            "host-activate" => activate(get("version")?, checked_hold(flags.get("owner"))?),
+            "host-desktop-activate" => activate_local(
+                get("version")?,
+                &distributor::host_staging(get("version")?)?,
+                checked_hold(flags.get("owner"))?,
+            ),
+            "host-desktop-idle" => {
+                if !desktop_is_installed(get("version")?) {
+                    idle()?;
+                }
+                Ok(())
+            }
+            "host-desktop-ready" => distributor::desktop_ready(get("version")?),
+            "host-stage-desktop" => {
+                distributor::stage_desktop(get("version")?, Path::new(get("archive")?))
+            }
+            "host-current" => {
+                let ver = get("version")?;
+                if (flags.contains_key("desktop") && !desktop_is_installed(ver))
+                    || runtime_matches_source(ver, get("source")?).is_err()
+                {
+                    println!("false");
+                } else {
+                    println!("{}", version_is_live(ver)?);
+                }
+                Ok(())
+            }
+            "host-ready" => match flags.get("source") {
+                Some(source) => runtime_matches_source(get("version")?, source),
+                None => runtime_ready(get("version")?),
+            },
             "host-verify" => verify(get("version")?),
             "hash" => {
                 println!("{}", digest(Path::new(get("archive")?))?);
@@ -1667,7 +1338,7 @@ fn main() {
             }
             "help" | "--help" => {
                 println!(
-                    "fork-deploy ui [--app PATH] [--base-dir PATH] [--built-client PATH]\nfork-deploy fleet --version VERSION --upstream-tag TAG [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-stage --version VERSION --upstream-tag TAG\nfork-deploy fleet-activate --version VERSION [--when-idle-timeout SECONDS] [--force] [--detach]\nfork-deploy fleet-activate-cancel\nWithout flags, activation refuses unless every host is idle. --force pauses new turns on every host, waits for running turns to finish however long they take, then switches; it never interrupts a turn. --when-idle-timeout does the same with a limit; on timeout it allows turns again and switches nothing. --detach runs in the background so a T3 turn can start it and end. fleet-stage never activates; UI updates never restart servers."
+                    "fork-deploy ui [--app PATH] [--base-dir PATH] [--built-client PATH]\nfork-deploy fleet --version VERSION --upstream-tag TAG [--force | --when-idle-timeout SECONDS] [--detach]\nfork-deploy fleet-stage --version VERSION --upstream-tag TAG\nfork-deploy fleet-publish --version VERSION\nfork-deploy fleet-activate --version VERSION [--force | --when-idle-timeout SECONDS] [--detach]\nfork-deploy fleet-verify --version VERSION\nfork-deploy fleet-activate-cancel\nR stores published releases and runs staging and activation. --force drains without a deadline. --when-idle-timeout drains with a deadline. --detach returns after R accepts the job. Without drain flags, active turns block activation."
                 );
                 Ok(())
             }
@@ -1713,14 +1384,6 @@ mod tests {
         assert_eq!(stray_owner(r#"{"port":3773}"#, ssh_launched), None);
     }
     #[test]
-    fn a_retry_treats_only_a_covering_receipt_as_already_active() {
-        let receipt = r#"{"version":"1.2.3","hosts":["m5","j"]}"#;
-        assert!(receipt_covers(receipt, "1.2.3", &["m5", "j"]));
-        assert!(!receipt_covers(receipt, "1.2.3", &["m5", "m3", "j"]));
-        assert!(!receipt_covers(receipt, "1.2.4", &["m5", "j"]));
-        assert!(!receipt_covers("not json", "1.2.3", &["m5"]));
-    }
-    #[test]
     fn connect_build_refuses_missing_public_configuration() {
         let complete = BTreeMap::from([
             (
@@ -1758,7 +1421,7 @@ mod tests {
         assert!(valid_version("1.2.3-preview.20261104.1"));
     }
     #[test]
-    fn staging_wrong_binary_never_marks_install_complete() {
+    fn a_failed_stage_can_be_retried_with_a_complete_archive() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temporary("stage");
         let source = dir.join("content");
@@ -1771,8 +1434,22 @@ mod tests {
         let target = dir.join("runtime");
         let old = dir.join("previous");
         fs::write(&old, "keep").unwrap();
-        assert!(stage_at("1.2.3-preview.20261104.1", &archive, &target).is_err());
-        assert!(!target.join(".install-complete").exists());
+        let version = "1.2.3-preview.20261104.1";
+        assert!(stage_at(version, &archive, &target).is_err());
+        assert!(!target.exists());
+        fs::write(
+            source.join("t3"),
+            format!("#!/bin/sh\necho 't3 v{version}'\n"),
+        )
+        .unwrap();
+        run("tar", &["-cf", s(&archive), "-C", s(&dir), "content"]).unwrap();
+        stage_at(version, &archive, &target).unwrap();
+        assert_eq!(
+            fs::read_to_string(target.join(".install-complete"))
+                .unwrap()
+                .trim(),
+            version
+        );
         assert_eq!(fs::read_to_string(&old).unwrap(), "keep");
         fs::remove_dir_all(dir).unwrap();
     }

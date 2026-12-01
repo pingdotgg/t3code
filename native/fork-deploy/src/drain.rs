@@ -9,8 +9,6 @@ use std::{
 };
 
 const HOLD_FILE: &str = "turn-admission-hold.json";
-/// Marks a waiting rollout without pausing turns, so a cancel can find and end it.
-const WAIT_FILE: &str = "fleet-activation-wait.json";
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// Holds are renewed every poll and cover activation; a dead deploy restores admission once this passes.
 pub const ACTIVATION_GRACE_SECONDS: u64 = 900;
@@ -80,10 +78,6 @@ pub fn acquire_hold(path: &Path, owner: &str, ttl_seconds: u64, now: u64) -> Res
 pub fn holds(path: &Path, owner: &str, now: u64) -> bool {
     read_hold(path).is_some_and(|(current, expires)| current == owner && expires > now)
 }
-pub fn hold_owner(path: &Path) -> Option<String> {
-    read_hold(path).map(|(owner, _)| owner)
-}
-
 /// Only the owner can restore admission, so a late cleanup cannot end another rollout's hold.
 pub fn release_hold(path: &Path, owner: &str) -> Result<()> {
     if read_hold(path).is_some_and(|(current, _)| current == owner) {
@@ -139,9 +133,6 @@ impl LocalHost {
     pub fn hold_path(&self) -> PathBuf {
         self.state_dir.join(HOLD_FILE)
     }
-    pub fn wait_path(&self) -> PathBuf {
-        self.state_dir.join(WAIT_FILE)
-    }
 }
 impl DrainHost for LocalHost {
     fn name(&self) -> &str {
@@ -165,12 +156,14 @@ impl DrainHost for LocalHost {
 
 pub struct RemoteHost {
     pub name: &'static str,
+    pub target: String,
     pub helper: String,
+    pub desktop: bool,
 }
 impl RemoteHost {
     fn command(&self, args: &[&str]) -> Result<String> {
         ssh(
-            self.name,
+            &self.target,
             &std::iter::once(self.helper.as_str())
                 .chain(args.iter().copied())
                 .map(quote)
@@ -193,7 +186,11 @@ impl DrainHost for RemoteHost {
         Ok(())
     }
     fn probe(&self, owner: &str) -> Result<Probe> {
-        parse_probe(&self.command(&["host-probe", "--owner", owner])?)
+        let mut args = vec!["host-probe", "--owner", owner];
+        if self.desktop {
+            args.push("--desktop");
+        }
+        parse_probe(&self.command(&args)?)
     }
 }
 pub fn format_probe(probe: &Probe) -> String {
@@ -261,21 +258,36 @@ pub fn drain_and_activate(
             release_all();
             return Ok(DrainEnd::Cancelled("interrupted".into()));
         }
+        let mut waiting = Vec::new();
+        let mut held = Vec::new();
         for host in hosts {
-            if let Err(error) = host.hold(owner, ttl) {
-                release_all();
-                return Err(error);
+            match host.hold(owner, ttl) {
+                Ok(()) => held.push(host),
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotConnected) =>
+                {
+                    waiting.push(format!("{}: {error}", host.name()))
+                }
+                Err(error) => {
+                    release_all();
+                    return Err(error);
+                }
             }
         }
-        let mut waiting = Vec::new();
         let mut lost = None;
-        for host in hosts {
+        for host in held {
             match host.probe(owner) {
                 Ok(Probe::Active(0)) => {}
                 Ok(Probe::Active(count)) => waiting.push(format!("{}: {count}", host.name())),
                 Ok(Probe::HoldLost) => lost = Some(host.name().to_string()),
                 Err(error) => waiting.push(format!("{}: {error}", host.name())),
             }
+        }
+        if cancelled() {
+            release_all();
+            return Ok(DrainEnd::Cancelled("interrupted".into()));
         }
         if let Some(name) = lost {
             release_all();
@@ -316,6 +328,7 @@ mod tests {
         probes: RefCell<Vec<Result<Probe>>>,
         log: RefCell<Vec<String>>,
         refuse_hold: bool,
+        offline_holds: Cell<usize>,
     }
     fn fake(name: &'static str, probes: Vec<Result<Probe>>) -> FakeHost {
         FakeHost {
@@ -323,6 +336,7 @@ mod tests {
             probes: RefCell::new(probes),
             log: RefCell::new(vec![]),
             refuse_hold: false,
+            offline_holds: Cell::new(0),
         }
     }
     impl DrainHost for FakeHost {
@@ -330,6 +344,12 @@ mod tests {
             self.name
         }
         fn hold(&self, _: &str, _: u64) -> Result<()> {
+            if self.offline_holds.get() > 0 {
+                self.offline_holds.set(self.offline_holds.get() - 1);
+                return Err(
+                    std::io::Error::new(std::io::ErrorKind::NotConnected, "ssh down").into(),
+                );
+            }
             if self.refuse_hold {
                 return Err("refused".into());
             }
@@ -407,6 +427,20 @@ mod tests {
         let (end, activations) = run_drain(&[&r], None);
         assert_eq!(end.unwrap(), DrainEnd::Activated);
         assert_eq!(activations, 1);
+    }
+    #[test]
+    fn a_rebooting_host_keeps_the_rollout_waiting_until_it_can_be_held_again() {
+        let m5 = fake("m5", vec![Ok(Probe::Active(0))]);
+        let r = fake("r", vec![Ok(Probe::Active(0))]);
+        m5.offline_holds.set(2);
+        let (end, activations) = run_drain(&[&r, &m5], None);
+        assert_eq!(end.unwrap(), DrainEnd::Activated);
+        assert_eq!(activations, 1);
+        assert_eq!(*m5.log.borrow(), ["hold", "probe", "release"]);
+        assert_eq!(
+            *r.log.borrow(),
+            ["hold", "probe", "hold", "probe", "hold", "probe", "release"]
+        );
     }
     #[test]
     fn timeout_never_activates_and_restores_admission() {
