@@ -635,7 +635,8 @@ function ProviderSection(props: {
             )}
             <Text className="text-sm text-foreground-muted">
               {metric === "cost"
-                ? gt("{share} of cost · {tokens} tokens", {
+                ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                    n: Math.round(provider.totalTokens),
                     share: formatPercent(share),
                     tokens: formatTokens(provider.totalTokens),
                   })
@@ -896,10 +897,12 @@ function ModelsSection(props: {
                         cost: formatUsd(model.costUsd),
                       })
                   : isModelCostUnknown(model)
-                    ? gt("no known rates · {tokens} tokens", {
+                    ? gt("no known rates · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(model.totalTokens),
                         tokens: formatTokens(model.totalTokens),
                       })
-                    : gt("{share} of cost · {tokens} tokens", {
+                    : gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(model.totalTokens),
                         share: formatPercent(model.costShare),
                         tokens: formatTokens(model.totalTokens),
                       })}

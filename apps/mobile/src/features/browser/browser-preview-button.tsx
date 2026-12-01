@@ -1,4 +1,4 @@
-import { Plural, T, useGT, Var } from "gt-react-native";
+import { Branch, T, useGT, Var } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -32,8 +32,8 @@ export function BrowserPreviewButton(props: {
       {!compact ? (
         <AppText className="font-t3-medium text-xs text-foreground">
           <T>
-            <Plural
-              n={props.count}
+            <Branch
+              branch={props.count === 1 ? "singular" : "other"}
               singular="One tab open"
               other={
                 <>

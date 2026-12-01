@@ -1321,14 +1321,16 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
       const name = child.properties.dataDirective;
       if (typeof name === "string" && child.position) {
         const { start, end } = child.position;
+        const hasLabel = textOf(child).trim().length > 0;
         found.push({
           name,
           attributes: directiveAttributes(child),
           start: start.offset!,
           end: end.offset!,
-          label: directiveLabel(markdown.slice(start.offset, end.offset)),
+          label: hasLabel ? directiveLabel(markdown, child) : "",
           inLink,
         });
+        if (name === "codex-followup" && !hasLabel) continue;
       }
       visit(child, inLink || child.tagName === "a");
     }
@@ -1345,13 +1347,27 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
 }
 
 /** The label of a directive as written, `:name[label]{…}`: brackets nest in it, and `\` escapes. */
-function directiveLabel(written: string): string {
+function directiveLabel(markdown: string, directive: Element): string {
+  const written = markdown.slice(directive.position!.start.offset, directive.position!.end.offset);
   const open = written.indexOf("[");
   if (open < 0) return "";
+  // A nested link's destination can hold `]`, so skip each positioned descendant whole.
+  const childEnds = new Map<number, number>();
+  const offset = directive.position!.start.offset!;
+  const collect = (node: Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (!child.position) collect(child);
+      else
+        childEnds.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
+    }
+  };
+  collect(directive);
   let depth = 0;
   for (let index = open; index < written.length; index++) {
     const character = written[index];
-    if (character === "\\") index++;
+    if (index > open && childEnds.has(index)) index = childEnds.get(index)! - 1;
+    else if (character === "\\") index++;
     else if (character === "[") depth++;
     else if (character === "]" && --depth === 0) return written.slice(open + 1, index);
   }
