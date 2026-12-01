@@ -315,6 +315,53 @@ it("opens a repository-relative file from a nested project without a remote", as
   ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" });
 });
 
+it("rereads the Uncommitted list after the Git menu commits the working tree", async () => {
+  using context = setup(null);
+  const path = "committed.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    kind: "working-tree" as const,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  let reads = 0;
+  state.previews.set(
+    null,
+    Atom.readable(() => {
+      reads += 1;
+      return AsyncResult.success({ ...metadata, sources: [source] });
+    }),
+  );
+  const dirty = (insertions: number) =>
+    AsyncResult.success({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "dev",
+      hasWorkingTreeChanges: insertions > 0,
+      workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    });
+  const status = Atom.make(dirty(1));
+  state.status = status;
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  const readsBeforeCommit = reads;
+  // The commit leaves nothing uncommitted, and status says so.
+  context.registry.set(status, dirty(0));
+  await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
+});
+
 it("explains a branch diff whose only changes are hidden test files", async () => {
   using context = setup("origin/orphan");
   using _hideTestFiles = {
