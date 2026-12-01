@@ -6,18 +6,9 @@ import type {
   LabServantCloneProfile,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { type ReactNode, useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
 import { formatBytes } from "../../../lib/formatBytes";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../../ui/alert-dialog";
 import { Button } from "../../ui/button";
 import {
   Dialog,
@@ -38,6 +29,8 @@ import {
   labservantConfirmName,
   type LabServantTargetView,
 } from "./labservantEnvironment.logic";
+import { LabServantConfirmNameDialog, onLabServantEnter } from "../LabServantConfirmNameDialog";
+import { LabServantRemoveDialog } from "../LabServantDialogs";
 import { useLabServantRead } from "./useLabServantCommands";
 
 export type LabServantDialog =
@@ -46,12 +39,6 @@ export type LabServantDialog =
   | { readonly kind: "changeClient" }
   | { readonly kind: "artisan" }
   | { readonly kind: "git"; readonly op: "switch" | "checkout" };
-
-const onEnter = (submit: () => void) => (event: React.KeyboardEvent<HTMLInputElement>) => {
-  if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
-  event.preventDefault();
-  submit();
-};
 
 /** The open dialog for one target; each submits one action and closes. */
 export function LabServantDialogs(props: {
@@ -71,33 +58,17 @@ export function LabServantDialogs(props: {
   if (dialog === null) return null;
   switch (dialog.kind) {
     case "remove":
-      if (env === null) return null;
       return (
-        <ConfirmByNameDialog
-          title={
-            <T>
-              Remove <Var>{env.name}</Var>?
-            </T>
-          }
-          description={
-            <T>
-              Permanently deletes this checkout, including uncommitted work, its Herd site and every
-              database it owns. The T3 project stays.
-            </T>
-          }
-          details={<RemoveDetails view={view} />}
-          confirmName={confirmName}
-          confirmLabel={<T>Remove environment</T>}
-          onCancel={onClose}
-          onConfirm={(confirm) =>
-            submit({ _tag: "environment.remove", environmentId: env.id, confirm })
-          }
+        <LabServantRemoveDialog
+          environmentId={props.environmentId}
+          environment={env}
+          onClose={onClose}
         />
       );
     case "resetTests":
       if (env === null) return null;
       return (
-        <ConfirmByNameDialog
+        <LabServantConfirmNameDialog
           title={<T>Reset the test database?</T>}
           description={
             <T>
@@ -161,94 +132,6 @@ export function LabServantDialogs(props: {
   }
 }
 
-function RemoveDetails({ view }: { view: LabServantTargetView }) {
-  const gt = useGT();
-  const env = view.environment;
-  if (env === null) return null;
-  const changed = view.git?.changedFiles ?? 0;
-  const unpushed = view.git?.upstream?.ahead ?? 0;
-  const databases = [env.database, env.testDatabase, ...env.otherOwnedDatabases];
-  return (
-    <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      {changed > 0 || unpushed > 0 ? (
-        <p className="font-medium text-destructive-foreground">
-          {gt(
-            "{changed, plural, one {# uncommitted file} other {# uncommitted files}} · {unpushed, plural, one {# commit not pushed} other {# commits not pushed}}",
-            { changed, unpushed },
-          )}
-        </p>
-      ) : null}
-      <p className="break-all font-mono">{env.path}</p>
-      <p className="break-all font-mono">{databases.join(", ")}</p>
-    </div>
-  );
-}
-
-/** T3's AlertDialog with the exact environment name typed before the destructive button enables. */
-function ConfirmByNameDialog(props: {
-  readonly title: ReactNode;
-  readonly description: ReactNode;
-  readonly details?: ReactNode;
-  readonly confirmName: string;
-  readonly confirmLabel: ReactNode;
-  readonly children?: ReactNode;
-  readonly ready?: boolean;
-  readonly onCancel: () => void;
-  readonly onConfirm: (confirm: string) => void;
-}) {
-  const gt = useGT();
-  const inputId = useId();
-  const [typed, setTyped] = useState("");
-  const matches = typed === props.confirmName && props.ready !== false;
-  const confirm = () => {
-    if (matches) props.onConfirm(typed);
-  };
-  return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) props.onCancel();
-      }}
-    >
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{props.title}</AlertDialogTitle>
-          <AlertDialogDescription>{props.description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="flex flex-col gap-3 px-6 pb-4">
-          {props.details}
-          {props.children}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={inputId}>
-              <T>
-                Type <Var>{<span className="font-mono">{props.confirmName}</span>}</Var> to confirm
-              </T>
-            </Label>
-            <Input
-              id={inputId}
-              font="mono"
-              autoComplete="off"
-              spellCheck={false}
-              value={typed}
-              aria-label={gt("Environment name")}
-              onChange={(event) => setTyped(event.target.value)}
-              onKeyDown={onEnter(confirm)}
-            />
-          </div>
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
-            <T>Cancel</T>
-          </AlertDialogClose>
-          <Button variant="destructive" disabled={!matches} onClick={confirm}>
-            {props.confirmLabel}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
-  );
-}
-
 function ChangeClientDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly currentClient: string;
@@ -277,7 +160,7 @@ function ChangeClientDialog(props: {
     client || (clients?.find((c) => c.available && c.name !== props.currentClient)?.name ?? "");
   const selected = clients?.find((c) => c.name === chosen && c.name !== props.currentClient);
   return (
-    <ConfirmByNameDialog
+    <LabServantConfirmNameDialog
       title={<T>Change client</T>}
       description={
         <T>
@@ -338,7 +221,7 @@ function ChangeClientDialog(props: {
           </SelectPopup>
         </Select>
       </div>
-    </ConfirmByNameDialog>
+    </LabServantConfirmNameDialog>
   );
 }
 
@@ -378,7 +261,7 @@ function RunArtisanDialog(props: {
               aria-label={gt("Artisan command")}
               value={args}
               onChange={(event) => setArgs(event.target.value)}
-              onKeyDown={onEnter(run)}
+              onKeyDown={onLabServantEnter(run)}
             />
             {destructive ? (
               <div className="flex flex-col gap-1.5">
@@ -398,7 +281,7 @@ function RunArtisanDialog(props: {
                   spellCheck={false}
                   value={typed}
                   onChange={(event) => setTyped(event.target.value)}
-                  onKeyDown={onEnter(run)}
+                  onKeyDown={onLabServantEnter(run)}
                 />
               </div>
             ) : null}
@@ -494,7 +377,7 @@ function GitRefDialog(props: {
               aria-label={props.op === "switch" ? gt("Branch name") : gt("Branch or commit SHA")}
               value={value}
               onChange={(event) => setValue(event.target.value)}
-              onKeyDown={onEnter(submit)}
+              onKeyDown={onLabServantEnter(submit)}
             />
             <datalist id={listId}>
               {branches.map((branch) => (
