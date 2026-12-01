@@ -72,6 +72,7 @@ export type ThemeFile = Readonly<{
   collection?: ThemeCollection;
   managed?: boolean;
   css?: string;
+  syntax?: ThemeDefinition["syntax"];
 }>;
 
 const customThemeListeners = new Set<() => void>();
@@ -193,7 +194,7 @@ function parseStoredThemeVariants(
   return Object.keys(variants).length > 0 ? variants : undefined;
 }
 
-function parseStoredThemeSyntax(value: unknown): ThemeDefinition["syntax"] {
+function parseThemeSyntax(value: unknown): ThemeDefinition["syntax"] {
   if (!isRecord(value)) return undefined;
   const syntax: Partial<Record<ThemeAppearance, ThemeSyntax>> = {};
   for (const appearance of ["light", "dark"] as const) {
@@ -225,7 +226,7 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
   const variants = parseStoredThemeVariants(value.variants, value.appearance);
   if (value.variants !== undefined && variants === null) return null;
   const collection = parseThemeCollection(value.collection);
-  const syntax = parseStoredThemeSyntax(value.syntax);
+  const syntax = parseThemeSyntax(value.syntax);
 
   return {
     id: value.id,
@@ -1650,6 +1651,7 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
       };
     }
   }
+  const syntax = parseThemeSyntax(value.syntax);
 
   return {
     id,
@@ -1657,6 +1659,7 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
     appearance,
     colors: { ...fallback, ...overrides },
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
+    ...(syntax ? { syntax } : {}),
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
     ...(value.css ? { css: value.css } : {}),
@@ -1665,7 +1668,7 @@ export function parseThemeFile(value: unknown): ThemeDefinition {
 
 /** A copy of `theme` under `name` and the id it derives. The collection stays behind. */
 export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefinition {
-  const renamed = parseThemeFile({
+  return parseThemeFile({
     version: THEME_FILE_VERSION,
     name,
     appearance: theme.appearance,
@@ -1673,8 +1676,8 @@ export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefiniti
     ...(theme.variants ? { variants: theme.variants } : {}),
     ...(theme.managed ? { managed: true } : {}),
     ...(theme.css ? { css: theme.css } : {}),
+    ...(theme.syntax ? { syntax: theme.syntax } : {}),
   });
-  return theme.syntax ? { ...renamed, syntax: theme.syntax } : renamed;
 }
 
 export function serializeThemeFile(theme: ThemeDefinition): string {
@@ -1689,6 +1692,7 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
     ...(canonicalTheme.collection ? { collection: canonicalTheme.collection } : {}),
     ...(canonicalTheme.managed ? { managed: true } : {}),
     ...(canonicalTheme.css ? { css: canonicalTheme.css } : {}),
+    ...(canonicalTheme.syntax ? { syntax: canonicalTheme.syntax } : {}),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }

@@ -803,6 +803,8 @@ export function ThemeEditorPanel({
           }
         : colorsByAppearance;
 
+      // A copy keeps the code colors it was made from, like its palette and CSS.
+      const seedSyntax = { [activeAppearance]: seedTheme?.syntax?.[activeAppearance] };
       let savedTheme: ThemeDefinition;
       let mergedAppearance: ThemeAppearance | null = null;
       let retiredTheme: ThemeDefinition | null = null;
@@ -835,11 +837,9 @@ export function ThemeEditorPanel({
             },
             ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
             ...(cssForSave ? { css: cssForSave } : {}),
+            syntax: { ...mergeTarget.syntax, ...editingTheme.syntax },
           }),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
-          ...(mergeTarget.syntax || editingTheme.syntax
-            ? { syntax: { ...mergeTarget.syntax, ...editingTheme.syntax } }
-            : {}),
         });
         retiredTheme = editingTheme;
         retireMergedTheme(editingTheme, mergeTarget);
@@ -858,9 +858,9 @@ export function ThemeEditorPanel({
               : {}),
             ...(isAdvanced ? {} : { managed: true }),
             ...(cssForSave ? { css: cssForSave } : {}),
+            syntax: editingTheme.syntax,
           }),
           ...(editingTheme.collection ? { collection: editingTheme.collection } : {}),
-          ...(editingTheme.syntax ? { syntax: editingTheme.syntax } : {}),
         });
       } else if (mergeTarget) {
         if (takenAppearances.includes(activeAppearance)) {
@@ -885,9 +885,9 @@ export function ThemeEditorPanel({
             },
             ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
             ...(cssForSave ? { css: cssForSave } : {}),
+            syntax: { ...mergeTarget.syntax, ...seedSyntax },
           }),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
-          ...(mergeTarget.syntax ? { syntax: mergeTarget.syntax } : {}),
         });
       } else {
         savedTheme = installCustomTheme(
@@ -898,6 +898,7 @@ export function ThemeEditorPanel({
             colors: colorsForSave[activeAppearance],
             ...(isAdvanced ? {} : { managed: true }),
             ...(cssForSave ? { css: cssForSave } : {}),
+            syntax: seedSyntax,
           }),
         );
       }

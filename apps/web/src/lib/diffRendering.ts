@@ -1,11 +1,13 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import {
   getResolvedOrResolveTheme,
+  hasResolvedThemes,
   parseDiffFromFile,
   registerCustomTheme,
   resolveTheme,
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
 import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -25,16 +27,26 @@ export const DIFF_THEME_NAMES = {
 
 export type DiffThemeName = string;
 
+const syntaxThemeNames = new WeakMap<ThemeSyntax, string>();
 const registeredSyntaxThemes = new Set<string>();
-const resolvedSyntaxThemes = new Set<string>();
+const loadingSyntaxThemes = new Set<string>();
+
+// Highlights caches a palette by name, and a re-imported theme keeps its id, so the name follows
+// the colors.
+function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
+  const known = syntaxThemeNames.get(syntax);
+  if (known) return known;
+  const name = `t3-syntax-${theme}-${fnv1a32(JSON.stringify(syntax)).toString(36)}`;
+  syntaxThemeNames.set(syntax, name);
+  return name;
+}
 
 // Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
   const syntax = getAppliedThemeSyntax(theme);
   if (!syntax) return DIFF_THEME_NAMES[theme];
-  // Highlights caches a palette by name, and a re-imported theme keeps its id.
-  const name = `t3-syntax-${theme}-${fnv1a32(JSON.stringify(syntax)).toString(36)}`;
-  if (resolvedSyntaxThemes.has(name)) return name;
+  const name = syntaxThemeName(theme, syntax);
+  if (hasResolvedThemes([name], "highlights")) return name;
   if (!registeredSyntaxThemes.has(name)) {
     registeredSyntaxThemes.add(name);
     registerCustomTheme(
@@ -42,17 +54,28 @@ export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
       async () => {
         const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES[theme], "highlights");
         if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
-        return { ...base.zed, name, style: { ...base.zed.style, syntax } };
+        const foreground = syntax.foreground?.color;
+        return {
+          ...base.zed,
+          name,
+          style: {
+            ...base.zed.style,
+            ...(foreground ? { "editor.foreground": foreground } : {}),
+            syntax,
+          },
+        };
       },
       "zed",
     );
-    resolveTheme(name, "highlights").then(
-      () => {
-        resolvedSyntaxThemes.add(name);
-        notifyThemeSyntaxListeners();
-      },
-      (cause: unknown) => console.error(`Could not load the ${name} code theme.`, cause),
-    );
+  }
+  if (!loadingSyntaxThemes.has(name)) {
+    loadingSyntaxThemes.add(name);
+    // A failed load is forgotten, so the next read tries again, as Pierre's own loaders do.
+    resolveTheme(name, "highlights")
+      .then(notifyThemeSyntaxListeners, (cause: unknown) =>
+        console.error(`Could not load the ${name} code theme.`, cause),
+      )
+      .finally(() => loadingSyntaxThemes.delete(name));
   }
   return DIFF_THEME_NAMES[theme];
 }

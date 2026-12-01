@@ -165,7 +165,11 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["diff.minus", "markup.deleted"],
 ];
 
-function parseTokenColors(tokenColors: unknown, canvas: VsCodeRgb): ThemeSyntax | undefined {
+function parseTokenColors(
+  tokenColors: unknown,
+  canvas: VsCodeRgb,
+  foreground: string | null,
+): ThemeSyntax | undefined {
   if (!Array.isArray(tokenColors)) return undefined;
   const rules = tokenColors.flatMap((rule) => {
     if (!isRecord(rule) || !isRecord(rule.settings)) return [];
@@ -207,7 +211,9 @@ function parseTokenColors(tokenColors: unknown, canvas: VsCodeRgb): ThemeSyntax 
       break;
     }
   }
-  return Object.keys(syntax).length > 0 ? syntax : undefined;
+  if (Object.keys(syntax).length === 0) return undefined;
+  // Unscoped code takes the editor's text color, as it does in VS Code.
+  return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;
 }
 
 export function isVsCodeThemeFile(value: unknown): boolean {
@@ -472,17 +478,19 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
 
   const name = resolveName(value);
   const generatedId = themeIdFromName(name);
-  const syntax = parseTokenColors(value.tokenColors, canvas);
-  return {
-    ...parseThemeFile({
-      version: THEME_FILE_VERSION,
-      ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
-      name,
-      appearance,
-      colors: { ...derived, ...overrides },
-    }),
+  const syntax = parseTokenColors(
+    value.tokenColors,
+    canvas,
+    solidOver(canvas, "editor.foreground", "foreground"),
+  );
+  return parseThemeFile({
+    version: THEME_FILE_VERSION,
+    ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
+    name,
+    appearance,
+    colors: { ...derived, ...overrides },
     ...(syntax ? { syntax: { [appearance]: syntax } } : {}),
-  };
+  });
 }
 
 export function pairVsCodeThemes(
@@ -524,21 +532,18 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
-        const syntax = { ...light.syntax, ...dark.syntax };
         paired.push({
           order: group.order,
-          theme: {
-            ...parseThemeFile({
-              version: THEME_FILE_VERSION,
-              ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
-              name: key,
-              appearance: "light",
-              colors: light.colors,
-              variants: { dark: dark.colors },
-              css: light.css ?? dark.css,
-            }),
-            ...(Object.keys(syntax).length > 0 ? { syntax } : {}),
-          },
+          theme: parseThemeFile({
+            version: THEME_FILE_VERSION,
+            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
+            name: key,
+            appearance: "light",
+            colors: light.colors,
+            variants: { dark: dark.colors },
+            css: light.css ?? dark.css,
+            syntax: { ...light.syntax, ...dark.syntax },
+          }),
         });
         continue;
       } catch {}

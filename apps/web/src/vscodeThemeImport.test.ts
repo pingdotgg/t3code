@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getThemeColorsForMode,
   parseThemeFile,
+  serializeThemeFile,
   themeColorToHex,
   THEME_FILE_VERSION,
   toCanonicalThemeColor,
@@ -443,7 +444,7 @@ describe("VS Code theme import", () => {
   it("keeps the theme's syntax colors with TextMate precedence", () => {
     const theme = parseVsCodeThemeFile({
       type: "dark",
-      colors: { "editor.background": "#101820" },
+      colors: { "editor.background": "#101820", "editor.foreground": "#aabbcc" },
       tokenColors: [
         { scope: "keyword", settings: { foreground: "#ff00ff" } },
         { scope: "keyword.control", settings: { foreground: "#ff0000" } },
@@ -457,8 +458,10 @@ describe("VS Code theme import", () => {
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      foreground: { color: "#aabbcc" },
     });
     expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });
+    expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {
