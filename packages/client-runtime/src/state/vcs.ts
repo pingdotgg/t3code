@@ -3,10 +3,9 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRefreshStatusResult,
-  type VcsStatusResult,
+  type VcsStatusSubscriptionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,7 +28,6 @@ import * as Persistence from "../platform/persistence.ts";
 import {
   request,
   requestGuarded,
-  subscribe,
   subscribeVcsBranch,
   refreshVcsBranch,
   type EnvironmentRpcInput,
@@ -42,6 +40,7 @@ import {
   vcsRefsCacheStateAtom,
   withVcsRefsPersistenceLock,
 } from "./vcsRefInvalidation.ts";
+import * as VcsStatuses from "./vcsStatuses.ts";
 
 // Share freshness across search and pagination keys, but keep it local to this registry.
 const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
@@ -265,12 +264,11 @@ function cachedVcsRefsChanges(
 
 // A background fetch moves refs without any client command, so lists already open reload on it.
 const reloadRefsWhenRevisionMoves =
-  (cwd: string) =>
+  (environmentId: EnvironmentId, cwd: string) =>
   <E, R>(statuses: Stream.Stream<VcsStatusResult, E, R>) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
-        const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
         let started = false;
         let seen: number | undefined;
         return statuses.pipe(
@@ -287,7 +285,10 @@ const reloadRefsWhenRevisionMoves =
     );
 
 export function createVcsEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  runtime: Atom.AtomRuntime<
+    EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
+    E
+  >,
 ) {
   /**
    * One flat family on purpose: families hold entries via WeakRef, so a nested
@@ -315,6 +316,25 @@ export function createVcsEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: VcsListRefsInput;
   }) => listRefsFamily(JSON.stringify([target.environmentId, target.input]));
+  // Keyed like the old subscription family, so each input keeps its own label and node.
+  const statusFamily = Atom.family((key: string) => {
+    const [environmentId, input] = JSON.parse(key) as [EnvironmentId, VcsStatusSubscriptionInput];
+    return runtime
+      .atom(
+        Stream.unwrap(
+          Effect.map(VcsStatuses.VcsStatuses, (statuses) =>
+            statuses
+              .changes({ environmentId, ...input })
+              .pipe(reloadRefsWhenRevisionMoves(environmentId, input.cwd)),
+          ),
+        ),
+      )
+      .pipe(
+        // Keeps the shown status for a remount; the service keeps the subscription as long again.
+        Atom.setIdleTTL(VCS_STATUS_IDLE_TTL_MS),
+        Atom.withLabel(`environment-data:vcs:status:${key}`),
+      );
+  });
   const invalidateRefs = (target: VcsRefsTarget, registry: AtomRegistry.AtomRegistry) =>
     invalidateCachedVcsRefs(registry, {
       environmentId: target.environmentId,
@@ -364,21 +384,10 @@ export function createVcsEnvironmentAtoms<R, E>(
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
     }),
-    status: createEnvironmentSubscriptionAtomFamily(runtime, {
-      label: "environment-data:vcs:status",
-      idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsStatus>) =>
-        subscribe(WS_METHODS.subscribeVcsStatus, input).pipe(
-          Stream.mapAccum(
-            () => null as VcsStatusResult | null,
-            (current, event) => {
-              const next = applyGitStatusStreamEvent(current, event);
-              return [next, [next]] as const;
-            },
-          ),
-          reloadRefsWhenRevisionMoves(input.cwd),
-        ),
-    }),
+    status: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: VcsStatusSubscriptionInput;
+    }) => statusFamily(JSON.stringify([target.environmentId, target.input])),
     pull: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:pull",
       tag: WS_METHODS.vcsPull,
@@ -453,3 +462,5 @@ export * from "./gitActions.ts";
 export * from "./vcsAction.ts";
 export * from "./vcsRef.ts";
 export * from "./vcsStatusRevalidation.ts";
+export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
+export * as VcsStatuses from "./vcsStatuses.ts";

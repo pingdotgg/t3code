@@ -37,7 +37,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "./session.ts";
 import { toServerClock } from "../clock.ts";
-import { makeEnvironmentServerConfigState } from "../state/server.ts";
+import { makeEnvironmentServerConfigState } from "../state/environmentServers.ts";
 import { applyServerConfigProjection } from "../state/serverConfigProjection.ts";
 
 type SocketEventType = "open" | "message" | "close" | "error";

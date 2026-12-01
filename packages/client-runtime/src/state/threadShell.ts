@@ -337,6 +337,44 @@ function sameApartFromStreaming(
   );
 }
 
+const threadShellIndexes = new WeakMap<
+  ReadonlyArray<OrchestrationV2ThreadShell>,
+  ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>
+>();
+const presentedThreadShells = new WeakMap<
+  OrchestrationV2ThreadShell,
+  Map<EnvironmentId, EnvironmentThreadShell>
+>();
+
+/**
+ * One thread's presented shell row from its environment's snapshot, or null while the snapshot
+ * lacks it. The row keeps its identity while the source row is unchanged, whoever reads it.
+ */
+export function selectThreadShell(
+  snapshot: OrchestrationV2ShellSnapshot | null,
+  ref: ScopedThreadRef,
+): EnvironmentThreadShell | null {
+  if (snapshot === null) return null;
+  let index = threadShellIndexes.get(snapshot.threads);
+  if (index === undefined) {
+    index = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
+    threadShellIndexes.set(snapshot.threads, index);
+  }
+  const source = index.get(ref.threadId);
+  if (source === undefined) return null;
+  let byEnvironment = presentedThreadShells.get(source);
+  if (byEnvironment === undefined) {
+    byEnvironment = new Map();
+    presentedThreadShells.set(source, byEnvironment);
+  }
+  let row = byEnvironment.get(ref.environmentId);
+  if (row === undefined) {
+    row = presentThreadShell(ref.environmentId, source);
+    byEnvironment.set(ref.environmentId, row);
+  }
+  return row;
+}
+
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (

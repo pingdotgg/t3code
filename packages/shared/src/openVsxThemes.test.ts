@@ -6,8 +6,9 @@ import {
   importOpenVsxThemeExtension,
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
-} from "./openVsxThemes";
-import { getThemeColorsForMode, themeColorToHex } from "./themePalette";
+} from "./openVsxThemes.ts";
+import { themeColorToHex } from "./themeColors.ts";
+import { getThemeColorsForMode } from "./themeFile.ts";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 

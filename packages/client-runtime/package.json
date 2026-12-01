@@ -387,6 +387,10 @@
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"
     },
+    "./state/usage-selection": {
+      "types": "./src/state/usageSelection.ts",
+      "default": "./src/state/usageSelection.ts"
+    },
     "./state/usage-progress": {
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
@@ -715,7 +719,7 @@
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",
-    "jszip": "3.10.1",
+    "jszip": "catalog:",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },

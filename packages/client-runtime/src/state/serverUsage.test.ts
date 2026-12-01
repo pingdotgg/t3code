@@ -31,6 +31,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -172,9 +173,13 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     clear: () => Effect.void,
   });
   const runtime = Atom.runtime(
-    Layer.merge(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-      Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+    EnvironmentServers.layer({}).pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+          Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+        ),
+      ),
     ),
   );
   const initialConfigValueAtom = Atom.make(CONFIG);

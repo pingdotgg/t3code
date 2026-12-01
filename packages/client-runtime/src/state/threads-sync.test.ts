@@ -57,9 +57,9 @@ import { v2MessageRow, v2Now, v2Projection, v2ThreadId } from "./orchestrationV2
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { makeEnvironmentThreadState } from "./environmentThreads.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
-  makeEnvironmentThreadState,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
 } from "./threads.ts";

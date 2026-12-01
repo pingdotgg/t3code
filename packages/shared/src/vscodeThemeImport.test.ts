@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  getThemeColorsForMode,
-  parseThemeFile,
-  serializeThemeFile,
-  themeColorToHex,
-  THEME_FILE_VERSION,
-  toCanonicalThemeColor,
-} from "./themePalette";
+import { themeColorToHex, toCanonicalThemeColor } from "./themeColors.ts";
+import { getThemeColorsForMode, parseThemeFile, THEME_FILE_VERSION } from "./themeFile.ts";
 import {
   isVsCodeThemeFile,
   numberedThemeName,
@@ -15,7 +9,7 @@ import {
   parseThemeImport,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
-} from "./vscodeThemeImport";
+} from "./vscodeThemeImport.ts";
 
 function asHex(value: string): string {
   const hex = themeColorToHex(value);
@@ -468,7 +462,14 @@ describe("VS Code theme import", () => {
       font_style: "normal",
       font_weight: 400,
     });
-    expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
+    const file = {
+      version: THEME_FILE_VERSION,
+      name: theme.label,
+      appearance: theme.appearance,
+      colors: theme.colors,
+      syntax: theme.syntax,
+    };
+    expect(parseThemeFile(JSON.parse(JSON.stringify(file))).syntax).toEqual(theme.syntax);
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {

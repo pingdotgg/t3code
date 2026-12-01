@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -48,7 +49,6 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
@@ -56,8 +56,10 @@ import {
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { EnvironmentRpcInput } from "../rpc/client.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { parsePullRequestQuery } from "../pullRequestQuery.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -68,6 +70,8 @@ export {
   PullRequestDiffCredentialRejectedError,
 } from "./pullRequestDiffHttp.ts";
 export * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+export { type PullRequestRefreshError } from "./pullRequestRefreshes.ts";
+export * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 
 /** @public Required to name the error in consumers' inferred pull request results. */
 export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<EnvironmentHttpConnectionNotReadyError>()(
@@ -765,13 +769,51 @@ function actionPatchedQuery<Input, A, E>(
   };
 }
 
-function makePullRequestRefreshAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+type PullRequestRefreshTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: EnvironmentRpcInput<typeof WS_METHODS.pullRequestsSubscribeRefreshes>;
+};
+
+type PullRequestRefreshRuntime<R, E> = Atom.AtomRuntime<
+  EnvironmentRegistry | PullRequestRefreshes.PullRequestRefreshes | R,
+  E
+>;
+
+function makeRefreshSignalFamily<R, E>(
+  runtime: PullRequestRefreshRuntime<R, E>,
+  label: string,
+  select: (
+    refreshes: PullRequestRefreshes.PullRequestRefreshes["Service"],
+  ) => (
+    environmentId: EnvironmentId,
+  ) => Stream.Stream<number, PullRequestRefreshes.PullRequestRefreshError>,
 ) {
-  return createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:pull-requests:turn-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeRefreshes,
-  });
+  const family = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(
+        Stream.unwrap(
+          Effect.map(PullRequestRefreshes.PullRequestRefreshes, (refreshes) =>
+            select(refreshes)(environmentId),
+          ),
+        ),
+      )
+      .pipe(
+        // A query rebuilt on a fresh signal result reads it as a change, so the signal outlives them.
+        Atom.setIdleTTL(PULL_REQUEST_REFRESH_IDLE_TTL_MS),
+        Atom.withLabel(`${label}:${JSON.stringify([environmentId, {}])}`),
+      ),
+  );
+  return (target: PullRequestRefreshTarget) => family(target.environmentId);
+}
+
+const PULL_REQUEST_REFRESH_IDLE_TTL_MS = 5 * 60_000;
+
+function makePullRequestRefreshAtomFamily<R, E>(runtime: PullRequestRefreshRuntime<R, E>) {
+  return makeRefreshSignalFamily(
+    runtime,
+    "environment-data:pull-requests:turn-refreshes",
+    (refreshes) => refreshes.changes,
+  );
 }
 
 const refreshFamiliesByRuntime = new WeakMap<
@@ -780,7 +822,7 @@ const refreshFamiliesByRuntime = new WeakMap<
 >();
 
 function createPullRequestRefreshAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
 ): ReturnType<typeof makePullRequestRefreshAtomFamily<R, E>> {
   const existing = refreshFamiliesByRuntime.get(runtime);
   if (existing) return existing as ReturnType<typeof makePullRequestRefreshAtomFamily<R, E>>;
@@ -790,7 +832,7 @@ function createPullRequestRefreshAtomFamily<R, E>(
 }
 
 export function createLinkedPullRequestSummaryAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
   refreshes = createPullRequestRefreshAtomFamily(runtime),
   onAnswer?: QueryAnswerHandler<PullRequestRef, PullRequestSummary>,
 ) {
@@ -852,7 +894,7 @@ export interface PullRequestAnswerHandlers {
 }
 
 export function createPullRequestStackAtomFamily<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: PullRequestRefreshRuntime<R, E>,
   refreshes = createPullRequestRefreshAtomFamily(runtime),
 ) {
   const routedRequest = createPullRequestRouter();
@@ -899,18 +941,16 @@ export function pullRequestDetailToVcsStatus(
 }
 
 export function createPullRequestEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<
-    EnvironmentRegistry | PullRequestDiffLoader.PullRequestDiffLoader | R,
-    E
-  >,
+  runtime: PullRequestRefreshRuntime<PullRequestDiffLoader.PullRequestDiffLoader | R, E>,
   onAnswer: PullRequestAnswerHandlers = {},
 ) {
   const refreshes = createPullRequestRefreshAtomFamily(runtime);
   const sessions = createEnvironmentSessionAtoms(runtime);
-  const linkedThreadSignals = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-    label: "environment-data:pull-requests:linked-thread-refreshes",
-    tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
-  });
+  const linkedThreadSignals = makeRefreshSignalFamily(
+    runtime,
+    "environment-data:pull-requests:linked-thread-refreshes",
+    (refreshes) => refreshes.linkedThreadChanges,
+  );
   // Servers without `linkedThreadRefreshes` never signal link changes, so poll them instead.
   const linkedThreadsRefreshes = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): unknown => {

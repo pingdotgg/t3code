@@ -21,6 +21,7 @@ const TEST_CONFIG_PACKAGES = [
   "apps/mobile",
   "apps/server",
   "apps/web",
+  "apps/web-effect",
   "packages/client-runtime",
 ];
 
@@ -438,6 +439,26 @@ export default defineConfig({
         },
       },
       {
+        // apps/web-effect: only src/ui wraps the headless kit; features use its styled primitives.
+        files: ["apps/web-effect/src/**"],
+        excludeFiles: ["apps/web-effect/src/ui/**"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...RESTRICTED_IMPORT_PATHS,
+                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
+                {
+                  name: "@effect/ui-kit",
+                  message: "Use the styled primitive from src/ui; only src/ui imports the kit.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
         files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
         rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
       },
@@ -609,7 +630,12 @@ export default defineConfig({
       // Registered always so a disable comment for intentional English counts as used.
       // `vp run i18n:untranslated` counts what it flags.
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/client-runtime/src/**"],
+        files: [
+          "apps/web/src/**",
+          "apps/web-effect/src/**",
+          "apps/mobile/src/**",
+          "packages/client-runtime/src/**",
+        ],
         excludeFiles: [
           "**/*.{test,spec,bench}.{ts,tsx}",
           "**/{test,testkit,testing,fixtures}/**",

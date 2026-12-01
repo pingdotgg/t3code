@@ -34,7 +34,7 @@ import {
   type EnvironmentShellState,
   makeEnvironmentShellState,
   shellCommandHistoryInvalidated,
-} from "./shell.ts";
+} from "./environmentShells.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 

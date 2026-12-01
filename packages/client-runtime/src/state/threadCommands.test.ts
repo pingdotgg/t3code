@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
@@ -44,7 +45,10 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
-import * as ThreadHistoryController from "./threadHistoryController.ts";
+import * as ThreadCommandQueue from "./threadCommandQueue.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
+import type * as ThreadHistoryController from "./threadHistoryController.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
@@ -154,46 +158,72 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       storage.value = next(storage.value) ?? storage.value;
     }),
   );
-  const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-        run: (_environmentId, effect) =>
-          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        followStream: (_environmentId, stream) =>
-          Stream.provideService(
-            stream,
-            EnvironmentSupervisor.EnvironmentSupervisor,
-            supervisor,
-          ).pipe(Stream.onStart(Deferred.succeed(connectionFollowed, undefined))),
-      } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-      Layer.succeed(
-        SecureRandom.SecureRandom,
-        // Distinct per call, so a resend under a fresh command id would show.
-        SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
-      ),
-      Layer.succeed(ThreadTriageOutboxStore, store),
-      Layer.succeed(
-        ThreadHistoryController.ThreadHistoryController,
-        ThreadHistoryController.ThreadHistoryController.of({
-          register: () => Effect.die("unused"),
-          unregister: () => Effect.void,
-          loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
-          reconcilePendingWork: (_environmentId, threadId) =>
-            options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
-        }),
-      ),
-    ),
-  );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
   );
   const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),
   );
-  const history = Atom.family(() => Atom.make<EnvironmentShellState["commandHistory"]>(undefined));
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom, history);
+  const history = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<EnvironmentShellState["commandHistory"]>(undefined),
+  );
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  // The environment's shell as the tests set it through the atoms above.
+  const shells = EnvironmentShells.EnvironmentShells.of({
+    changes: (environmentId) =>
+      AtomRegistry.toStream(
+        registry,
+        Atom.make((get) => ({
+          ...EnvironmentShells.EMPTY_SHELL_STATE,
+          snapshot: Option.fromNullishOr(get(snapshotAtom(environmentId))),
+          status: get(statusAtom(environmentId)),
+          ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
+            onNone: () => ({}),
+            onSome: (commandHistory) => ({ commandHistory }),
+          }),
+        })),
+      ),
+  });
+  const runtime = Atom.runtime(
+    ThreadCommandQueue.layer.pipe(
+      Layer.provide(Layer.succeed(EnvironmentShells.EnvironmentShells, shells)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            run: (_environmentId, effect) =>
+              Effect.provideService(
+                effect,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            followStream: (_environmentId, stream) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ).pipe(Stream.onStart(Deferred.succeed(connectionFollowed, undefined))),
+          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            // Distinct per call, so a resend under a fresh command id would show.
+            SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
+          ),
+          Layer.succeed(ThreadTriageOutboxStore, store),
+          Layer.succeed(
+            EnvironmentThreads.EnvironmentThreads,
+            EnvironmentThreads.EnvironmentThreads.of({
+              changes: () => Stream.die("unused"),
+              loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
+              reconcilePendingWork: ({ threadId }) =>
+                options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, history);
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
@@ -538,13 +568,19 @@ describe("remote thread lifecycle commands", () => {
         else h.registry.set(h.history(ENVIRONMENT_ID), { synchronizedSession: {} as RpcSession });
         h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
 
-        expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+        // The queue drops the rewound update once it reads the shell change.
+        yield* waitFor(
+          h.registry,
+          h.visibleAtom,
+          (visible) => visible?.threads[0]?.settledOverride === null,
+        );
       }),
     ),
   );
 
   it.effect("restamps snoozedAt when re-snoozing to the same wake time", () =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
       const h = yield* makeHarness();
       const earlierSnoozedAt = DateTime.makeUnsafe("2000-01-01T00:00:00.000Z");
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
@@ -796,6 +832,7 @@ describe("remote thread lifecycle commands", () => {
   );
   it.effect("acknowledges a new question when snoozing again to the same wake time", () =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(NOW));
       const h = yield* makeHarness();
       const initial = {
         ...SNAPSHOT,

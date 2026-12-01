@@ -45,25 +45,19 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
-  applyServerWelcomeEvent,
   createServerEnvironmentAtoms,
   type FetchedMachineCatalog,
-  makeEnvironmentServerWelcomeState,
-  makeEnvironmentServerConfigState,
   isLegacyUpdateHandoffLoss,
-  recordFetchedWorkspaceSnapshot,
-  withFetchedWorkspaceSnapshots,
   matchesServerUpdateReadyEvent,
   matchesServerUpdateResumeEvent,
   nudgeReconnectDuringUpdateRestart,
-  resolveServerConfigValue,
-  resolveServerWelcomeState,
   resolveServerUpdateProgressResult,
   serverUpdateStateForProgressEvent,
   serverUpdateStateAtom,
@@ -74,6 +68,15 @@ import {
   waitForDesktopUpdateTarget,
   runDesktopCommitWithReconnectObserver,
 } from "./server.ts";
+import {
+  applyServerWelcomeEvent,
+  makeEnvironmentServerWelcomeState,
+  makeEnvironmentServerConfigState,
+  recordFetchedWorkspaceSnapshot,
+  withFetchedWorkspaceSnapshots,
+  resolveServerConfigValue,
+  resolveServerWelcomeState,
+} from "./environmentServers.ts";
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
 import { runAtomCommand } from "./runtime.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
@@ -354,12 +357,16 @@ describe("accepted server update recovery", () => {
         retryNow: () => Effect.void,
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const runtime = Atom.runtime(
-        Layer.mergeAll(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
-          Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
-          Layer.succeed(Persistence.EnvironmentCacheStore, {
-            loadServerConfig: () => Effect.succeedNone,
-          } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+        EnvironmentServers.layer({}).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
+              Layer.succeed(Persistence.EnvironmentCacheStore, {
+                loadServerConfig: () => Effect.succeedNone,
+              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            ),
+          ),
         ),
       );
       const atoms = createServerEnvironmentAtoms(runtime, {
@@ -1480,6 +1487,71 @@ describe("server state projection", () => {
       }),
   );
 
+  it.effect("opens one config subscription per environment however many read it", () =>
+    Effect.gen(function* () {
+      const subscriptions = yield* Ref.make(0);
+      const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const client = {
+        [WS_METHODS.subscribeServerConfig]: () =>
+          Stream.unwrap(
+            Ref.update(subscriptions, (count) => count + 1).pipe(
+              Effect.as(Stream.fromQueue(events)),
+            ),
+          ),
+      } as unknown as WsRpcProtocolClient;
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+        _id,
+        stream,
+      ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const live = { ...CONFIG, settings: { ...CONFIG.settings, hideTaggedThreads: true } };
+
+      yield* Effect.gen(function* () {
+        const servers = yield* EnvironmentServers.EnvironmentServers;
+        const reader = servers.config(TARGET.environmentId).pipe(
+          Stream.filter((config) => config?.settings.hideTaggedThreads === true),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        const first = yield* reader;
+        const second = yield* reader;
+        yield* Queue.offer(events, { version: 1, type: "snapshot", config: live });
+        // Both readers see the one synced value.
+        expect(Option.getOrThrow(yield* Fiber.join(first))).toBe(
+          Option.getOrThrow(yield* Fiber.join(second)),
+        );
+        expect(yield* Ref.get(subscriptions)).toBe(1);
+      }).pipe(
+        Effect.provide(
+          EnvironmentServers.layer({}).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(
+                  EnvironmentRegistry.EnvironmentRegistry,
+                  EnvironmentRegistry.EnvironmentRegistry.of({
+                    followStream,
+                  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+                ),
+                Layer.succeed(Persistence.EnvironmentCacheStore, {
+                  loadServerConfig: () => Effect.succeedNone,
+                  saveServerConfig: () => Effect.void,
+                } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("shows a reported stall but never caches it", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
@@ -1670,11 +1742,15 @@ describe("launcher update resume", () => {
     });
     // Share the test clock so the command's timers and the host's restart run on TestClock.
     const runtime = Atom.runtime(
-      Layer.mergeAll(
-        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-        Layer.succeed(Persistence.EnvironmentCacheStore, cache),
-        Layer.succeed(Clock.Clock, yield* Clock.Clock),
-        Layer.succeed(Scheduler.Scheduler, yield* Scheduler.Scheduler),
+      EnvironmentServers.layer({}).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+            Layer.succeed(Clock.Clock, yield* Clock.Clock),
+            Layer.succeed(Scheduler.Scheduler, yield* Scheduler.Scheduler),
+          ),
+        ),
       ),
     );
     const initialConfigValueAtom = Atom.make(UPDATE_CONFIG);
@@ -1826,18 +1902,22 @@ describe("provider setup commands", () => {
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
+        EnvironmentServers.layer({}).pipe(
+          Layer.provideMerge(
+            Layer.merge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+                run: (_environmentId, effect) =>
+                  Effect.provideService(
+                    effect,
+                    EnvironmentSupervisor.EnvironmentSupervisor,
+                    supervisor,
+                  ),
+              } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+              Layer.succeed(
+                Persistence.EnvironmentCacheStore,
+                {} as Persistence.EnvironmentCacheStore["Service"],
               ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
+            ),
           ),
         ),
       );
@@ -1897,18 +1977,22 @@ describe("provider setup commands", () => {
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
+        EnvironmentServers.layer({}).pipe(
+          Layer.provideMerge(
+            Layer.merge(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+                run: (_environmentId, effect) =>
+                  Effect.provideService(
+                    effect,
+                    EnvironmentSupervisor.EnvironmentSupervisor,
+                    supervisor,
+                  ),
+              } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+              Layer.succeed(
+                Persistence.EnvironmentCacheStore,
+                {} as Persistence.EnvironmentCacheStore["Service"],
               ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          Layer.succeed(
-            Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
+            ),
           ),
         ),
       );
@@ -2002,11 +2086,15 @@ describe("resource telemetry history", () => {
                   ),
               } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
               const runtime = Atom.runtime(
-                Layer.merge(
-                  Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-                  Layer.succeed(Persistence.EnvironmentCacheStore, {
-                    loadServerConfig: () => Effect.succeedNone,
-                  } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                EnvironmentServers.layer({}).pipe(
+                  Layer.provideMerge(
+                    Layer.merge(
+                      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+                      Layer.succeed(Persistence.EnvironmentCacheStore, {
+                        loadServerConfig: () => Effect.succeedNone,
+                      } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                    ),
+                  ),
                 ),
               );
               const atoms = createServerEnvironmentAtoms(runtime, {

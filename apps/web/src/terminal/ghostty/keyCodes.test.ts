@@ -6,7 +6,7 @@ import {
   ghosttyKeyForCode,
   ghosttyKeyForEvent,
   ghosttyUnshiftedCodepoint,
-} from "./keyCodes";
+} from "@t3tools/terminal-ghostty/keyCodes";
 
 describe("ghosttyKeyForCode", () => {
   it("matches the pinned native key enum after the function keys", () => {

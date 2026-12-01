@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
@@ -19,7 +20,10 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
+import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 
 describe("thread placement while reconnecting", () => {
@@ -56,40 +60,67 @@ describe("thread placement while reconnecting", () => {
           state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
           session,
         } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-        const runtime = Atom.runtime(
-          Layer.mergeAll(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-              run: (_id, effect) =>
-                Effect.provideService(
-                  effect,
-                  EnvironmentSupervisor.EnvironmentSupervisor,
-                  supervisor,
-                ),
-            } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-            Layer.succeed(
-              SecureRandom.SecureRandom,
-              SecureRandom.make((size) => new Uint8Array(size)),
-            ),
-            Layer.succeed(
-              ThreadTriageOutboxStore,
-              makeThreadTriageOutboxStore(() => Effect.void),
-            ),
-          ),
-        );
         const initial = { ...v2ShellSnapshot, snapshotSequence: 10 };
         const snapshot = Atom.make(initial);
         const status = Atom.make<EnvironmentShellStatus>("live");
         const history = Atom.make<EnvironmentShellState["commandHistory"]>({
           synchronizedSession: first,
         });
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const shells = EnvironmentShells.EnvironmentShells.of({
+          changes: () =>
+            AtomRegistry.toStream(
+              registry,
+              Atom.make((get) => ({
+                ...EnvironmentShells.EMPTY_SHELL_STATE,
+                snapshot: Option.some(get(snapshot)),
+                status: get(status),
+                ...Option.match(Option.fromUndefinedOr(get(history)), {
+                  onNone: () => ({}),
+                  onSome: (commandHistory) => ({ commandHistory }),
+                }),
+              })),
+            ),
+        });
+        const runtime = Atom.runtime(
+          ThreadCommandQueue.layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentShells.EnvironmentShells, shells)),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+                  run: (_id, effect) =>
+                    Effect.provideService(
+                      effect,
+                      EnvironmentSupervisor.EnvironmentSupervisor,
+                      supervisor,
+                    ),
+                } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+                Layer.succeed(
+                  SecureRandom.SecureRandom,
+                  SecureRandom.make((size) => new Uint8Array(size)),
+                ),
+                Layer.succeed(
+                  ThreadTriageOutboxStore,
+                  makeThreadTriageOutboxStore(() => Effect.void),
+                ),
+                Layer.succeed(
+                  EnvironmentThreads.EnvironmentThreads,
+                  EnvironmentThreads.EnvironmentThreads.of({
+                    changes: () => Stream.die("unused"),
+                    loadEarlier: () => Effect.die("unused"),
+                    reconcilePendingWork: () => Effect.void,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
         const commands = createThreadEnvironmentAtoms(
           runtime,
           () => snapshot,
-          () => status,
           () => history,
         );
-        const registry = AtomRegistry.make();
-        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
         const visible = commands.snapshotAtom(environmentId);
 
         const blocker = yield* Effect.forkChild(Effect.exit(commands.unpin.run(registry, target)), {

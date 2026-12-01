@@ -1,12 +1,38 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { VisitThreadInput } from "../operations/commands.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentSessions from "./environmentSessions.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
+import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { claimThreadOpen } from "./threadSearch.ts";
-import { createThreadVisitTracker, VISIT_DISPATCH_THROTTLE_MS } from "./threadVisits.ts";
+import {
+  createThreadVisitTracker,
+  layer,
+  ThreadViewing,
+  ThreadVisits,
+  VISIT_DISPATCH_THROTTLE_MS,
+} from "./threadVisits.ts";
 
 const environmentId = EnvironmentId.make("env-visits");
 
@@ -477,3 +503,74 @@ it("sends a fresh open when returning to a thread within the ten-minute dedupe w
     { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
   ]);
 });
+
+effectIt.effect("tracks a thread as a service only while it is viewed", () =>
+  Effect.gen(function* () {
+    const commands = yield* Queue.unbounded<OrchestrationV2Command>();
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: new BearerConnectionTarget({ environmentId, label: "Test", connectionId: "test" }),
+      state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+              Queue.offer(commands, command).pipe(Effect.as({ sequence: 1 })),
+          },
+        } as unknown as RpcSession),
+      ),
+    } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const viewing = yield* SubscriptionRef.make(false);
+    // The socket connects after the cached shell is already showing.
+    const transport = yield* SubscriptionRef.make(Option.none<RpcSession>());
+    const thread = { ...v2ThreadShell, id: ThreadId.make("thread-service") };
+    const shell: EnvironmentShellState = {
+      ...EMPTY_SHELL_STATE,
+      status: "live",
+      snapshot: Option.some({ ...v2ShellSnapshot, threads: [thread] }),
+    };
+    const visits = yield* ThreadVisits.pipe(
+      Effect.provide(
+        layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentShells.EnvironmentShells, {
+                changes: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
+              }),
+              Layer.succeed(EnvironmentSessions.EnvironmentSessions, {
+                sessionGeneration: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),
+                transportSession: () => SubscriptionRef.changes(transport),
+              } as unknown as EnvironmentSessions.EnvironmentSessions["Service"]),
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+                run: (_environmentId, effect) =>
+                  Effect.provideService(
+                    effect,
+                    EnvironmentSupervisor.EnvironmentSupervisor,
+                    supervisor,
+                  ),
+              } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+              Layer.succeed(
+                SecureRandom.SecureRandom,
+                SecureRandom.make((size) => new Uint8Array(size).fill(7)),
+              ),
+              Layer.succeed(ThreadViewing, { changes: SubscriptionRef.changes(viewing) }),
+            ),
+          ),
+        ),
+      ),
+    );
+    yield* visits.track({ environmentId, threadId: thread.id }).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    expect(yield* Queue.size(commands)).toBe(0);
+
+    yield* SubscriptionRef.set(viewing, true);
+    yield* Effect.yieldNow;
+    expect(yield* Queue.size(commands)).toBe(0);
+
+    yield* SubscriptionRef.set(transport, Option.some({} as RpcSession));
+    expect(yield* Queue.take(commands)).toMatchObject({
+      type: "thread.visit",
+      threadId: thread.id,
+      opened: true,
+    });
+  }),
+);
