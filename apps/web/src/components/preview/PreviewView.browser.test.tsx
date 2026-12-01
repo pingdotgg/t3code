@@ -347,14 +347,14 @@ describe("PreviewView", () => {
   it("reports a capture the chat's intake declines, and keeps that result past Copy path", async () => {
     setup();
     savedCapture("recording");
-    const writeText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockRejectedValueOnce(new Error("Clipboard write denied."))
-      .mockResolvedValue(undefined);
     await using _screen = await renderWithComposer({
       attachFilesToThread: async () => false,
       attachmentLimitFor: () => ({ maxBytes: 1024 }),
     });
+    using writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("Clipboard write denied."))
+      .mockResolvedValue(undefined);
     await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
 
@@ -378,7 +378,6 @@ describe("PreviewView", () => {
       .element(page.getByText("The chat isn't ready to accept input right now."))
       .toBeVisible();
     expect(writeText).toHaveBeenCalledWith("/artifacts/clip.webm");
-    writeText.mockRestore();
   });
 
   it("rejects a recording over the chat's file limit without reading it", async () => {

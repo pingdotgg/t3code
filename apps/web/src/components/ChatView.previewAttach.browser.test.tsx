@@ -133,11 +133,22 @@ vi.mock(import("~/browser/browserRecording"), async (original) => ({
   stopBrowserRecording: desktop.stopBrowserRecording,
 }));
 
+// The vi.mock factories read this shared state, so each test starts from a clean copy.
+function setup(recordingRuntimeTabId: string | null = null) {
+  desktop.preview.captureScreenshot.mockReset();
+  desktop.preview.readArtifact.mockReset();
+  desktop.preview.revealArtifact.mockClear();
+  desktop.stopBrowserRecording.mockReset();
+  desktop.recordingRuntimeTabId = recordingRuntimeTabId;
+  desktop.compression = null;
+}
+
 async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   // Wide enough for the docked right panel, as on a desktop window.
   await page.viewport(1600, 1000);
+  await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
-  const environment = installFakeEnvironment(threads, { acceptCommands: true });
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -146,12 +157,13 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
   );
   await router.load();
-  const app = await render(<AppRoot router={router} />, { router: false });
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
-  return { environment, router, app, threads };
+  // Unmounts the app, then the fake environment, as the tests' own bindings did.
+  return { app: stack.move(), router, threads };
 }
 
 const draftOf = (threadId: string) =>
@@ -189,9 +201,8 @@ async function saveCapture(kind: "screenshot" | "recording") {
 it.each(["screenshot", "recording"] as const)(
   "Attach to chat stages a saved %s in the open thread's composer",
   async (kind) => {
-    desktop.recordingRuntimeTabId = kind === "recording" ? "recording" : null;
-    const { environment, app, threads } = await openThreadWithBrowser([`thread-attach-${kind}`]);
-    using _environment = environment;
+    setup(kind === "recording" ? "recording" : null);
+    const { app, threads } = await openThreadWithBrowser([`thread-attach-${kind}`]);
     await using _app = app;
     const artifact = await saveCapture(kind);
 
@@ -210,12 +221,11 @@ it.each(["screenshot", "recording"] as const)(
 );
 
 it("Attach to chat leaves another thread's composer alone when the chat changes mid-read", async () => {
-  desktop.recordingRuntimeTabId = null;
-  const { environment, router, app, threads } = await openThreadWithBrowser([
+  setup();
+  const { router, app, threads } = await openThreadWithBrowser([
     "thread-capture-origin",
     "thread-capture-elsewhere",
   ]);
-  using _environment = environment;
   await using _app = app;
   await saveCapture("screenshot");
   let finishRead!: (bytes: Uint8Array) => void;
@@ -238,12 +248,11 @@ it("Attach to chat leaves another thread's composer alone when the chat changes 
 });
 
 it("a screenshot whose intake finishes after a chat switch leaves that chat's caret alone", async () => {
-  desktop.recordingRuntimeTabId = null;
-  const { environment, router, app, threads } = await openThreadWithBrowser([
+  setup();
+  const { router, app, threads } = await openThreadWithBrowser([
     "thread-focus-origin",
     "thread-focus-elsewhere",
   ]);
-  using _environment = environment;
   await using _app = app;
   await saveCapture("screenshot");
   let releaseCompression!: () => void;
@@ -271,6 +280,44 @@ it("a screenshot whose intake finishes after a chat switch leaves that chat's ca
     await expect.element(editor).toHaveTextContent("Xhello");
     expect(draftOf(threads[1]!.id)?.images ?? []).toEqual([]);
   } finally {
+    // An early failure must not leave intake waiting on the gate.
+    releaseCompression();
     desktop.compression = null;
   }
+});
+
+it("a saved recording that restores an interrupted attachment counts as attached", async () => {
+  setup("recording");
+  const { app, threads } = await openThreadWithBrowser(["thread-reattach"]);
+  await using _app = app;
+  // An interrupted upload left a marker with this recording's name, type and size.
+  useComposerDraftStore.getState().addFiles(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), [
+    {
+      type: "file",
+      id: "marker-clip",
+      name: "clip.webm",
+      mimeType: "video/webm",
+      sizeBytes: 3,
+      file: null,
+    },
+  ]);
+  await saveCapture("recording");
+
+  await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+  await vi.waitFor(() => {
+    const files = draftOf(threads[0]!.id)?.files ?? [];
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ name: "clip.webm", mimeType: "video/webm" });
+    expect(files[0]!.file).not.toBeNull();
+    // The store gives the restored slot the new attachment's id and rewrites its references.
+    expect(files[0]!.id).not.toBe("marker-clip");
+  });
+  await expect.element(page.getByText("Unable to add to chat")).not.toBeInTheDocument();
+
+  // The same recording again duplicates the restored file, which the draft drops.
+  await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+  await expect
+    .element(page.getByText("The chat isn't ready to accept input right now."))
+    .toBeVisible();
+  expect(draftOf(threads[0]!.id)?.files).toHaveLength(1);
 });
