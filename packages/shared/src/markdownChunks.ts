@@ -963,7 +963,11 @@ function splitMarkdownBlocks(
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
-            isBodyLine[lineIndex] = ATX_HEADING.test(line) ? 2 : 1;
+            isBodyLine[lineIndex] = ATX_HEADING.test(line)
+              ? 2
+              : LIST_ITEM_START.test(line) || BLOCK_QUOTE.test(line) || THEMATIC_BREAK.test(line)
+                ? 3
+                : 1;
           }
         }
       }
@@ -1019,9 +1023,10 @@ function splitMarkdownBlocks(
       };
       for (let i = start; i < end; i++) {
         // A heading line always ends a paragraph, so its code spans cannot pair across it.
-        if (isBodyLine[i] === 2) flushBlock();
+        // A list item, quote or break starts its own block, though its text may run on.
+        if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
         if (isBodyLine[i]) block.push(sourceLines[i]!);
-        if (isBodyLine[i] !== 1) flushBlock();
+        if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
