@@ -105,7 +105,10 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
-  Omit<typeof EnvironmentOrchestrationThreadHistoryQuery.Type, "cursor" | "throughEntryId" | "view">
+  Omit<
+    typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
+    "cursor" | "throughEntryId" | "view" | "detach"
+  >
 >;
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
@@ -167,9 +170,9 @@ const layerManagement = Layer.unwrap(
       getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
       getThreadSnapshotWindow: (id, options) =>
         projections.getThreadSnapshotWindow(id, options).pipe(Effect.orDie),
-      getThreadHistoryPage: (id, cursor, throughEntryId, conversationOnly) =>
+      getThreadHistoryPage: (id, cursor, throughEntryId, conversationOnly, workMode) =>
         projections
-          .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly)
+          .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly, workMode)
           .pipe(Effect.orDie),
       getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
       getShellSnapshot: (options) => projections.getShellSnapshot(options).pipe(Effect.orDie),
