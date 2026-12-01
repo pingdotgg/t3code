@@ -2863,6 +2863,77 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
   await vi.waitFor(() => expect(frame()?.contentDocument?.querySelector("#opening")).toBeTruthy());
 });
 
+it("does not show a broken illustration when returning to an EPUB chapter before it reloads", async () => {
+  const file = await new JSZip()
+    .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+    .file(
+      "book.opf",
+      `<package><manifest>
+        <item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+        <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>
+        <item id="art" href="art.svg" media-type="image/svg+xml"/>
+      </manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>`,
+    )
+    .file("first.xhtml", '<html><body><img src="art.svg" alt="Cover art"/></body></html>')
+    .file("second.xhtml", "<html><body><p>Second chapter</p></body></html>")
+    .file(
+      "art.svg",
+      '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40"/></svg>',
+    )
+    .generateAsync({ type: "blob" });
+  const secondRendered = Promise.withResolvers<void>();
+  let firstReply: OfficeWorkerResult | undefined;
+  const PreviewWorker = Worker;
+  using _worker = stubGlobal(
+    "Worker",
+    class extends PreviewWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
+          if (event.data.type === "epub-page" && event.data.index === 0) firstReply ??= event.data;
+          if (event.data.type !== "epub-page" || event.data.index !== 1) return;
+          // The worker has replaced the previous chapter, but the reply has not reached React.
+          event.stopImmediatePropagation();
+          secondRendered.resolve();
+        });
+      }
+    },
+  );
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="illustrated.epub"
+      mimeType="application/epub+zip"
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  const frame = () => screen.container.querySelector("iframe");
+  const art = () => frame()?.contentDocument?.querySelector("img");
+  await vi.waitFor(() => expect(art()?.naturalWidth).toBe(60));
+
+  const postMessage = Worker.prototype.postMessage;
+  const held = Promise.withResolvers<[Worker, () => void]>();
+  using _hold = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+    this: Worker,
+    message: OfficeWorkerRequest,
+    options?: Transferable[] | StructuredSerializeOptions,
+  ) {
+    if (message.type === "epub-page" && message.index === 0)
+      return held.resolve([this, () => Reflect.apply(postMessage, this, [message, options])]);
+    Reflect.apply(postMessage, this, [message, options]);
+  });
+  await screen.getByRole("button", { name: "Next chapter" }).click();
+  await secondRendered.promise;
+  await screen.getByRole("button", { name: "Previous chapter" }).click();
+  const [worker, send] = await held.promise;
+  await act(async () => worker.dispatchEvent(new MessageEvent("message", { data: firstReply })));
+  await vi.waitFor(() => expect(!frame() || art()?.complete).toBe(true));
+  if (frame()) expect(art()?.naturalWidth).toBe(60);
+  expect(frame()).toBeNull();
+  send();
+  await vi.waitFor(() => expect(art()?.naturalWidth).toBe(60));
+});
+
 it("highlights EPUB narration cues during playback and pauses on chapter change", async () => {
   const sampleRate = 8_000;
   const pcm = new Uint8Array(44 + sampleRate * 2 * 8);
@@ -3033,6 +3104,7 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
             const page = await officeWorkerReply(worker, {
               type: "epub-page",
               index: result.first,
+              request: 1,
             });
             if (page.type !== "epub-page" || !("html" in page.result))
               throw new Error("Expected EPUB chapter");
