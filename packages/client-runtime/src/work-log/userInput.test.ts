@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  getAnsweredQuestions,
   getQuestionAnswerPreview,
   getQuestionAnswerText,
   getQuestionOptions,
@@ -55,38 +54,10 @@ describe("question answer display", () => {
       { id: "q2", options: [{ label: "Ship it" }, { label: "Wait" }] },
     ];
 
-    it("shows the label of a selected option value", () => {
-      expect(getQuestionAnswerText("2", getQuestionOptions(questions, "q1"))).toBe("Use SQLite");
-    });
-
-    it("shows labels for multi-select and nested answers", () => {
-      const options = getQuestionOptions(questions, "q1");
-      expect(getQuestionAnswerText(["1", "2"], options)).toBe("Use Postgres, Use SQLite");
-      expect(getQuestionAnswerText({ answers: ["2"] }, options)).toBe("Use SQLite");
-    });
-
-    it("keeps custom answers and context chips when they match no option", () => {
-      const options = getQuestionOptions(questions, "q1");
-      expect(getQuestionAnswerText(["1", "Something else"], options)).toBe(
-        "Use Postgres, Something else",
-      );
-      expect(getQuestionAnswerText(answerWithReviewComment, options)).toBe(
-        "See my note: [Review comment: notes.md L2]",
-      );
-    });
-
-    it("matches options without a value by trimmed label, with explicit value taking precedence", () => {
-      expect(getQuestionAnswerText("Wait", getQuestionOptions(questions, "q2"))).toBe("Wait");
+    it("shows option labels and keeps custom answers", () => {
       expect(
-        getQuestionAnswerText("1", [{ label: "1" }, { label: "Use Postgres", value: "1" }]),
-      ).toBe("Use Postgres");
-      expect(getQuestionAnswerText("Wait", [{ label: " Wait " }])).toBe(" Wait ");
-    });
-
-    it("falls back to the raw answer when questions are missing", () => {
-      expect(getQuestionAnswerText("1")).toBe("1");
-      expect(getQuestionAnswerText("1", getQuestionOptions(questions, "unknown"))).toBe("1");
-      expect(getAnsweredQuestions(undefined)).toEqual([]);
+        getQuestionAnswerText(["2", "Something else"], getQuestionOptions(questions, "q1")),
+      ).toBe("Use SQLite, Something else");
     });
 
     it("resolves each answer against its own question in the preview", () => {

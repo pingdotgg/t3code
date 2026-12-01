@@ -30,22 +30,10 @@ export function getQuestionOptions(
   return questions.find((question) => question.id === questionId)?.options ?? [];
 }
 
-// Match submitted option values using the same precedence as pendingUserInput:
-// exact provider `value` first, then trimmed `label` for valueless options.
-function findMatchingOption(options: QuestionOptions, value: string) {
-  const byValue = options.find((candidate) => candidate.value === value);
-  if (byValue) return byValue;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  return options.find(
-    (candidate) => candidate.value === undefined && candidate.label.trim() === trimmed,
-  );
-}
-
 // Some providers submit opaque option values (e.g. "1"), so show the option's label instead.
 export function getQuestionAnswerText(value: unknown, options: QuestionOptions = []): string {
   if (typeof value === "string") {
-    const option = findMatchingOption(options, value);
+    const option = options.find((candidate) => candidate.value === value);
     // Answers holding context chips are stored in provider form.
     return option ? option.label : composerContextProviderTextForDisplay(value);
   }
