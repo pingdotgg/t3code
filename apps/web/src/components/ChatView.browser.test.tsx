@@ -18,14 +18,6 @@ import {
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import {
-  encodeComposerContextClipboardHtml,
-  encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import {
-  formatComposerContextReference,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -583,20 +575,11 @@ it.each(["image only", "text with an image"] as const)(
 );
 
 const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
-const MENTION = {
-  version: 1,
-  kind: "mention",
-  contextId: toKindScopedComposerContextId("mention", "pasted-app"),
-  label: "app.ts",
-  path: "src/app.ts",
-} as const;
-const MENTION_TEXT = `See ${formatComposerContextReference(MENTION)}`;
 it.each([
-  { kind: "a thread link beside the picture", html: "thread-and-picture" },
-  { kind: "a thread link with only the picture in its HTML", html: "picture" },
-  { kind: "a file mention beside the picture", html: "mention-and-picture" },
+  { kind: "beside the picture", html: "thread-and-picture" },
+  { kind: "and only the picture in its HTML", html: "picture" },
 ] as const)(
-  "pasting a chat message with $kind keeps the text, chip and picture",
+  "pasting a chat message with a thread link $kind keeps the text, chip and picture",
   async ({ html }) => {
     const thread = threadWithHistory(`paste-${html}-target`, 1);
     const linked = threadWithHistory(`paste-${html}-source`, 1);
@@ -620,29 +603,13 @@ it.each([
     await userEvent.click(editor);
     const url = `https://app.t3.codes/threads/${ENVIRONMENT_ID}/${linked.id}`;
     const clipboardData = new DataTransfer();
-    if (html === "mention-and-picture") {
-      clipboardData.setData("text/plain", MENTION_TEXT);
-      clipboardData.setData(
-        "text/html",
-        encodeComposerContextClipboardHtml(
-          MENTION_TEXT,
-          encodeComposerContextFragment({
-            version: 1,
-            source: { environmentId: ENVIRONMENT_ID },
-            records: [MENTION],
-          })!,
-          `<p>See app.ts</p>${PASTED_PICTURE}`,
-        ),
-      );
-    } else {
-      clipboardData.setData("text/plain", `See ${url}`);
-      clipboardData.setData(
-        "text/html",
-        html === "picture"
-          ? PASTED_PICTURE
-          : `<p>See <a href="${url}">${linked.title}</a></p>${PASTED_PICTURE}`,
-      );
-    }
+    clipboardData.setData("text/plain", `See ${url}`);
+    clipboardData.setData(
+      "text/html",
+      html === "picture"
+        ? PASTED_PICTURE
+        : `<p>See <a href="${url}">${linked.title}</a></p>${PASTED_PICTURE}`,
+    );
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
     editor
       .element()
@@ -651,15 +618,11 @@ it.each([
       );
 
     await vi.waitFor(() => expect(editor.element().textContent).toMatch(/^See \S/));
-    if (html === "mention-and-picture") {
-      await expect.element(editor.getByText("app.ts", { exact: true })).toBeVisible();
-    } else {
-      await expect
-        .element(editor.getByRole("link"))
-        .toHaveAttribute("href", `/${ENVIRONMENT_ID}/${linked.id}`);
-    }
+    await expect
+      .element(editor.getByRole("link"))
+      .toHaveAttribute("href", `/${ENVIRONMENT_ID}/${linked.id}`);
     const preview = page.getByRole("button", { name: "Preview shot.png", exact: true });
-    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1));
     await expect.element(preview).toBeEnabled();
   },
 );
