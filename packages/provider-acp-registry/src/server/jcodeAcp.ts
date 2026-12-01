@@ -147,6 +147,10 @@ const JcodeSubagent = Schema.Struct({
   toolName: OptionalText,
   childSessionId: OptionalText,
   parentToolCallId: OptionalText,
+  progress: OptionalText,
+  todoProgress: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ completed: Schema.Number, total: Schema.Number })),
+  ),
 });
 
 function jcodeSubagentUpdate(
@@ -154,6 +158,11 @@ function jcodeSubagentUpdate(
   previous?: AcpAdapterV2SubagentUpdate,
 ): AcpAdapterV2SubagentUpdate {
   const title = notice.title ?? previous?.title ?? notice.toolName ?? null;
+  const detail = notice.progress?.trim();
+  const todos = notice.todoProgress
+    ? `${notice.todoProgress.completed}/${notice.todoProgress.total} todos`
+    : undefined;
+  const progress = detail && todos ? `${detail} (${todos})` : detail || todos;
   return {
     nativeTaskId: notice.subagentId,
     // A swarm worker reports no prompt; its task label is what it was asked to do.
@@ -163,6 +172,7 @@ function jcodeSubagentUpdate(
     status: notice.status,
     childSessionId: notice.childSessionId ?? null,
     result: (notice.status === "failed" ? notice.error : undefined) ?? notice.result ?? null,
+    ...(progress ? { progress } : {}),
   };
 }
 

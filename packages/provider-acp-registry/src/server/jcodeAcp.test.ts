@@ -223,6 +223,7 @@ describe("jcode ACP extension", () => {
             status: "running",
             childSessionId: "session_fox_123",
             result: null,
+            progress: "running cargo test (2/5 todos)",
           },
         },
       ]);

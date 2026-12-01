@@ -854,6 +854,8 @@ export interface AcpAdapterV2SubagentUpdate {
   readonly childSessionId: string | null;
   readonly result: string | null;
   readonly suppressNormalTool?: boolean;
+  /** What the subagent is doing now, shown while it runs or waits. */
+  readonly progress?: string;
 }
 
 export interface AcpAdapterV2Options {
@@ -2032,6 +2034,18 @@ function acpSubagentStatusIsTerminal(status: OrchestrationV2Subagent["status"]):
     status === "cancelled" ||
     status === "idle"
   );
+}
+
+/** A running or idle subagent keeps its status line; an ended one drops it. */
+function withAcpSubagentProgress(
+  task: OrchestrationV2Subagent,
+  progress: string | undefined,
+): OrchestrationV2Subagent {
+  const { progress: _previous, ...rest } = task;
+  return progress !== undefined &&
+    (task.status === "idle" || !acpSubagentStatusIsTerminal(task.status))
+    ? { ...rest, progress }
+    : rest;
 }
 
 function acpSubagentStatusBlocksTurnSettlement(status: OrchestrationV2Subagent["status"]): boolean {
@@ -3917,30 +3931,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
           const taskStatus = update.status;
-          const task: OrchestrationV2Subagent = {
-            ...(existing?.task ?? {
-              id: nodeId,
-              threadId: context.input.threadId,
-              runId: context.input.runId,
-              parentNodeId: context.input.rootNodeId,
-              origin: "provider_native" as const,
-              createdBy: "agent" as const,
-              driver,
-              providerInstanceId: context.input.modelSelection.instanceId,
-              providerThreadId: null,
-              childThreadId,
-              nativeTaskRef: nativeItemRef,
-              prompt: update.prompt,
-              title: update.title,
-              result: null,
-              startedAt: now,
-            }),
-            model: update.model?.trim() || existing?.task.model || null,
-            status: taskStatus,
-            result: update.result ?? existing?.task.result ?? null,
-            completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
-            updatedAt: now,
-          };
+          const task: OrchestrationV2Subagent = withAcpSubagentProgress(
+            {
+              ...(existing?.task ?? {
+                id: nodeId,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                parentNodeId: context.input.rootNodeId,
+                origin: "provider_native" as const,
+                createdBy: "agent" as const,
+                driver,
+                providerInstanceId: context.input.modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: nativeItemRef,
+                prompt: update.prompt,
+                title: update.title,
+                result: null,
+                startedAt: now,
+              }),
+              model: update.model?.trim() || existing?.task.model || null,
+              status: taskStatus,
+              result: update.result ?? existing?.task.result ?? null,
+              completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+              updatedAt: now,
+            },
+            update.progress ?? existing?.task.progress,
+          );
           const subagent: ActiveAcpSubagent = existing ?? {
             task,
             childThreadId,
@@ -4142,6 +4159,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               providerInstanceId: context.input.modelSelection.instanceId,
               childThreadId,
               prompt: subagent.task.prompt,
+              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
               result,
             },
           });
@@ -7012,13 +7030,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? resultOverride
               : (subagent.task.result ?? (subagent.assistantText || null));
           const completedAt = acpSubagentStatusIsTerminal(status) ? now : null;
-          subagent.task = {
-            ...subagent.task,
-            status,
-            result,
-            completedAt,
-            updatedAt: now,
-          };
+          subagent.task = withAcpSubagentProgress(
+            { ...subagent.task, status, result, completedAt, updatedAt: now },
+            subagent.task.progress,
+          );
         });
 
         const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
@@ -7110,6 +7125,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               providerInstanceId: subagent.task.providerInstanceId,
               childThreadId: subagent.childThreadId,
               prompt: subagent.task.prompt,
+              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
               result,
             },
           });
@@ -7967,13 +7983,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return;
                     }
                     const carryover = yield* Ref.get(carryoverSubagents);
-                    const carried = carryover?.subagents.some(
+                    const carried = carryover?.subagents.find(
                       (subagent) =>
                         subagent.childSessionId === key ||
                         (subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)) ===
                           update.nativeTaskId,
                     );
-                    if (carryover === null || carried !== true) return;
+                    if (carryover === null || carried === undefined) return;
+                    carried.task = withAcpSubagentProgress(
+                      carried.task,
+                      update.progress ?? carried.task.progress,
+                    );
                     yield* updateCarryoverSubagentStatus(key, update.status, update.result, {
                       project:
                         carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
