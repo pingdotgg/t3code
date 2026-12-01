@@ -475,6 +475,7 @@ jobs:
       - name: Test
         env:
           DEBUG: vitest:browser:playwright,vitest:browser:pool,pw:browser,vite:deps
+          T3CODE_CI_BROWSER_SOCKET_TRACE: "1"
         run: |
           echo "Disk before tests:"
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
