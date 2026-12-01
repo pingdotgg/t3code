@@ -26,7 +26,10 @@ const registry = await vi.hoisted(async () =>
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
-  useAtomValue: (atom: Atom.Atom<unknown>) => registry.get(atom),
+  useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
+    const value = registry.get(atom);
+    return select === undefined ? value : select(value);
+  },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
 vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
