@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { Pressable } from "react-native";
 import { Chip } from "../../../components/ui/Chip";
 import { Menu } from "../../../components/ui/Menu";
@@ -17,7 +18,10 @@ export function ListFilterMenu(props: {
     <Menu
       title={props.accessibilityLabel}
       actions={props.actions}
-      onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
+      onPressAction={({ nativeEvent }) => {
+        void Haptics.selectionAsync();
+        props.onSelect(nativeEvent.event);
+      }}
     >
       <Pressable
         accessibilityRole="button"
