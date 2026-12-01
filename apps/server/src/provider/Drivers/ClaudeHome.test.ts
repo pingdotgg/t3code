@@ -146,4 +146,42 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  it.effect("turns the Artifact tools off only when the instance says so, below its own env", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+      const artifactVariable = (config: { artifacts?: boolean }, instance?: never, host = {}) =>
+        mergeClaudeProcessEnvironment({ homePath, enabled: true, ...config }, instance, host).pipe(
+          Effect.map((environment) => environment.CLAUDE_CODE_ARTIFACT),
+        );
+
+      expect(yield* artifactVariable({})).toBeUndefined();
+      expect(yield* artifactVariable({ artifacts: true })).toBeUndefined();
+      expect(
+        yield* artifactVariable({ artifacts: true }, undefined, { CLAUDE_CODE_ARTIFACT: "1" }),
+      ).toBe("1");
+      expect(yield* artifactVariable({ artifacts: false })).toBe("0");
+      expect(
+        yield* artifactVariable({ artifacts: false }, undefined, { CLAUDE_CODE_ARTIFACT: "1" }),
+      ).toBe("0");
+      // A name that differs only in case is the same variable on Windows, so it must not survive next to ours.
+      const windowsHost = yield* mergeClaudeProcessEnvironment(
+        { homePath, enabled: true, artifacts: false },
+        undefined,
+        { Claude_Code_Artifact: "1" },
+      );
+      expect(
+        Object.keys(windowsHost).filter((name) => /^claude_code_artifact$/i.test(name)),
+      ).toEqual(["CLAUDE_CODE_ARTIFACT"]);
+      const instance = [{ name: "CLAUDE_CODE_ARTIFACT", value: "1", sensitive: false }];
+      expect(
+        (yield* mergeClaudeProcessEnvironment(
+          { homePath, enabled: true, artifacts: false },
+          instance,
+          {},
+        )).CLAUDE_CODE_ARTIFACT,
+      ).toBe("1");
+    }),
+  );
 });
