@@ -1,3 +1,4 @@
+import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -28,6 +29,15 @@ describe("the pane beside a run", () => {
       expect(activeWorkflowPaneTab(state)).toEqual(pullRequest);
     }
     expect(readWorkflowPane("nope", 0)).toEqual({});
+  });
+
+  it("reads back a web address subject longer than a short id", () => {
+    const url = { kind: "url", key: `https://example.com/?q=${"x".repeat(400)}` };
+    const raw: Record<string, unknown> = defaultParseSearch(
+      defaultStringifySearch(openWorkflowPaneTab({}, url)),
+    );
+    expect(readWorkflowPane(raw.pane, raw.tab)).toEqual({ pane: [url] });
+    expect(readWorkflowPane([{ kind: "issue", key: url.key }], undefined)).toEqual({});
   });
 
   it("opens a tab once, shows it, and closing one shows the tab beside it", () => {

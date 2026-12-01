@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
+import type { SidebarPointerSensor } from "../Sidebar.pointer";
 import { sidebarBotRow } from "../Sidebar.forkBots";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
@@ -56,6 +57,7 @@ export function ForkBotRowLayoutRow() {
     FORK_BOT_DEFAULT_STORED_LAYOUT,
   );
   const reset = () => saveBotLayout(resolveSidebarRowLayout({}, FORK_BOT_DEFAULT_STORED_LAYOUT));
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
   const target: ForkRowLayoutTarget = {
     stored,
@@ -74,7 +76,12 @@ export function ForkBotRowLayoutRow() {
         )
       }
       control={
-        <Dialog>
+        <Dialog
+          onOpenChange={(open) => {
+            // The editor stays mounted during the exit transition.
+            if (!open) sensorRef.current?.cancel();
+          }}
+        >
           <DialogTrigger
             render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
           >
@@ -94,7 +101,7 @@ export function ForkBotRowLayoutRow() {
             </DialogHeader>
             <DialogPanel>
               <ForkRowLayoutTargetContext value={target}>
-                <SidebarRowLayoutEditor />
+                <SidebarRowLayoutEditor sensorRef={sensorRef} />
               </ForkRowLayoutTargetContext>
             </DialogPanel>
             <DialogFooter variant="bare">
@@ -276,7 +283,6 @@ function BotRowsPreview(props: { readonly layout: SidebarRowLayout }) {
               onUnsettle={noop}
               onSnooze={noop}
               onUnsnooze={noop}
-              onPin={noop}
               onUnpin={noop}
               onAcknowledgeWoke={noop}
             />

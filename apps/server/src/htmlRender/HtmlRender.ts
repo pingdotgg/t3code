@@ -248,11 +248,10 @@ const HTML_COMMENT_CONTEXT = new RegExp(
   "gi",
 );
 
+// A path in text content between tags is visible text, never an image reference.
 const findLocalImages = (html: string) => {
-  const tags = html
-    .matchAll(HTML_COMMENT_CONTEXT)
-    .filter(([source, rawText]) => !rawText && /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source));
-  let tag = tags.next().value;
+  const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
+  let context = contexts.next().value;
   return Array.from(
     // Preserve raw text and quoted attributes; blank only comments without shifting offsets.
     html
@@ -267,9 +266,13 @@ const findLocalImages = (html: string) => {
     if (!span) return [];
     const [start, end] = span;
     const rawPath = html.slice(start, end);
-    while (tag && tag.index + tag[0].length <= start) tag = tags.next().value;
+    while (context && context.index + context[0].length <= start) context = contexts.next().value;
+    if (!context || start < context.index) return [];
+    const [source, rawText] = context;
     const path =
-      tag && start >= tag.index && end <= tag.index + tag[0].length
+      !rawText &&
+      /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source) &&
+      end <= context.index + source.length
         ? decodeHtmlAttribute(rawPath, true)
         : rawPath;
     return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
