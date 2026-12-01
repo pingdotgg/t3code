@@ -1352,6 +1352,7 @@ export default function DiffPanel({
                 if (!value) return;
                 selectBranchBaseRef(value === AUTOMATIC_BASE_REF ? null : value);
               }}
+              autoHighlight
             >
               <ComboboxTrigger
                 render={<Button variant="ghost-muted" size="xs" />}
