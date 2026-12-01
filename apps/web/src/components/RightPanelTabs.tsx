@@ -1644,10 +1644,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             radius="none"
             hideScrollbars
             scrollFade
-            className={cn(
-              "min-w-0 flex-1",
-              ownsDesktopTitleBar && tabScrollState.hasOverflow && "[-webkit-app-region:no-drag]",
-            )}
+            className="min-w-0 flex-1"
+            data-drag-region-clipped-no-drag={
+              ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
+            }
             data-right-panel-tab-list
             onKeyDown={(event) => {
               if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;
