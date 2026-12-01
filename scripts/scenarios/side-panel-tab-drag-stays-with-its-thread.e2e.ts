@@ -8,17 +8,8 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
-    const makeThread = (title: string) => {
-      const input = { project, title, messages: ["Start"] };
-      return t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-        if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-          throw error;
-        }
-        return t3.thread(input);
-      });
-    };
-    const first = await makeThread("First panel thread");
-    const second = await makeThread("Second panel thread");
+    const first = await t3.thread({ project, title: "First panel thread", messages: ["Start"] });
+    const second = await t3.thread({ project, title: "Second panel thread", messages: ["Start"] });
     await browser.setViewport({ width: 1440, height: 900 });
     await t3.open(first);
     const openTabs = async () => {
