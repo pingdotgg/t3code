@@ -32,7 +32,8 @@ const SIGNING_SECRET_NAME = "voice-access-signing-key";
 // The phone renews the URL while connected, on each connect and when the proxy answers 401; the
 // background upload keeps it while offline. Revoking the session that asked for it ends it at once.
 const ACCESS_TTL_MS = 24 * 60 * 60_000;
-const VOICE_API_PATH = /^\/v1\/(info|jobs\/[^/]+(\/(ack|retry|claim|send))?|live\/[^/]+)$/;
+// `cloud`: the voice service fetches the phone a token for gils-voice, see tools/voice-server.
+const VOICE_API_PATH = /^\/v1\/(info|cloud|jobs\/[^/]+(\/(ack|retry|claim|send))?|live\/[^/]+)$/;
 
 /** Written by the voice service at start; it only sends into the environment it names. */
 const VoiceLinkFile = Schema.Struct({

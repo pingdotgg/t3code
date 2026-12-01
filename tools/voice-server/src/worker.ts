@@ -4,6 +4,11 @@ export interface Transcriber {
   transcribe(job: Job): Promise<string>;
   /** How long a transcription may take at most before it counts as hung. */
   deadlineMillis?(job: Job): Promise<number>;
+  /**
+   * Only the cloud engine runs here: when it fails, another voice server (a host with whisper.cpp)
+   * may still do it, so the job fails at once and tells the phone to move it.
+   */
+  readonly cloudOnly?: boolean;
 }
 
 export interface ThreadSender {
@@ -156,14 +161,19 @@ export class Worker {
       transcript = withoutNoiseMarkers(await this.transcribeInTime(started));
     } catch (error) {
       const attempts = started.attempts + 1;
+      const elsewhere =
+        this.options.transcriber.cloudOnly === true && !(error instanceof UnclearRecordingError);
       const final =
-        error instanceof UnclearRecordingError || attempts >= MAX_TRANSCRIPTION_ATTEMPTS;
+        error instanceof UnclearRecordingError ||
+        elsewhere ||
+        attempts >= MAX_TRANSCRIPTION_ATTEMPTS;
       this.options.log?.(`transcription failed for ${job.id}: ${String(error)}`);
       await store.update(
         job.id,
         {
           status: final ? "failed" : "queued",
           attempts,
+          ...(elsewhere ? { elsewhere: true } : {}),
           lastError: error instanceof Error ? error.message : String(error),
           nextAttemptAt: this.now() + retryDelayMillis(attempts),
         },

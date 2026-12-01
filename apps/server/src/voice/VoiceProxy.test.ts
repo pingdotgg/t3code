@@ -122,6 +122,23 @@ describe("voice proxy", () => {
     ]);
   });
 
+  it("lets a signed-in phone ask the voice service for its cloud token", async () => {
+    const { handler, forwarded } = proxy();
+    await handler(
+      new Request(`${signedUrl}/v1/cloud`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"label":"Nils"}',
+      }),
+    );
+    expect(forwarded).toEqual([
+      expect.objectContaining({
+        url: "http://127.0.0.1:4791/v1/cloud",
+        body: '{"label":"Nils"}',
+      }),
+    ]);
+  });
+
   it("refuses tampered, expired, old and signed-out tokens and paths outside the voice API", async () => {
     const { handler, forwarded } = proxy();
     // 401, not 404: the phone retries and renews its URL instead of dropping the job.

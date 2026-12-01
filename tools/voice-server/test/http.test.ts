@@ -30,6 +30,10 @@ const server = createHttpServer({
   environmentId: "env-1",
   onJobCreated: () => (created += 1),
   warm: () => (warmed += 1),
+  cloudGrant: async (label) => ({
+    url: `https://cloud.example/d/token-for-${label}`,
+    expiresAt: 42,
+  }),
   live: {
     append: async (id, offset, bytes) => {
       const current = liveChunks.get(id) ?? "";
@@ -71,6 +75,21 @@ NodeTest.test("names the speaker the phone set", async () => {
     NodeAssert.equal(store.get(id)?.speaker, expected);
   }
   await Promise.all(cases.map(([id]) => store.remove(id)));
+});
+
+NodeTest.test("hands the phone a cloud token through this host", async () => {
+  const response = await fetch(`${base}/v1/cloud`, {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ label: "Nils" }),
+  });
+  NodeAssert.equal(response.status, 200);
+  NodeAssert.deepEqual(await response.json(), {
+    url: "https://cloud.example/d/token-for-Nils",
+    expiresAt: 42,
+  });
+  const unauthorized = await fetch(`${base}/v1/cloud`, { method: "POST" });
+  NodeAssert.equal(unauthorized.status, 401);
 });
 
 NodeTest.test("rejects requests without a valid token", async () => {

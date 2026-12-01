@@ -171,6 +171,10 @@ export class WhisperTranscriber implements Transcriber {
     this.progress = progress;
   }
 
+  get cloudOnly(): boolean {
+    return this.engines.every((engine) => engine.name === "cloud");
+  }
+
   async transcribe(job: Job): Promise<string> {
     const wav = this.store.workPath(job.id, "audio.wav");
     try {

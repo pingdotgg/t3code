@@ -1291,6 +1291,87 @@ describe("VoiceOutbox on a busy host", () => {
     expect(h.stored.get("voice-1")?.phase).toBe("failed");
   });
 
+  const viaCloud = (h: ReturnType<typeof harness>) =>
+    h.outbox.createHandoff({
+      environmentId: "cloud",
+      threadEnvironmentId: "env",
+      ownerKey: "owner",
+      threadId: "thread",
+      sendsThroughDraft: () => false,
+      readDraftText: () => "",
+      clearDraftText: () => {},
+    });
+
+  it("sends the cloud's words into the thread on its own computer", async () => {
+    const h = harness({ availableEnvironments: () => ["env"] });
+    const handoff = viaCloud(h);
+    handoff.recordingStarted("file:///cache/a.aac");
+    handoff.recordingFinished("file:///cache/a.aac", "send");
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({
+      environmentId: "cloud",
+      threadEnvironmentId: "env",
+    });
+    expect(h.host("cloud").client.enqueueUpload).toHaveBeenCalled();
+
+    h.host("cloud").jobs.set("voice-1", h.done("hallo", { mode: "draft" }));
+    await h.outbox.poll();
+    expect(h.sendToThread).toHaveBeenCalledWith({
+      id: "voice-1",
+      environmentId: "env",
+      threadId: "thread",
+      text: "[Voice message]\n\nhallo",
+      steers: false,
+    });
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("moves a recording the cloud gave up on to a computer at once", async () => {
+    const h = harness({ availableEnvironments: () => ["env", "other"] });
+    const handoff = viaCloud(h);
+    handoff.recordingStarted("file:///cache/a.aac");
+    handoff.recordingFinished("file:///cache/a.aac", "send");
+    await h.outbox.poll();
+    const capReached = { status: "failed", lastError: "Today's minutes are used up." } as const;
+    h.host("cloud").jobs.set(
+      "voice-1",
+      h.queued({ ...capReached, mode: "draft", elsewhere: true }),
+    );
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({
+      environmentId: "env",
+      threadEnvironmentId: "env",
+      phase: "uploading",
+      triedEnvironmentIds: ["cloud"],
+    });
+    expect(h.client.enqueueUpload).toHaveBeenCalled();
+
+    // A computer without whisper of its own passes it on too, until one with it is left.
+    h.jobs.set("voice-1", h.queued({ ...capReached, mode: "draft", elsewhere: true }));
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ environmentId: "other", phase: "uploading" });
+
+    h.host("other").jobs.set("voice-1", h.done("vom PC", { mode: "draft" }));
+    await h.outbox.poll();
+    expect(h.sendToThread).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: "env", text: "[Voice message]\n\nvom PC" }),
+    );
+  });
+
+  it("fails a recording the cloud gave up on when no computer is left", async () => {
+    const h = harness({ availableEnvironments: () => [] });
+    const handoff = viaCloud(h);
+    handoff.recordingStarted("file:///cache/a.aac");
+    handoff.recordingFinished("file:///cache/a.aac", "draft");
+    await h.outbox.poll();
+    h.host("cloud").jobs.set(
+      "voice-1",
+      h.queued({ status: "failed", lastError: "Used up.", mode: "draft", elsewhere: true }),
+    );
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ environmentId: "cloud", phase: "failed" });
+  });
+
   it("gives every host one turn", async () => {
     const time = clock();
     const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
