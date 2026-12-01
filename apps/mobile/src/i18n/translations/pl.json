@@ -10844,16 +10844,16 @@
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
   "1cd0a32c541d9d2c": [
-    "After you stop, ",
+    "Po zatrzymaniu ",
     ["environment"],
-    " sends your recording to your endpoint at ",
+    " wysyła Twoje nagranie do Twojego punktu końcowego pod adresem ",
     ["host"],
     "."
   ],
   "046dac7dee3b9d87": [
-    "After you stop, ",
+    "Po zatrzymaniu ",
     ["environment"],
-    " sends your recording to the custom endpoint configured on it."
+    " wysyła Twoje nagranie do skonfigurowanego na nim niestandardowego punktu końcowego."
   ],
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
