@@ -13,6 +13,7 @@ import { dayIn } from "../money.ts";
 import { endOfDay, ownerZone } from "../recordRows.ts";
 import { orgOwner } from "../toolNames.ts";
 import {
+  bankListToBe,
   bankStates,
   directionOf,
   ensureBankList,
@@ -159,7 +160,7 @@ const existingEntry = Effect.fn("KinBankAlerts.existing")(function* (
   alert: BankAlert,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const def = yield* findBankList(orgId);
+  const def = yield* bankListToBe(orgId);
   if (def === undefined) return undefined;
   const [own] = yield* sql<{ recordId: string }>`SELECT record_id AS "recordId" FROM kin_records
     WHERE org_id = ${orgId} AND register_id = ${def.id} AND origin_key = ${alertOriginKey(sender, alert)}`;

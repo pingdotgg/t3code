@@ -51,6 +51,7 @@ import {
   checkWatch,
   encodeDefinition,
   type FieldDef,
+  isBankRegister,
   isUnissuedDraft,
   listDef,
   openCounts,
@@ -115,7 +116,7 @@ export const updateList = Effect.fn("KinMoney.updateList")(function* (
     Effect.gen(function* () {
       yield* theOwner(people, input.orgId);
       if (input.team === true) {
-        const reserved = teamListRefusal(input.list, input.list);
+        const reserved = teamListRefusal(input.list, false);
         if (reserved !== undefined) return yield* reserved;
       }
       const def = yield* listDef(input.orgId, input.list);
@@ -153,7 +154,11 @@ export const updateList = Effect.fn("KinMoney.updateList")(function* (
             : null;
       const name = input.name ?? def.name;
       if ((input.team ?? def.team) === true) {
-        const refused = teamListRefusal(def.id, name, def.sensitive);
+        const refused = teamListRefusal(
+          def.id,
+          yield* isBankRegister(input.orgId, def.id),
+          def.sensitive,
+        );
         if (refused !== undefined) return yield* refused;
       }
       const team = teamListChange(def, input.team, now);

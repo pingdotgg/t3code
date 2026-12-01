@@ -220,9 +220,10 @@ export const listSectionsRefusal = Effect.fn("KinShell.listSectionsRefusal")(fun
     id: string;
     name: string;
     payments: number | null;
+    bankRegister: number;
     archivedAt: number | null;
   }>`SELECT register_id AS id, name, archived_at AS "archivedAt",
-      json_extract(definition_json, '$.payments') AS payments
+      json_extract(definition_json, '$.payments') AS payments, bank_register AS "bankRegister"
     FROM kin_registers WHERE org_id = ${orgId} AND built_in = 0
       AND register_id IN ${sql.in(lists)} ORDER BY register_id`;
   for (const id of lists) {

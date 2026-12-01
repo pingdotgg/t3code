@@ -55,13 +55,12 @@ const NOT_LISTS = [
 ];
 
 /**
- * `r` is a bank row: Kin's own register, or the owner's list by that name that Kin adopted as it
- * (`findBankList`). The bank stays the owner's however the register came to be.
+ * `r` is a bank row: in Kin's own register, or the list Kin marked as the bank when it adopted it
+ * (`ensureBankList`). The bank stays the owner's however it is named; a name is just a name.
  */
 const bankRow = (sql: SqlClient.SqlClient) =>
   sql`(r.register_id = 'bank_transactions' OR EXISTS (SELECT 1 FROM kin_registers bk
-    WHERE bk.org_id = r.org_id AND bk.register_id = r.register_id AND bk.built_in = 0
-      AND lower(trim(bk.name)) = 'bank transactions'))`;
+    WHERE bk.org_id = r.org_id AND bk.register_id = r.register_id AND bk.bank_register = 1))`;
 
 /** A place the owner switched on for this person (`kin_people.sees_*`). */
 const placeOn = (
@@ -205,7 +204,7 @@ const teamListRow = (sql: SqlClient.SqlClient, personId: KinPersonId | Statement
 const teamRegister = (sql: SqlClient.SqlClient) =>
   sql`(g.built_in = 0 AND json_type(g.definition_json, '$.team') = 'true'
     AND g.register_id NOT IN ${sql.in(TEAM_LIST_RESERVED)}
-    AND lower(trim(g.name)) <> 'bank transactions'
+    AND g.bank_register = 0
     AND json_type(g.definition_json, '$.sensitive') = 'false'
     AND json_type(g.definition_json, '$.teamSince') = 'integer'
     AND json_extract(g.definition_json, '$.teamSince') >= 0)`;

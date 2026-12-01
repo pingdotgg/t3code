@@ -2277,6 +2277,7 @@ it.effect(
     Effect.gen(function* () {
       yield* seedWhoSees();
       const sql = yield* SqlClient.SqlClient;
+      // Only named like the bank: Kin's own list is the marked one, so this is an ordinary list.
       yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
       VALUES (${orgId}, 'statement_book', 'Bank transactions', 'BKS', 0)`;
       yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
@@ -2288,8 +2289,8 @@ it.effect(
           Effect.map(({ hits }) => hits.map((hit) => hit.key)),
         );
       yield* turn("owner");
-      for (const key of ["BNK-16", "BKS-1"])
-        expect.soft(yield* agentKeys(key), `owner's agent ${key}`).not.toContain(key);
+      expect.soft(yield* agentKeys("BNK-16"), "owner's agent").not.toContain("BNK-16");
+      expect.soft((yield* agentKeys("BKS-1"))[0], "same name, not the bank").toBe("BKS-1");
       // Kin's own list keeps its id when the owner renames it.
       yield* sql`UPDATE kin_registers SET name = 'Statement lines', archived_at = NULL
       WHERE org_id = ${orgId} AND register_id = 'bank_transactions'`;

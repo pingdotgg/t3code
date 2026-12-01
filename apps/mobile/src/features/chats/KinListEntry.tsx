@@ -551,7 +551,7 @@ export function KinListEntryBody(
         <ListSection>
           <ListRowLayout icon="person.2" label={whoSees.line} />
         </ListSection>
-      ) : ownerLevel && item.list !== "bank_transactions" ? (
+      ) : ownerLevel && view.can.share ? (
         <ListSection>
           <KinWorkShareRow
             environmentId={environmentId}

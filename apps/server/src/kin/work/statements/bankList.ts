@@ -69,14 +69,48 @@ const definition = (currency: string): StoredDefinition => ({
 });
 const PREFIXES = ["BNK", "BTX", "BANK", "BKTX"];
 
-/** The owner's own list called Bank transactions, or Kin's; read only, so it may be neither yet. */
+/**
+ * The company's bank register: the list Kin marked as it (`ensureBankList`), else Kin's own id.
+ * Read only, so there may be none yet. Its name is just a name: renamed, it is still the bank.
+ */
 export const findBankList = Effect.fn("KinBankList.find")(function* (orgId: KinOrgId) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
     WHERE org_id = ${orgId} AND built_in = 0
-      AND (register_id = ${BANK_LIST_ID} OR lower(trim(name)) = 'bank transactions')
-    ORDER BY archived_at IS NOT NULL, register_id = ${BANK_LIST_ID} DESC, register_id LIMIT 1`;
+      AND (bank_register = 1 OR register_id = ${BANK_LIST_ID})
+    ORDER BY bank_register DESC LIMIT 1`;
   return row === undefined ? undefined : yield* listDef(orgId, row.id);
+});
+
+/**
+ * With nothing marked yet, the owner's own list by the bank's name that Kin takes as it: live
+ * before archived, then id order. A team list is the team's, so never taken. Only
+ * `ensureBankList` asks, and marks what it takes.
+ */
+const adoptable = Effect.fn("KinBankList.adoptable")(function* (orgId: KinOrgId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
+    WHERE org_id = ${orgId} AND built_in = 0 AND lower(trim(name)) = 'bank transactions'
+      AND json_type(definition_json, '$.team') IS NOT 'true'
+    ORDER BY archived_at IS NOT NULL, register_id LIMIT 1`;
+  return row === undefined ? undefined : yield* listDef(orgId, row.id);
+});
+
+/**
+ * The list Kin's next bank row goes to: the bank register, else the one `ensureBankList` would
+ * adopt. Read only, for spotting rows an import already holds before Kin writes any.
+ */
+export const bankListToBe = Effect.fn("KinBankList.toBe")(function* (orgId: KinOrgId) {
+  return (yield* findBankList(orgId)) ?? (yield* adoptable(orgId));
+});
+
+/** Kin takes `id` as the bank register; a company has one, and nothing takes the mark back. */
+const markBank = Effect.fn("KinBankList.mark")(function* (orgId: KinOrgId, id: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE kin_registers SET bank_register = 1
+    WHERE org_id = ${orgId} AND register_id = ${id} AND bank_register = 0
+      AND NOT EXISTS (SELECT 1 FROM kin_registers m
+        WHERE m.org_id = ${orgId} AND m.bank_register = 1)`;
 });
 
 const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;
@@ -96,7 +130,8 @@ export const ensureBankList = Effect.fn("KinBankList.ensure")(function* (
   now: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const found = yield* findBankList(orgId);
+  const found = yield* bankListToBe(orgId);
+  if (found !== undefined) yield* markBank(orgId, found.id);
   if (found === undefined) {
     const taken = yield* sql<{ prefix: string }>`SELECT key_prefix AS prefix FROM kin_registers
       WHERE org_id = ${orgId} ORDER BY key_prefix`;
@@ -112,6 +147,7 @@ export const ensureBankList = Effect.fn("KinBankList.ensure")(function* (
       },
       now,
     );
+    yield* markBank(orgId, BANK_LIST_ID);
     return (yield* listDef(orgId, BANK_LIST_ID))!;
   }
   const fields = FIELDS.filter((one) => !found.fields.some((existing) => existing.key === one.key));

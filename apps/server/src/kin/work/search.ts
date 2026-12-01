@@ -281,7 +281,7 @@ export const search = Effect.fn("KinSearch.search")(function* (
             !allKeys ||
             row.registerId === "deals" ||
             row.registerId === "bank_transactions" ||
-            row.name?.trim().toLowerCase() === "bank transactions"
+            row.bankRegister === 1
           )
             return false;
           const section = sectionOfRegister(row) ?? sectionOfList(row.id);
