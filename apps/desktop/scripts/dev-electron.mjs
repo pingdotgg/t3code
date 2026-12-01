@@ -97,7 +97,8 @@ function killChildTreeByPid(pid, signal) {
 }
 
 function cleanupStaleDevApps() {
-  if (hostPlatform === "win32") {
+  // Side-by-side dev windows (each with its own T3CODE_DESKTOP_USER_DATA_DIR) keep each other.
+  if (hostPlatform === "win32" || process.env.T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS === "1") {
     return;
   }
 
@@ -116,9 +117,11 @@ function startApp() {
     return;
   }
 
-  const electronArgs = remoteDebuggingPort
-    ? [`--remote-debugging-port=${remoteDebuggingPort}`]
-    : [];
+  const electronArgs = [
+    ...(remoteDebuggingPort ? [`--remote-debugging-port=${remoteDebuggingPort}`] : []),
+    // e.g. --use-mock-keychain, so a test instance never touches the login keychain.
+    ...(process.env.T3CODE_DESKTOP_EXTRA_ELECTRON_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []),
+  ];
   const launchArgs = devProtocolClient
     ? electronArgs
     : [...electronArgs, `--t3code-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
