@@ -76,6 +76,27 @@ export interface TaskFolderPlan {
   readonly trackedRepositories: ReadonlyArray<string>;
 }
 
+/**
+ * Refuses a plan that leaves out every tracked repository, so an agent's worktree does not
+ * start as a folder with none of them.
+ */
+export const requireSomeRepository = (
+  plan: TaskFolderPlan | null,
+): Effect.Effect<void, TaskFolderError> => {
+  if (plan === null || plan.repositories.length > 0 || plan.trackedRepositories.length === 0)
+    return Effect.void;
+  const tracked = plan.trackedRepositories.length;
+  return Effect.fail(
+    new TaskFolderError({
+      operation: "plan",
+      detail:
+        tracked > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them.`
+          : "None of the project's repositories can get a worktree, so the worktree would hold none of them.",
+    }),
+  );
+};
+
 interface TaskFolderRemoval {
   readonly removed: ReadonlyArray<string>;
   readonly kept: ReadonlyArray<{ readonly path: string; readonly reason: string }>;

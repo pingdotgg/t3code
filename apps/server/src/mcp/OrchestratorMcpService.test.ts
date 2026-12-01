@@ -2815,6 +2815,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.provide(
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(true),
+            childWorktreeRepositories: () => Effect.undefined,
           }),
         ),
         Layer.provide(
@@ -2922,6 +2923,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               isNonGitProject: () => Effect.succeed(true),
+              childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
             }),
           ),
           Layer.provide(
@@ -2945,11 +2947,10 @@ describe("OrchestratorMcpService provider resolution", () => {
             Result.isSuccess(result),
             `worktree isolation was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
           );
-          assert.equal(
-            (commands[0] as { workspaceStrategy?: { baseRef?: string } }).workspaceStrategy
-              ?.baseRef,
-            "feature/parent",
-          );
+          assert.deepInclude((commands[0] as { workspaceStrategy?: object }).workspaceStrategy, {
+            baseRef: "feature/parent",
+            repositories: [{ path: `${workspaceRoot}/a` }],
+          });
         }).pipe(Effect.provide(layerService));
       }),
   );
