@@ -95,6 +95,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
+  const focusBeforeOpenRef = useRef<HTMLElement | null>(null);
 
   // Both listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
@@ -127,6 +128,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       event.preventDefault();
       event.stopPropagation();
       onClose();
+      const focusBeforeOpen = focusBeforeOpenRef.current;
+      if (focusBeforeOpen?.isConnected) focusBeforeOpen.focus({ preventScroll: true });
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -187,6 +190,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     const active = document.activeElement;
     if (!drawer || !active || active === document.body || drawer.contains(active)) return;
+    // StrictMode replays this effect after focus has moved, so keep the first opener.
+    if (active instanceof HTMLElement && !focusBeforeOpenRef.current) {
+      focusBeforeOpenRef.current = active;
+    }
     if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
       return;
     }
