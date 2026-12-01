@@ -45,9 +45,9 @@ describe("useDisclosureMotion", () => {
     const feed = renderMotion(false);
     await feed.ready;
     await act(async () => feed.current().hold({ playing: false }));
-    await streamFrames(feed, 5);
+    await streamFrames(feed, 6);
     expect(feed.current().layout).toEqual({ playing: false });
-    await streamFrames(feed, 2);
+    await act(async () => vi.advanceTimersByTime(4));
     expect(feed.current().layout).toEqual({ playing: true });
     await streamFrames(feed, 15);
     expect(feed.current().layout).toBeNull();
@@ -58,7 +58,9 @@ describe("useDisclosureMotion", () => {
     const feed = renderMotion(false);
     await feed.ready;
     await act(async () => feed.current().hold({ playing: false }));
-    await act(async () => vi.advanceTimersByTime(40));
+    await act(async () => vi.advanceTimersByTime(16));
+    expect(feed.current().layout).toEqual({ playing: false });
+    await act(async () => vi.advanceTimersByTime(16));
     expect(feed.current().layout).toEqual({ playing: true });
     await feed.unmount();
   });
