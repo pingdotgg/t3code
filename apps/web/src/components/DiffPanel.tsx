@@ -908,18 +908,20 @@ export default function DiffPanel({
   };
   const renderImagePreview = (filePath: string) => {
     const absolutePath = workingTreeImagePath(filePath);
-    if (!routeThreadRef || !activeCwd || absolutePath === null) return null;
+    if (!panelThreadRef || !activeCwd || absolutePath === null) return null;
     const resource = workspaceAssetResource({
       kind: "workspace-file",
-      threadRef: routeThreadRef,
-      draft: false,
+      threadRef: panelThreadRef,
+      draft: routeThreadRef === null,
       workspaceRoot: activeCwd,
       absolutePath,
     });
-    return resource._tag === "workspace-file" || resource._tag === "media-file" ? (
+    return resource._tag === "workspace-file" ||
+      resource._tag === "media-file" ||
+      resource._tag === "draft-workspace-file" ? (
       <div className="flex justify-center p-3">
         <ChatMarkdownAssetImage
-          environmentId={routeThreadRef.environmentId}
+          environmentId={panelThreadRef.environmentId}
           resource={resource}
           alt={filePath}
           workspaceRoot={activeCwd}
