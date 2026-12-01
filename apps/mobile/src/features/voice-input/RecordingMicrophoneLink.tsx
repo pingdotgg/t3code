@@ -11,6 +11,7 @@ import type { VoiceRecordingMicrophone } from "./voiceInputSession";
 export function RecordingMicrophoneLink(props: {
   readonly microphone: VoiceRecordingMicrophone | null;
   readonly className?: string;
+  readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
   const label =
@@ -29,6 +30,7 @@ export function RecordingMicrophoneLink(props: {
       onPress={() => {
         const root = rootNavigationRef.getRootState();
         if (root && root.routes[root.index]?.name !== "SettingsVoice") {
+          props.onOpenSettings?.();
           rootNavigationRef.dispatch({ ...StackActions.push("SettingsVoice"), target: root.key });
         }
       }}

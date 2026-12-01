@@ -126,7 +126,11 @@ function EdgeDictationPill(props: {
             maxWidth: microphoneLinkWidth,
           }}
         >
-          <RecordingMicrophoneLink microphone={voice.microphone} className="h-9 px-3" />
+          <RecordingMicrophoneLink
+            microphone={voice.microphone}
+            className="h-9 px-3"
+            onOpenSettings={() => setExpanded(false)}
+          />
         </Animated.View>
       ) : null}
       <Animated.View
