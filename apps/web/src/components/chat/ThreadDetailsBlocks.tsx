@@ -269,9 +269,12 @@ const BlockGrip = memo(function BlockGrip(props: {
         {...attributes}
         {...listeners}
         aria-label={gt("Move {name}", { name: m(props.block.label) })}
+        // Marked sections start with a 24px row, so the grip matches that row's height.
         className={cn(
           "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
-          props.inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          props.inset === "section"
+            ? "start-0 top-2 group-has-[[data-thread-details-short-rows]]/block:h-6"
+            : "-start-2 top-0",
           isDragging && "opacity-100",
         )}
       >
