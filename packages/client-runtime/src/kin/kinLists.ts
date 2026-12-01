@@ -231,6 +231,7 @@ export const KIN_LISTS = {
     takeBackTitle: "Take this payment back?",
     takeBackDetail: "It stays in the history and stops counting. The entry is owed again.",
     left: "Still owed",
+    leftOnInvoice: "left on this invoice",
     received: "Received",
     paidInFull: "Paid in full",
     status: "Status",
@@ -1443,6 +1444,10 @@ export interface KinListEntryView {
   readonly balance: {
     readonly left: KinMoney;
     readonly leftText: string;
+    /** Whether what is left is owed; an invoice that owes nothing (a Draft) still takes payments. */
+    readonly owed: boolean;
+    /** "₹60,000.00 still owed", or "… left on this invoice" where it isn't owed. */
+    readonly leftCaption: string;
     readonly receivedText: string;
     /** "Received" on money owed to us, "Paid" on money we owe. */
     readonly receivedLabel: string;
@@ -1601,6 +1606,7 @@ export function kinListEntryView(
     item.balance === undefined || item.amount === undefined
       ? null
       : { minor: item.amount.minor - item.balance.minor, currency: item.amount.currency };
+  const leftOwed = item.list !== "invoices" || kinRecordOwes(item);
   const doneLabel = kinListStateLabel(def, "done");
   const suggested = kinSuggestion(item);
   // A suggestion is paid, issued or sent by nobody until it is kept (the host refuses each).
@@ -1635,6 +1641,8 @@ export function kinListEntryView(
         : {
             left: item.balance,
             leftText: kinMoneyText(item.balance, true),
+            owed: leftOwed,
+            leftCaption: `${kinMoneyText(item.balance, true)} ${leftWords(leftOwed)}`,
             receivedText: kinMoneyText(received, true),
             receivedLabel: item.list === "invoices" ? KIN_LISTS.received : KIN_LISTS.paidOut,
             settled: item.balance.minor === 0,
@@ -1813,10 +1821,15 @@ export interface KinPaymentDraft {
   readonly tds?: string;
 }
 
+/** What is left to record on an entry: owed, or only left on an invoice that owes nothing. */
+const leftWords = (owed: boolean) =>
+  owed ? KIN_LISTS.entry.left.toLowerCase() : KIN_LISTS.entry.leftOnInvoice;
+
 /** What was typed as a payment, or why it can't be recorded. */
 export function kinPaymentCheck(
   draft: KinPaymentDraft,
   left: KinMoney,
+  owed = true,
 ):
   | { readonly ok: true; readonly amount: KinMoney; readonly tds?: KinMoney }
   | { readonly ok: false; readonly problem: string } {
@@ -1834,7 +1847,7 @@ export function kinPaymentCheck(
   if (amount.minor + (tds?.minor ?? 0) > left.minor)
     return {
       ok: false,
-      problem: `That's more than the ${kinMoneyText(left, true)} still owed.`,
+      problem: `That's more than the ${kinMoneyText(left, true)} ${leftWords(owed)}.`,
     };
   if (!DAY.test(draft.paidOn)) return { ok: false, problem: "Pick the day it was received." };
   return tds === null ? { ok: true, amount } : { ok: true, amount, tds };

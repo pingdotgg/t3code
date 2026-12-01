@@ -1229,7 +1229,7 @@ function KinPaymentForm(props: KinWorkTarget & { readonly itemKey: KinRecordKey 
   );
   const paying = amountTyped ? draft : { ...draft, amount: kinPaymentStart(left, today).amount };
   const save = async () => {
-    const checked = kinPaymentCheck(paying, left);
+    const checked = kinPaymentCheck(paying, left, entry.balance?.owed);
     if (!checked.ok) return setProblem(checked.problem);
     setProblem(null);
     const saved = await changes.pay({
@@ -1261,7 +1261,7 @@ function KinPaymentForm(props: KinWorkTarget & { readonly itemKey: KinRecordKey 
           {item.title}
         </Text>
         <Text textRole="footnote" className="tabular-nums text-foreground-muted">
-          {`${entry.balance.leftText} ${KIN_LISTS.entry.left.toLowerCase()}`}
+          {entry.balance.leftCaption}
         </Text>
       </View>
       {shown === null ? null : <Notice message={shown} tone="danger" />}
