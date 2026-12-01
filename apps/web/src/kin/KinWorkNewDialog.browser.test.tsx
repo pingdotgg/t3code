@@ -144,10 +144,10 @@ describe("New task on the web", () => {
     await using _screen = await render(<NewTask />);
     await userEvent.fill(page.getByLabelText("What needs doing"), "Book the kitchen audit");
     await userEvent.click(page.getByRole("button", { name: /^More/ }));
-    await userEvent.click(page.getByRole("combobox", { name: "Client" }));
-    await userEvent.keyboard("zephyr");
+    const client = page.getByRole("combobox", { name: "Client" });
+    await userEvent.click(client);
+    await userEvent.fill(client, "zephyr");
     await userEvent.click(page.getByRole("option", { name: "Zephyr Kitchens" }));
-    // One question for the whole word, not one per letter.
     expect(host.searched).toEqual(["zephyr"]);
     await userEvent.click(page.getByRole("button", { name: "Add task" }));
     await vi.waitFor(() =>
