@@ -14,7 +14,7 @@ import {
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, Share, StyleSheet, useWindowDimensions } from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -43,6 +43,31 @@ import {
   enrichedModelReference,
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
+
+// Messages remount when a thread reopens or scrolls back into view, and these transforms parse the
+// whole message each time (up to ~90 ms for a long thread). Each is a function of the text alone.
+function cachedByText(transform: (markdown: string) => string) {
+  const results = new Map<string, string>();
+  return (markdown: string) => {
+    let result = results.get(markdown);
+    if (result === undefined) {
+      result = transform(markdown);
+      // Streaming messages pass through many texts; drop the oldest.
+      if (results.size >= 100) results.delete(results.keys().next().value!);
+      results.set(markdown, result);
+    }
+    return result;
+  };
+}
+const renderedMarkdown = cachedByText((markdown) =>
+  markdownWithTextDirection(markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)),
+);
+const inlineLinkedMarkdown = cachedByText((markdown) =>
+  markdownWithInlineFileLinks(markdownForNativeParsing(markdown), ENRICHED_INLINE_FILE_LINK_REGEX),
+);
+const tableBrokenMarkdown = cachedByText((markdown) =>
+  markdownWithTextDirection(markdownWithTableBreaks(markdown)),
+);
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
@@ -180,6 +205,35 @@ function enrichedStyle(
   };
 }
 
+// The library caches its normalized style by object identity, and every message in a feed asks
+// for the same style, so equal inputs share one object instead of a deep compare per mount.
+const sharedStyles = new Map<string, MarkdownStyle>();
+function sharedMarkdownStyle(
+  style: SelectableMarkdownTextProps["textStyle"],
+  textAlign: SelectableMarkdownTextProps["textAlign"],
+  dark: boolean,
+  fontScale: number,
+): MarkdownStyle {
+  const key = JSON.stringify([style, textAlign, dark, fontScale]);
+  let shared = sharedStyles.get(key);
+  if (!shared) {
+    const base = enrichedStyle(style, dark, fontScale);
+    shared = textAlign ? { ...base, paragraph: { ...base.paragraph, textAlign } } : base;
+    if (sharedStyles.size >= 16) sharedStyles.delete(sharedStyles.keys().next().value!);
+    sharedStyles.set(key, shared);
+  }
+  return shared;
+}
+
+/**
+ * Each mount asks Intl.PluralRules for 0-100 images to label "Copy {count} Image URLs". The
+ * polyfill's answers are cached (intl-polyfills), so asking once ahead keeps that off the first thread.
+ */
+export function prewarmMarkdownPlurals() {
+  const rules = new Intl.PluralRules();
+  for (let count = 0; count <= 100; count++) rules.select(count);
+}
+
 /**
  * Diagram and math fences, as web draws them, and code enriched-markdown cannot colour.
  * Diagrams and math stay native until the library reports them complete; fallback code keeps one block throughout.
@@ -271,22 +325,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   );
   const { markdown, fileHrefs } = useMemo(() => {
     if (!fileEmbedLabel) {
-      return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-        ),
-        fileHrefs: new Set<string>(),
-      };
+      return { markdown: renderedMarkdown(props.markdown), fileHrefs: new Set<string>() };
     }
-    const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
-      ENRICHED_INLINE_FILE_LINK_REGEX,
-    );
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    return {
-      ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
-    };
+    const files = markdownWithFileEmbeds(inlineLinkedMarkdown(props.markdown), fileEmbedLabel);
+    return { ...files, markdown: tableBrokenMarkdown(files.markdown) };
   }, [props.markdown, fileEmbedLabel]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
@@ -396,19 +438,18 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     };
   }, [props.contextClipboardFragment, props.markdown]);
   const { fontScale } = useWindowDimensions();
-  const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
-    return {
-      ...style,
-      paragraph: props.textAlign
-        ? { ...style.paragraph, textAlign: props.textAlign }
-        : style.paragraph,
-    };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  const baseMarkdownStyle = useMemo(
+    () =>
+      sharedMarkdownStyle(props.textStyle, props.textAlign, themeAppearance === "dark", fontScale),
+    [props.textStyle, props.textAlign, themeAppearance, fontScale],
+  );
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
-    () => ({ ...baseMarkdownStyle, linkVariants }),
+    () =>
+      Object.keys(linkVariants ?? {}).length === 0
+        ? baseMarkdownStyle
+        : { ...baseMarkdownStyle, linkVariants },
     [baseMarkdownStyle, linkVariants],
   );
   const renderers = {
@@ -452,64 +493,60 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         : undefined;
 
     return (
-      <View
-        style={{
+      <EnrichedMarkdownText
+        markdown={markdown}
+        markdownStyle={markdownStyle}
+        writingDirection={props.writingDirection}
+        onLinksChange={onLinksChange}
+        renderers={renderers}
+        resolveImageSource={resolveNativeImageSource}
+        onImagePress={
+          props.onImagePress || props.onLinkPress
+            ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
+            : undefined
+        }
+        linkRecognition={linkRecognition}
+        containerStyle={{
           flexShrink: 1,
           minWidth: 0,
           marginTop: props.marginTop,
           marginBottom: props.marginBottom,
         }}
-      >
-        <EnrichedMarkdownText
-          markdown={markdown}
-          markdownStyle={markdownStyle}
-          writingDirection={props.writingDirection}
-          onLinksChange={onLinksChange}
-          renderers={renderers}
-          resolveImageSource={resolveNativeImageSource}
-          onImagePress={
-            props.onImagePress || props.onLinkPress
-              ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
-              : undefined
-          }
-          linkRecognition={linkRecognition}
-          containerStyle={{ flexShrink: 1, minWidth: 0 }}
-          flavor="github"
-          selectable
-          contextMenuItems={
-            props.onCiteText
-              ? [
-                  {
-                    text: gt("Cite", { $context: "verb, quote selected text" }),
-                    icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
-                  },
-                ]
-              : undefined
-          }
-          selectionClipboard={selectionClipboard}
-          selectionMenuConfig={selectionMenuConfig}
-          selectionColor={props.textStyle.selectionColor}
-          selectionHandleColor={props.textStyle.selectionHandleColor}
-          md4cFlags={{
-            latexMath: mathRenderingEnabled,
-            hardSoftBreaks: props.preserveSoftBreaks ?? false,
-            admonitions: true,
-            preserveWindowsPaths: true,
-          }}
-          enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
-          onTaskListItemPress={props.onTaskListItemPress}
-          enableCodeBlockWrapToggle
-          spoilerOverlay="solid"
-          onLinkPress={
-            props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
-          }
-          onLinkLongPress={onLinkLongPress}
-          linkContextMenuItems={linkContextMenuItems}
-          linkPillContent={linkPillContent}
-          accessibilityLabels={accessibilityLabels}
-        />
-      </View>
+        flavor="github"
+        selectable
+        contextMenuItems={
+          props.onCiteText
+            ? [
+                {
+                  text: gt("Cite", { $context: "verb, quote selected text" }),
+                  icon: "quote.bubble",
+                  onPress: ({ text }) => props.onCiteText?.(text),
+                },
+              ]
+            : undefined
+        }
+        selectionClipboard={selectionClipboard}
+        selectionMenuConfig={selectionMenuConfig}
+        selectionColor={props.textStyle.selectionColor}
+        selectionHandleColor={props.textStyle.selectionHandleColor}
+        md4cFlags={{
+          latexMath: mathRenderingEnabled,
+          hardSoftBreaks: props.preserveSoftBreaks ?? false,
+          admonitions: true,
+          preserveWindowsPaths: true,
+        }}
+        enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
+        onTaskListItemPress={props.onTaskListItemPress}
+        enableCodeBlockWrapToggle
+        spoilerOverlay="solid"
+        onLinkPress={
+          props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
+        }
+        onLinkLongPress={onLinkLongPress}
+        linkContextMenuItems={linkContextMenuItems}
+        linkPillContent={linkPillContent}
+        accessibilityLabels={accessibilityLabels}
+      />
     );
   };
 

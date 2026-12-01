@@ -33,6 +33,8 @@ function AnswerFile(props: {
           cachePolicy="memory-disk"
           style={{ width: 160, height: 96 }}
           contentFit="contain"
+          // iOS otherwise memory-caches the full-size photo decode.
+          enforceEarlyResizing
         />
       ) : null}
       <Text className="text-sm text-foreground underline">{props.attachment.name}</Text>

@@ -67,6 +67,22 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
+  it.effect("uses the key read at launch, and creates one on first use when none was stored", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      Dpop.prewarmDpopProofKeyPair();
+      const created = yield* loadOrCreateDpopProofKeyPair();
+      expect(secureStore.has("t3code.cloud.dpop-proof-key")).toBe(true);
+
+      Dpop.prewarmDpopProofKeyPair();
+      yield* Effect.promise(() => Promise.resolve());
+      // The launch read already holds the key, so the load does not read storage again.
+      secureStore.clear();
+      const reused = yield* loadOrCreateDpopProofKeyPair();
+      expect(reused.privateJwk).toEqual(created.privateJwk);
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
+
   it.effect("rejects malformed persisted proof keys", () =>
     Effect.gen(function* () {
       secureStore.set("t3code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);

@@ -59,6 +59,21 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <T,>(props: {
+    data: ReadonlyArray<T>;
+    keyExtractor: (item: T) => string;
+    renderItem: (info: { item: T; index: number }) => ReactNode;
+    ListHeaderComponent?: ReactNode;
+  }) => (
+    <div>
+      {props.ListHeaderComponent}
+      {props.data.map((item, index) => (
+        <div key={props.keyExtractor(item)}>{props.renderItem({ item, index })}</div>
+      ))}
+    </div>
+  ),
+}));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -120,20 +135,20 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
 }));
 vi.mock("./new-task-flow-provider", () => ({
   useNewTaskFlow: () => ({
-    projectScopes: [
-      {
-        key: "app",
-        title: "app",
-        representative: regular,
-        projects: [regular],
-        projectRefs: [],
-        pinned: false,
-        archived: false,
-      },
-    ],
     selectedEnvironmentId: environmentId,
     setProject: harness.setProject,
   }),
+  useNewTaskProjectScopes: () => [
+    {
+      key: "app",
+      title: "app",
+      representative: regular,
+      projects: [regular],
+      projectRefs: [],
+      pinned: false,
+      archived: false,
+    },
+  ],
 }));
 
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";

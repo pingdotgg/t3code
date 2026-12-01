@@ -111,6 +111,7 @@ vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => 
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
 import {
+  createMediaVisibility,
   ThreadMarkdownVideo,
   ThreadMediaVisibleContext,
 } from "../features/threads/ThreadMarkdownVideo";
@@ -181,7 +182,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
                 resolvePlaybackUri={mocks.refresh}
               />
             ) : kind === "thread" ? (
-              <ThreadMediaVisibleContext value={visible}>
+              <ThreadMediaVisibleContext value={createMediaVisibility(visible)}>
                 <ThreadMarkdownVideo
                   source={{
                     type: "media",

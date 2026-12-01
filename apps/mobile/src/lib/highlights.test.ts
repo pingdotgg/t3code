@@ -3,12 +3,37 @@ import { pierreDark, pierreLight } from "@pierre/highlights/themes";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveHighlightLanguage } from "./highlightLanguage";
-import { highlightCode, highlightCommand, tokenizeCode, type HighlightedLines } from "./highlights";
+import {
+  colorRuns,
+  highlightCode,
+  highlightCommand,
+  tokenizeCode,
+  type HighlightedLines,
+} from "./highlights";
 
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("./highlights.testing");
   const highlights = createWasmHighlightsModule();
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
+});
+
+describe("colorRuns", () => {
+  it("joins tokens of one color, lets whitespace take any color, and keeps the text", () => {
+    const token = (content: string, color: string | null = null) => ({
+      content,
+      color,
+      fontStyle: null,
+    });
+    const lines = [
+      [token("  "), token("const", "#f00"), token(" "), token("a", "#0f0"), token("b", "#0f0")],
+      [token("x"), token("y")],
+    ];
+    expect(colorRuns(lines)).toEqual([
+      { content: "  const ", color: "#f00", start: 0 },
+      { content: "ab\n", color: "#0f0", start: 8 },
+      { content: "xy", color: null, start: 11 },
+    ]);
+  });
 });
 
 describe("highlightCode", () => {

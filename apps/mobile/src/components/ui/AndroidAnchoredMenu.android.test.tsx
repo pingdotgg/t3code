@@ -1,15 +1,23 @@
-import { act, createContext, type ReactNode } from "react";
+import { act, createContext, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+const mocks = vi.hoisted(() => ({
+  keyboardState: vi.fn(() => false),
+  hardwareBack: vi.fn(),
+  controlSizing: vi.fn(() => ({ scale: 1, menuWidth: 200, menuItemHeight: 48 })),
+}));
+
 vi.mock("react-native", () => ({
   View: (props: {
+    readonly ref?: Ref<HTMLDivElement>;
     readonly children?: ReactNode;
     readonly importantForAccessibility?: string;
     readonly accessibilityElementsHidden?: boolean;
     readonly hitSlop?: number;
   }) => (
     <div
+      ref={props.ref}
       data-important={props.importantForAccessibility}
       data-hidden={props.accessibilityElementsHidden ? "true" : undefined}
     >
@@ -36,10 +44,11 @@ vi.mock("react-native", () => ({
   ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
-  useKeyboardState: () => false,
+  KeyboardController: { isVisible: () => false },
+  useKeyboardState: mocks.keyboardState,
 }));
 vi.mock("../../lib/backHandler", () => ({
-  useHardwareBack: () => {},
+  useHardwareBack: mocks.hardwareBack,
 }));
 vi.mock("../../native/window-hinge-context", () => ({
   WindowHingeContext: createContext(null),
@@ -48,7 +57,7 @@ vi.mock("./OverlayPortal", () => ({
   OverlayPortal: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
 }));
 vi.mock("./useAndroidControlSizing", () => ({
-  useAndroidControlSizing: () => ({ scale: 1, menuWidth: 200, menuItemHeight: 48 }),
+  useAndroidControlSizing: mocks.controlSizing,
 }));
 vi.mock("./MenuPopup", () => ({
   MenuPopup: () => null,
@@ -131,3 +140,49 @@ it("resolves missing accessibility fields past hitSlop wrappers and across sibli
   expect(innerButton?.getAttribute("data-role")).toBeNull();
   expect(innerButton?.getAttribute("data-label")).toBeNull();
 });
+
+it("subscribes to sizing, the keyboard and the back button only while open", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _measure = stubMeasureInWindow();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  mocks.keyboardState.mockClear();
+  mocks.hardwareBack.mockClear();
+  mocks.controlSizing.mockClear();
+  let open = () => {};
+
+  act(() =>
+    root.render(
+      <AndroidAnchoredMenu actions={[{ id: "copy", title: "Copy" }]}>
+        {(openMenu) => {
+          open = openMenu;
+          return <span>More</span>;
+        }}
+      </AndroidAnchoredMenu>,
+    ),
+  );
+  expect(mocks.keyboardState).not.toHaveBeenCalled();
+  expect(mocks.hardwareBack).not.toHaveBeenCalled();
+  expect(mocks.controlSizing).not.toHaveBeenCalled();
+
+  act(() => open());
+
+  expect(mocks.keyboardState).toHaveBeenCalled();
+  expect(mocks.hardwareBack).toHaveBeenCalledWith(false, expect.any(Function));
+  expect(mocks.controlSizing).toHaveBeenCalled();
+});
+
+function stubMeasureInWindow() {
+  Object.defineProperty(HTMLElement.prototype, "measureInWindow", {
+    configurable: true,
+    value: (callback: (x: number, y: number, width: number, height: number) => void) =>
+      callback(0, 0, 40, 40),
+  });
+  return {
+    [Symbol.dispose]: () => {
+      Reflect.deleteProperty(HTMLElement.prototype, "measureInWindow");
+    },
+  };
+}

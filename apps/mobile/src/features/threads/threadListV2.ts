@@ -1,6 +1,5 @@
 import { msg } from "gt-react-native";
 import {
-  canSnooze,
   effectiveSnoozed,
   hasQueuedTurnStart,
   pickSnoozePreset,
@@ -42,7 +41,7 @@ import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { activeMessageLocale, m, type MessageResolver } from "../../i18n/messages";
 
 import {
   applyPendingThreadOrder,
@@ -92,10 +91,30 @@ export function resolveThreadListV2SnoozePresets(
   },
   resolve: MessageResolver = m,
 ): ReadonlyArray<SnoozePreset> {
-  return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
-    : [];
+  if (input.secondary !== "snooze") return [];
+  const cacheKey = input.presets ?? DEFAULT_SNOOZE_PRESETS_KEY;
+  const locale = activeMessageLocale();
+  const cached = snoozePresetsByPresetList.get(cacheKey);
+  if (cached?.now === input.now && cached.locale === locale && cached.resolve === resolve) {
+    return cached.presets;
+  }
+  const presets = resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve);
+  snoozePresetsByPresetList.set(cacheKey, { now: input.now, locale, resolve, presets });
+  return presets;
 }
+
+// Every visible row builds the same menu on each minute tick, and its labels go through Intl
+// date formatting, so rows sharing a preset list share one result per minute and language.
+const DEFAULT_SNOOZE_PRESETS_KEY: ReadonlyArray<SnoozePresetSetting> = [];
+const snoozePresetsByPresetList = new WeakMap<
+  ReadonlyArray<SnoozePresetSetting>,
+  {
+    readonly now: string;
+    readonly locale: string;
+    readonly resolve: MessageResolver;
+    readonly presets: ReadonlyArray<SnoozePreset>;
+  }
+>();
 
 function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
   return presets ? { presets } : {};
@@ -440,7 +459,6 @@ export interface ThreadListV2ThreadListItem {
   readonly item: ThreadListV2Item;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string | undefined;
   readonly showTrailingDivider: boolean;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
@@ -517,7 +535,6 @@ export function threadListV2ListItemsAreEqual(
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
-        previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
@@ -591,7 +608,6 @@ export function buildThreadListV2ListItems(input: {
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
@@ -604,14 +620,6 @@ export function buildThreadListV2ListItems(input: {
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
         : undefined;
-    // Put the clock on items so recycler equality limits ticks to rows displaying snooze preset times.
-    const snoozePresetMinute =
-      !item.snoozed &&
-      input.snoozeLabelNow !== undefined &&
-      (input.snoozeEnvironmentIds?.has(item.thread.environmentId) ?? true) &&
-      canSnooze(item.thread, { now: input.snoozeLabelNow })
-        ? input.snoozeLabelNow
-        : undefined;
     const move =
       item.variant === "card"
         ? input.moveAvailability?.get(`${item.thread.environmentId}:${item.thread.id}`)
@@ -622,7 +630,6 @@ export function buildThreadListV2ListItems(input: {
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
-      snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
         queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,

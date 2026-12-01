@@ -15,13 +15,20 @@ const require = NodeModule.createRequire(import.meta.url);
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
   readonly settleUserScroll: (ctx: unknown) => void;
+  readonly getItemSize: (
+    ctx: unknown,
+    key: string,
+    index: number,
+    item: unknown,
+    useAverageSize: boolean,
+  ) => number;
 }
 
-// The end checks are internal to the patched bundle; expose them from the native build as seen on iOS.
+// The end checks and size guesses are internal to the patched bundle; expose them from the native build as seen on iOS.
 function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
+  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll, getItemSize };`;
   const inert: object = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
@@ -43,7 +50,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
+const { checkAtBottom, settleUserScroll, getItemSize } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -103,5 +110,32 @@ describe("patched LegendList end detection in the thread feed", () => {
 
     expect(values.get("isFollowingEnd")).toBe(false);
     expect(values.get("isWithinMaintainScrollAtEndThreshold")).toBe(false);
+  });
+});
+
+describe("patched LegendList size guesses", () => {
+  function sizeOf(item: { readonly estimate?: number }, sizesKnown = new Map<string, number>()) {
+    const ctx = {
+      values: new Map(),
+      listeners: new Map(),
+      scrollAxisGap: 0,
+      state: {
+        sizesKnown,
+        sizes: new Map(),
+        averageSizes: { "": { avg: 360, num: 4 } },
+        totalSize: 0,
+        props: {
+          estimatedItemSize: 360,
+          getEstimatedItemSize: (entry: typeof item) => entry.estimate,
+        },
+      },
+    };
+    return getItemSize(ctx, "row", 0, item, true);
+  }
+
+  it("prefers an item's own guess over the type average until the item is measured", () => {
+    expect(sizeOf({ estimate: 1200 })).toBe(1200);
+    expect(sizeOf({}), "no guess falls back to the average").toBe(360);
+    expect(sizeOf({ estimate: 1200 }, new Map([["row", 1812]]))).toBe(1812);
   });
 });

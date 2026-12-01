@@ -10,7 +10,7 @@ import {
   type QueuedThreadCreation,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
-import { isNewTaskDraftKey } from "./new-task-draft-key";
+import { isListedNewTaskDraft } from "./new-task-draft-key";
 import type { ComposerDraft } from "./use-composer-drafts";
 import { resolveNewTaskDraftWorkspace } from "../features/threads/new-task-context-presentation";
 
@@ -41,10 +41,6 @@ export interface PendingDraftTask {
   readonly createdAt: string;
   readonly draftKey: string;
   readonly draft: ComposerDraft;
-}
-
-function composerDraftHasUserContent(draft: ComposerDraft): boolean {
-  return draft.text.trim().length > 0 || draft.attachments.length > 0;
 }
 
 function draftTitle(draft: ComposerDraft, resolve: MessageResolver): string {
@@ -152,7 +148,7 @@ export function buildPendingNewTasks(
     });
   }
   for (const [draftKey, draft] of Object.entries(input.drafts)) {
-    if (!isNewTaskDraftKey(draftKey) || !draft.project || !composerDraftHasUserContent(draft)) {
+    if (!isListedNewTaskDraft(draftKey, draft)) {
       continue;
     }
     tasks.push({

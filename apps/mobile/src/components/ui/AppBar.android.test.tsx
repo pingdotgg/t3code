@@ -7,12 +7,13 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
-const useIsFocusedMock = vi.fn<() => boolean>(() => {
+const focusedNavigation = { isFocused: () => true, addListener: () => () => {} };
+const useNavigationMock = vi.fn<() => typeof focusedNavigation>(() => {
   throw new Error("Couldn't find a navigation object.");
 });
 // React Navigation throws this outside a navigator, as for the Arrange threads sheet.
 vi.mock("@react-navigation/native", () => ({
-  useIsFocused: () => useIsFocusedMock(),
+  useNavigation: () => useNavigationMock(),
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
@@ -46,6 +47,7 @@ import { AppBar } from "./AppBar.android";
 const roots: Root[] = [];
 
 afterEach(() => {
+  useNavigationMock.mockReset();
   for (const root of roots.splice(0)) act(() => root.unmount());
   document.body.innerHTML = "";
 });
@@ -63,7 +65,7 @@ it("renders a sheet bar without search outside a navigation container", () => {
 });
 
 it("does not mount the hidden screen header while inline search is active", () => {
-  useIsFocusedMock.mockReturnValueOnce(true);
+  useNavigationMock.mockReturnValue(focusedNavigation);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);

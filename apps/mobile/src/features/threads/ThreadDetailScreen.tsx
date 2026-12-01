@@ -40,6 +40,7 @@ import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
+  sameNativeLayoutMetrics,
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import type {
@@ -152,6 +153,7 @@ import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { useThreadServerBrowserTabCount } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useStableCallback } from "../../lib/useStableCallback";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
@@ -340,6 +342,15 @@ const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animate
  * Hands the feed the screen width measured for a native column; elsewhere keeps the inherited one.
  * Always the same element, so the feed below is not remounted when the width arrives.
  */
+// Chosen inline, the React Compiler stops treating the ref as one and keys handlers on its
+// `.current`, which changes once the editor mounts and re-renders every feed row on open.
+function useComposerEditorRef(
+  draftEditorRef: React.RefObject<ComposerEditorHandle | null> | undefined,
+) {
+  const ownRef = useRef<ComposerEditorHandle>(null);
+  return draftEditorRef ?? ownRef;
+}
+
 function ColumnWidth(props: { readonly width: number | null; readonly children: React.ReactNode }) {
   const inherited = useWorkspaceSettledContentWidth();
   return (
@@ -387,6 +398,26 @@ const threadVisitTracker = createThreadVisitTracker({
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
+
+interface BodyLayout {
+  readonly screenHeight: number | null;
+  readonly screenWidth: number | null;
+  readonly screenMetrics: NativeLayoutMetrics | null;
+  readonly composerHeight: number | null;
+}
+const UNMEASURED_BODY_LAYOUT: BodyLayout = {
+  screenHeight: null,
+  screenWidth: null,
+  screenMetrics: null,
+  composerHeight: null,
+};
+// The body remounts per thread. Starting from the last body's measurements in the same window
+// spares the whole-screen render its first layout reports would cause; a different value still lands.
+let lastBodyLayout: { readonly window: string; readonly layout: BodyLayout } | null = null;
+function rememberBodyLayout(window: string, update: Partial<BodyLayout>) {
+  const layout = lastBodyLayout?.window === window ? lastBodyLayout.layout : UNMEASURED_BODY_LAYOUT;
+  lastBodyLayout = { window, layout: { ...layout, ...update } };
+}
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
@@ -432,9 +463,10 @@ function ThreadDetailBody(
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
+  // A draft is not on the server yet, so it has no previews, child threads, or panels to read.
   const devicePreviewCount = useThreadDevicePreviewCount(
     props.environmentId,
-    props.selectedThread.id,
+    props.draftMode ? null : props.selectedThread.id,
   );
   const openDevicePreview = () => {
     Keyboard.dismiss();
@@ -498,17 +530,26 @@ function ThreadDetailBody(
       setKeyboardStateSuspect(false);
     }
   };
-  const windowHeight = useWindowDimensions().height;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const navigationHeaderHeight = useBarOverlap();
-  const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
+  const bodyWindow = `${windowWidth}x${windowHeight}:${props.layoutVariant ?? "compact"}:${props.draftMode ? "draft" : "thread"}`;
+  const [initialLayout] = useState(() =>
+    lastBodyLayout?.window === bodyWindow ? lastBodyLayout.layout : UNMEASURED_BODY_LAYOUT,
+  );
+  const [screenMetrics, setScreenMetrics] = useState(initialLayout.screenMetrics);
+  const handleScreenMetrics = (metrics: NativeLayoutMetrics) => {
+    rememberBodyLayout(bodyWindow, { screenMetrics: metrics });
+    setScreenMetrics((current) => (sameNativeLayoutMetrics(current, metrics) ? current : metrics));
+  };
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-  const childThreadInputs = useChildThreadInputs({
-    environmentId: props.environmentId,
-    threadId: props.selectedThread.id,
-  });
+  const childThreadInputs = useChildThreadInputs(
+    props.draftMode
+      ? null
+      : { environmentId: props.environmentId, threadId: props.selectedThread.id },
+  );
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
@@ -517,8 +558,7 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
-  const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
-  const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
+  const composerEditorRef = useComposerEditorRef(props.draftMode?.editorRef);
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
@@ -534,13 +574,18 @@ function ThreadDetailBody(
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
-  const [composerHeight, setComposerHeight] = useState<number | null>(null);
+  const [composerHeight, setComposerHeight] = useState(initialLayout.composerHeight);
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through onComposerLayout; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
   const composerHeightSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const composerMeasured = useRef(false);
   const handleComposerHeightChange = (height: number) => {
-    setComposerHeight((current) => current ?? height);
+    rememberBodyLayout(bodyWindow, { composerHeight: height });
+    if (!composerMeasured.current) {
+      composerMeasured.current = true;
+      setComposerHeight(height);
+    }
     if (composerHeightSettle.current !== null) clearTimeout(composerHeightSettle.current);
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
@@ -1070,11 +1115,18 @@ function ThreadDetailBody(
   );
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
-  const [screenHeight, setScreenHeight] = useState<number | null>(null);
-  const [screenWidth, setScreenWidth] = useState<number | null>(null);
+  const [screenHeight, setScreenHeight] = useState(initialLayout.screenHeight);
+  // A native column can be resized between threads, so its width always starts unset.
+  const [screenWidth, setScreenWidth] = useState(
+    usesNativeWorkspaceColumns && (props.layoutVariant ?? "compact") !== "compact"
+      ? null
+      : initialLayout.screenWidth,
+  );
   const handleScreenLayout = (event: LayoutChangeEvent) => {
-    setScreenHeight(event.nativeEvent.layout.height);
+    const height = event.nativeEvent.layout.height;
     const width = Math.round(event.nativeEvent.layout.width);
+    rememberBodyLayout(bodyWindow, { screenHeight: height, screenWidth: width });
+    setScreenHeight(height);
     setScreenWidth((current) =>
       current !== null && Math.abs(current - width) <= 1 ? current : width,
     );
@@ -1302,7 +1354,7 @@ function ThreadDetailBody(
       : (appAtomRegistry.get(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
         )?.approvals ?? []);
-  const handleSendMessage = async (
+  const sendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
   ) => {
@@ -1395,6 +1447,11 @@ function ThreadDetailBody(
     }
     return messageId;
   };
+  // Stable so streamed feed updates do not re-render the composer.
+  const handleSendMessage = useStableCallback(sendMessage);
+  const startFreshSession = useStableCallback(() =>
+    setFreshSessionPending(selectedThreadKey, true),
+  );
 
   const handleEditPendingMessage = async (message: QueuedThreadMessage) => {
     if (pendingMessageEditBlocked) return;
@@ -1504,7 +1561,7 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
+      {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={handleScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
           navigationHeaderHeight,
@@ -1603,7 +1660,7 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent ? (
+      {showContent && !props.draftMode ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
@@ -1733,24 +1790,26 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    <UsageLimitRecoveryCard
-                      key={props.selectedThread.latestRun?.runId}
-                      thread={props.selectedThread}
-                      environmentId={props.environmentId}
-                    />
-                    <ChildThreadApprovals
-                      threadRef={props.selectedThreadDetailRef}
-                      maxHeight={pendingUserInputMaxHeight}
-                    />
-                    <ThreadGuestShareBar
-                      threadRef={props.selectedThreadDetailRef}
-                      canOperateThread={props.canOperateThread}
-                    />
                     {props.draftMode ? null : (
-                      <ThreadSideChatsRow
-                        environmentId={props.environmentId}
-                        threadId={props.selectedThread.id}
-                      />
+                      <>
+                        <UsageLimitRecoveryCard
+                          key={props.selectedThread.latestRun?.runId}
+                          thread={props.selectedThread}
+                          environmentId={props.environmentId}
+                        />
+                        <ChildThreadApprovals
+                          threadRef={props.selectedThreadDetailRef}
+                          maxHeight={pendingUserInputMaxHeight}
+                        />
+                        <ThreadGuestShareBar
+                          threadRef={props.selectedThreadDetailRef}
+                          canOperateThread={props.canOperateThread}
+                        />
+                        <ThreadSideChatsRow
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                        />
+                      </>
                     )}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
@@ -1947,7 +2006,7 @@ function ThreadDetailBody(
                         }
                         {...(freshSessionAvailable
                           ? {
-                              onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                              onFreshSession: startFreshSession,
                             }
                           : {})}
                         offersSideChat={

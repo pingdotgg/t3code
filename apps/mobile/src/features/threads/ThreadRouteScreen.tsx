@@ -18,6 +18,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -72,7 +73,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
+import {
+  useQuietThreadStructure,
+  useSelectedThreadDetailStatus,
+} from "../../state/use-thread-detail";
+import {
+  useSelectedThreadFeed,
+  useSelectedThreadSentMessageCount,
+} from "../../state/use-selected-thread-feed";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
 import {
@@ -80,12 +88,14 @@ import {
   nextOpenTerminalId,
   resolveProjectScriptTerminalId,
 } from "../terminal/terminalMenu";
-import {
-  resolvePreferredThreadWorktreePath,
-  stagePendingTerminalLaunch,
-} from "../terminal/terminalLaunchContext";
+import { stagePendingTerminalLaunch } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
-import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
+import {
+  ThreadScreenBinding,
+  ThreadScreenFallback,
+  ThreadScreenFeed,
+  ThreadScreenHost,
+} from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
@@ -98,10 +108,7 @@ import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  threadErrorText,
-} from "@t3tools/client-runtime/state/threads";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { useProjects } from "../../state/entities";
 import {
   projectThreadContentPresentation,
@@ -278,8 +285,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     selectedThread === null
       ? null
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
-  const selectedThreadDetailState = useSelectedThreadDetailState();
-  const detailError = selectedThreadDetailState.error;
+  const detailStatus = useSelectedThreadDetailStatus();
+  const detailError = detailStatus.error;
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
     routeConnectionState === "connected" ? Option.none<string>() : detailError,
   );
@@ -307,7 +314,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
-        <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
+        <ThreadRouteContent {...props} />
       </InspectorHeaderShownContext>
     );
   }
@@ -315,13 +322,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const stillHydrating = threadRouteIsHydrating({
     isLoadingConnections: !connectionsReady,
     environmentRegistered: routeEnvironmentRuntime !== null,
-    localCacheRead:
-      routeEnvironmentShellState.cacheRead &&
-      selectedThreadDetailState !== EMPTY_ENVIRONMENT_THREAD_STATE,
+    localCacheRead: routeEnvironmentShellState.cacheRead && detailStatus.loaded,
     connectionState: routeConnectionState,
     shellStatus: routeEnvironmentShellState.status,
     shellHasError: routeEnvironmentShellState.hasError,
-    detailStatus: selectedThreadDetailState.status,
+    detailStatus: detailStatus.status,
     detailHasError: threadDetailErrorIsCurrent({
       connectionState: routeConnectionState,
       error: detailError,
@@ -338,7 +343,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     !props.inspectorPresentation &&
     threadRouteOpensDraft({
       connectionState: routeConnectionState,
-      detailStatus: selectedThreadDetailState.status,
+      detailStatus: detailStatus.status,
     })
   ) {
     return <UnavailableThreadDraftRedirect environmentId={environmentId} />;
@@ -360,11 +365,9 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   );
 }
 
-function ThreadRouteContent(
-  props: ThreadRouteScreenProps & {
-    readonly selectedThreadDetailState: ReturnType<typeof useSelectedThreadDetailState>;
-  },
-) {
+// Streamed text never reaches this controller: it reads the quiet thread, and the feed, the one
+// reader of streamed text, publishes itself (LiveThreadScreenFeed).
+function ThreadRouteContent(props: ThreadRouteScreenProps) {
   const gt = useGT();
   const m = useMessages();
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
@@ -390,9 +393,10 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthTerminalOperateScope,
   );
-  const selectedThreadDetailState = props.selectedThreadDetailState;
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const detailStatus = useSelectedThreadDetailStatus();
+  const selectedThreadDetail = useQuietThreadStructure(selectedThreadDetailRef)?.projection ?? null;
+  const sentMessageCount = useSelectedThreadSentMessageCount();
+  const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
   const gitState = useSelectedThreadGitState();
@@ -438,7 +442,7 @@ function ThreadRouteContent(
     reportFailure: false,
   });
   const historyControls = (() => {
-    const history = selectedThreadDetailState.history;
+    const history = detailStatus.history;
     if (!selectedThread) {
       return undefined;
     }
@@ -468,15 +472,19 @@ function ThreadRouteContent(
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
-  const mergeBackRun =
-    selectedThreadDetail === null ? null : resolveLatestMergeBackRun(selectedThreadDetail);
+  // Only the id: a run object from the detail would keep the compiler from caching the header's
+  // git controls, which then rebuild on every streamed update.
+  const mergeBackRunId =
+    selectedThreadDetail === null
+      ? null
+      : (resolveLatestMergeBackRun(selectedThreadDetail)?.id ?? null);
   const mergeBackBusyRef = useRef(false);
   const handleMergeBack = async () => {
     if (
       mergeBackBusyRef.current ||
       !selectedThread ||
       mergeBackTargetThreadId === null ||
-      mergeBackRun === null
+      mergeBackRunId === null
     ) {
       return;
     }
@@ -486,7 +494,7 @@ function ThreadRouteContent(
       input: {
         sourceThreadId: selectedThread.id,
         targetThreadId: mergeBackTargetThreadId,
-        runId: mergeBackRun.id,
+        runId: mergeBackRunId,
         creationSource: "mobile",
       },
     });
@@ -571,14 +579,14 @@ function ThreadRouteContent(
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
   });
-  const terminalMenuSessions = buildTerminalMenuSessions(
-    {
-      knownSessions: knownTerminalSessions ?? [],
-      workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
-    },
-    m,
+  const workspaceRoot = selectedThreadProject?.workspaceRoot ?? null;
+  // The compiler leaves this call unmemoized, and a new list rebuilt the header's git and terminal
+  // menus on every streamed update.
+  const terminalMenuSessions = useMemo(
+    () =>
+      buildTerminalMenuSessions({ knownSessions: knownTerminalSessions ?? [], workspaceRoot }, m),
+    [knownTerminalSessions, workspaceRoot, m],
   );
-  const selectedThreadDetailWorktreePath = selectedThreadDetail?.thread.worktreePath ?? null;
   const handleReconnectEnvironment = () => {
     if (!environmentId) {
       return;
@@ -788,17 +796,13 @@ function ThreadRouteContent(
         (session) => session.status === "running" || session.status === "starting",
       ),
     });
-    const preferredWorktreePath = resolvePreferredThreadWorktreePath({
-      threadShellWorktreePath: selectedThread.worktreePath ?? null,
-      threadDetailWorktreePath: selectedThreadDetailWorktreePath,
-    });
     const cwd = projectScriptCwd({
       project: { cwd: selectedThreadProject.workspaceRoot },
-      worktreePath: preferredWorktreePath,
+      worktreePath: selectedThreadWorktreePath,
     });
     const env = projectScriptRuntimeEnv({
       project: { cwd: selectedThreadProject.workspaceRoot },
-      worktreePath: preferredWorktreePath,
+      worktreePath: selectedThreadWorktreePath,
     });
     stagePendingTerminalLaunch({
       target: {
@@ -808,7 +812,7 @@ function ThreadRouteContent(
       },
       launch: {
         cwd,
-        worktreePath: preferredWorktreePath,
+        worktreePath: selectedThreadWorktreePath,
         env,
         initialInput: projectScriptTerminalInput(script.command),
         stopOnSettle: script.stopOnSettle ?? false,
@@ -827,7 +831,7 @@ function ThreadRouteContent(
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
     onOpenGitInspector: handleOpenGitInspector,
     onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
+      mergeBackTargetThreadId !== null && mergeBackRunId !== null
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,
@@ -886,12 +890,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     runs: selectedThreadDetail?.runs ?? [],
-    followUpSent:
-      composer.selectedThreadFeed.filter(
-        (entry) => entry.type === "message" && entry.message.role === "user",
-      ).length +
-        composer.selectedThreadQueueCount >
-      1,
+    followUpSent: sentMessageCount + composer.selectedThreadQueueCount > 1,
   });
   const awaitingBootstrapTurn =
     worktreeSetup !== null
@@ -976,8 +975,8 @@ function ThreadRouteContent(
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
           hasDetail: selectedThreadDetail !== null,
-          detailError: Option.getOrNull(selectedThreadDetailState.error),
-          detailDeleted: selectedThreadDetailState.status === "deleted",
+          detailError: Option.getOrNull(detailStatus.error),
+          detailDeleted: detailStatus.status === "deleted",
           connectionState: routeConnectionState,
           resolve: m,
         });
@@ -1001,9 +1000,9 @@ function ThreadRouteContent(
   const threadSyncLabel =
     creationState === null
       ? threadSyncStatusLabel(
-          selectedThreadDetailState.status,
+          detailStatus.status,
           contentPresentation.kind,
-          Option.isSome(selectedThreadDetailState.error),
+          Option.isSome(detailStatus.error),
           m,
         )
       : null;
@@ -1075,7 +1074,6 @@ function ThreadRouteContent(
         environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
-        selectedThreadFeed={composer.selectedThreadFeed}
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
@@ -1151,8 +1149,15 @@ function ThreadRouteContent(
         onSubmitUserInput={requests.onSubmitUserInput}
         onDismissUserInput={requests.onDismissUserInput}
       />
+      <LiveThreadScreenFeed />
     </>
   );
+}
+
+function LiveThreadScreenFeed() {
+  const { selectedThread } = useThreadSelection();
+  const feed = useSelectedThreadFeed();
+  return <ThreadScreenFeed thread={selectedThread} feed={feed} />;
 }
 
 export function FullscreenThreadRouteScreen(

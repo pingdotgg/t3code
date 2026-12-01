@@ -15,7 +15,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleSecondClockValue } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
@@ -25,6 +25,7 @@ import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
+  workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -170,16 +171,15 @@ function ThreadListV2Duration(props: {
 }) {
   const messages = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
-  const nowMs = useVisibleSecondClock(Number.isFinite(startedAtMs));
+  const shownMs = useVisibleSecondClockValue(Number.isFinite(startedAtMs), (nowMs) =>
+    workingDurationShownMs(toServerClock(props.environmentId, nowMs) - startedAtMs),
+  );
   if (!Number.isFinite(startedAtMs)) return null;
   return (
     <>
       {props.leadingSpace ? " " : null}
       <RNText style={TABULAR_DURATION_STYLE}>
-        {formatWorkingDurationLabel(
-          toServerClock(props.environmentId, nowMs) - startedAtMs,
-          messages,
-        )}
+        {formatWorkingDurationLabel(shownMs, messages)}
       </RNText>
     </>
   );
@@ -546,16 +546,15 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     <>
       <View className="flex-row items-start gap-2">
         {props.project ? (
-          <View className="justify-center" style={{ height: titleLineHeight }}>
-            <ProjectFavicon
-              environmentId={pendingTask.environmentId}
-              faviconPath={props.project.faviconPath}
-              projectIcon={props.project.projectIcon}
-              size={projectIconSize}
-              projectTitle={props.project.title}
-              workspaceRoot={props.project.workspaceRoot}
-            />
-          </View>
+          <ProjectFavicon
+            environmentId={pendingTask.environmentId}
+            faviconPath={props.project.faviconPath}
+            projectIcon={props.project.projectIcon}
+            size={projectIconSize}
+            projectTitle={props.project.title}
+            workspaceRoot={props.project.workspaceRoot}
+            style={{ marginVertical: (titleLineHeight - projectIconSize) / 2 }}
+          />
         ) : null}
         <Text
           className={cn(
@@ -730,12 +729,12 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               {sidebarPane ? (
                 rowContent
               ) : (
-                <View>
+                <>
                   <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
                   {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
                     <View className="ml-5 h-px bg-border-subtle" />
                   ) : null}
-                </View>
+                </>
               )}
             </RowPressable>
           </Menu>
@@ -744,6 +743,10 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     </>
   );
 });
+
+const SLIM_FAVICON_STYLE = { opacity: 0.4 };
+
+const readMenuMinute = () => `${new Date().toISOString().slice(0, 16)}:00.000Z`;
 
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
@@ -754,7 +757,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string;
   readonly project: EnvironmentProject | null;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
@@ -990,10 +992,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
+  // Snooze menus show clock times but stay hidden until a touch on the row opens them, so the
+  // minute refreshes on touch instead of every visible row re-rendering on each minute tick.
+  const [menuMinute, setMenuMinute] = useState(readMenuMinute);
+  const refreshMenuMinute = () => {
+    const minute = readMenuMinute();
+    if (minute !== menuMinute) setMenuMinute(minute);
+  };
   const snoozePresets = resolveThreadListV2SnoozePresets(
     {
       secondary: swipeActions.secondary,
-      now: props.snoozePresetMinute || snoozeGateNow,
+      now: menuMinute,
       presets: props.snoozePresets,
     },
     m,
@@ -1384,16 +1393,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <>
       <View className="flex-row items-start gap-2">
         {props.project ? (
-          <View className="justify-center" style={{ height: titleLineHeight }}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              faviconPath={props.project.faviconPath}
-              projectIcon={props.project.projectIcon}
-              size={projectIconSize}
-              projectTitle={props.project.title}
-              workspaceRoot={props.project.workspaceRoot}
-            />
-          </View>
+          <ProjectFavicon
+            environmentId={thread.environmentId}
+            faviconPath={props.project.faviconPath}
+            projectIcon={props.project.projectIcon}
+            size={projectIconSize}
+            projectTitle={props.project.title}
+            workspaceRoot={props.project.workspaceRoot}
+            style={{ marginVertical: (titleLineHeight - projectIconSize) / 2 }}
+          />
         ) : null}
         <Text
           className={cn(
@@ -1516,7 +1524,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           />
         </View>
       ) : null}
-      <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
+      <View
+        className="mt-1 flex-row items-center justify-end gap-2"
+        style={{ paddingLeft: titleTextInset }}
+      >
         {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
           <Text
             className={cn(
@@ -1556,9 +1567,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               {props.environmentLabel}
             </Text>
           </View>
-        ) : (
-          <View className="flex-1" />
-        )}
+        ) : null}
         {pr ? (
           <Pressable
             // Padding cancelled by negative margin grows the touch target into
@@ -1641,11 +1650,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </>
   );
 
-  const fadedCardContent = recede ? (
-    <View style={{ opacity: 0.55 }}>{cardContent}</View>
-  ) : (
-    cardContent
-  );
+  const recededStyle = recede ? { opacity: 0.55 } : undefined;
 
   const rowContent = (close: () => void) =>
     variant === "card" ? (
@@ -1667,17 +1672,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           close();
           selectThread();
         }}
+        onTouchStart={refreshMenuMinute}
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          fadedCardContent
+          recede ? (
+            <View style={recededStyle}>{cardContent}</View>
+          ) : (
+            cardContent
+          )
         ) : (
-          <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+          <>
+            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME} style={recededStyle}>
+              {cardContent}
+            </View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
-          </View>
+          </>
         )}
       </RowPressable>
     ) : (
@@ -1689,85 +1701,82 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        className={rowAppearance.className}
+        className={cn(
+          rowAppearance.className,
+          THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
+          "min-h-[44px] flex-row items-center gap-2 py-2",
+          sidebarPane && "px-3",
+        )}
         onPress={() => {
           close();
           selectThread();
         }}
+        onTouchStart={refreshMenuMinute}
         style={rowAppearance.style}
       >
-        <View
-          className={cn(
-            THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-            "min-h-[44px] flex-row items-center gap-2 py-2",
-            sidebarPane && "px-3",
-          )}
-        >
-          {props.project ? (
-            <View className="opacity-40">
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-              />
-            </View>
-          ) : null}
-          <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : rowAppearance.mutedForegroundClassName,
-                isRegeneratingTitle && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
-            {providerNameLabel ? (
-              <Text
-                className={cn(
-                  "text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
-                )}
-                ellipsizeMode="middle"
-                numberOfLines={1}
-              >
-                {providerNameLabel}
-              </Text>
-            ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
-          </View>
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+        {props.project ? (
+          <ProjectFavicon
+            environmentId={thread.environmentId}
+            faviconPath={props.project.faviconPath}
+            projectIcon={props.project.projectIcon}
+            size={projectIconSize}
+            projectTitle={props.project.title}
+            workspaceRoot={props.project.workspaceRoot}
+            style={SLIM_FAVICON_STYLE}
+          />
+        ) : null}
+        <View className="min-w-0 flex-1">
           <Text
             className={cn(
-              "text-sm tabular-nums",
+              "text-base",
               selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : snoozedRow
-                  ? rowAppearance.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
+                ? selectedThreadRowColors.foregroundClassName
+                : rowAppearance.mutedForegroundClassName,
+              isRegeneratingTitle && "opacity-55",
             )}
-            style={{ fontFamily: MONO_FONT }}
+            numberOfLines={1}
           >
-            {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
-              ? snoozeWakeLabelText
-              : timeLabel}
+            {thread.title}
           </Text>
+          {providerNameLabel ? (
+            <Text
+              className={cn(
+                "text-xs",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : rowAppearance.tertiaryForegroundClassName,
+              )}
+              ellipsizeMode="middle"
+              numberOfLines={1}
+            >
+              {providerNameLabel}
+            </Text>
+          ) : null}
+          {props.searchMatch ? (
+            <ThreadSearchMatchExcerpt
+              sidebar={sidebarPane}
+              match={props.searchMatch}
+              query={props.searchQuery ?? ""}
+              selected={selected}
+            />
+          ) : null}
         </View>
+        {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+        <Text
+          className={cn(
+            "text-sm tabular-nums",
+            selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : snoozedRow
+                ? rowAppearance.mutedForegroundClassName
+                : rowAppearance.tertiaryForegroundClassName,
+          )}
+          style={{ fontFamily: MONO_FONT }}
+        >
+          {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined
+            ? snoozeWakeLabelText
+            : timeLabel}
+        </Text>
       </RowPressable>
     );
 

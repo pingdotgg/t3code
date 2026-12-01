@@ -7,6 +7,7 @@ const native = {
   toLocaleString: Date.prototype.toLocaleString,
   toLocaleDateString: Date.prototype.toLocaleDateString,
   toLocaleTimeString: Date.prototype.toLocaleTimeString,
+  selectPlural: Intl.PluralRules.prototype.select,
 };
 const timeZone = process.env.TZ;
 
@@ -19,6 +20,7 @@ describe("Android Date locale formatter cache", () => {
     Date.prototype.toLocaleString = native.toLocaleString;
     Date.prototype.toLocaleDateString = native.toLocaleDateString;
     Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
+    Intl.PluralRules.prototype.select = native.selectPlural;
     process.env.TZ = timeZone;
   });
 
@@ -42,5 +44,21 @@ describe("Android Date locale formatter cache", () => {
     process.env.TZ = "Asia/Kolkata";
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
+  });
+
+  it("keeps plural answers apart for rules that differ", () => {
+    const counts = [0, 1, 2, 5, 21];
+    const ask = (rules: Intl.PluralRules) => counts.map((count) => rules.select(count));
+    expect(ask(new Intl.PluralRules("en"))).toEqual(["other", "one", "other", "other", "other"]);
+    expect(ask(new Intl.PluralRules("en", { type: "ordinal" }))).toEqual([
+      "other",
+      "one",
+      "two",
+      "other",
+      "one",
+    ]);
+    expect(ask(new Intl.PluralRules("ru"))).toEqual(["many", "one", "few", "many", "one"]);
+    expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
+    expect(new Intl.PluralRules("en").select(1)).toBe("one");
   });
 });

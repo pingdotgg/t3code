@@ -102,6 +102,19 @@ describe("resolveThreadListV2SnoozePresets", () => {
     // The evening preset is gone by 19:15; a reading from 10:00 would still offer it.
     expect(presets.map((preset) => preset.id)).not.toContain("at:today:18:00");
   });
+
+  it("keeps each machine's preset list when rows from several machines share a minute", () => {
+    const now = new Date(2026, 4, 8, 10).toISOString();
+    const custom = [{ kind: "after" as const, minutes: 15 }];
+    const ids = (presets: ReadonlyArray<{ readonly id: string }>) => presets.map(({ id }) => id);
+    const read = (presets: typeof custom | undefined) =>
+      ids(resolveThreadListV2SnoozePresets({ secondary: "snooze", now, presets }));
+
+    const defaults = read(undefined);
+    expect(read(custom)).toEqual(["after:15"]);
+    expect(read(undefined)).toEqual(defaults);
+    expect(defaults).not.toContain("after:15");
+  });
 });
 
 describe("layoutThreadListV2RowMenuActions", () => {

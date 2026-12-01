@@ -6,6 +6,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
+import { useStableCallback } from "../../../lib/useStableCallback";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings } from "../settings-navigation";
@@ -34,7 +35,8 @@ export function SettingsRow(props: {
     detail: valueBelow ? undefined : props.value,
     disabled: props.disabled,
   };
-  const onPress = () => {
+  // Lists rebuild their rows' `onPress` on every render; a stable one keeps ListRow still.
+  const onPress = useStableCallback(() => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
       else navigation.navigate(props.target);
@@ -43,7 +45,7 @@ export function SettingsRow(props: {
     } else {
       props.onPress?.();
     }
-  };
+  });
   if (sidebar) {
     const selected = props.target !== undefined && props.target === sidebar.selected;
     return (

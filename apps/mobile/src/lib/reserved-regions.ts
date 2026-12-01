@@ -23,6 +23,14 @@ export interface NativeLayoutMetrics {
   readonly bottomBarInset?: number;
 }
 
+/** Each native report is a new plain object, so content decides whether anything moved. */
+export function sameNativeLayoutMetrics(
+  previous: NativeLayoutMetrics | null,
+  next: NativeLayoutMetrics,
+) {
+  return previous !== null && JSON.stringify(previous) === JSON.stringify(next);
+}
+
 function isFullHeightDivision(region: ReservedRegion, metrics: NativeLayoutMetrics) {
   return region.kind === "division" && region.height >= metrics.height / 2;
 }

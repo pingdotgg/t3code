@@ -307,3 +307,46 @@ describe("thread list reorder availability", () => {
     },
   );
 });
+
+describe("thread list environments identity", () => {
+  it("keeps collections a reconnect does not change", () => {
+    const onlineId = EnvironmentId.make("online");
+    const offlineId = EnvironmentId.make("offline");
+    const config = makeConfig([{ instanceId: "codex", driver: "codex" }]);
+    const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+      new Map([
+        [onlineId, config],
+        [offlineId, config],
+      ]),
+    );
+    const connected = Atom.make<ReadonlyArray<EnvironmentId>>([onlineId, offlineId]);
+    const environments = createThreadListEnvironmentsAtom(configs, connected);
+    const registry = AtomRegistry.make();
+    registry.mount(environments);
+    try {
+      const before = registry.get(environments);
+
+      registry.set(connected, [onlineId]);
+      const reconnecting = registry.get(environments);
+      registry.set(connected, [onlineId, offlineId]);
+      const after = registry.get(environments);
+
+      expect(reconnecting.pinReorderEnvironmentIds).not.toBe(before.pinReorderEnvironmentIds);
+      for (const current of [reconnecting, after]) {
+        expect(current.settlementEnvironmentIds).toBe(before.settlementEnvironmentIds);
+        expect(current.snoozeEnvironmentIds).toBe(before.snoozeEnvironmentIds);
+        expect(current.pinningEnvironmentIds).toBe(before.pinningEnvironmentIds);
+        expect(current.titleRegenerationEnvironmentIds).toBe(
+          before.titleRegenerationEnvironmentIds,
+        );
+        expect(current.autoSettleOptOutEnvironmentIds).toBe(before.autoSettleOptOutEnvironmentIds);
+        expect(current.providersByEnvironmentId).toBe(before.providersByEnvironmentId);
+        expect(current.machineByEnvironmentId).toBe(before.machineByEnvironmentId);
+        expect(current.snoozePresetsByEnvironmentId).toBe(before.snoozePresetsByEnvironmentId);
+      }
+      expect(after.pinReorderEnvironmentIds).toEqual(before.pinReorderEnvironmentIds);
+    } finally {
+      registry.dispose();
+    }
+  });
+});

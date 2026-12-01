@@ -53,6 +53,9 @@ export const layerReporter = Layer.effectDiscard(
     );
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
+    // Android pauses JS timers in the background, so a debounced report would wait for the
+    // next foreground, and hosts would keep treating this device as visible until its lease ends.
+    const backgroundReports = yield* Queue.sliding<void>(1);
     let appState = AppState.currentState;
 
     const report = Effect.gen(function* () {
@@ -94,7 +97,11 @@ export const layerReporter = Layer.effectDiscard(
         const removeScopeListener = onRetainedMobileBackgroundScopesChange(requestReport);
         const subscription = AppState.addEventListener("change", (nextState) => {
           appState = nextState;
-          requestReport();
+          if (nextState === "background") {
+            Queue.offerUnsafe(backgroundReports, undefined);
+          } else {
+            requestReport();
+          }
         });
         return { removeScopeListener, subscription };
       }),
@@ -110,6 +117,10 @@ export const layerReporter = Layer.effectDiscard(
     );
     yield* Stream.fromQueue(reportRequests).pipe(
       Stream.debounce("250 millis"),
+      Stream.runForEach(() => report),
+      Effect.forkScoped,
+    );
+    yield* Stream.fromQueue(backgroundReports).pipe(
       Stream.runForEach(() => report),
       Effect.forkScoped,
     );

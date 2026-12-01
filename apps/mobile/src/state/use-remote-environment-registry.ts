@@ -5,11 +5,13 @@ import { useNavigation } from "@react-navigation/native";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { msg } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
+import { keepSameMap } from "../lib/collectionEquality";
 import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
@@ -117,6 +119,16 @@ export const savedConnectionsByIdAtom = Atom.make((get) => {
     }),
   ) as Record<EnvironmentId, SavedRemoteConnection>;
 }).pipe(Atom.withLabel("mobile:saved-connections-by-id"));
+
+/** Reconnects refresh each saved connection's tokens; lists that show only labels keep this map. */
+export const savedConnectionLabelsAtom = Atom.make((get): ReadonlyMap<EnvironmentId, string> => {
+  const labels = new Map<EnvironmentId, string>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const connection = get(remoteEnvironmentProjections.savedConnectionAtom(environmentId));
+    if (connection !== null) labels.set(environmentId, connection.environmentLabel);
+  }
+  return keepSameMap(Option.getOrUndefined(get.self<ReadonlyMap<EnvironmentId, string>>()), labels);
+}).pipe(Atom.withLabel("mobile:saved-connection-labels"));
 
 export function useSavedRemoteConnections() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);

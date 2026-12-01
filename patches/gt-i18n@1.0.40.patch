@@ -1,3 +1,67 @@
+diff --git a/dist/isEncodedTranslationOptions-CmlRuckr.mjs b/dist/isEncodedTranslationOptions-CmlRuckr.mjs
+--- a/dist/isEncodedTranslationOptions-CmlRuckr.mjs
++++ b/dist/isEncodedTranslationOptions-CmlRuckr.mjs
+@@ -5,14 +5,23 @@
+ * @param encodedMsg The message to decode.
+ * @returns The decoded options.
+ */
++// T3 patch: msg() strings are static, so each is decoded once instead of on every render.
++// Copies keep callers from mutating the cached options; the cap bounds dynamic strings with ":".
++const decodedOptionsCache = new Map();
+ function decodeOptions(encodedMsg) {
+ 	if (encodedMsg.lastIndexOf(":") === -1) return null;
+-	const optionsEncoding = encodedMsg.slice(encodedMsg.lastIndexOf(":") + 1);
+-	try {
+-		return JSON.parse(decode(optionsEncoding));
+-	} catch {
+-		return null;
++	let decoded = decodedOptionsCache.get(encodedMsg);
++	if (decoded === void 0) {
++		const optionsEncoding = encodedMsg.slice(encodedMsg.lastIndexOf(":") + 1);
++		try {
++			decoded = JSON.parse(decode(optionsEncoding));
++		} catch {
++			decoded = null;
++		}
++		if (decodedOptionsCache.size >= 2000) decodedOptionsCache.clear();
++		decodedOptionsCache.set(encodedMsg, decoded);
+ 	}
++	return decoded !== null && typeof decoded === "object" ? { ...decoded } : decoded;
+ }
+ //#endregion
+ //#region src/translation-functions/utils/isEncodedTranslationOptions.ts
+diff --git a/dist/isEncodedTranslationOptions-ab8RTutO.cjs b/dist/isEncodedTranslationOptions-ab8RTutO.cjs
+--- a/dist/isEncodedTranslationOptions-ab8RTutO.cjs
++++ b/dist/isEncodedTranslationOptions-ab8RTutO.cjs
+@@ -5,14 +5,23 @@
+ * @param encodedMsg The message to decode.
+ * @returns The decoded options.
+ */
++// T3 patch: msg() strings are static, so each is decoded once instead of on every render.
++// Copies keep callers from mutating the cached options; the cap bounds dynamic strings with ":".
++const decodedOptionsCache = new Map();
+ function decodeOptions(encodedMsg) {
+ 	if (encodedMsg.lastIndexOf(":") === -1) return null;
+-	const optionsEncoding = encodedMsg.slice(encodedMsg.lastIndexOf(":") + 1);
+-	try {
+-		return JSON.parse((0, generaltranslation_internal.decode)(optionsEncoding));
+-	} catch {
+-		return null;
++	let decoded = decodedOptionsCache.get(encodedMsg);
++	if (decoded === void 0) {
++		const optionsEncoding = encodedMsg.slice(encodedMsg.lastIndexOf(":") + 1);
++		try {
++			decoded = JSON.parse((0, generaltranslation_internal.decode)(optionsEncoding));
++		} catch {
++			decoded = null;
++		}
++		if (decodedOptionsCache.size >= 2000) decodedOptionsCache.clear();
++		decodedOptionsCache.set(encodedMsg, decoded);
+ 	}
++	return decoded !== null && typeof decoded === "object" ? { ...decoded } : decoded;
+ }
+ //#endregion
+ //#region src/translation-functions/utils/isEncodedTranslationOptions.ts
 diff --git a/dist/versionId-BDwkPmu8.mjs b/dist/versionId-BDwkPmu8.mjs
 index 48cc2687aec4b8ba06db2295bec60e95dfaf624f..714172248fd680ae708de7524fd89e1a674bd649 100644
 --- a/dist/versionId-BDwkPmu8.mjs

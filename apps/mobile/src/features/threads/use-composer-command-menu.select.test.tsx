@@ -1,3 +1,6 @@
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,6 +24,7 @@ vi.mock("../../state/server", () => ({
   },
 }));
 
+import { makeThreadShellFixture } from "../../test-fixtures";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 
 it("/model clears only its trigger and opens the model picker", async () => {
@@ -94,5 +98,56 @@ it("/ ranks a skill whose name matches exactly above skills that only mention it
   await act(async () => root.render(<Probe />));
 
   expect(menu?.items[0]?.id).toBe("skill:review");
+  act(() => root.unmount());
+});
+
+it("@ lists threads from the shell atom, which only an open mention subscribes to", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const environmentId = EnvironmentId.make("environment-test");
+  const shell = (id: string, title: string) =>
+    makeThreadShellFixture({ environmentId, id: ThreadId.make(id), title });
+  const shellsAtom = Atom.make([
+    shell("queue", "Queue tuning"),
+    shell("other", "Release notes"),
+  ]).pipe(Atom.keepAlive);
+  const registry = AtomRegistry.make();
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  let renders = 0;
+  function Probe(props: { readonly draftMessage: string }) {
+    renders += 1;
+    menu = useComposerCommandMenu({
+      draftMessage: props.draftMessage,
+      ownerKey: "draft",
+      environmentId,
+      threadShellsAtom: shellsAtom,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const render = (draftMessage: string) =>
+    act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Probe draftMessage={draftMessage} />
+        </RegistryContext.Provider>,
+      ),
+    );
+
+  await render("plain text");
+  const rendersBeforeUpdate = renders;
+  // A streaming thread updates its shell several times a second.
+  await act(async () => registry.set(shellsAtom, [shell("queue", "Queue tuning v2")]));
+  expect(renders).toBe(rendersBeforeUpdate);
+
+  await render("see @queue");
+  expect(menu?.items.filter((item) => item.type === "thread").map((item) => item.label)).toEqual([
+    "Queue tuning v2",
+  ]);
   act(() => root.unmount());
 });

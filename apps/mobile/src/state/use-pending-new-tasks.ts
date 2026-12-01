@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { keepSameMap, keepSameSet } from "../lib/collectionEquality";
 import {
   buildPendingNewTasks,
   isQueuedCreationSending,
@@ -14,7 +16,7 @@ import {
 import { pendingThreadCreationOutcomesAtom, withLaunchingThreads } from "./pending-thread-creation";
 import { flattenQueuedThreadMessages } from "./thread-outbox-model";
 import { environmentThreadShells } from "./threads";
-import { newTaskComposerDraftsAtom } from "./use-composer-drafts";
+import { listedNewTaskDraftsAtom } from "./use-composer-drafts";
 import {
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
@@ -29,29 +31,41 @@ export type {
   PendingQueuedTask,
 } from "./pending-new-tasks-model";
 
-const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
+export const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
+  // Reconnects rebuild the environment list; an unchanged gate keeps pending rows as they are.
+  const previous = Option.getOrUndefined(get.self<ThreadOutboxSendGate>());
   const connected = get(workspaceConnections.environmentsAtom).flatMap((environment) =>
     environment.connectionState === "connected" ? [environment.environmentId] : [],
   );
-  return {
-    connectedEnvironmentIds: new Set(connected),
-    operableEnvironmentIds: new Set(
-      connected.filter((environmentId) =>
-        sessionHasScope(
-          get(environmentSession.sessionStateAtom(environmentId)),
-          AuthOrchestrationOperateScope,
+  const next = {
+    connectedEnvironmentIds: keepSameSet(previous?.connectedEnvironmentIds, new Set(connected)),
+    operableEnvironmentIds: keepSameSet(
+      previous?.operableEnvironmentIds,
+      new Set(
+        connected.filter((environmentId) =>
+          sessionHasScope(
+            get(environmentSession.sessionStateAtom(environmentId)),
+            AuthOrchestrationOperateScope,
+          ),
         ),
       ),
     ),
-    shellStatuses: get(threadOutboxShellStatusesAtom),
+    shellStatuses: keepSameMap(previous?.shellStatuses, get(threadOutboxShellStatusesAtom)),
     retryingMessageIds: get(retryingQueuedMessageIdsAtom),
   };
+  return previous !== undefined &&
+    previous.connectedEnvironmentIds === next.connectedEnvironmentIds &&
+    previous.operableEnvironmentIds === next.operableEnvironmentIds &&
+    previous.shellStatuses === next.shellStatuses &&
+    previous.retryingMessageIds === next.retryingMessageIds
+    ? previous
+    : next;
 }).pipe(Atom.withLabel("mobile:pending-new-tasks:send-gate"));
 
 export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
   const resolve = useMessages();
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
-  const drafts = useAtomValue(newTaskComposerDraftsAtom);
+  const drafts = useAtomValue(listedNewTaskDraftsAtom);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const sendGate = useAtomValue(threadOutboxSendGateAtom);
   // A delivered creation can stay queued after its thread is live and hidden.

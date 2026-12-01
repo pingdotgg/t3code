@@ -42,6 +42,8 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       providerCatalogsOnDemand: true,
       providerCatalogDigests: true,
       providerStatusDeltas: true,
+      omitKeybindings: true,
+      modelCapabilityTables: true,
     }),
   ),
   Layer.provideMerge(

@@ -20,6 +20,17 @@ describe("formatMessageTimestamp", () => {
     );
   });
 
+  it("adds the day to a message once midnight passes", () => {
+    const message = new Date(2026, 10, 8, 23, 58);
+    const beforeMidnight = new Date(2026, 10, 8, 23, 59, 59).getTime();
+    const afterMidnight = new Date(2026, 10, 9, 0, 0, 1).getTime();
+    expect(formatMessageTimestamp(message.toISOString(), beforeMidnight)).toBe(time(message));
+    expect(formatMessageTimestamp(message.toISOString(), afterMidnight)).toBe(
+      `${message.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time(message)}`,
+    );
+    expect(formatMessageTimestamp(message.toISOString(), beforeMidnight)).toBe(time(message));
+  });
+
   it("follows a system time zone change", () => {
     const previous = process.env.TZ;
     vi.useFakeTimers({ now: 0 });
@@ -60,5 +71,39 @@ describe("createMessageTimeFormatter", () => {
     expect(format24(new Date(2026, 0, 1, 0, 7).toISOString(), now)).toBe("00:07");
     const format12 = createMessageTimeFormatter(false, "en-GB");
     expect(format12(new Date(2026, 0, 1, 15, 7).toISOString(), now)).toMatch(/^3:07\spm$/i);
+  });
+
+  // Each build costs ~15 ms on Android; the feed's idle prewarm formats yesterday's timestamp.
+  it("builds a formatter only when a timestamp needs it, and yesterday's needs them all", async () => {
+    vi.resetModules();
+    const fresh = await import("./messageTimestamp");
+    const DateTimeFormat = Intl.DateTimeFormat;
+    let built = 0;
+    Intl.DateTimeFormat = new Proxy(DateTimeFormat, {
+      construct(target, args: ConstructorParameters<typeof DateTimeFormat>) {
+        built += 1;
+        return new target(...args);
+      },
+    });
+    const builds = (run: () => void) => {
+      const before = built;
+      run();
+      return built - before;
+    };
+    const day = new Date(2026, 10, 8, 20, 0).getTime();
+    try {
+      const format = fresh.createMessageTimeFormatter(false, "en-US");
+      expect(builds(() => format(new Date(2026, 10, 8, 9, 0).toISOString(), day))).toBe(2);
+      format(new Date(2026, 10, 7, 9, 0).toISOString(), day);
+      expect(
+        builds(() => {
+          format(new Date(2026, 10, 8, 10, 0).toISOString(), day);
+          format(new Date(2026, 2, 3, 9, 0).toISOString(), day);
+          format(new Date(2025, 2, 3, 9, 0).toISOString(), day);
+        }),
+      ).toBe(0);
+    } finally {
+      Intl.DateTimeFormat = DateTimeFormat;
+    }
   });
 });

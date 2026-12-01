@@ -1,5 +1,5 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
-import { NavigationContext } from "@react-navigation/native";
+import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { act, createContext, startTransition, Suspense, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -57,6 +57,10 @@ vi.mock("@react-navigation/native", async () => {
 
 import { NativeHeaderToolbar } from "./NativeHeaderToolbar";
 import { NativeStackScreenOptions } from "./StackHeader";
+import {
+  NativeWorkspaceTabActivityContext,
+  WorkspaceSlotOptionsContext,
+} from "./v5-workspace-context";
 
 let root: Root | null = null;
 
@@ -117,6 +121,29 @@ it("does not configure a native screen from an embedded pane", () => {
     ),
   );
   expect(harness.setOptionsCalls).toBe(0);
+});
+
+it("keeps a hidden workspace tab's header instead of writing it again when the tab returns", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.createElement("div"));
+  const writes: object[] = [];
+  const slot = { byRoute: new Map(), set: (_key: string, options: object) => writes.push(options) };
+  const render = (active: boolean) =>
+    act(() =>
+      root!.render(
+        <NavigationRouteContext value={{ key: "home", name: "Home" }}>
+          <WorkspaceSlotOptionsContext value={slot}>
+            <NativeWorkspaceTabActivityContext value={{ active, isActive: () => active }}>
+              <NativeStackScreenOptions options={{ title: "Chats" }} />
+            </NativeWorkspaceTabActivityContext>
+          </WorkspaceSlotOptionsContext>
+        </NavigationRouteContext>,
+      ),
+    );
+  render(true);
+  render(false);
+  render(true);
+  expect(writes).toEqual([{ title: "Chats" }]);
 });
 
 it.each(["left", "right", "bottom"] as const)(

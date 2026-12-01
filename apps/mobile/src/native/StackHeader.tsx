@@ -190,6 +190,10 @@ export function NativeStackScreenOptions(props: {
 }) {
   const navigation = useNativeStackNavigation();
   const setOptions = useScreenOptionsWriter();
+  // A workspace tab slot keeps its own options while hidden. Panes sharing a navigator screen
+  // overwrite each other's, so a pane has to apply its options again when it's shown.
+  const keepsOptionsWhileHidden =
+    use(WorkspaceSlotOptionsContext) !== null && use(NavigationRouteContext) !== undefined;
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const tabActive = tabActivity ? tabActivity.active || tabActivity.headerOnly === true : true;
   const lastAppliedOptionsSignatureRef = useRef<string | undefined>(undefined);
@@ -212,7 +216,7 @@ export function NativeStackScreenOptions(props: {
         )
       : undefined;
     if (!tabActive) {
-      lastAppliedOptionsSignatureRef.current = undefined;
+      if (!keepsOptionsWhileHidden) lastAppliedOptionsSignatureRef.current = undefined;
       return;
     }
     if (!setOptions || !normalizedOptions) {
@@ -235,7 +239,7 @@ export function NativeStackScreenOptions(props: {
         optionFunctionWrappersRef.current,
       ) as NativeStackNavigationOptions,
     );
-  }, [setOptions, props.options, props.optionsVersion, tabActive]);
+  }, [setOptions, props.options, props.optionsVersion, tabActive, keepsOptionsWhileHidden]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the given listeners to navigator events for the screen's lifetime
   useEffect(() => {
