@@ -32,5 +32,8 @@ it("explains a denied clipboard write and keeps focus when copied again", async 
 
   await expect.element(page.getByText("Copied!", { exact: true })).not.toBeInTheDocument();
   await expect.element(copy).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(copy).not.toHaveAttribute("aria-disabled");
   await expect.element(copy).toHaveFocus();
+  expect(_write).toHaveBeenCalledTimes(2);
 });
