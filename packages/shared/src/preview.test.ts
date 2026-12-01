@@ -77,9 +77,6 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
     expect(resolveAddressBarInput("app.localhost:5173")).toBe("http://app.localhost:5173/");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
-    expect(resolveAddressBarInput("http:/127.0.0.1:44605/health?probe=1")).toBe(
-      "http://127.0.0.1:44605/health?probe=1",
-    );
   });
 
   it("searches for text that is not an address", () => {
@@ -162,9 +159,14 @@ describe("normalizePreviewUrl", () => {
     ["app.localhost:5173", "http://app.localhost:5173/"],
     ["https://app.localhost:5173", "https://app.localhost:5173/"],
     ["localhost.example.com:3000", "https://localhost.example.com:3000/"],
+  ])("infers the scheme for loopback-looking %s", (input, expected) => {
+    expect(normalizePreviewUrl(input)).toBe(expected);
+  });
+
+  it.each([
     ["http:/127.0.0.1:44605/health?probe=1", "http://127.0.0.1:44605/health?probe=1"],
     ["https:/example.com/path", "https://example.com/path"],
-  ])("infers the scheme for loopback-looking %s", (input, expected) => {
+  ])("keeps the host of single-slash %s", (input, expected) => {
     expect(normalizePreviewUrl(input)).toBe(expected);
   });
 
