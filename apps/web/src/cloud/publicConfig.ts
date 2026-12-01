@@ -62,6 +62,11 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
 const TRUE_TELEMETRY_FLAGS = new Set(["true", "yes", "on", "1", "y"]);
 
 let desktopRelayTelemetry: boolean | null = null;
+let serverRelayTelemetry: boolean | null = null;
+
+export function setServerRelayTelemetry(allowed: boolean | null): void {
+  serverRelayTelemetry = allowed;
+}
 
 function isWebRelayTelemetryOptedIn(): boolean {
   const raw = (import.meta.env.VITE_T3CODE_TELEMETRY_ENABLED as string | undefined)
@@ -72,11 +77,18 @@ function isWebRelayTelemetryOptedIn(): boolean {
 
 /** Whether relay spans may be exported now; defaults off unless explicitly enabled. */
 export function relayTelemetryEnabled(): boolean | null {
-  if (typeof window === "undefined" || !window.desktopBridge) {
+  if (typeof window === "undefined") {
     return isWebRelayTelemetryOptedIn();
   }
-  desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
-  return desktopRelayTelemetry;
+  if (window.desktopBridge) {
+    desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
+    return desktopRelayTelemetry;
+  }
+  // Cove sends nothing unless the build opted in; a server can only opt it out of that.
+  if (serverRelayTelemetry === false) {
+    return false;
+  }
+  return isWebRelayTelemetryOptedIn();
 }
 
 export function resolveRelayTracingConfig() {

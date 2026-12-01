@@ -196,7 +196,7 @@ const layerCapabilities = Layer.effectContext(
       // Only expose the hashed device id for analytics when telemetry is explicitly opted in.
       Context.add(ClientCapabilities.AnalyticsDevice, {
         id: resolveCloudPublicConfig().observability.telemetryEnabled
-          ? storage.loadOrCreateAgentAwarenessDeviceId.pipe(Effect.option)
+          ? storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.option)
           : Effect.succeedNone,
       }),
       Context.add(

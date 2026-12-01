@@ -169,7 +169,7 @@ function steps(
   resolve: MFunctionType,
 ): string[] {
   const checkHost = resolve(
-    msg("On {host}, check Settings > Sharing & access or run `t3 connect status`.", { host }),
+    msg("On {host}, check Settings > Sharing & access or run `cove connect status`.", { host }),
   );
   switch (located.cause) {
     case "offline":
@@ -199,7 +199,7 @@ function steps(
               ),
             ),
         resolve(
-          msg("Or run `t3 auth connect-device approve {code}` on {host}.", {
+          msg("Or run `cove auth connect-device approve {code}` on {host}.", {
             code: code ?? "<code>",
             host,
           }),
@@ -312,7 +312,7 @@ function helpSection(
     case "offline":
       return "this-device-cant-reach-cove-connect";
     case "outdated":
-      return "the-host-runs-an-older-t3-code";
+      return "the-host-runs-an-older-cove-code";
     case "clock_skew":
       return "the-clock-is-off";
     case "session_pending":
@@ -328,13 +328,13 @@ function helpSection(
       return "the-hosts-tunnel-is-offline";
     case "origin_unreachable":
     case "invalid_response":
-      return "the-tunnel-works-but-t3-code-does-not-answer";
+      return "the-relay-works-but-cove-code-does-not-answer";
     case "dns":
     case "tls":
     case "refused":
     case "timeout":
     case "unknown":
-      return "the-cove-connect-address-does-not-resolve-or-answer";
+      return "the-control-panel-address-does-not-resolve-or-answer";
     case null:
       break;
   }
@@ -354,7 +354,7 @@ function helpSection(
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
         ? "sign-in-account-or-link-problems"
-        : "the-tunnel-works-but-t3-code-does-not-answer";
+        : "the-relay-works-but-cove-code-does-not-answer";
   }
 }
 

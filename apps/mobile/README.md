@@ -1,7 +1,7 @@
 # Cove Code Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> This fork has no App Store or Google Play listing; build the app from source. The [Mobile app](../../docs/user/install.md#mobile-app) section of the install guide covers the result, and this guide covers the build.
 
 Building the native client locally requires Cargo and rustup. The build adds the Rust target for the selected iOS architecture or Android ABI and compiles the environment transport with Xcode or the Android NDK.
 
@@ -72,7 +72,7 @@ vp run dev:client:reset
 Run that reset once after installing or changing the Uniwind dependency patch. Cached transforms
 can otherwise reference its previous pnpm package path. Ordinary Metro starts still keep the cache.
 
-Component edits use Fast Refresh. See [mobile development lifecycle](../../docs/internals/mobile-development.md)
+Component edits use Fast Refresh. See [mobile development lifecycle](../../docs/internals/13_mobile-development.md)
 before changing runtime ownership or refresh behavior.
 
 Build and run the local iOS dev client:

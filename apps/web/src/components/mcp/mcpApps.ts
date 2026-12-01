@@ -172,8 +172,8 @@ export const MCP_APPS: readonly McpApp[] = [
       ],
     },
     steps: [
-      msg("Add t3code under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth."),
-      msg("Run hermes mcp login t3code."),
+      msg("Add covecode under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth."),
+      msg("Run hermes mcp login covecode."),
     ],
     note: msg("On a remote host, paste the final URL back when asked."),
     docs: "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp",

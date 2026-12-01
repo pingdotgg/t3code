@@ -1,6 +1,21 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop", "mobile"],
+      "license": "MIT",
+      "name": "Apple Speech engine (adapted from @react-native-ai/apple)",
+      "sourceUrl": "https://github.com/callstackincubator/ai",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": [
+            "Copyright (c) 2024-2025 Szymon Rybczak",
+            "Copyright (c) 2025-present Callstack"
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
       "name": "GitHub gemoji alias data",
@@ -268,12 +283,10 @@
     },
     {
       "name": "@libp2p/noise",
-      "version": "17.0.8",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/keychain",
-      "version": "6.1.10",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
@@ -293,7 +306,6 @@
     },
     {
       "name": "@libp2p/crypto",
-      "version": "5.2.0",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
@@ -313,12 +325,10 @@
     },
     {
       "name": "@libp2p/interface-internal",
-      "version": "3.2.3",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/logger",
-      "version": "6.2.16",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
@@ -328,27 +338,22 @@
     },
     {
       "name": "@libp2p/multistream-select",
-      "version": "7.0.33",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/peer-collections",
-      "version": "7.0.33",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/peer-id",
-      "version": "6.0.18",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/peer-record",
-      "version": "9.0.19",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
       "name": "@libp2p/peer-store",
-      "version": "12.0.33",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
@@ -358,7 +363,6 @@
     },
     {
       "name": "@libp2p/utils",
-      "version": "7.4.6",
       "noticeFile": "third-party-licenses/libp2p-dependencies.txt"
     },
     {
@@ -916,17 +920,6 @@
       "generatedNotice": {
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) Meta Platforms, Inc. and affiliates."]
-      }
-    },
-    {
-      "name": "@react-native-ai/apple",
-      "sourceUrl": "https://github.com/callstackincubator/ai",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": [
-          "Copyright (c) 2024-2025 Szymon Rybczak",
-          "Copyright (c) 2025-present Callstack"
-        ]
       }
     },
     {

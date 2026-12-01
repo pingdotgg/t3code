@@ -6,7 +6,7 @@
 
 <p align="center">An unofficial, security-focused open-source fork based on the T3 Code source code.</p>
 
-> **Unofficial Fork Notice**: Cove Code is an independent, unofficial project derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code (`v0.1.11`). It is **not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** All T3 Code names, wordmarks, logos, and icons have been replaced.
+> **Unofficial Fork Notice**: Cove Code is an independent, unofficial project derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code (`v0.1.13`). It is **not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** All T3 Code names, wordmarks, logos, and icons have been replaced.
 
 ## Overview
 
@@ -43,4 +43,4 @@ vp run dev
 
 ## License
 
-[MIT](./LICENSE) — see [TRADEMARK.md](./TRADEMARK.md) for upstream trademark notice.
+The source code in this repository is licensed under the [MIT License](./LICENSE). That license covers source code only, not T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons. Cove Code is an unofficial fork, uses its own branding everywhere, and is not affiliated with or endorsed by T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) for the full upstream trademark and branding policy.

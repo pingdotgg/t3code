@@ -46,6 +46,14 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
       - run: node scripts/update-release-package-versions.ts "${GITHUB_REF_NAME#v}"
       - run: vp run build:desktop:bundle
+      # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: js-bundle
