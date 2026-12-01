@@ -72,6 +72,8 @@ describe("sidebar list motion", () => {
     for (const animation of rows[0]!.getAnimations()) animation.pause();
 
     expect(rows[0]!.getBoundingClientRect().top).toBe(viewport.getBoundingClientRect().top);
+  });
+
   it("keeps the release scroll position after a reorder at the bottom of the list", async () => {
     await using screen = await render(null);
     const { viewport, list, motion, scroll } = createList(screen.container);

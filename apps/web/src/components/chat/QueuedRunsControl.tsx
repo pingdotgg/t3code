@@ -651,9 +651,7 @@ function QueuedMessage(props: {
     assistantCitationsToPlainText(props.previewText)
       .split(/\r?\n/)
       .find((line) => line.trim()) ?? ""
-  ).normalize(
-    "NFC",
-  );
+  ).normalize("NFC");
   const automationName = taskTitle
     ? gt("Automation: {title}", { title: taskTitle })
     : gt("Automation");
