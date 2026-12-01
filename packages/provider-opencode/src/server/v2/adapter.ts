@@ -4428,11 +4428,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = turn.nativeTurnRef?.nativeId;
         if (id?.startsWith(COMMAND_CURSOR)) {
           const cursor = id.slice(COMMAND_CURSOR.length);
-          const page = yield* client.message.list({
-            sessionID: Session.ID.make(sessionId),
-            ...(cursor ? { cursor } : { order: "asc" }),
-            limit: 1,
-          });
+          const page = yield* client.message
+            .list({
+              sessionID: Session.ID.make(sessionId),
+              ...(cursor ? { cursor } : { order: "asc" }),
+              limit: 1,
+            })
+            .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
           return page.data[0]?.id ?? null;
         }
         const prompt = promptOf(turn);
