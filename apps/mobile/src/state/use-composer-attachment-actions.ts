@@ -35,7 +35,7 @@ export function useComposerAttachmentActions(props: {
     key: string,
     signal: AbortSignal,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-    insertion: ComposerDraftInsertion,
+    insertion: ComposerDraftInsertion | undefined,
   ) => {
     if (signal.aborted) {
       await Promise.all(
@@ -45,7 +45,10 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion });
+    return appendComposerDraftAttachments(key, attachments, {
+      appendReference: true,
+      ...(insertion ? { insertion } : {}),
+    });
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
@@ -111,10 +114,17 @@ export function useComposerAttachmentActions(props: {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
-    return withDraftOperation(key, async (signal) => {
+    // A queued edit that ends while this converts can carry the paste into the thread draft.
+    const operation = startComposerDraftOperation(key, { movable: true });
+    const { signal } = operation;
+    const appendPasted = (attachments: ReadonlyArray<DraftComposerAttachment>) => {
+      const target = operation.draftKey();
+      return append(target, signal, attachments, target === key ? insertion : undefined);
+    };
+    return (async () => {
       try {
         const result = await convertPastedImagesToAttachments({ uris });
-        const rejected = await append(key, signal, result.attachments, insertion);
+        const rejected = await appendPasted(result.attachments);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
         if (result.error) return false;
@@ -127,7 +137,7 @@ export function useComposerAttachmentActions(props: {
         );
         return false;
       }
-    });
+    })().finally(operation.finish);
   };
   const onNativePasteText = async (paste: ComposerTextPaste) => {
     const key = props.draftKey;

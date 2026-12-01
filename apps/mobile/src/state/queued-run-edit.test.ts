@@ -32,6 +32,7 @@ import {
   type QueuedRunEdit,
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   flushComposerDrafts,
   getComposerDraftSnapshot,
@@ -232,10 +233,16 @@ describe("beginQueuedRunEdit", () => {
     ]);
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
+    const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId), {
+      movable: true,
+    });
+    using _paste = { [Symbol.dispose]: paste.finish };
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     await flushComposerDrafts();
 
+    expect(paste.signal.aborted).toBe(false);
+    expect(paste.draftKey()).toBe(threadKey);
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("revised");
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
@@ -278,9 +285,13 @@ describe("beginQueuedRunEdit", () => {
     setComposerDraftText(threadKey, "other work");
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
+    const paste = startComposerDraftOperation(queuedEditDraftKey(threadKey, runId), {
+      movable: true,
+    });
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
 
+    expect(paste.signal.aborted).toBe(true);
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("other work");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
