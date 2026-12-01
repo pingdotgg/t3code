@@ -98,6 +98,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (behaviour: InnerBehaviou
       writeFileString: () => Effect.void,
       rename: () => Effect.void,
       makeDirectory: () => Effect.void,
+      makeTempDirectoryScoped: () => Effect.succeed("/tmp/t3-ssh-test"),
       remove: () => Effect.void,
     }),
     Path.layer,

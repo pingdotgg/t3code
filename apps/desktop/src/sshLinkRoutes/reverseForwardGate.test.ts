@@ -96,6 +96,35 @@ describe("ReverseForwardGate", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("delivers the whole reply to a client that half-closes after its request", () =>
+    Effect.gen(function* () {
+      const received: Buffer[] = [];
+      const server = NodeNet.createServer({ allowHalfOpen: true }, (socket) => {
+        socket.on("error", () => undefined);
+        socket.on("data", (chunk) => received.push(chunk));
+        socket.once("end", () => {
+          socket.end(`reply:${Buffer.concat(received).toString()}`);
+        });
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.callback<void>((resume) => {
+          server.close(() => resume(Effect.void));
+        }),
+      );
+      const backendPort = yield* listening(server);
+      const gate = yield* ReverseForwardGate.make(backendPort);
+      yield* gate.open;
+      const client = yield* Effect.callback<NodeNet.Socket>((resume) => {
+        const socket = NodeNet.connect({ host: "127.0.0.1", port: gate.port, allowHalfOpen: true });
+        socket.once("connect", () => resume(Effect.succeed(socket)));
+        socket.on("error", () => undefined);
+      });
+      const reply = closed(client);
+      client.end("request");
+      assert.equal(yield* reply, "reply:request");
+    }).pipe(Effect.scoped),
+  );
+
   it.live("closing its scope drops open relays and stops listening", () =>
     Effect.gen(function* () {
       const backend = yield* fakeBackend;

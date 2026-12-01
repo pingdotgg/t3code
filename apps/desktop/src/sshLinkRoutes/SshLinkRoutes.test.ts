@@ -143,8 +143,11 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const answers = new Map<number, string>();
   const logs: Array<{ readonly level: string; readonly message: unknown }> = [];
   const events: string[] = [];
+  const attemptEvents: string[] = [];
   const files = new Map<string, string>([[ROUTES_FILE, options.routesFile ?? SEEDED_ROUTES]]);
+  const tempDirectories = new Set<string>();
   let requested = 0;
+  let tempDirectoryCount = 0;
 
   // A null answer stands for an ssh exec that fails, as an unreachable or refusing host does.
   const listenerCheck = (args: ReadonlyArray<string>) =>
@@ -205,7 +208,10 @@ const makeHarness = Effect.fn("makeHarness")(function* (
         exitCode: Deferred.await(exitCode),
         isRunning: Deferred.isDone(exitCode).pipe(Effect.map((done) => !done)),
         kill: () =>
-          Effect.sync(() => events.push(`kill:${index}`)).pipe(
+          Effect.sync(() => {
+            events.push(`kill:${index}`);
+            attemptEvents.push(`kill:${index}`);
+          }).pipe(
             Effect.andThen(Deferred.succeed(killed, undefined)),
             Effect.andThen(Deferred.succeed(exitCode, ChildProcessSpawner.ExitCode(143))),
             Effect.andThen(Queue.offer(kills, index)),
@@ -269,6 +275,20 @@ const makeHarness = Effect.fn("makeHarness")(function* (
         if (to === ROUTES_FILE) events.push(`write:enabled=${JSON.parse(contents).enabled}`);
       }),
     makeDirectory: () => Effect.void,
+    makeTempDirectoryScoped: (tempOptions) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const directory = `/tmp/${tempOptions?.prefix ?? ""}${tempDirectoryCount++}`;
+          tempDirectories.add(directory);
+          attemptEvents.push(`mkdtemp:${directory}`);
+          return directory;
+        }),
+        (directory) =>
+          Effect.sync(() => {
+            tempDirectories.delete(directory);
+            attemptEvents.push(`rmdir:${directory}`);
+          }),
+      ),
     remove: (path) =>
       Effect.sync(() => {
         files.delete(path);
@@ -353,7 +373,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     answers,
     logs,
     events,
+    attemptEvents,
     files,
+    tempDirectories,
   };
 });
 
@@ -405,7 +427,9 @@ describe("SshLinkRoutes", () => {
           const child = yield* Queue.take(harness.spawns);
           const options = sshOptions(child.args);
           assert.include(options, "BatchMode=yes");
-          assert.include(options, "ControlPath=none");
+          assert.include(options, "ControlMaster=yes");
+          assert.include(options, `ControlPath=${[...harness.tempDirectories][0]}/m`);
+          assert.include(options, "ControlPersist=no");
           assert.include(options, "ExitOnForwardFailure=no");
           assert.isFalse(child.args.some((arg) => arg.includes("ClearAllForwardings")));
           assert.include(child.args, "-N");
@@ -662,6 +686,11 @@ describe("SshLinkRoutes", () => {
           yield* routes.revalidate;
           assert.deepEqual(harness.gateEvents, ["make", "open:checks=1"]);
           assert.equal(routeIn(yield* routes.state)?.status, "ready");
+          const controlPath = `ControlPath=${[...harness.tempDirectories][0]}/m`;
+          assert.deepEqual(
+            harness.checkArgs.map((args) => sshOptions(args).includes(controlPath)),
+            [true, true],
+          );
         }),
       );
     }),
@@ -678,13 +707,19 @@ describe("SshLinkRoutes", () => {
           assert.isTrue(yield* Deferred.isDone(first.killed));
           assert.deepEqual(harness.gateEvents, ["make", "close", "make"]);
           assert.lengthOf(harness.checkArgs, 0);
+          assert.deepEqual(harness.attemptEvents, [
+            "mkdtemp:/tmp/t3-ssh-0",
+            "kill:0",
+            "rmdir:/tmp/t3-ssh-0",
+            "mkdtemp:/tmp/t3-ssh-1",
+          ]);
         }),
       );
     }),
   );
 
   it.effect(
-    "runs the listener check as its own batch-mode ssh exec outside any control master",
+    "runs the listener check as a batch-mode exec over the route's own control socket",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();
@@ -692,13 +727,20 @@ describe("SshLinkRoutes", () => {
         yield* withRoutes(harness, (routes) =>
           Effect.gen(function* () {
             yield* routes.ensure(bootstrapFor());
+            const child = yield* Queue.take(harness.spawns);
             yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
             assert.equal(harness.checkArgs.length, 1);
             const args = harness.checkArgs[0] ?? [];
             const options = sshOptions(args);
+            const controlPath = sshOptions(child.args).find((option) =>
+              option.startsWith("ControlPath="),
+            );
+            assert.equal(controlPath, `ControlPath=${[...harness.tempDirectories][0]}/m`);
             assert.include(options, "BatchMode=yes");
+            assert.include(options, "ClearAllForwardings=yes");
             assert.include(options, "ControlMaster=no");
-            assert.include(options, "ControlPath=none");
+            assert.include(options, controlPath);
+            assert.include(options, "ProxyCommand=false");
             assert.notInclude(args, "-L");
             assert.notInclude(args, "-R");
             assert.deepEqual(args.slice(-3, -1), ["--", "julius@devbox"]);
@@ -1161,6 +1203,7 @@ describe("SshLinkRoutes", () => {
       yield* Scope.close(scope, Exit.void);
       assert.isTrue(yield* Deferred.isDone(first.killed));
       assert.isTrue(yield* Deferred.isDone(second.killed));
+      assert.equal(harness.tempDirectories.size, 0);
     }),
   );
 

@@ -23,8 +23,10 @@ export interface ReverseForwardGate {
  * relays to the backend. Closing its scope stops listening and drops live connections.
  */
 export const make = Effect.fn("ReverseForwardGate.make")(function* (backendPort: number) {
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let opened = false;
   const sockets = new Set<NodeNet.Socket>();
+  const loggedCodes = new Set<string | null>();
   const track = (socket: NodeNet.Socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
@@ -34,7 +36,8 @@ export const make = Effect.fn("ReverseForwardGate.make")(function* (backendPort:
       client.destroy();
       return;
     }
-    const upstream = NodeNet.connect({ host: "127.0.0.1", port: backendPort });
+    // Half-open both ways so a client that ends after its request still reads the reply.
+    const upstream = NodeNet.connect({ host: "127.0.0.1", port: backendPort, allowHalfOpen: true });
     const closeBoth = () => {
       client.destroy();
       upstream.destroy();
@@ -49,14 +52,25 @@ export const make = Effect.fn("ReverseForwardGate.make")(function* (backendPort:
   };
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeNet.Server, ReverseForwardGateError>((resume) => {
-      const server = NodeNet.createServer(relay);
+      const server = NodeNet.createServer({ allowHalfOpen: true }, relay);
       const failed = (cause: Error) =>
         resume(Effect.fail(new ReverseForwardGateError({ reason: cause.message })));
       server.once("error", failed);
       server.listen(0, "127.0.0.1", () => {
         server.off("error", failed);
         // An unhandled server error, such as EMFILE on accept, would crash the main process.
-        server.on("error", () => undefined);
+        server.on("error", (error) => {
+          const code = "code" in error && typeof error.code === "string" ? error.code : null;
+          if (loggedCodes.has(code)) return;
+          loggedCodes.add(code);
+          const address = server.address();
+          runFork(
+            Effect.logWarning("ssh.linkRoute.gateError", {
+              gatePort: typeof address === "object" && address !== null ? address.port : null,
+              code,
+            }),
+          );
+        });
         resume(Effect.succeed(server));
       });
     }),
