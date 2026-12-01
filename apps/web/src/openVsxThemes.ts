@@ -365,7 +365,8 @@ function plistValue(element: Element): unknown {
       const entries: Record<string, unknown> = {};
       for (let index = 0; index + 1 < children.length; index += 2) {
         const key = children[index]!;
-        if (key.tagName === "key") entries[key.textContent ?? ""] = plistValue(children[index + 1]!);
+        if (key.tagName === "key")
+          entries[key.textContent ?? ""] = plistValue(children[index + 1]!);
       }
       return entries;
     }
