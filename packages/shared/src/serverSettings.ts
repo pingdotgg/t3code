@@ -410,6 +410,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    // null removes the key; deepMerge would keep the saved folder.
+    notesDirectory: notesDirectoryPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -504,7 +506,13 @@ export function applyServerSettingsPatch(
       },
     };
   }
-  const next = deepMerge(current, patchForMerge);
+  const { notesDirectory: _savedNotesDirectory, ...currentWithoutNotesDirectory } = current;
+  const next = deepMerge(
+    notesDirectoryPatch === undefined ? current : currentWithoutNotesDirectory,
+    notesDirectoryPatch === null || notesDirectoryPatch === undefined
+      ? patchForMerge
+      : { ...patchForMerge, notesDirectory: notesDirectoryPatch },
+  );
   const nextWithReplacementsBase = {
     ...next,
     favorites,

@@ -136,25 +136,31 @@ function NotesFolderInput({
   const [draft, setDraft] = useState(saved ?? "");
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [clearFailed, setClearFailed] = useState(false);
   const trimmed = draft.trim();
   const unchanged = trimmed === (saved ?? "") && failure === null;
 
-  const submit = async () => {
-    if (saving || trimmed === "" || unchanged) return;
+  const persist = async (notesDirectory: string | null) => {
     setSaving(true);
     setFailure(null);
+    setClearFailed(false);
     const result = await save({
       environmentId,
-      input: { patch: { notesDirectory: trimmed } },
+      input: { patch: { notesDirectory } },
     });
     setSaving(false);
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
+    setClearFailed(notesDirectory === null);
     setFailure(
       gt("Could not save the notes folder: {reason}", {
         reason: error instanceof Error && error.message ? error.message : gt("The request failed."),
       }),
     );
+  };
+  const submit = () => {
+    if (saving || trimmed === "" || unchanged) return Promise.resolve();
+    return persist(trimmed);
   };
 
   return (
@@ -193,8 +199,19 @@ function NotesFolderInput({
             disabled={!canEdit || saving || trimmed === "" || unchanged}
             onClick={() => void submit()}
           >
-            {saving ? <T>Saving…</T> : failure ? <T>Retry</T> : <T>Save</T>}
+            {saving ? <T>Saving…</T> : failure && !clearFailed ? <T>Retry</T> : <T>Save</T>}
           </Button>
+          {saved !== null ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={!canEdit || saving}
+              onClick={() => void persist(null)}
+            >
+              {clearFailed ? <T>Retry</T> : <T>Use default</T>}
+            </Button>
+          ) : null}
         </div>
       }
     />
