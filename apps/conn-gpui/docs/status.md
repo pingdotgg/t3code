@@ -6,7 +6,7 @@ Keep this file accurate. Update it whenever a milestone lands, a proof passes, o
 
 ## Orbit Panel development relay on panel-dev
 
-The mounted Orbit Panel can select project 89 / instance 4197 through its authenticated desktop bridge. The selection binds one browser to a fixed Nodes read and expires after 120 seconds if no browser pairs. Explicitly closing the Orbit tab revokes its Nodes session even while the shared web host stays mounted; switching tabs keeps the session alive. Native input, the panel origin and its existing device grant authorize the operation. On nick, an HTTPS probe in the mounted panel selected and paired in one gesture. The 4197 browser rendered 16 rows with a matching receipt, then refused a new read after detach. Suspending the native process with a read pending expired the lease and cleared the screen. The standalone Nodes Relay add-on is a test fixture. The embedded target picker belongs to the Orbit Panel project.
+The mounted Orbit Panel can select project 89 / instance 4197 through its authenticated desktop bridge. The selection binds one browser to a fixed Nodes read and expires after 120 seconds if no browser pairs. Explicitly closing the Orbit tab revokes its Nodes session even while the shared web host stays mounted; switching tabs keeps the session alive. Native input, the panel origin and its existing device grant authorize the operation. On nick, an HTTPS probe in the mounted panel selected and paired in one gesture. The 4197 browser rendered 16 rows with a matching receipt, then refused a new read after detach. Suspending the native process with a read pending expired the lease and cleared the screen. The [standalone Nodes Relay add-on](../panels/nodes-relay/) is a test fixture. The embedded target picker belongs to the Orbit Panel project.
 
 ## Approved desktop panel reference, 25 November 2026
 
@@ -24,7 +24,7 @@ The VM also opened an Orbit task from thread details, expanded its subtask brief
 
 Assistant Markdown and user bubble text are selectable: drag across paragraphs, headings, list items, inline code and code blocks (and across messages), double-click a word, triple-click a paragraph, `Cmd+C` copies plain text, `Esc` or a click elsewhere clears it. `chat/selection.rs` registers each message's text with `gpui-base`'s window selection (`TextSelectionLayer` under `Root`) and paints the highlight with the theme's own focus colour (`theme::selection_highlight`). A flow notifies its view when its part of the selection changes, so a drag inside one paragraph redraws at once rather than at the next caret blink; `ui_tests::selection_perf` (ignored) times a drag on a 300-message thread with the real text system. Links still open on a plain click; a drag that starts on one selects. Headless tests in `chat::selection` cover the drag, copy, word and paragraph picks, the link click and drag, clearing, scrolling and both appearances. Open: copy is plain text only, and work-log rows, queued bubbles and the right-panel Markdown are not selectable (`docs/parity/timeline.md`).
 
-## Milestones (from `GOAL.md`)
+## Original desktop milestones
 
 | Phase | Area | State | Proof |
 | --- | --- | --- | --- |
@@ -139,7 +139,7 @@ Lint check: `cargo clippy -p conn-web -p conn-app --all-targets --features conn-
 - Auth: `conn-server auth session issue --token-only` writes a bearer to `/tmp/conn-gpui-dev/bearer`; the app reads `CONN_GPUI_SERVER` + `CONN_GPUI_TOKEN_FILE` (or `CONN_GPUI_PAIRING_URL`). Without them it shows a demo fixture.
 - Claude turns: the dev server uses a private copy of `apps/conn-server/helpers/sdk-host` with npm deps in `/tmp/conn-gpui-dev/sdk-host`; seed threads with `conn-server thread start <project> "<msg>" --provider claudeAgent --model haiku --wait --state-dir /tmp/conn-gpui-dev/state`.
 - Screenshots: this shell has no macOS screen-recording permission, so `screencapture` fails. Screenshots come from GPUI's `render_to_image` via the automation hook, flattened onto the theme background (no desktop blur, no native traffic lights in the capture).
-- Visual reference: the Conn lab build is no longer served, so the reference is a saved Conn screenshot (light mock window + dark chat) in `.shots/ref/` plus `docs/design-spec.md` metrics.
+- Visual reference: the [desktop lab](../../../tools/design-labs/lab-gpui/README.md) uses local fixtures.
 
 ## Visual fixes made from screenshots
 

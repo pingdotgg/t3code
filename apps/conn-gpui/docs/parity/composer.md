@@ -1,5 +1,7 @@
 # 1:1 Parity Audit: Composer & Context Bar
 
+Historical parity audit. Paths to the original clients refer to the [archived tree](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2). Use the [desktop lab](../../../../tools/design-labs/lab-gpui/README.md) for native development.
+
 **Source of truth:** T3 Conn (`apps/web/src/components/chat/` & `apps/web/src/components/`)  
 **Target:** `conn-gpui` (`crates/conn-app/src/chat/composer.rs`, `composer/menus.rs`, `composer/model_picker.rs`, `chat/mod.rs`, `app.rs`)  
 **Scope contract:** [`docs/scope.md`](../scope.md) (Locked v1)  

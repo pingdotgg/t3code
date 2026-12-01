@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
-# Drives side-by-side parity verification between current `Conn.app` and `Conn GPUI.app`
-# inside `nick-vm` against a single deterministic seeded `:3891` server.
+# Runs native GPUI against a disposable Conn Server for design-lab comparisons in nick-vm.
 #
-# Never touches live `~/.t3/userdata`. Everything lives under $DEV (/tmp/conn-gpui-dev).
-#
-# Usage (inside nick-vm via VMPal `vmpal_exec`):
-#   scripts/vm-parity.sh seed                      # create throwaway repos + seeded DBs
-#   scripts/vm-parity.sh start-conn                # launch ref/Conn.app on :3891 (T3CODE_HOME=$DEV)
-#   scripts/vm-parity.sh start-gpui [theme]        # launch Conn GPUI.app on the same :3891 server
-#   scripts/vm-parity.sh theme <theme-id>          # set Conn.app environment theme via bundled `t3`
-#   scripts/vm-parity.sh e2e                       # run expanded scripts/e2e.py against Conn GPUI
-#   scripts/vm-parity.sh capture <owner> <out.png> # capture native window PNG via screencapture
-#   scripts/vm-parity.sh stop                      # stop tracked Conn.app, Conn GPUI.app & server
+#   scripts/vm-parity.sh seed                      # create throwaway repos and a seeded database
+#   scripts/vm-parity.sh start-gpui [theme]        # launch Conn GPUI.app
+#   scripts/vm-parity.sh e2e                       # run native end-to-end checks
+#   scripts/vm-parity.sh capture <owner> <out.png> # capture a window
+#   scripts/vm-parity.sh stop                      # stop tracked GPUI and server processes
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEV="${CONN_GPUI_DEV:-/tmp/conn-gpui-dev}"
 PORT="${CONN_GPUI_PORT:-3891}"
-REF_CONN="${CONN_REF_APP:-$HOME/apps/conn-gpui-vm/ref/Conn.app}"
 CONN_SERVER_BIN="${CONN_SERVER_BIN:-$ROOT/target-conn-server/release/conn-server}"
 
 stop_pid_file() {
@@ -37,54 +30,12 @@ stop_pid_file() {
   fi
 }
 
-stop_conn_gui() {
-  stop_pid_file "$DEV/conn-gui.pid"
-  stop_pid_file "$DEV/conn-app.pid"
-}
-
-launch_conn_once() {
-  mkdir -p "$DEV/electron-userdata"
-  open -n "$REF_CONN" \
-    --env T3CODE_HOME="$DEV" \
-    --env T3CODE_PORT="$PORT" \
-    --env T3CODE_DISABLE_AUTO_UPDATE=1 \
-    --stdout "$DEV/conn-app.log" --stderr "$DEV/conn-app.log" \
-    --args --user-data-dir="$DEV/electron-userdata"
-  for _ in $(seq 1 160); do
-    if lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      break
-    fi
-    sleep 0.25
-  done
-  local server_pid
-  server_pid="$(lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN | head -1 || true)"
-  if [[ -n "$server_pid" ]]; then
-    echo "$server_pid" > "$DEV/conn-app.pid"
-    local gui_pid
-    gui_pid="$(ps -o ppid= -p "$server_pid" 2>/dev/null | tr -d ' ' || true)"
-    if [[ -n "$gui_pid" && "$gui_pid" != "1" ]]; then
-      echo "$gui_pid" > "$DEV/conn-gui.pid"
-    fi
-  fi
-}
-
-issue_bearer() {
-  if [[ -x "$DEV/bin/t3" ]]; then
-    "$DEV/bin/t3" auth session issue --base-dir "$DEV" --token-only --label conn-gpui-parity \
-      > "$DEV/bearer"
-  elif [[ -x "$CONN_SERVER_BIN" ]]; then
-    "$CONN_SERVER_BIN" auth session issue --state-dir "$DEV/userdata" --token-only --label conn-gpui-parity \
-      > "$DEV/bearer"
-  fi
-}
-
 cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
   seed)
     stop_pid_file "$DEV/gpui.pid"
-    stop_conn_gui
     stop_pid_file "$DEV/server.pid"
     rm -rf "$DEV/userdata" "$DEV/state" "$DEV/bearer" "$DEV/automation-port"
     python3 "$ROOT/scripts/seed-parity.py" --dev-dir "$DEV" --state-subdir userdata
@@ -92,45 +43,12 @@ case "$cmd" in
     echo "parity seed ready under $DEV/userdata"
     ;;
 
-  start-conn)
-    if [[ ! -d "$REF_CONN" ]]; then
-      echo "error: reference Conn.app not found at $REF_CONN" >&2
-      exit 1
-    fi
-    stop_conn_gui
-    mkdir -p "$DEV/userdata"
-
-    # If statev2.sqlite does not exist yet, boot Conn.app briefly to run its migrations,
-    # then stop it and seed statev2.sqlite with the exact parity dataset.
-    if [[ ! -f "$DEV/userdata/statev2.sqlite" ]]; then
-      launch_conn_once
-      sleep 1
-      stop_conn_gui
-      sleep 0.5
-    fi
-    python3 "$ROOT/scripts/seed-parity.py" --dev-dir "$DEV" --state-subdir userdata --statev2-only
-
-    launch_conn_once
-    sleep 1
-    issue_bearer
-    # Position Conn.app window at 20,41 1440x900 to match Conn GPUI.app pixel-for-pixel.
-    osascript -e 'tell application "System Events" to tell process "Conn" to set {position of window 1, size of window 1} to {{20, 41}, {1440, 900}}' 2>/dev/null || true
-    echo "Conn.app started (gui $(cat "$DEV/conn-gui.pid" 2>/dev/null || echo unknown), server $(cat "$DEV/conn-app.pid" 2>/dev/null || echo unknown)) on :$PORT"
-    ;;
-
-  theme)
-    THEME_ID="${1:?theme id required (e.g. ocean, t3-chat, ember, grove, iris)}"
-    "$DEV/bin/t3" theme set --base-dir "$DEV" "$THEME_ID"
-    ;;
-
   start-gpui)
     THEME="${1:-ocean-dark}"
     stop_pid_file "$DEV/gpui.pid"
-    if ! lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      "$ROOT/scripts/dev-server.sh" start
-    fi
+    "$ROOT/scripts/dev-server.sh" start
     if [[ ! -s "$DEV/bearer" ]]; then
-      issue_bearer
+      "$CONN_SERVER_BIN" auth session issue --state-dir "$DEV/state" --token-only --label conn-gpui-parity > "$DEV/bearer"
     fi
     (cd "$ROOT/../.." && cargo build -p conn-browser-panel-spike)
     (cd "$ROOT" && cargo build -p conn-app --features automation ${CARGO_FLAGS:-})
@@ -172,7 +90,7 @@ case "$cmd" in
     ;;
 
   capture)
-    OWNER="${1:?owner name (Conn or Conn GPUI)}"
+    OWNER="${1:?window owner name}"
     OUT="${2:?output png path}"
     if [[ "$OWNER" == "conn-app" ]]; then
       OWNER="Conn GPUI"
@@ -182,13 +100,12 @@ case "$cmd" in
 
   stop)
     stop_pid_file "$DEV/gpui.pid"
-    stop_conn_gui
     stop_pid_file "$DEV/server.pid"
     echo "stopped VM parity processes"
     ;;
 
   *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

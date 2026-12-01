@@ -2,21 +2,7 @@
 
 conn-gpui matches the real Conn shell in look and behavior **for the locked feature set in [`docs/scope.md`](./scope.md)** — do not chase upstream T3 Code features marked `Drop` or moved to `Orbit`. This file lists every known gap inside that scope. Update it as gaps close; never mark a surface done without a side-by-side.
 
-## Reference: real Conn side by side in nick-vm
-
-GUI verification happens in nick-vm through VMPal (screenshots, real clicks, typing), never on
-Nick's Mac and never by asking Nick to test. Take `/tmp/vm-gui.lock` around GUI steps.
-
-- Private VM folder: `~/apps/conn-gpui-vm/{conn-gpui,conn-server,bin,sdk-host,ref}`.
-  Sync from the Mac: `rsync -rlpz --checksum --exclude '/target*' --exclude '/.refs' --exclude '/.shots' --exclude '/.git' conn-gpui/ vm:apps/conn-gpui-vm/conn-gpui/`
-  (checksum, no time preservation, so cargo sees edits).
-- Shared data: the disposable `conn-server` in the VM on `127.0.0.1:3891`
-  (state `/tmp/conn-gpui-dev/state`, same seeded threads as on the Mac).
-- Real Conn: `~/apps/conn-gpui-vm/ref/Conn.app` (copy of Nick's installed build), launched with
-  `open -n -a ... --env T3CODE_HOME=/tmp/conn-ref-home2` and paired to the server as a remote
-  environment. Window at (20, 41), 1440x900 points.
-- conn-gpui: `scripts/vm-run.sh [theme]` builds, bundles (`scripts/bundle-app.sh`) and opens it
-  at the same frame (`CONN_GPUI_WINDOW=20,41,1440,900`). Cmd+H one app to capture the other.
+For new visual checks compare the native app with the [desktop design lab](../../../tools/design-labs/lab-gpui/README.md) in `nick-vm`. The comparisons below used the [original Conn client](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2/apps/desktop).
 
 ## Gaps (updated 2026-11-21; verified side-by-side in `nick-vm` via VMPal)
 

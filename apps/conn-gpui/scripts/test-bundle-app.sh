@@ -34,14 +34,14 @@ setup() {
   : > "$repo/apps/conn-gpui/icons/Conn.icns"
   # Two fixture panels, independent of the production list: folder:id pairs.
   for pair in one:panel-one two:panel-two; do
-    mkdir -p "$repo/apps/panels/${pair%%:*}"
+    mkdir -p "$repo/apps/conn-gpui/panels/${pair%%:*}"
     printf '{ "name": "%s", "packageManager": "bun@%s" }\n' "${pair%%:*}" "$PINNED_BUN" \
-      > "$repo/apps/panels/${pair%%:*}/package.json"
-    : > "$repo/apps/panels/${pair%%:*}/bun.lock"
+      > "$repo/apps/conn-gpui/panels/${pair%%:*}/package.json"
+    : > "$repo/apps/conn-gpui/panels/${pair%%:*}/bun.lock"
     printf '{ "id": "%s", "entry": "dist/index.html" }\n' "${pair#*:}" \
-      > "$repo/apps/panels/${pair%%:*}/conn-panel.json"
+      > "$repo/apps/conn-gpui/panels/${pair%%:*}/conn-panel.json"
   done
-  printf 'apps/panels/one\napps/panels/two\n' > "$repo/apps/panels/bundled-panels.txt"
+  printf 'apps/conn-gpui/panels/one\napps/conn-gpui/panels/two\n' > "$repo/apps/conn-gpui/panels/bundled-panels.txt"
   for profile in debug release; do
     mkdir -p "$repo/apps/conn-gpui/target/$profile"
     printf '#!/bin/sh\n' > "$repo/apps/conn-gpui/target/$profile/conn-app"
@@ -112,14 +112,14 @@ for profile in debug release; do
   # Both fixture panels land where conn-app looks, Contents/Resources/panels/<manifest id>.
   for pair in one:panel-one two:panel-two; do
     panel="$repo/apps/conn-gpui/target/$profile/Conn GPUI.app/Contents/Resources/panels/${pair#*:}"
-    cmp -s "$panel/conn-panel.json" "$repo/apps/panels/${pair%%:*}/conn-panel.json" \
+    cmp -s "$panel/conn-panel.json" "$repo/apps/conn-gpui/panels/${pair%%:*}/conn-panel.json" \
       || fail "$profile: ${pair%%:*} manifest not staged at $panel"
     [[ -f "$panel/dist/index.html" ]] || fail "$profile: ${pair%%:*} entry not staged at $panel/dist"
   done
-  want_bun="$repo/apps/panels/one|install --frozen-lockfile
-$repo/apps/panels/one|run build
-$repo/apps/panels/two|install --frozen-lockfile
-$repo/apps/panels/two|run build"
+  want_bun="$repo/apps/conn-gpui/panels/one|install --frozen-lockfile
+$repo/apps/conn-gpui/panels/one|run build
+$repo/apps/conn-gpui/panels/two|install --frozen-lockfile
+$repo/apps/conn-gpui/panels/two|run build"
   if [[ "$(cat "$repo/bun.log" 2>/dev/null)" != "$want_bun" ]]; then
     fail "$profile: expected frozen bun install + build per panel, got: $(cat "$repo/bun.log" 2>/dev/null)"
   fi

@@ -1,6 +1,6 @@
 # Conn iOS (SwiftUI) Feature Inventory
 
-Inventory of `apps/mobile` (Expo / React Native) on `feat/ios-spike` for porting to a pure SwiftUI iPhone app backed by the shared Rust core (`conn-client`, `conn-state`, `conn-theme`) via UniFFI and `DesignKit` for shared UI.
+This historical porting inventory refers to the [archived mobile client](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2/apps/mobile). Use the iOS lab in `tools/design-labs/lab-ios` for the current design and `apps/ios/Conn` for shipped behavior.
 
 - Scope filter: aligned with [apps/conn-gpui/docs/scope.md](../../conn-gpui/docs/scope.md) (Orbit owns nodes/profiles/workspaces/projects/tasks; `conn-server` is GitHub-only + Operator voice; drop Clerk/T3 Connect, usage scrapers, GitLab, AI PR guides, guest share, side chats, snooze, EAS/Simlock, Android).
 - Push notifications are deferred (`Later`).

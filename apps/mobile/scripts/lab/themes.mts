@@ -2,15 +2,13 @@
 // Mobile lab themes: the phone wears Nick's appearance, like the desktop lab does.
 //
 // Nick's Orbit profile "Nick" has the custom dark theme "Dark Mono" in the dark slot, stock t3-code
-// for light, and dark mode on. The desktop lab seeds Dark Mono from apps/lab-gpui/index.html; this file
-// reads the same palette from there, so the two labs cannot drift. The lab server publishes the
+// for light, and dark mode on. Both labs read Dark Mono from conn-theme. The lab server publishes the
 // theme files (`<stateDir>/themes/<id>.json`), the phone lists them as `published:<id>` themes, and
 // `applyLabTheme` writes the phone's theme preferences, which live in the app's SQLite database.
 import * as ChildProcess from "node:child_process";
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
-import * as VM from "node:vm";
 
 export const LAB_THEMES = ["dark-mono", "dark-ocean", "ocean", "stock", "light"] as const;
 export type LabTheme = (typeof LAB_THEMES)[number];
@@ -18,28 +16,6 @@ export const DEFAULT_LAB_THEME: LabTheme = "dark-mono";
 
 const DARK_MONO_ID = "dark-mono";
 const DARK_OCEAN_ID = "dark-ocean";
-
-/** The palette desktop's lab seeds into `t3code:themes:v1` (the one source for Dark Mono). */
-function darkMonoFromDesktopLab(repoRoot: string) {
-  const html = FS.readFileSync(Path.join(repoRoot, "apps/lab-gpui/index.html"), "utf8");
-  // The call is formatted across lines, with or without trailing commas.
-  const seeded =
-    /setItem\(\s*"t3code:themes:v1",\s*JSON\.stringify\(\s*(\[.*?\])\s*,?\s*\)\s*,?\s*\)/s.exec(
-      html,
-    )?.[1];
-  if (seeded === undefined)
-    throw new Error("apps/lab-gpui/index.html no longer seeds t3code:themes:v1.");
-  // A JS array literal in the page (unquoted keys), not JSON; it holds only data.
-  const themes = VM.runInNewContext(`(${seeded})`) as Array<{
-    id: string;
-    label: string;
-    appearance: string;
-    colors: object;
-  }>;
-  const theme = themes.find((entry) => entry.id === DARK_MONO_ID);
-  if (theme === undefined) throw new Error("apps/lab-gpui/index.html seeds no Dark Mono theme.");
-  return { version: 1, name: theme.label, appearance: theme.appearance, colors: theme.colors };
-}
 
 /** Dark Ocean is Nick's tinted sibling (hue 250); desktop dev keeps it under ~/.t3/dev/themes. */
 function darkOceanFromDesktopDev() {
@@ -53,7 +29,10 @@ export function publishLabThemes(home: string, repoRoot: string) {
   FS.mkdirSync(dir, { recursive: true });
   const write = (id: string, theme: object) =>
     FS.writeFileSync(Path.join(dir, `${id}.json`), `${JSON.stringify(theme, null, 2)}\n`);
-  write(DARK_MONO_ID, darkMonoFromDesktopLab(repoRoot));
+  FS.copyFileSync(
+    Path.join(repoRoot, "crates/conn-theme/themes/dark-mono.json"),
+    Path.join(dir, `${DARK_MONO_ID}.json`),
+  );
   const ocean = darkOceanFromDesktopDev();
   if (ocean) write(DARK_OCEAN_ID, ocean);
 }

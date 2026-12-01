@@ -1,14 +1,6 @@
 # Conn Visual Design Specification (GPUI Target)
 
-`conn-gpui` must look **pixel-for-pixel** like Conn desktop (the Conn monorepo). Do not accept generic GPUI or `gpui-kit` styling.
-
-Primary sources of truth (always check these before guessing):
-- `.claude/skills/nckrtl-shell-design/SKILL.md`
-- `.claude/skills/nckrtl-shell-design/references/tokens.md`
-- `apps/conn-gpui/docs/reference/conn-features.md` ("Shell design", "Icons", "Workspaces")
-- `apps/web/src/index.css` (shell tokens at the end of the file)
-- `packages/shared/src/themePalettes.ts` (all 60+ semantic `THEME_COLOR_ROLES` and built-in themes)
-- `apps/desktop/src/window/DesktopWindow.ts` (macOS traffic light positioning & vibrancy)
+Use the [desktop design lab](../../../tools/design-labs/lab-gpui/README.md) for visual comparisons. The shared [theme crate](../../../crates/conn-theme) owns colors and shell token formulas. Desktop window chrome lives in `crates/conn-app`.
 
 ---
 
@@ -41,7 +33,7 @@ Primary sources of truth (always check these before guessing):
 
 Every shell surface and divider is computed in sRGB via `color-mix(in srgb, A p%, B)` from the active theme's roles (`--sidebar`, `--background`, `--foreground`, `--popover`, `--muted`, `--muted-foreground`, `--primary`).
 
-**Dark mode reference formulas** (read `apps/web/src/index.css` tail for exact light mode formulas too):
+The shared [shell token implementation](../../../crates/conn-theme/src/tokens.rs) defines both appearances. The table shows the dark formulas.
 
 | Token | Dark formula | Usage |
 | --- | --- | --- |
@@ -63,8 +55,8 @@ Every shell surface and divider is computed in sRGB via `color-mix(in srgb, A p%
 | `--sidebar-row-hover/selected/active` | `white` @ 4% / 6% / 8% (light: `black` @ 3% / 5% / 7%) | Sidebar & workspace rail row fills (lighting overlays, never opaque) |
 
 **Primary verification themes:**
-1. **Dark Ocean** (Nick's primary dark theme — check `~/.t3/dev/themes/dark-ocean.json` if present on the machine, or `ocean` / `t3-code` dark as bundled fallback).
-2. **T3 Code Light** (`T3_CODE_LIGHT_THEME_COLORS` in `packages/shared/src/themePalettes.ts`).
+1. [Dark Ocean](../../../crates/conn-theme/themes/dark-ocean.json).
+2. The built-in [light palette](../../../crates/conn-theme/src/palette_data.rs).
 
 ---
 

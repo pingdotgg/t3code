@@ -225,10 +225,11 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
-const API_PANEL_TEST = /^apps[/\\]panels[/\\]api[/\\]tests[/\\]/;
-const PANEL_STARTER_TEST = /^apps[/\\]panels[/\\]starter[/\\]tests[/\\]/;
+// CI runs .github/scripts and nodes-relay panel tests with `node --test`; vitest passes a failing node:test file.
+const NODE_TEST =
+  /^(?:\.github[/\\]scripts|apps[/\\]conn-gpui[/\\]panels[/\\]nodes-relay[/\\]tests)[/\\]/;
+const API_PANEL_TEST = /^apps[/\\]conn-gpui[/\\]panels[/\\]api[/\\]tests[/\\]/;
+const PANEL_STARTER_TEST = /^tools[/\\]panel-starter[/\\]tests[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
   return {
@@ -556,10 +557,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(files.some((file) => file.startsWith("apps/panels/api/"))
+    ...(files.some((file) => file.startsWith("apps/conn-gpui/panels/api/"))
       ? [command("API panel (Bun)", ["run", "check:panel-api"])]
       : []),
-    ...(files.some((file) => file.startsWith("apps/panels/starter/"))
+    ...(files.some((file) => file.startsWith("tools/panel-starter/"))
       ? [command("panel starter (Bun)", ["run", "check:panel-starter"])]
       : []),
     ...(nodeTests.length > 0

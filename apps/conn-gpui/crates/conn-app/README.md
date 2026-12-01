@@ -1,7 +1,5 @@
 # conn-app
 
-Native macOS GPUI desktop application binary for Conn.
+The native macOS executable hosts the GPUI window, chat and panels. See the [desktop design specification](../../docs/design-spec.md) and [desktop design lab](../../../../tools/design-labs/lab-gpui/README.md).
 
-- **Target look:** Pixel-for-pixel Conn desktop (`docs/design-spec.md`, `.claude/skills/nckrtl-shell-design/SKILL.md`).
-- **References:** `.refs/threadbear/desktop/gpui/src/` (window chrome, `gpui-kit = "=0.9.0"`, `alacritty_terminal`, `automation.rs`, macOS AppKit shims) and `apps/web/src/components/`.
-- **Safety:** Always connect tests to a disposable `conn-server --state-dir`; never touch live `~/.t3/userdata`.
+Run tests against a disposable Conn Server state directory.

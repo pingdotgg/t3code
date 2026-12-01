@@ -1,4 +1,4 @@
-//! Lazy offscreen CEF host for web-based right-panel apps (`apps/panels/*` and add-ons).
+//! Lazy offscreen CEF host for web-based right-panel apps (`apps/conn-gpui/panels/*` and add-ons).
 //!
 //! Composes [`IsolatedSurface`] to share all offscreen CEF painting, resize/DPI, mouse/scroll,
 //! keyboard/clipboard, Annotator DOM hit-testing, and `run_js` machinery without duplicating

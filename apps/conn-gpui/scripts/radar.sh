@@ -9,11 +9,11 @@ set -euo pipefail
 #
 # Usage:
 #   scripts/radar.sh                   # markdown report for all tracked repos
-#   scripts/radar.sh --repo t3code     # report for one repo
+#   scripts/radar.sh --repo threadbear     # report for one repo
 #   scripts/radar.sh --limit 60        # max commits listed per repo (default: 40)
 #   scripts/radar.sh --fix-limit 300   # max likely fixes listed per repo (default: 200)
 #   scripts/radar.sh --no-fetch        # inspect already-fetched origin refs
-#   scripts/radar.sh --bump t3code     # advance references.pin for one repo to origin/HEAD
+#   scripts/radar.sh --bump threadbear     # advance references.pin for one repo to origin/HEAD
 #   scripts/radar.sh --bump-all        # advance all tracked radar pins to origin/HEAD
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,8 +24,7 @@ SECURITY_GREP=(
   --regexp-ignore-case --extended-regexp
   --grep='secur|vulnerab|cve-|leak|data[ -]?loss|lost|corrupt|injection|traversal|xss|csrf|privilege|bypass|exfiltrat|secret|redact'
 )
-# Other likely fixes. git ORs several --grep options. T3 labels most commits `fix(`,
-# so this list is long; the security list above is the one to read in full.
+# Git combines the case-insensitive fix patterns below.
 FIX_GREP=(
   --regexp-ignore-case --extended-regexp
   --grep='^(fix|revert)(\(|!|:)'
@@ -45,10 +44,9 @@ count_lines() {
 }
 
 # Ordered list of radar repos: "<pin_key>|<git_url>|<mode>"
-# mode: "blobless" (no working tree, ideal for large monorepos like t3code)
+# mode: "blobless" (no working tree)
 #       "checkout" (uses existing .refs/<key> working clone if present)
 RADAR_REPOS=(
-  "t3code|https://github.com/pingdotgg/t3code.git|blobless"
   "threadbear|https://github.com/mikecann/threadbear.git|checkout"
   "rune|https://github.com/anomalyco/rune.git|checkout"
 )

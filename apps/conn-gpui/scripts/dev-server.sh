@@ -65,7 +65,7 @@ case "$cmd" in
       echo '{"providerInstances":{"codex":{"driver":"codex","enabled":false}}}' \
         > "$DEV/state/settings.json"
     fi
-    CONN_MODEL_MANIFEST_URL=off nohup "$BIN" serve \
+    nohup "$BIN" serve \
       --host 127.0.0.1 --port "$PORT" \
       --state-dir "$DEV/state" \
       --label conn-gpui-dev \

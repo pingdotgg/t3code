@@ -1,5 +1,5 @@
 //! The boxed face the timeline's info cards share, ported from the lab's `FeedCards.css`,
-//! `GalleryCard.css` and `CodeBlock.css` (`apps/lab-gpui`'s card feed):
+//! `GalleryCard.css` and `CodeBlock.css` (`tools/design-labs/lab-gpui`'s card feed):
 //!
 //! - a 14px card around a 3px inset, with a compact metadata header above a lighter body;
 //! - 14px header glyphs, 13px text on a 1.625 line height, 8px between glyph and text;

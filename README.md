@@ -13,7 +13,7 @@ and SDKs.
 | `apps/conn-gpui`                                                      | The desktop client: a native Rust + GPUI macOS app that talks to the Conn Server through its typed Rust contract crates.                            | [README](apps/conn-gpui/README.md), [AGENTS](apps/conn-gpui/AGENTS.md), [scope](apps/conn-gpui/docs/scope.md)         |
 | `apps/ios`                                                            | The iPhone app: native SwiftUI on the shared Rust core through UniFFI (`conn-ffi`).                                                                 | [features](apps/ios/docs/features.md)                                                                                 |
 | `crates/`                                                             | The GPUI-free Rust core both native clients share: `conn-client`, `conn-state`, `conn-theme`, `conn-orbit`, `conn-ffi` and others.                  | [AGENTS](AGENTS.md), "Where code lives"                                                                               |
-| `apps/lab-gpui`, `apps/lab-ios`                                       | Design labs: browser mocks of the desktop and iPhone shells with local fixtures.                                                                    | [lab-gpui README](apps/lab-gpui/README.md)                                                                            |
+| `tools/design-labs/lab-gpui`, `tools/design-labs/lab-ios`             | Design labs: browser mocks of the desktop and iPhone shells with local fixtures.                                                                    | [lab-gpui README](tools/design-labs/lab-gpui/README.md)                                                               |
 | `apps/web`, `apps/desktop`, `apps/mobile`, `apps/server`, `packages/` | Legacy TypeScript apps from T3 Code. They stay as the design reference until the native clients reach parity, then go.                              | [FORK.md](FORK.md), [Conn features](apps/conn-gpui/docs/reference/conn-features.md)                                   |
 
 ## Build and run
@@ -26,8 +26,8 @@ and SDKs.
   [iPhone app (native)](apps/ios/README.md).
 - **Shared core:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
   and `cargo test --workspace` at the repo root.
-- **Design labs:** `npm ci --prefix apps`, then `npm --prefix apps run lab:gpui` or `lab:ios`.
-  They are a standalone npm package (`apps/package.json`), outside the pnpm workspace.
+- **Design labs:** `npm ci --prefix tools/design-labs`, then `npm --prefix tools/design-labs run lab:gpui` or `lab:ios`.
+  They are a standalone npm package (`tools/design-labs/package.json`), outside the pnpm workspace.
 
 ## Origin
 

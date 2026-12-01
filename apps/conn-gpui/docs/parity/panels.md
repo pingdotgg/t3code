@@ -1,5 +1,7 @@
 # 1:1 Parity Audit: Right Panels, Modals, Command Palette & Overlays
 
+Historical parity audit. Paths to the original clients refer to the [archived tree](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2). Use the [desktop lab](../../../../tools/design-labs/lab-gpui/README.md) for native development.
+
 > **Audit date:** 2026-11-22
 > **Reference (T3 Conn):** `/Users/nckrtl/apps/conn/apps/web/src/` & `/Users/nckrtl/apps/conn/packages/shared/src/keybindings.ts`
 > **Target (`conn-gpui`):** `/Users/nckrtl/apps/conn-gpui/crates/conn-app/src/` & `/Users/nckrtl/apps/conn-gpui/crates/conn-state/src/`
