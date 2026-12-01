@@ -714,16 +714,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         );
         let config = yield* Ref.get(sessionConfig);
         if (config?.session !== session) {
+          // A session that closed before its config arrived never settles this wait.
+          if (config !== null) yield* Fiber.interrupt(config.identity);
           config = {
             session,
             identity: yield* session.initialConfig.pipe(
               Effect.map((value) => shellIdentity(value.environment, value)),
               // Subscriptions before the config used the descriptor's identity; one reload
-              // per session replaces what they loaded if the config disagrees.
-              Effect.tap((live) =>
-                described !== null && !sameShellIdentity(described, live)
-                  ? Queue.offer(reloadRequests, undefined)
-                  : Effect.void,
+              // per session replaces what they loaded if the config disagrees. A session the
+              // supervisor has withdrawn has no subscription left to reload.
+              Effect.tap(
+                Effect.fnUntraced(function* (live) {
+                  if (described === null || sameShellIdentity(described, live)) return;
+                  const current = yield* SubscriptionRef.get(
+                    supervisor.earlySession ?? supervisor.session,
+                  );
+                  if (Option.getOrUndefined(current) === session) {
+                    yield* Queue.offer(reloadRequests, undefined);
+                  }
+                }),
               ),
               Effect.forkIn(stateScope),
             ),

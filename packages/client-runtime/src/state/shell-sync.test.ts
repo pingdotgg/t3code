@@ -1580,6 +1580,30 @@ describe("environment shell cold start", () => {
     }),
   );
 
+  it.effect("ends a replaced session's wait for its config", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(undefined, { serverResumes: false });
+      yield* Queue.take(h.loadOptions);
+      const config = yield* Deferred.make<object>();
+      const waitEnded = yield* Deferred.make<void>();
+      yield* h.connectWith(
+        Deferred.await(config).pipe(
+          Effect.onInterrupt(() => Deferred.succeed(waitEnded, undefined)),
+        ),
+      );
+      yield* Queue.take(h.subscriptions);
+      yield* h.connect(FAMILY_CONFIG);
+      yield* Queue.take(h.subscriptions);
+      // A session that closes before its config arrives never settles this wait.
+      expect(yield* Deferred.isDone(waitEnded)).toBe(true);
+
+      // Its late config disagrees with the descriptor, and must not reload the next session.
+      yield* Deferred.succeed(config, { environment: { serverVersion: "1.0.0" } });
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Queue.size(h.subscriptions)).toBe(0);
+    }),
+  );
+
   it.effect("loads nothing over HTTP on a session whose config fails validation", () =>
     Effect.gen(function* () {
       const config = yield* Deferred.make<object, ConnectionAttemptError>();
