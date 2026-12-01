@@ -181,6 +181,28 @@ function setup() {
   };
 }
 
+async function makeBillPhoto(width: number, height: number, name: string, bytes = 0) {
+  const canvas = new OffscreenCanvas(width, height);
+  try {
+    canvas.getContext("2d")!.fillRect(0, 0, width, height);
+    const jpeg = await canvas.convertToBlob({ type: "image/jpeg" });
+    return new File([jpeg, new Uint8Array(Math.max(0, bytes - jpeg.size))], name, {
+      type: "image/jpeg",
+    });
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+function waitForBillUpload(name: string) {
+  const uploaded = Promise.withResolvers<File>();
+  state.uploaded.mockReset().mockImplementation((file) => {
+    if (file.name === name) uploaded.resolve(file);
+  });
+  return uploaded.promise;
+}
+
 describe("bills added in bulk", () => {
   it("offers Scanned bills on Expenses before the first batch, only to who may scan", async () => {
     setup();
@@ -199,20 +221,17 @@ describe("bills added in bulk", () => {
   });
 
   it("uploads the original phone photo while chat still caps the same file", async () => {
-    state.uploaded.mockClear();
-    const canvas = new OffscreenCanvas(4032, 3024);
-    canvas.getContext("2d")!.fillRect(0, 0, canvas.width, canvas.height);
-    const original = new File([await canvas.convertToBlob({ type: "image/jpeg" })], "page.jpg", {
-      type: "image/jpeg",
-    });
+    const original = await makeBillPhoto(4032, 3024, "page.jpg");
+    const uploaded = waitForBillUpload(original.name);
     await using screen = await render(
       <KinAddBillsDialog {...target} onReview={() => {}} onOpenKey={() => {}} onClose={() => {}} />,
     );
     await userEvent.upload(screen.getByLabelText("Photos or PDFs of bills"), original);
     await userEvent.click(screen.getByRole("button", { name: "Scan 1 bill" }));
-    await vi.waitFor(() => expect(state.uploaded).toHaveBeenCalledOnce());
-    expect(state.uploaded.mock.calls[0]![0].size).toBe(original.size);
-    expect(new Uint8Array(await state.uploaded.mock.calls[0]![0].arrayBuffer())).toEqual(
+    const sent = await uploaded;
+    expect(state.uploaded).toHaveBeenCalledOnce();
+    expect(sent.size).toBe(original.size);
+    expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
       new Uint8Array(await original.arrayBuffer()),
     );
     const { prepareImageForAttachment } = await import("../lib/imageCompression");
@@ -234,16 +253,9 @@ describe("bills added in bulk", () => {
     },
   ])(
     "fits a bill over the $limit ceiling without applying the chat edge",
-    async ({ width, height, trailingBytes, expected }) => {
-      state.uploaded.mockClear();
-      const canvas = new OffscreenCanvas(width, height);
-      canvas.getContext("2d")!.fillRect(0, 0, width, height);
-      const jpeg = await canvas.convertToBlob({ type: "image/jpeg" });
-      const original = new File(
-        [jpeg, new Uint8Array(Math.max(0, trailingBytes - jpeg.size))],
-        "large-bill.jpg",
-        { type: "image/jpeg" },
-      );
+    async ({ limit, width, height, trailingBytes, expected }) => {
+      const original = await makeBillPhoto(width, height, `large-bill-${limit}.jpg`, trailingBytes);
+      const uploaded = waitForBillUpload(original.name);
       await using screen = await render(
         <KinAddBillsDialog
           {...target}
@@ -254,8 +266,8 @@ describe("bills added in bulk", () => {
       );
       await userEvent.upload(screen.getByLabelText("Photos or PDFs of bills"), original);
       await userEvent.click(screen.getByRole("button", { name: "Scan 1 bill" }));
-      await vi.waitFor(() => expect(state.uploaded).toHaveBeenCalledOnce());
-      const sent = state.uploaded.mock.calls[0]![0];
+      const sent = await uploaded;
+      expect(state.uploaded).toHaveBeenCalledOnce();
       expect(sent.size).toBeLessThanOrEqual(10 * 1024 * 1024);
       const bitmap = await createImageBitmap(sent);
       try {

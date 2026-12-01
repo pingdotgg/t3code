@@ -74,9 +74,23 @@ export type KinCashCurrency = typeof KinCashCurrency.Type;
 /** Where a figure comes from: the bank's own figure, Kin's sum on top of one, or Kin's records. */
 export const KinFigureBasis = Schema.Literals(["bank", "estimate", "recorded"]);
 export type KinFigureBasis = typeof KinFigureBasis.Type;
+/** One entry behind a figure in a person's words: what it was, its day, and its amount. */
+export const KinFigureEntry = Schema.Struct({
+  key: KinRecordKey,
+  title: Schema.String,
+  day: KinDay,
+  /** Money out, and a refund a partner received, is negative. */
+  money: KinSignedMoney,
+});
+export type KinFigureEntry = typeof KinFigureEntry.Type;
 /** What a figure is made of: entries (the first ones, `more` counting the rest) or a whole list. */
 export const KinFigureBehind = Schema.Union([
-  Schema.TaggedStruct("entries", { keys: Schema.Array(KinRecordKey), more: NonNegativeInt }),
+  Schema.TaggedStruct("entries", {
+    keys: Schema.Array(KinRecordKey),
+    more: NonNegativeInt,
+    /** The first entries, one row each (an invoice paid twice is two). Absent from older hosts. */
+    rows: Schema.optional(Schema.Array(KinFigureEntry)),
+  }),
   Schema.TaggedStruct("list", { list: KinListId }),
 ]);
 export type KinFigureBehind = typeof KinFigureBehind.Type;
@@ -88,6 +102,8 @@ export const KinNamedFigure = Schema.Struct({
   name: Schema.String,
   /** The host's words: "HDFC Bank Account ••4821", a partner's name. */
   label: KinTrimmedText,
+  /** The person behind a partner figure, on the owner-level cash read. */
+  partnerPersonId: Schema.optional(KinPersonId),
   /** One per currency, never summed across currencies. */
   values: Schema.Array(KinSignedMoney),
   /** When the figure was true. */

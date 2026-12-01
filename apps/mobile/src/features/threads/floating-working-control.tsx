@@ -70,6 +70,8 @@ export function FloatingWorkingControl(props: {
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
+  /** Words for the queue segment in place of "N queued", such as a Kin chat's "2 waiting". */
+  readonly queueLabel?: string | null;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
 }) {
@@ -278,9 +280,12 @@ export function FloatingWorkingControl(props: {
       {hasQueue ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("{count, plural, other {Open queue, {count} messages}}", {
-            count: props.queuedCount,
-          })}
+          accessibilityLabel={
+            props.queueLabel ??
+            gt("{count, plural, other {Open queue, {count} messages}}", {
+              count: props.queuedCount,
+            })
+          }
           accessibilityHint={gt("Opens queued messages to send now, edit, or remove")}
           onPress={props.onOpenQueue}
           onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
@@ -292,7 +297,8 @@ export function FloatingWorkingControl(props: {
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt("{count, plural, other {{count} queued}}", { count: props.queuedCount })}
+            {props.queueLabel ??
+              gt("{count, plural, other {{count} queued}}", { count: props.queuedCount })}
           </Text>
         </Pressable>
       ) : null}

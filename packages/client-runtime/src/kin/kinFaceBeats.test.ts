@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createKinFaceBeats, createKinFaceDoze } from "./kinFaceBeats.ts";
+import { createKinFaceDoze, createKinFaceMotion } from "./kinFaceBeats.ts";
 import { KIN_FACE_DOZE_AFTER_MS } from "./kinFaces.ts";
 
 const START = Date.parse("2026-11-30T09:00:00.000Z");
@@ -9,48 +9,81 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("createKinFaceBeats", () => {
-  it("plays beats only while the face can move, and schedules nothing while it can't", () => {
+describe("createKinFaceMotion", () => {
+  it("gestures only while the face can move, and schedules nothing while it can't", () => {
     vi.useFakeTimers({ now: START });
     const played: Array<string> = [];
-    const beats = createKinFaceBeats("web", (beat) => {
-      played.push(beat);
+    const motion = createKinFaceMotion(7, (gesture) => {
+      played.push(gesture);
       return { cancel: () => {} };
     });
 
-    beats.update({ moving: false, quietSince: START });
+    motion.update({ moving: false, pose: "idle" });
     expect(vi.getTimerCount()).toBe(0);
 
-    beats.update({ moving: true, quietSince: START });
+    motion.update({ moving: true, pose: "idle" });
     expect(vi.getTimerCount()).toBe(1);
-    vi.advanceTimersByTime(10_000);
-    expect(played.length).toBeGreaterThan(0);
+    vi.advanceTimersByTime(30_000);
+    expect(played.length).toBeGreaterThan(3);
+    expect(vi.getTimerCount()).toBe(1);
 
     // Hidden, off screen or reduced motion: nothing re-arms, however long it stays paused.
-    beats.update({ moving: false, quietSince: START });
+    motion.update({ moving: false, pose: "idle" });
     const before = played.length;
     vi.advanceTimersByTime(60_000);
     expect(vi.getTimerCount()).toBe(0);
     expect(played).toHaveLength(before);
 
-    beats.update({ moving: true, quietSince: START });
+    motion.update({ moving: true, pose: "idle" });
     expect(vi.getTimerCount()).toBe(1);
-    beats.dispose();
+    motion.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("cancels a beat already playing the moment the face stops moving", () => {
+  it("marks a change of pose at once while moving, and never replays one it missed while paused", () => {
+    vi.useFakeTimers({ now: START });
+    const played: Array<string> = [];
+    const motion = createKinFaceMotion(7, (gesture) => {
+      played.push(gesture);
+      return { cancel: () => {} };
+    });
+    motion.update({ moving: true, pose: "thinking" });
+    motion.update({ moving: true, pose: "done" });
+    expect(played.at(-1)).toBe("celebrate");
+
+    motion.update({ moving: false, pose: "done" });
+    motion.update({ moving: false, pose: "failed" });
+    played.length = 0;
+    motion.update({ moving: true, pose: "failed" });
+    expect(played).toEqual([]);
+    motion.dispose();
+  });
+
+  it("celebrates when it first appears done, as the face left where a working line stood", () => {
+    vi.useFakeTimers({ now: START });
+    const played: Array<string> = [];
+    const motion = createKinFaceMotion(7, (gesture) => {
+      played.push(gesture);
+      return { cancel: () => {} };
+    });
+    motion.update({ moving: true, pose: "done" });
+    expect(played).toEqual(["celebrate"]);
+    motion.dispose();
+  });
+
+  it("cancels a gesture already playing the moment the face stops moving", () => {
     vi.useFakeTimers({ now: START });
     const cancelled: Array<string> = [];
-    const beats = createKinFaceBeats("web", (beat) => ({ cancel: () => cancelled.push(beat) }));
-    beats.update({ moving: true, quietSince: START });
-    vi.advanceTimersByTime(4_200);
+    const motion = createKinFaceMotion(7, (gesture) => ({
+      cancel: () => cancelled.push(gesture),
+    }));
+    motion.update({ moving: true, pose: "reading" });
+    motion.update({ moving: true, pose: "failed" });
     expect(cancelled).toEqual([]);
-    beats.update({ moving: false, quietSince: START });
-    expect(cancelled).toEqual(["blink"]);
-    // A cancelled beat is not cancelled twice.
-    beats.update({ moving: false, quietSince: START });
-    expect(cancelled).toEqual(["blink"]);
+    motion.update({ moving: false, pose: "failed" });
+    expect(cancelled).toEqual(["slump"]);
+    motion.update({ moving: false, pose: "failed" });
+    expect(cancelled).toEqual(["slump"]);
   });
 });
 

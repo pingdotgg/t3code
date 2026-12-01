@@ -6,7 +6,6 @@ import {
   KinChatError,
   KinChatId,
   KinChoiceCardState,
-  KinEventId,
   KinMessageId,
   KinPersonId,
   type KinAgentId,
@@ -37,6 +36,7 @@ import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { markPrivate, privateTo } from "../connections/privateTurn.ts";
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
+import { hashedEventId } from "../lead/eventIds.ts";
 import { mayReadChat, turnAsker } from "../lead/Audience.ts";
 import { OUTSIDE_ASK, outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { answerFromWords } from "./answerFromWords.ts";
@@ -317,7 +317,7 @@ const make = Effect.gen(function* () {
     // Each row may be claimed separately; mark the exact event that will reach its lane.
     const publish = Effect.fnUntraced(function* (chatId: KinChatId, receipt = false) {
       const dedupeKey = `ask:${row.askId}:${ending}${receipt ? ":receipt" : ""}`;
-      const eventId = KinEventId.make(`${row.orgId}:${dedupeKey}`);
+      const eventId = hashedEventId("ask", `${row.orgId}\0${dedupeKey}`);
       yield* stampEvent(row.orgId, eventId, outside);
       yield* stampEvent(row.orgId, privateStampKey(eventId), privatePerson);
       yield* enqueue({
@@ -730,7 +730,26 @@ const make = Effect.gen(function* () {
       )
         continue;
       const widget = yield* required(yield* repo.getWidget(row));
-      return { askId, chatId: row.chatId, widget };
+      if (
+        row.ending === null ||
+        Option.isSome(yield* repo.activeMember({ ...row, principal: person }))
+      )
+        return { askId, chatId: row.chatId, widget };
+      // Outside its chat an ended ask is a receipt: that it was answered, by whom and when, no more.
+      const { answerWords: _, ...card } = yield* decodeCard(widget.state);
+      const state = {
+        ...card,
+        answer: null,
+        ...(row.ending === "answered"
+          ? {
+              outcome: {
+                title: "Answered",
+                text: `${card.decidedBy?.name ?? row.personName} answered it.`,
+              },
+            }
+          : {}),
+      } satisfies KinChoiceCardState;
+      return { askId, chatId: row.chatId, widget: { ...widget, state } };
     }
     return yield* notFound;
   }, context);
