@@ -113,4 +113,34 @@ describe("123_OrchestrationEventPayloadThreadIndex", () => {
       assert.deepEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(sqlite)),
   );
+
+  it.effect("excludes NULL payloads rather than counting them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // SQLite returns NULL from json_valid(NULL), so NOT json_valid(NULL) is
+      // NULL, not TRUE. A NULL payload is neither admitted nor counted.
+      const [semantics] = yield* sql<{
+        readonly valid: number | null;
+        readonly inverted: number | null;
+      }>`SELECT json_valid(NULL) AS valid, NOT json_valid(NULL) AS inverted`;
+      assert.isNull(semantics!.valid);
+      assert.isNull(semantics!.inverted);
+
+      yield* sql`CREATE TEMP TABLE nullable_payloads(payload_json TEXT)`;
+      yield* sql`INSERT INTO nullable_payloads VALUES (NULL), ('{malformed'), ('{"threadId":"target"}')`;
+      yield* sql`
+        CREATE INDEX temp_invalid_payloads ON nullable_payloads(payload_json)
+        WHERE NOT json_valid(payload_json)
+      `;
+      const excluded = yield* sql<{ readonly rowid: number }>`
+        SELECT rowid FROM nullable_payloads WHERE NOT json_valid(payload_json) ORDER BY rowid
+      `;
+      assert.deepEqual(excluded.map(({ rowid }) => rowid), [2]);
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT rowid FROM nullable_payloads
+        WHERE NOT json_valid(payload_json)
+      `;
+      assert.isTrue(plan.some(({ detail }) => detail.includes("temp_invalid_payloads")));
+    }).pipe(Effect.provide(sqlite)),
+  );
 });

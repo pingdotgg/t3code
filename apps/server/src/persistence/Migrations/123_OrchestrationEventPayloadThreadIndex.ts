@@ -10,6 +10,8 @@ export default Effect.gen(function* () {
     WHERE json_valid(payload_json)
   `;
   // Readers can report incomplete history without scanning the excluded payloads.
+  // The gateway integrity probe queries this exact expression; SQLite matches a
+  // partial index only when the query predicate is identical.
   yield* sql`
     CREATE INDEX idx_orchestration_events_invalid_payload_sequence
     ON orchestration_events(sequence)
