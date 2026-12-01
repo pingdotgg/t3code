@@ -51,6 +51,11 @@ export function hidesTaggedThreads(settings: TagSettings): boolean {
   );
 }
 
+export interface HiddenThreadTagWrite {
+  readonly environmentId: EnvironmentId;
+  readonly patch: ServerSettingsPatch;
+}
+
 export type HiddenThreadTagChange =
   | { readonly type: "add"; readonly tag: string }
   | { readonly type: "remove"; readonly tag: string }
@@ -63,8 +68,8 @@ export type HiddenThreadTagChange =
 export function planHiddenThreadTagWrites(
   targets: ReadonlyArray<HiddenThreadTagsTarget>,
   change: HiddenThreadTagChange,
-): Array<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  return targets.flatMap((target) => {
+): Array<HiddenThreadTagWrite> {
+  return targets.flatMap((target): Array<HiddenThreadTagWrite> => {
     const tags = normalizeHiddenThreadTags(target.settings.hiddenThreadTags);
     switch (change.type) {
       case "add":
