@@ -4,6 +4,7 @@ import {
   KIN_CHOICE_DISMISS_COPY,
   kinChoiceFailureNotice,
 } from "@t3tools/client-runtime/kin/kinChoicePresentation";
+import { KIN_RETRY, kinFailure } from "@t3tools/client-runtime/kin/kinAnswers";
 import { createKinCardActions } from "@t3tools/client-runtime/kin/kinDeferralPresentation";
 import {
   kinAskTapInput,
@@ -47,7 +48,7 @@ interface KinWaitingAskProps {
   readonly onReread: () => void;
 }
 
-const KIN_WAITING_ONE_ASK_COPY = { open: "Open" } as const;
+const KIN_WAITING_ONE_ASK_COPY = { open: "Open", unread: "Couldn't load this question." } as const;
 
 /** An open question in Waiting on you: an ask by its id, else the question as before. */
 export function KinWaitingAsk(props: KinWaitingAskProps) {
@@ -154,22 +155,78 @@ function KinWaitingOneAsk(props: KinWaitingAskProps & { readonly askId: KinAskId
         </p>
       )}
       {widget === null ? null : (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogPopup aria-label={item.question ?? KIN_WAITING_ONE_ASK_COPY.open}>
-            <DialogPanel>
-              <KinCard
-                widget={widget}
-                environmentId={environmentId}
-                orgId={item.orgId}
-                viewerPersonId={props.viewerPersonId}
-                heldFor={null}
-                onTapped={() => appAtomRegistry.refresh(read)}
-              />
-            </DialogPanel>
-          </DialogPopup>
-        </Dialog>
+        <KinAskDialog
+          askId={props.askId}
+          environmentId={environmentId}
+          orgId={item.orgId}
+          viewerPersonId={props.viewerPersonId}
+          label={item.question ?? KIN_WAITING_ONE_ASK_COPY.open}
+          open={open}
+          onOpenChange={setOpen}
+        />
       )}
     </div>
+  );
+}
+
+/**
+ * One ask's whole card in a dialog, read by id: Waiting on you's Open, and a Needs-you row whose
+ * card is in a chat the viewer isn't in.
+ */
+export function KinAskDialog(props: {
+  readonly askId: KinAskId;
+  readonly environmentId: EnvironmentId;
+  readonly orgId: string;
+  readonly viewerPersonId: KinPersonId | null;
+  readonly label: string;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const read = kinClient.askCard({
+    environmentId: props.environmentId,
+    input: { askId: props.askId },
+  });
+  const result = useAtomValue(read);
+  const card = Option.getOrNull(AsyncResult.value(result));
+  const failure = AsyncResult.isFailure(result)
+    ? kinFailure(result.cause, KIN_WAITING_ONE_ASK_COPY.unread)
+    : null;
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogPopup aria-label={props.label}>
+        <DialogPanel>
+          {card?.kind === "card" ? (
+            <KinCard
+              widget={card.ask.widget}
+              environmentId={props.environmentId}
+              orgId={props.orgId}
+              viewerPersonId={props.viewerPersonId}
+              heldFor={null}
+              onTapped={() => appAtomRegistry.refresh(read)}
+            />
+          ) : card?.kind === "line" ? (
+            <p className="text-sm text-muted-foreground">{KIN_CARD_REREAD_COPY.settled}</p>
+          ) : failure !== null ? (
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-sm text-destructive-foreground">
+                {failure.text}
+              </p>
+              {failure.retry ? (
+                <Button
+                  size="compact"
+                  variant="outline"
+                  onClick={() => appAtomRegistry.refresh(read)}
+                >
+                  {KIN_RETRY}
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{KIN_CARD_REREAD_COPY.checking}</p>
+          )}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
   );
 }
 

@@ -1,4 +1,5 @@
 import type {
+  KinAskId,
   KinChatId,
   KinChatSummary,
   KinListDefinition,
@@ -129,6 +130,8 @@ export type KinNeedsYouOpen =
   | { readonly type: "task"; readonly key: KinRecordKey }
   | { readonly type: "list"; readonly open: KinListOpen }
   | { readonly type: "money" }
+  /** An ask whose card is in a chat the viewer isn't in (a co-owner's owner-level ask). */
+  | { readonly type: "ask"; readonly askId: KinAskId }
   | {
       readonly type: "chat";
       readonly chatId: KinChatId;
@@ -207,14 +210,19 @@ export function kinNeedsWaitingRow(
   agentNames: ReadonlyMap<string, string>,
 ): KinNeedsYouRow {
   const row = kinWaitingRowView(item, chats, agentNames);
+  const askId = row.opensChat ? undefined : item.askId;
   return {
     id: `waiting:${item.waitingId}`,
     kind: "waiting",
     title: `${row.label} · ${row.chatTitle}`,
-    detail: row.text ?? `Open the chat with ${row.chatTitle}`,
+    detail:
+      row.text ?? (askId === undefined ? `Open the chat with ${row.chatTitle}` : "Open to answer"),
     asking: row.asking,
     late: false,
-    open: { type: "chat", chatId: item.chatId, messageId: item.messageId },
+    open:
+      askId === undefined
+        ? { type: "chat", chatId: item.chatId, messageId: item.messageId }
+        : { type: "ask", askId },
   };
 }
 

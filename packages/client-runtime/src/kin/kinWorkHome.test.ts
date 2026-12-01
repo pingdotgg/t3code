@@ -149,6 +149,52 @@ describe("Needs you", () => {
       { type: "chat", chatId: "chat-cos", messageId: null },
     ]);
   });
+  it("an ask whose chat the viewer isn't in opens the ask itself, never that chat", () => {
+    // A co-owner's owner-level ask: its card is in Finance's chat with the owner.
+    const ask = {
+      ...waiting("w-ask", "2026-11-13T09:00:00.000Z", KinMessageId.make("msg-ask")),
+      chatId: KinChatId.make("chat-finance-owner"),
+      askId: "ask-7",
+      question: "Record the Nimbus Hosting bill?",
+      ask: {
+        agent: "Finance",
+        default: null,
+        by: "2026-11-20T09:00:00.000Z",
+        revision: 1,
+        options: [],
+      },
+    } as KinWaitingItem;
+    const rowOf = (item: KinWaitingItem, chats: Parameters<typeof kinNeedsYou>[0]["chats"]) =>
+      kinNeedsYou({ ...input, mine: [], money: null, waiting: [item], chats })[0];
+    expect(rowOf(ask, [])).toMatchObject({
+      title: "Question · Finance",
+      detail: "Record the Nimbus Hosting bill?",
+      open: { type: "ask", askId: "ask-7" },
+    });
+    const { question: _question, ...wordless } = ask;
+    expect(rowOf(wordless, [])?.detail).not.toContain("Open the chat with");
+    // Hers, in a chat she is in, it opens there as before.
+    const chat = {
+      orgId,
+      chatId: ask.chatId,
+      title: "Finance",
+      kind: "direct",
+      teamId: null,
+      lastSeq: 1,
+      lastMessageAt: ask.createdAt,
+      createdAt: ask.createdAt,
+      lastMessage: null,
+      archivedAt: null,
+      leadAgentId: null,
+      unread: 0,
+      members: [],
+    } as unknown as Parameters<typeof kinNeedsYou>[0]["chats"][number];
+    expect(rowOf(ask, [chat])?.open).toEqual({
+      type: "chat",
+      chatId: ask.chatId,
+      messageId: ask.messageId,
+    });
+  });
   it("shows a viewer kept from money nothing about money", () => {
     expect(kinNeedsYou({ ...input, money: null }).some((row) => row.kind === "money")).toBe(false);
   });
