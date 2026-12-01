@@ -1194,8 +1194,6 @@ const make = Effect.gen(function* () {
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       }
-      // The agent must start on the branch name the thread will show.
-      if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
       yield* Effect.gen(function* () {
@@ -1212,6 +1210,10 @@ const make = Effect.gen(function* () {
         workspaceReleased = true;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
+      // The agent does not wait for the branch rename. The rename fiber updates the
+      // thread branch metadata once the generated name is back, while the provider
+      // session is already opening on the worktree.
+      if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.stageStatus(threadId, "agent", "done");
       yield* awaitAsyncSetup;
       yield* setupTracker.finish(threadId, "done");

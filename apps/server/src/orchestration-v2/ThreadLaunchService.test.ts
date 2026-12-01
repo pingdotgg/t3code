@@ -3957,39 +3957,42 @@ it.effect("stops an in-flight branch rename when tracked setup is cancelled", ()
   }),
 );
 
-it.effect("starts the agent of a new worktree thread only after its branch is renamed", () =>
+it.effect("releases the agent of a new worktree thread before its branch is renamed", () =>
   Effect.gen(function* () {
-    const branchNameStarted = yield* Deferred.make<void>();
     const allowBranchName = yield* Deferred.make<void>();
-    const releasedAtRename = yield* Deferred.make<boolean>();
-    let releaseEffects: Effect.Effect<ReadonlyArray<unknown>> = Effect.succeed([]);
+    const renameStarted = yield* Deferred.make<void>();
+    const allowRename = yield* Deferred.make<void>();
+    const released = yield* Deferred.make<void>();
+    let renameCompleted = false;
     const harness = makeHarness({
       generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowBranchName)),
-          Effect.as({ branch: "generated-branch" }),
-        ),
+        Deferred.await(allowBranchName).pipe(Effect.as({ branch: "generated-branch" })),
       renameBranch: (input) =>
-        Effect.suspend(() => releaseEffects).pipe(
-          Effect.flatMap((effects) => Deferred.succeed(releasedAtRename, effects.length > 0)),
+        Deferred.succeed(renameStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(allowRename)),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              renameCompleted = true;
+            }),
+          ),
           Effect.as({ branch: input.newBranch }),
         ),
+      dispatch: (command, dispatch) =>
+        command.type === "prepared-run.release"
+          ? Deferred.succeed(released, undefined).pipe(Effect.andThen(dispatch(command)))
+          : dispatch(command),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const input = launchInput({
-        command: "launch:release-after-rename",
-        thread: "thread:release-after-rename",
+        command: "launch:release-before-rename",
+        thread: "thread:release-before-rename",
         message: "Start",
         workspace: { type: "worktree", baseRef: "main" },
       });
-      releaseEffects = outbox
-        .listByCommandId(CommandId.make(`${input.commandId}:release`))
-        .pipe(Effect.orDie);
       const launched = yield* launches.launch(input);
-      yield* Deferred.await(branchNameStarted);
+      // Setup script is skipped while the branch name call is still blocked.
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
           (snapshot) =>
@@ -4000,9 +4003,15 @@ it.effect("starts the agent of a new worktree thread only after its branch is re
         Stream.runHead,
       );
       yield* Deferred.succeed(allowBranchName, undefined);
-      assert.isFalse(
-        yield* Deferred.await(releasedAtRename),
-        "the agent's run was released while its branch still had the temporary name",
+      // Wait for the rename to start, which means generateBranchName resolved.
+      yield* Deferred.await(renameStarted);
+      // The release must already have been dispatched while rename is still blocked.
+      yield* Deferred.await(released);
+      assert.isFalse(renameCompleted, "the branch rename completed before the agent was released");
+      yield* Deferred.succeed(allowRename, undefined);
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
       );
     }).pipe(Effect.provide(harness.layer));
   }),
