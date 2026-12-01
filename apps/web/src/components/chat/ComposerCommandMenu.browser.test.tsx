@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -15,7 +16,10 @@ const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   description: `${LONG} ${index}`,
 }));
 
-function Menu(props: { activeItemId: string }) {
+function Menu(props: {
+  activeItemId: string;
+  onHighlightedItemChange?: (itemId: string | null) => void;
+}) {
   return (
     <div className="w-80">
       <ComposerCommandMenu
@@ -25,10 +29,27 @@ function Menu(props: { activeItemId: string }) {
         isLoading={false}
         triggerKind="slash-command"
         activeItemId={props.activeItemId}
-        onHighlightedItemChange={() => {}}
+        onHighlightedItemChange={props.onHighlightedItemChange ?? (() => {})}
         onSelect={() => {}}
       />
     </div>
+  );
+}
+
+function ControlledMenu() {
+  const [activeItemId, setActiveItemId] = useState("command:0");
+  return (
+    <>
+      <div>Outside</div>
+      <input aria-label="Composer" aria-controls="suggestions" />
+      <button type="button">Stash</button>
+      <Menu
+        activeItemId={activeItemId}
+        onHighlightedItemChange={(id) => {
+          if (id) setActiveItemId(id);
+        }}
+      />
+    </>
   );
 }
 
@@ -75,14 +96,7 @@ it("closes the highlighted row's description tooltip when a modal dialog opens o
 });
 
 it("closes the highlighted row's description tooltip when focus leaves the composer and reopens on return", async () => {
-  await using screen = await render(
-    <>
-      <div>Outside</div>
-      <input aria-label="Composer" aria-controls="suggestions" />
-      <button type="button">Stash</button>
-      <Menu activeItemId="command:0" />
-    </>,
-  );
+  await using screen = await render(<ControlledMenu />);
   const composer = screen.getByRole("textbox", { name: "Composer" });
   await userEvent.click(composer);
   await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
@@ -90,8 +104,13 @@ it("closes the highlighted row's description tooltip when focus leaves the compo
   await userEvent.click(screen.getByRole("button", { name: "Stash" }));
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
 
+  const secondRow = screen.getByRole("option", { name: /\/command-1 / });
+  await userEvent.hover(secondRow);
+  await expect.element(secondRow).toHaveAttribute("aria-selected", "true");
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
   await userEvent.click(composer);
-  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 1`));
 
   await userEvent.click(screen.getByText("Outside"));
   await vi.waitFor(() => expect(tooltipText()).toBeNull());

@@ -124,10 +124,12 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
+  const [focusOutside, setFocusOutside] = useState(false);
+  const [hiddenByModal, setHiddenByModal] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
   if (highlightedItemId !== props.activeItemId) {
     setHighlightedItemId(props.activeItemId);
-    setDescriptionDismissed(false);
+    if (!focusOutside) setDescriptionDismissed(false);
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
@@ -151,15 +153,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       node instanceof Element && (list.contains(node) || node.closest(owner) !== null);
     const ac = new AbortController();
     const onFocusIn = (event: FocusEvent) => {
-      if (!isOwn(event.target) || list.closest(HIDDEN_BY_MODAL)) return;
-      const vp = list.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
-      if (!vp || vp.scrollTop === highlightScrollTopRef.current) setDescriptionDismissed(false);
+      if (isOwn(event.target)) setFocusOutside(false);
     };
     const onFocusOut = (event: FocusEvent) => {
-      if (isOwn(event.target) && !isOwn(event.relatedTarget)) setDescriptionDismissed(true);
+      if (isOwn(event.target) && !isOwn(event.relatedTarget)) setFocusOutside(true);
     };
     const observer = new MutationObserver(() => {
-      if (list.closest(HIDDEN_BY_MODAL)) setDescriptionDismissed(true);
+      setHiddenByModal(list.closest(HIDDEN_BY_MODAL) !== null);
     });
     observer.observe(doc.body, {
       subtree: true,
@@ -217,7 +217,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   triggerKind={props.triggerKind}
                   resolvedTheme={props.resolvedTheme}
                   isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                  descriptionDismissed={
+                    props.activeItemId === item.id &&
+                    (descriptionDismissed || focusOutside || hiddenByModal)
+                  }
                   onHighlight={props.onHighlightedItemChange}
                   onSelect={props.onSelect}
                 />
