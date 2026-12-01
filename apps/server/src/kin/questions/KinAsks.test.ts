@@ -1774,3 +1774,43 @@ it.effect(
       assert.deepStrictEqual(state.outcome, { title: "Answered", text: "Rhea answered it." });
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a host card raised from a turn that read outside text carries its stamp, and reaches no one new",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, sql } = yield* seed();
+      const stamp = "mail:tidewater";
+      const raised = (to: Parameters<KinAsks["Service"]["open"]>[0]["to"], clientId: string) =>
+        asks.open({
+          source: "host",
+          orgId,
+          agentId,
+          askerChatId: groupId,
+          to,
+          about: [],
+          clientId,
+          outside: stamp,
+          render: () => ({
+            question: "Net 30 or net 60 for Tidewater Freight?",
+            options: [{ label: "Net 30" }, { label: "Net 60" }],
+          }),
+        });
+      // Zoya is in the team chat it came from: her card carries the stamp to its answer's wake.
+      const kept = yield* raised(zoya.personId, "in-chat");
+      yield* chat.act(zoya, tap((yield* asks.read(kept.askId, [zoya])).widget));
+      assert.strictEqual(yield* storedStamp(orgId, `${orgId}:ask:${kept.askId}:answered`), stamp);
+      // Someone not in that chat, or the owners, would be a new audience: refused, nothing asked.
+      yield* sql`UPDATE kin_chat_members SET left_at = ${at} WHERE chat_id = ${groupId}
+        AND person_id = ${arjun.personId}`;
+      for (const to of [arjun.personId, { level: "owner" } as const])
+        assert.propertyVal(
+          yield* Effect.flip(raised(to, `refused-${typeof to === "string" ? to : "owners"}`)),
+          "message",
+          "This came from a turn that read outside text, so it goes only to someone already in the chat it came from. Nothing was asked.",
+        );
+      assert.deepStrictEqual(yield* sql`SELECT ask_id AS "askId" FROM kin_asks ORDER BY serial`, [
+        { askId: kept.askId },
+      ]);
+    }).pipe(Effect.provide(layer)),
+);

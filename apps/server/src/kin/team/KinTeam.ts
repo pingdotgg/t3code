@@ -171,6 +171,8 @@ const HeldCard = Schema.Struct({
   question: Schema.String,
   detail: Schema.String,
   options: Schema.Array(Schema.String),
+  /** The bringing turn's outside stamp: the ask carries it to every turn its answer wakes. */
+  outside: Schema.optionalKey(Schema.String),
 });
 type HeldCard = typeof HeldCard.Type;
 const decodeCard = Schema.decodeUnknownOption(Schema.fromJsonString(HeldCard));
@@ -555,6 +557,7 @@ const make = Effect.gen(function* () {
         about: [],
         clientId: `kin-team-bring:${row.discussionId}`,
         source: "host",
+        ...(card.outside === undefined ? {} : { outside: card.outside }),
         render: () => ({
           question: card.question,
           detail: card.detail,
@@ -1058,10 +1061,11 @@ const make = Effect.gen(function* () {
         });
         const now = yield* Clock.currentTimeMillis;
         const next = Turns.afterSay(row.d, said);
+        const outside = yield* outsideStamp(ctx).pipe(access);
         yield* settle(ctx.orgId, row, next, {
           said: true,
           lastAt: now,
-          outside: yield* outsideStamp(ctx).pipe(access),
+          outside,
           ...(input.widen === undefined ? {} : { question: oneLine(input.widen) }),
           ...(input.outcome === undefined ? {} : { outcome: oneLine(input.outcome) }),
         });
@@ -1082,6 +1086,7 @@ const make = Effect.gen(function* () {
                     `I lean: ${oneLine(input.lean ?? "")}`,
                   ].join("\n"),
                   options: input.options,
+                  ...(outside === undefined ? {} : { outside }),
                 };
           // His own request asks him now; one the agents started waits for his next note.
           if (card !== undefined && row.origin === "owner") yield* postCard(ctx.orgId, row, card);

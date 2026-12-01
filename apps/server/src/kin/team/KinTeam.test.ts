@@ -41,7 +41,7 @@ import { agentServices } from "../mcp/KinChatToolkit.ts";
 import * as KinToolGate from "../mcp/KinToolGate.ts";
 import { wakeEvent } from "../lead/ChatWake.ts";
 import * as Handoff from "../lead/Handoff.ts";
-import { markOutside, stampReads } from "../lead/OutsideContent.ts";
+import { markOutside, outsideStamp, stampReads, storedStamp } from "../lead/OutsideContent.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { LeadMemory } from "../lead/LeadMemory.ts";
 import { KinMemoryChanges } from "../memory/MemoryChanges.ts";
@@ -978,6 +978,60 @@ it.effect("team: its card is an ask that lives until answered, expiry or moot", 
         { key: `ask:${askId}:answered`, chatId: chatOf("finance") },
         { key: `ask:${askId}:answered:receipt`, chatId: roomId },
       ]);
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
+// A disagreement brought from a turn that read outside text keeps that turn's stamp through the
+// held card: the answer wakes the bringer confined, exactly as the turn that raised it was.
+it.effect("team: a card brought from a turn that read outside text wakes its answer confined", () =>
+  Effect.andThen(
+    TestClock.setTime(Date.UTC(2026, 10, 16, 6)),
+    Effect.gen(function* () {
+      const { sql, chats, owner, orgId, chatOf, wake } = yield* ambermill;
+      yield* sql`INSERT INTO kin_trigger_settings VALUES (${orgId}, 'Asia/Kolkata', '08:00', '18:00',
+          '02:00', 0, 1, '09:00', '{}')
+        ON CONFLICT (org_id) DO UPDATE SET time_zone = 'Asia/Kolkata'`;
+      yield* wake("growth");
+      const terms = yield* callAs("growth", "team_open", {
+        topic: "Tidewater Freight terms",
+        question: "Net 30 or net 60 for Tidewater Freight?",
+        decider: "Finance",
+        text: "Tidewater asks for net 60; I'd give it to win the lane.",
+      });
+      assert.isTrue(terms.ok, JSON.stringify(terms.value));
+      const bringing = yield* wake("finance");
+      yield* markOutside({ orgId, wakeupId: bringing }, "mail:tidewater");
+      const stamp = yield* outsideStamp({ orgId, wakeupId: bringing });
+      assert.isDefined(stamp);
+      const brought = yield* callAs("finance", "team_say", {
+        discussion: terms.value.discussion,
+        text: "Payment terms are Rhea's to set.",
+        intent: "decision",
+        end: "bring",
+        outcome: "Growth and Finance split on Tidewater Freight's payment terms.",
+        positions: [
+          { agent: "Growth", position: "Net 60 wins the lane." },
+          { agent: "Finance", position: "Net 30 keeps cash in hand." },
+        ],
+        lean: "Net 30; the lane is new.",
+        options: ["Net 30", "Net 60"],
+      });
+      assert.isTrue(brought.ok, JSON.stringify(brought.value));
+      const team = yield* Team.KinTeam;
+      yield* team.sweep();
+      const [card] = yield* sql<{ widgetId: string; revision: number; state: string }>`SELECT
+          widget_id AS "widgetId", revision, state_json AS state FROM kin_widgets
+        WHERE org_id = ${orgId} AND chat_id = ${chatOf("finance")} AND type = 'choice'`;
+      const askId = (JSON.parse(card!.state) as { askId: string }).askId;
+      yield* chats.act(owner, {
+        widgetId: card!.widgetId as never,
+        revision: card!.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "rhea-net-30",
+      });
+      assert.strictEqual(yield* storedStamp(orgId, `${orgId}:ask:${askId}:answered`), stamp);
     }).pipe(Effect.provide(layer)),
   ),
 );

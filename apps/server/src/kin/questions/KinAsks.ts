@@ -96,6 +96,11 @@ type Open = {
        * woken by the card and no agent's tools can find, replace, close or answer it.
        */
       readonly askerChatId?: KinChatId;
+      /**
+       * The outside stamp of the turn that raised the card, when one did: every turn the ask's
+       * endings wake carries it, so its continuation runs as confined as that turn was.
+       */
+      readonly outside?: string;
       /** Trusted server renderer: no turn payload may be captured here. */
       readonly render: () => CardContent;
     } & { readonly [K in keyof CardContent]?: never })
@@ -164,6 +169,8 @@ const columns = `org_id AS "orgId", json_extract(request_key, '$[0]') AS source,
   client_action_id AS "clientActionId"`;
 
 const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const OUTSIDE_ESCALATION =
+  "This came from a turn that read outside text, so it goes only to someone already in the chat it came from. Nothing was asked.";
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const notAllowed = new KinChatError({ reason: "not_allowed", message: "This ask is not for you." });
 const changed = new KinChatError({
@@ -625,7 +632,7 @@ const make = Effect.gen(function* () {
     const { outside, privatePerson } =
       input.source === "agent"
         ? yield* agentSource(input)
-        : { outside: undefined, privatePerson: null };
+        : { outside: input.outside, privatePerson: null };
     const card = input.source === "agent" ? input : input.render();
     const keys = (list: ReadonlyArray<string>) =>
       list.map((key) => key.trim().toUpperCase()).filter(Boolean);
@@ -725,8 +732,17 @@ const make = Effect.gen(function* () {
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
     const askerChatId = asked ?? home.chatId;
-    if ((outside !== undefined || privatePerson !== null) && home.chatId !== askerChatId)
-      return yield* notAllowed;
+    if (input.source === "agent") {
+      if ((outside !== undefined || privatePerson !== null) && home.chatId !== askerChatId)
+        return yield* notAllowed;
+    } else if (
+      outside !== undefined &&
+      home.chatId !== askerChatId &&
+      (owner ||
+        Option.isNone(yield* repo.activeMember({ orgId, chatId: askerChatId, principal: person })))
+    )
+      // Text read outside reaches no one new: only someone already in the chat it came from.
+      return yield* invalid(OUTSIDE_ESCALATION);
     const { zone, work } = yield* personClock(orgId, personId);
     const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
