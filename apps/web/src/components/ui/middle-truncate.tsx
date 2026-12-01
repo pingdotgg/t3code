@@ -130,7 +130,6 @@ export function splitForMiddleTruncate(
   value: string,
   tail?: number,
 ): { head: string; tail: string } | null {
-  // Count code points for the tail length and word breaks.
   const chars = Array.from(value);
   let keep = tail ?? DEFAULT_TAIL;
   if (tail === undefined) {
