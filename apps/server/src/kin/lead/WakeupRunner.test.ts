@@ -5241,6 +5241,90 @@ describe("WakeupRunner", () => {
     },
   );
 
+  // pass-xon-3 probe: the outside wake's request is refused before any frame (overloaded after
+  // the CLI's own retries). Nothing read the parent's prefix after its own last turn, so its cache
+  // ends an hour after that turn, whichever road the wake took.
+  it.effect.each(["a person's wake", "an outside wake"] as const)(
+    "%s after an outside wake refused before any frame costs no more than today",
+    (late) => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        let refused = false;
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          const [first, work] = yield* carryRows;
+          // A small conversation: 3,000 tokens past the session's first request.
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+            WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 36000 WHERE wakeup_id = ${work!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          // Warm: the outside wake copies on ON and runs on the parent today; its request is refused.
+          yield* TestClock.adjust("50 minutes");
+          refused = true;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+          yield* Fiber.await(yield* run());
+          refused = false;
+          const outside = (yield* carryRows).at(-1)!;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          // Past the hour since the parent's last request; the refused request read nothing.
+          yield* TestClock.adjust("12 minutes");
+          if (late === "a person's wake") yield* wake("tidewater-later");
+          else {
+            yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-later"));
+            yield* Fiber.join(yield* run());
+          }
+          const later = (yield* carryRows).at(-1)!;
+          return {
+            outside: {
+              copy: outside.threadId.startsWith(forkPrefix),
+              sent: outside.sent,
+              status: outside.status,
+              requested: outside.lastRequestAt !== null,
+            },
+            later: { sent: later.sent, reason: later.reason, gapMs: later.gapMs },
+          };
+        }).pipe(
+          Effect.provide(
+            harnessWith(
+              {
+                prepare: fixture.prepare,
+                settings: { kinSessionCarry: true, kinSessionFork: fork },
+                toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+                beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+                get failed() {
+                  return refused;
+                },
+              },
+              carryServices(),
+            ),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        const all = JSON.stringify({ today, forked });
+        assert.isFalse(today.outside.copy, all);
+        assert.include(
+          forked.outside,
+          { copy: true, sent: "fork", status: "failed", requested: true },
+          all,
+        );
+        // Today the outside wake resets the chat, so the late wake sends the fresh briefing, which
+        // reads the shared opening. Carrying or copying the parent re-writes its whole history cold.
+        assert.strictEqual(forked.later.sent, today.later.sent, all);
+      });
+    },
+  );
+
   it.effect("a cold parent's fresh start after a copy carries no outside marks or summary", () => {
     const fixture = outsideFixture();
     let sessions: KinSessionContext["Service"];
@@ -5863,13 +5947,15 @@ describe("WakeupRunner", () => {
   });
 
   it.effect.each([
-    ["sent its request", false],
-    ["failed before sending", true],
+    ["was answered", "answered"],
+    ["was refused before any frame", "refused"],
+    ["failed before sending", "unsent"],
   ] as const)(
     "a copy that %s moves its parent's keep-warm clock as today's wake would, or not at all",
-    ([, fails]) => {
+    ([, outcome]) => {
       const fixture = outsideFixture();
       let reject = false;
+      let refused = false;
       return Effect.gen(function* () {
         const sql = yield* seedCarry;
         fixture.use(sql);
@@ -5881,30 +5967,55 @@ describe("WakeupRunner", () => {
         yield* sql`INSERT INTO kin_cache_parts VALUES ('parent-part', ${orgId}, 'owner', ${agentId},
           ${selection.model}, ${at}, ${at})`;
         yield* TestClock.adjust("10 minutes");
-        reject = fails;
+        reject = outcome === "unsent";
+        refused = outcome === "refused";
         yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
         yield* Fiber.await(yield* run());
         reject = false;
+        refused = false;
         const copy = (yield* carryRows).at(-1)!;
         assert.include(copy, { sent: "fork" });
-        // Today the same wake runs on the parent and is recorded on its part; a copy sends the
-        // same opening, so one that sent does too. One that never sent moves nothing.
+        assert.strictEqual(copy.lastRequestAt === null, outcome === "unsent");
+        // Today the same wake runs on the parent and is recorded on its part once answered; a copy
+        // sends the same opening, so an answered one does too. Any other moves nothing.
+        const read = outcome === "answered";
         assert.deepStrictEqual(
-          yield* sql`SELECT cache_part FROM kin_wakeups WHERE wakeup_id = ${copy.wakeupId}`,
-          [{ cache_part: fails ? null : "parent-part" }],
+          yield* sql`SELECT cache_part, json_extract(carry_json, '$.forkRead') AS "forkRead"
+            FROM kin_wakeups WHERE wakeup_id = ${copy.wakeupId}`,
+          [{ cache_part: read ? "parent-part" : null, forkRead: read ? 900 : null }],
         );
-        const moved = fails ? at : copy.lastRequestAt;
+        const moved = read ? copy.lastRequestAt : at;
         assert.deepStrictEqual(
           yield* sql`SELECT last_turn_at, last_request_at FROM kin_cache_parts`,
           [{ last_turn_at: moved, last_request_at: moved }],
         );
       }).pipe(
         Effect.provide(
-          carryHarness({
-            prepare: fixture.prepare,
-            prepareContent: (input) =>
-              reject ? Effect.die("fixture failed before dispatch") : Effect.succeed(input),
-          }),
+          harnessWith(
+            {
+              prepare: fixture.prepare,
+              settings: { kinSessionCarry: true, kinSessionFork: true },
+              prepareContent: (input) =>
+                reject ? Effect.die("fixture failed before dispatch") : Effect.succeed(input),
+              get failed() {
+                return refused;
+              },
+            },
+            Layer.merge(
+              carryServices(),
+              Layer.effect(
+                KinCacheSessions,
+                KinCacheSessions.pipe(
+                  Effect.map((cache) => ({
+                    ...cache,
+                    // The provider measures a copy's first read only when a frame came back.
+                    recordTurn: ({ threadId }) =>
+                      Effect.succeed(threadId.startsWith(forkPrefix) && !refused ? 900 : undefined),
+                  })),
+                ),
+              ).pipe(Layer.provide(KinCacheSessions.layer)),
+            ),
+          ),
         ),
         provideDeterministicTestRuntime,
       );
@@ -6629,7 +6740,7 @@ describe("WakeupRunner", () => {
           assert.strictEqual(retried.status, "completed");
           const [wakeAfter, seenAfter, partAfter] = yield* untouched;
           assert.deepStrictEqual([wakeAfter, seenAfter], [parent[0], parent[1]]);
-          // The retried copy sent its request, so keep-warm times the parent's part from it.
+          // The retried copy was answered, so keep-warm times the parent's part from it.
           assert.deepStrictEqual(partAfter, [
             {
               ...parent[2][0],
@@ -6639,14 +6750,31 @@ describe("WakeupRunner", () => {
           ]);
         }).pipe(
           Effect.provide(
-            carryHarness({
-              prepare: fixture.prepare,
-              untilInterrupted: () => leaveRunning,
-              onTurn: () =>
-                leaveRunning
-                  ? Deferred.succeed(started, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-            }),
+            harnessWith(
+              {
+                prepare: fixture.prepare,
+                settings: { kinSessionCarry: true, kinSessionFork: true },
+                untilInterrupted: () => leaveRunning,
+                onTurn: () =>
+                  leaveRunning
+                    ? Deferred.succeed(started, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+              },
+              Layer.merge(
+                carryServices(),
+                Layer.effect(
+                  KinCacheSessions,
+                  KinCacheSessions.pipe(
+                    Effect.map((cache) => ({
+                      ...cache,
+                      // The retried copy is answered, so its first read is measured.
+                      recordTurn: ({ threadId }) =>
+                        Effect.succeed(threadId.startsWith(forkPrefix) ? 900 : undefined),
+                    })),
+                  ),
+                ).pipe(Layer.provide(KinCacheSessions.layer)),
+              ),
+            ),
           ),
         );
       }).pipe(provideDeterministicTestRuntime),

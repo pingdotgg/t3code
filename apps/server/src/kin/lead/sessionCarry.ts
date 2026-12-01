@@ -400,13 +400,15 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
   // Any outside wake on a disposable thread since this session's last turn would have marked it
-  // today. Only a real copy that sent its request read this session's prefix and kept it warm.
+  // today. Only a copy whose request was answered (a measured first read) read this session's
+  // prefix and kept it warm.
   const [copied] =
     input.copies !== true || previous === undefined || chat === null
       ? []
       : yield* sql<{ any: number; read: number | null }>`
         SELECT COUNT(*) AS any,
           MAX(CASE WHEN json_extract(f.carry_json, '$.sent') = 'fork'
+              AND json_extract(f.carry_json, '$.forkRead') IS NOT NULL
             THEN f.last_request_at END) AS read
         FROM kin_wakeups f
         JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id

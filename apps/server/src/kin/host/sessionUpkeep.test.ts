@@ -1064,7 +1064,7 @@ it.effect.each(["today's wake on the parent", "a copy that sent its request"] as
           lastRequestAt: at,
         });
       } else {
-        // What WakeupRunner.capture does for a copy that sent its request.
+        // What WakeupRunner.capture does for a copy whose request was answered.
         const fork = ThreadId.make("kin:owner-fork:probe");
         const at = yield* turn("outside-wake", fork);
         yield* cache.recordTurn({
@@ -1076,8 +1076,14 @@ it.effect.each(["today's wake on the parent", "a copy that sent its request"] as
         });
         yield* recordCopyRequest(
           { ...part, fingerprint: parent!.fingerprint },
-          { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at },
+          {
+            wakeupId: KinWakeupId.make("outside-wake"),
+            startedAt: at,
+            lastRequestAt: at,
+            read: 31_000,
+          },
           fork,
+          undefined,
         );
       }
       assert.deepEqual(
@@ -1095,7 +1101,8 @@ it.effect.each(["today's wake on the parent", "a copy that sent its request"] as
 );
 
 // When the parent has no warm template at the wake, today's wake on the parent builds one from
-// its own launch; a copy's sent request must leave keep-warm the same, from the copy's launch.
+// its own launch; a copy's answered request must leave keep-warm the same, from the copy's launch
+// under the parent's saved roster (the copy's thread ends with its wake).
 it.effect.each([
   ["today's wake on the parent", "a host restart"],
   ["a copy that sent its request", "a host restart"],
@@ -1113,9 +1120,10 @@ it.effect.each([
     });
     let sends = 0;
     using _compaction = vi.spyOn(Compaction, "tick").mockImplementation(() => Effect.void);
-    using _send = vi.spyOn(Query, "send").mockImplementation((_cache, _session, stillDue) =>
+    using _send = vi.spyOn(Query, "send").mockImplementation((_cache, session, stillDue) =>
       Effect.gen(function* () {
         assert.isTrue(yield* stillDue);
+        assert.equal(session.scope.thread.threadId, threadId, "keep-warm leases the parent");
         sends++;
         return { status: "completed", usage } as const;
       }),
@@ -1134,6 +1142,20 @@ it.effect.each([
     });
     const unused = Effect.die("unexpected SDK operation");
     const sql = yield* SqlClient.SqlClient;
+    // The parent's roster as WakeupRunner saves it with the parent's session.
+    const scopeOf = (thread: ThreadId) => ({
+      environmentId: EnvironmentId.make("tidewater"),
+      requestNamespace: "fixture",
+      issuedAt: 0,
+      client: undefined,
+      capabilities: new Set<never>(),
+      thread: {
+        threadId: thread,
+        providerSessionId: "fixture",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      },
+    });
+    const parentScope = scopeOf(threadId);
     // One provider launch on `thread`, observed as the Claude provider observes it.
     const launch = Effect.fn("UpkeepTest.launch")(function* (
       sessions: typeof cache,
@@ -1218,14 +1240,14 @@ it.effect.each([
         parent_tool_use_id: null,
       });
       yield* Stream.runDrain(query.messages);
-      yield* sessions.recordTurn({
+      const read = yield* sessions.recordTurn({
         orgId,
         agentId,
         threadId: thread,
         wakeupId: KinWakeupId.make(wakeupId),
         lastRequestAt: at,
       });
-      return at;
+      return { at, read };
     });
     yield* launch(before, "parent-turn", threadId, "fresh");
     const [parent] = yield* sql<{ fingerprint: string }>`SELECT cache_part AS fingerprint
@@ -1247,11 +1269,12 @@ it.effect.each([
     else {
       // As WakeupRunner.capture records a copy whose request went out.
       const fork = ThreadId.make("kin:owner-fork:probe");
-      const at = yield* launch(cache, "outside-wake", fork, "copy");
+      const { at, read } = yield* launch(cache, "outside-wake", fork, "copy");
       yield* recordCopyRequest(
         { ...part, fingerprint: parent!.fingerprint },
-        { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at },
+        { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at, read },
         fork,
+        { scope: parentScope, sha: "fixture-roster" },
       ).pipe(Effect.provideService(KinCacheSessions, cache));
     }
     assert.deepEqual(
@@ -1264,4 +1287,176 @@ it.effect.each([
     }
     assert.equal(sends, 1, `${road} after ${condition}: keep-warm pings`);
   }).pipe(Effect.provide(Layer.mergeAll(layer, KinCacheSessions.layer))),
+);
+
+// The outside wake's request went out but was refused before any frame came back
+// (overloaded after the CLI's retries, a refused login). It read nothing, so the parent's opening
+// was last read by the parent's own turn. Today's road leaves keep-warm on that turn's clock and
+// pings while the opening is still cached; a copy must do the same.
+it.effect.each(["today's wake on the parent", "a copy that sent its request"] as const)(
+  "after %s refused before any frame, keep-warm pings while the opening is cached",
+  (road) =>
+    Effect.gen(function* () {
+      yield* seed([]);
+      const cache = yield* KinCacheSessions;
+      const settings = Layer.mock(ServerSettingsService)({
+        getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, kinSessionUpkeep: true }),
+      });
+      const pings: number[] = [];
+      using _compaction = vi.spyOn(Compaction, "tick").mockImplementation(() => Effect.void);
+      using _send = vi.spyOn(Query, "send").mockImplementation((_cache, _session, stillDue) =>
+        Effect.gen(function* () {
+          assert.isTrue(yield* stillDue);
+          pings.push(yield* Clock.currentTimeMillis);
+          return { status: "completed", usage } as const;
+        }),
+      );
+      const jobs: Effect.Effect<void>[] = [];
+      const scheduler = Scheduler.of({
+        register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                jobs.push(work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+            ),
+            Effect.asVoid,
+          ),
+      });
+      const unused = Effect.die("unexpected SDK operation");
+      const sql = yield* SqlClient.SqlClient;
+      // One provider launch on `thread`, observed as the Claude provider observes it.
+      const launch = Effect.fn("UpkeepTest.launch")(function* (
+        wakeupId: string,
+        thread: ThreadId,
+        kind: "fresh" | "resume" | "copy",
+        answered: boolean,
+      ) {
+        const identity =
+          kind === "fresh"
+            ? ({ sessionId: "fixture" } as const)
+            : kind === "resume"
+              ? ({ resume: "fixture" } as const)
+              : ({ sessionId: "copy", resume: "fixture", forkSession: true } as const);
+        const query = yield* cache.observeQuery(
+          {
+            options: {
+              model,
+              ...identity,
+              tools: [],
+              permissionMode: "default",
+              mcpServers: {
+                "t3-code": {
+                  type: "http",
+                  url: "http://127.0.0.1/kin/mcp",
+                  headers: { Authorization: "Bearer invented-fixture" },
+                },
+              },
+            },
+            threadId: thread,
+            seat: part.seat,
+            block: {
+              type: "text",
+              text: "Fixture instructions",
+              cache_control: { type: "ephemeral", ttl: "1h" },
+            },
+          },
+          DEFAULT_SERVER_SETTINGS,
+          {
+            offer: () => Effect.void,
+            // Refused before streaming: no message_start ever arrives.
+            messages: answered ? Stream.make(startFrame) : Stream.empty,
+            setModel: () => unused,
+            applyFlagSettings: () => unused,
+            setPermissionMode: () => unused,
+            renameSession: () => unused,
+            stopTask: () => unused,
+            backgroundTasks: () => unused,
+            mcpServerStatus: unused,
+            readMcpResource: () => unused,
+            mcpAuthenticate: () => unused,
+            mcpSubmitOAuthCallbackUrl: () => unused,
+            reconnectMcpServer: () => unused,
+            callMcpTool: () => unused,
+            listPermissionRules: unused,
+            interrupt: unused,
+            close: unused,
+          } satisfies ClaudeAgentSdkQuerySession,
+        );
+        yield* cache.observeList(
+          {
+            environmentId: EnvironmentId.make("tidewater"),
+            requestNamespace: "fixture",
+            issuedAt: 0,
+            client: undefined,
+            capabilities: new Set(),
+            thread: {
+              threadId: thread,
+              providerSessionId: "fixture",
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            },
+          },
+          "Bearer invented-fixture",
+          "fixture-roster",
+        );
+        const at = yield* Clock.currentTimeMillis;
+        // The provider turn has a start and an end, so the wake has a request time either way.
+        yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+            status, event_ids, thread_id, last_request_at)
+          VALUES (${wakeupId}, ${orgId}, ${agentId}, ${model}, ${at}, ${at},
+            ${answered ? "completed" : "failed"}, '[]', ${thread}, ${at})`;
+        yield* query.offer({
+          type: "user",
+          message: { role: "user", content: "Ready?" },
+          session_id: "fixture",
+          parent_tool_use_id: null,
+        });
+        yield* Stream.runDrain(query.messages);
+        const read = yield* cache.recordTurn({
+          orgId,
+          agentId,
+          threadId: thread,
+          wakeupId: KinWakeupId.make(wakeupId),
+          lastRequestAt: at,
+        });
+        return { at, read };
+      });
+      const { at: parentAt } = yield* launch("parent-turn", threadId, "fresh", true);
+      const [parent] = yield* sql<{ fingerprint: string }>`SELECT cache_part AS fingerprint
+        FROM kin_wakeups WHERE wakeup_id = 'parent-turn'`;
+      yield* Layer.build(
+        Upkeep.layer.pipe(
+          Layer.provide(Layer.succeed(Scheduler, scheduler)),
+          Layer.provide(Layer.succeed(KinCacheSessions, cache)),
+          Layer.provide(settings),
+          Layer.provide(Layer.mock(KinLeadPrompt)({})),
+        ),
+      );
+      const tick = jobs[0]!;
+      yield* TestClock.adjust("30 minutes");
+      if (road === "today's wake on the parent")
+        yield* launch("outside-wake", threadId, "resume", false);
+      else {
+        // As WakeupRunner.capture records a copy with a request time (sent = 'fork').
+        const fork = ThreadId.make("kin:owner-fork:probe");
+        const { at, read } = yield* launch("outside-wake", fork, "copy", false);
+        yield* recordCopyRequest(
+          { ...part, fingerprint: parent!.fingerprint },
+          { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at, read },
+          fork,
+          undefined,
+        );
+      }
+      for (let i = 0; i < 13; i++) {
+        yield* tick;
+        yield* TestClock.adjust("5 minutes");
+      }
+      // Nothing read the opening after the parent's turn, so its cache entry ends an hour after it.
+      assert.isAbove(pings.length, 0, `${road}: keep-warm pings`);
+      assert.isBelow(
+        pings[0]! - parentAt,
+        60 * minute,
+        `${road}: the first ping comes while the parent's opening is still cached`,
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(layer, KinCacheSessions.layer))),
 );

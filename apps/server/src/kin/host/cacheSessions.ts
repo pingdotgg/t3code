@@ -107,7 +107,10 @@ const make = () => {
   const lists = new Map<ThreadId, ObservedList & { authHash: string; expiresAt: number }>();
   const sessions = new Map<string, WarmSession>();
   // A copy's own launch, kept from its turn's record until its request counts on the parent part.
-  const copies = new Map<ThreadId, Omit<WarmSession, "part" | "modelsJson" | "totals">>();
+  const copies = new Map<
+    ThreadId,
+    Omit<WarmSession, "part" | "modelsJson" | "totals" | keyof ObservedList>
+  >();
   const leases = new Map<string, Lease>();
 
   const prune = (now: number) => {
@@ -247,8 +250,6 @@ const make = () => {
           roster.authHash === entry.authHash
         )
           copies.set(row.threadId, {
-            scope: roster.scope,
-            sha: roster.sha,
             options: entry.options,
             block: entry.block,
             configHash: entry.configHash,
@@ -328,9 +329,10 @@ const make = () => {
         sessions.set(key, { ...session, expiresAt: at + CACHE_LIFETIME_MS });
     },
     /**
-     * A copy's sent request read this part's opening, as the same wake run on the parent would
+     * A copy's answered request read this part's opening, as the same wake run on the parent would
      * today. Its template lives as long as that request's cache; with none (a restart, a template
-     * past its life), the copy's own launch stands in, as today's wake builds one from its launch.
+     * past its life), the copy's launch stands in under the parent's own saved roster: the copy's
+     * thread ends with its wake, so keep-warm could never lease it.
      */
     recordCopy: Effect.fn("KinCacheSessions.recordCopy")(function* (
       part: CachePart,
@@ -340,6 +342,7 @@ const make = () => {
         readonly lastRequestAt: number;
       },
       copyThread: ThreadId,
+      parent: ObservedList | undefined,
     ) {
       yield* recordUse(part, turn);
       const launch = copies.get(copyThread);
@@ -351,12 +354,12 @@ const make = () => {
         sessions.set(key, { ...current, expiresAt: Math.max(current.expiresAt, expiresAt) });
         return;
       }
-      if (launch === undefined) return;
+      if (launch === undefined || parent === undefined) return;
       const sql = yield* SqlClient.SqlClient;
       const [lead] = yield* sql<{ modelsJson: string }>`SELECT models_json AS "modelsJson"
         FROM kin_leads WHERE org_id = ${part.orgId} AND agent_id = ${part.agentId}`;
       if (lead !== undefined)
-        sessions.set(key, { ...launch, part, modelsJson: lead.modelsJson, expiresAt });
+        sessions.set(key, { ...launch, ...parent, part, modelsJson: lead.modelsJson, expiresAt });
     }),
     lease: (session: ObservedList) =>
       Effect.acquireRelease(
@@ -405,12 +408,16 @@ export const recordCopyRequest = Effect.fn("KinSessionUpkeep.recordCopyRequest")
     readonly wakeupId: KinWakeupId;
     readonly startedAt: number;
     readonly lastRequestAt: number;
+    /** The copy's first measured read; none means no frame came back, so it read nothing. */
+    readonly read: number | undefined;
   },
   copyThread: ThreadId,
+  parent: ObservedList | undefined,
 ) {
+  if (turn.read === undefined) return;
   const service = Option.getOrUndefined(yield* Effect.serviceOption(KinCacheSessions));
   if (service === undefined) yield* recordUse(part, turn);
-  else yield* service.recordCopy(part, turn, copyThread);
+  else yield* service.recordCopy(part, turn, copyThread, parent);
 });
 
 export const recordTurn = Effect.fn("KinSessionUpkeep.recordTurn")(

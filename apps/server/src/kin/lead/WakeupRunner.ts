@@ -193,7 +193,7 @@ import {
   recordTurn as recordCachePartTurn,
 } from "../host/cacheSessions.ts";
 import type { CachePart } from "../host/cacheParts.ts";
-import { verifyRoster } from "../host/sessionRoster.ts";
+import { savedScope, verifyRoster } from "../host/sessionRoster.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import {
   FORK_MAX_CONTEXT_TOKENS,
@@ -992,15 +992,16 @@ const make = Effect.gen(function* () {
             : undefined;
         if (parent !== undefined) yield* sessionContext.forget(parent).pipe(provideSql);
       }
-      // A request that went out on a copy thread opened with its chat's opening, as the same wake
-      // run on the parent would today: it counts on the parent's part, so keep-warm times from it.
+      // A copy whose request was answered read its chat's opening, as the same wake run on the
+      // parent would today: it counts on the parent's part, so keep-warm times from it. One refused
+      // before any frame read nothing, as today's refused wake records nothing.
       if (
         threadId.startsWith(OWNER_FORK_THREAD_PREFIX) &&
         lastRequestAt !== null &&
         last?.startedAt != null
       ) {
-        const [parent] = yield* sql<CachePart>`SELECT p.fingerprint, p.org_id AS "orgId",
-            w.agent_id AS "agentId", p.seat, p.model
+        const [parent] = yield* sql<CachePart & { threadId: ThreadId }>`SELECT p.fingerprint,
+            p.org_id AS "orgId", w.agent_id AS "agentId", p.seat, p.model, w.thread_id AS "threadId"
           FROM kin_wakeups w JOIN kin_cache_parts p ON p.fingerprint = w.cache_part
           JOIN kin_agent_threads t ON t.org_id = w.org_id AND t.thread_id = w.thread_id
           JOIN kin_agent_threads ft ON ft.org_id = w.org_id AND ft.thread_id = ${threadId}
@@ -1008,17 +1009,38 @@ const make = Effect.gen(function* () {
             AND t.chat_id = ft.chat_id
             AND substr(w.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}
           ORDER BY w.started_at DESC, w.wakeup_id DESC LIMIT 1`;
-        if (parent !== undefined)
+        if (parent !== undefined) {
+          const { threadId: parentThread, ...part } = parent;
+          const saved = yield* (
+            sessionContext
+              ?.previous({
+                orgId: row.orgId,
+                agentId: row.agentId,
+                threadId: parentThread,
+              })
+              .pipe(provideSql) ?? Effect.undefined
+          );
           yield* recordCopyRequest(
-            parent,
+            part,
             {
               wakeupId: row.wakeupId,
               startedAt: DateTime.toEpochMillis(last.startedAt),
               lastRequestAt,
+              read: firstForkRead,
             },
             threadId,
+            saved?.roster === undefined
+              ? undefined
+              : {
+                  scope: savedScope(saved.roster, yield* settings.getSettings),
+                  sha: saved.roster.sha,
+                },
           ).pipe(provideSql);
+        }
       }
+      if (firstForkRead !== undefined)
+        yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.forkRead', ${firstForkRead})
+          WHERE org_id = ${row.orgId} AND wakeup_id = ${row.wakeupId}`;
       const { now, wallNow } = yield* carryClocks;
       const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
       const [shadow] = yield* sql<{
