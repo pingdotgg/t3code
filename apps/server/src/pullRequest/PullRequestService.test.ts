@@ -3404,6 +3404,61 @@ it.effect("a refused merge notifies readers so they re-read the conflicting stat
   }),
 );
 
+it.effect("a label change that fails partway notifies readers so they re-read the labels", () =>
+  Effect.gen(function* () {
+    let labels = ["documentation", "needs review"];
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const base = fakePullRequestProvider(SourceControlProviderKind.make("github"));
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        {
+          ...base,
+          capabilities: { ...base.capabilities, labels: true },
+          getChangeRequest: () =>
+            Effect.succeed({
+              ...hostedChangeRequest("Body"),
+              labels: labels.map((name) => ({ name, color: null })),
+            }),
+          getViewerPermissions: () =>
+            Effect.succeed({ ...hostedChangeRequest("").viewerPermissions, labels: true }),
+          setLabels: (input) =>
+            Effect.suspend(() => {
+              labels = labels.filter((name) => name !== input.labels[0]);
+              return Effect.fail(
+                new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "setLabels",
+                  reason: "failed",
+                  detail: "Temporarily unavailable",
+                }),
+              );
+            }),
+        },
+      ],
+    });
+
+    assert.lengthOf((yield* service.detail(reference)).labels, 2);
+    const refreshed = yield* service.subscribeRefreshes.pipe(
+      Stream.take(1),
+      Stream.mapEffect(() => service.detail(reference)),
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.flip(
+      service.setLabels({
+        ...reference,
+        labels: ["documentation", "needs review"],
+        applied: false,
+      }),
+    );
+    assert.deepStrictEqual(
+      Option.getOrThrow(yield* Fiber.join(refreshed)).labels.map((label) => label.name),
+      ["needs review"],
+    );
+  }),
+);
+
 it.effect("reads a host's repositories in one search, and files the rows back under each", () =>
   Effect.gen(function* () {
     const asked: Array<ReadonlyArray<string>> = [];
