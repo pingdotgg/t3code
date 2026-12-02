@@ -27,7 +27,10 @@ const notFound = (method: string, path: string) =>
     pathOrDescriptor: path,
   });
 
-/** An Ubuntu host with the userns restriction on, the browser installed, and a system font. */
+/**
+ * A French-locale Ubuntu host with the browser installed and a system font: either the userns
+ * restriction on, or the restriction off and the browser missing libasound.
+ */
 const runSetupAsRoot = (input: {
   readonly profile: string | undefined;
   readonly missingAudioLibrary?: boolean;
