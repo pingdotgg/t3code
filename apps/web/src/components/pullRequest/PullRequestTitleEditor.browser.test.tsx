@@ -90,6 +90,15 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
   await expect.element(editTitleButton).toHaveFocus();
   expect(onCloseSheet).not.toHaveBeenCalled();
 
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  expect(onCloseSheet).not.toHaveBeenCalled();
+  await expect.element(input).not.toBeInTheDocument();
+  await expect.element(editTitleButton).toHaveFocus();
+
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
 });
