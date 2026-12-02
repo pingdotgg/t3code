@@ -2,7 +2,7 @@ import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
 const running: WorktreeSetupSnapshot = {
@@ -75,6 +75,12 @@ describe("mobile worktree setup handoff", () => {
       ).toBeNull();
     },
   );
+
+  it("keeps handed-off running setup in view when no Working fold carries its chip", () => {
+    expect(worktreeSetupCardMode(running, true, true)).toBeNull();
+    expect(worktreeSetupCardMode(running, true, false)).toBe("card");
+    expect(worktreeSetupCardMode({ ...running, phase: "done" }, true, false)).toBeNull();
+  });
 
   it("does not carry a previous thread's progress across navigation", () => {
     const otherId = ThreadId.make("other-thread");
