@@ -69,6 +69,7 @@ export class UserVaultStore {
   private readonly sql: VaultSqlStorage;
   private readonly state: VaultStateLike;
   private readonly env: OpenConnectEnv;
+  private linkOperations = Promise.resolve();
 
   constructor(state: VaultStateLike, env: OpenConnectEnv) {
     this.state = state;
@@ -182,6 +183,11 @@ export class UserVaultStore {
         jti TEXT NOT NULL,
         expires_at INTEGER NOT NULL,
         PRIMARY KEY (thumbprint, jti)
+      );
+
+      CREATE TABLE IF NOT EXISTS link_revisions (
+        environment_id TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS deletion_outbox (
@@ -608,6 +614,178 @@ export class UserVaultStore {
     return true;
   }
 
+  runLinkOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.linkOperations.then(operation);
+    this.linkOperations = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private nextLinkRevision(environmentId: string): number {
+    this.sql.exec(
+      "INSERT INTO link_revisions (environment_id, revision) VALUES (?, 1) " +
+        "ON CONFLICT(environment_id) DO UPDATE SET revision = revision + 1",
+      environmentId,
+    );
+    const row = this.sql
+      .exec("SELECT revision FROM link_revisions WHERE environment_id = ?", environmentId)
+      .toArray()[0];
+    if (!row) throw new Error("link_revision_unavailable");
+    return Number(row.revision);
+  }
+
+  private enqueueUnlink(userId: string, link: VaultEnvironmentLinkRow, nowIso: string): void {
+    if (link.endpointProviderKind !== "t3_relay" || !link.endpointKey) return;
+    const revision = this.nextLinkRevision(link.environmentId);
+    this.sql.exec(
+      "INSERT INTO deletion_outbox (id, kind, payload_json, created_at) VALUES (?, 'unlink_env', ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, completed_at = NULL, " +
+        "attempts = 0, created_at = excluded.created_at",
+      "unlink:" + link.environmentId,
+      JSON.stringify({
+        userId,
+        environmentId: link.environmentId,
+        environmentPublicKey: link.environmentPublicKey,
+        endpointKey: link.endpointKey,
+        revision,
+      }),
+      nowIso,
+    );
+  }
+
+  private advanceIndexRevision(
+    db: ReturnType<typeof indexDbPrimary>,
+    environmentId: string,
+    userId: string,
+    revision: number,
+  ) {
+    return db
+      .prepare(
+        "INSERT INTO environment_link_revisions (environment_id, user_id, revision) VALUES (?, ?, ?) " +
+          "ON CONFLICT(environment_id, user_id) DO UPDATE SET revision = excluded.revision " +
+          "WHERE excluded.revision > environment_link_revisions.revision",
+      )
+      .bind(environmentId, userId, revision);
+  }
+
+  async unlinkEnvironment(
+    userId: string,
+    environmentId: string,
+    nowIso: string,
+    nowMs: number,
+  ): Promise<Response> {
+    const previous = this.getActiveEnvironmentLink(environmentId);
+    if (previous) {
+      this.enqueueUnlink(userId, previous, nowIso);
+      this.revokeEnvironmentLink(environmentId, nowIso);
+    }
+    const id = "unlink:" + environmentId;
+    if (
+      !this.sql
+        .exec("SELECT 1 FROM deletion_outbox WHERE id = ? AND completed_at IS NULL", id)
+        .toArray()[0]
+    ) {
+      return Response.json({ ok: true });
+    }
+    await this.scheduleAlarmAt(nowMs + DELETION_RETRY_DELAY_MS);
+    const { pending } = await this.processDeletionOutbox(nowIso, nowMs, id);
+    return pending === 0
+      ? Response.json({ ok: true })
+      : Response.json({ code: "environment_unlink_pending" }, { status: 502 });
+  }
+
+  async provisionEnvironment(
+    input: VaultEnvironmentLinkRow & {
+      readonly userId: string;
+      readonly hostname: string;
+      readonly rawCredential: string;
+    },
+    nowMs: number,
+  ): Promise<Response> {
+    this.assertNotDeleted();
+    const { environmentId, environmentPublicKey, endpointKey, userId } = input;
+    const nowIso = input.updatedAt;
+    const previous = this.getActiveEnvironmentLink(environmentId);
+    if (previous?.endpointProviderKind === "t3_relay" && !input.managedTunnelsEnabled) {
+      const unlinked = await this.unlinkEnvironment(userId, environmentId, nowIso, nowMs);
+      if (!unlinked.ok) return unlinked;
+    } else {
+      const { pending } = await this.processDeletionOutbox(
+        nowIso,
+        nowMs,
+        "unlink:" + environmentId,
+      );
+      if (pending > 0) {
+        return Response.json({ code: "environment_unlink_pending" }, { status: 502 });
+      }
+    }
+    this.upsertEnvironmentLink(input);
+    if (!input.managedTunnelsEnabled) return Response.json({ ok: true });
+
+    const revision = this.nextLinkRevision(environmentId);
+    try {
+      const edge = getEnvEdgeStub(this.env, environmentId);
+      const registration = await edge.fetch("https://edge.internal/internal/register", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-openconnect-internal": "1" },
+        body: JSON.stringify({
+          userId,
+          environmentId,
+          environmentPublicKey,
+          endpointKey,
+          revision,
+          rawCredential: input.rawCredential,
+          holdWebhooksWhileOffline: input.holdWebhooksWhileOffline,
+        }),
+      });
+      if (registration.status === 409) {
+        const { error } = (await registration.json()) as { readonly error?: string };
+        if (error === "environment_key_mismatch") {
+          if (previous) this.upsertEnvironmentLink(previous);
+          else this.revokeEnvironmentLink(environmentId, nowIso);
+          return Response.json(
+            { code: "environment_link_proof_invalid", reason: "environment_key_mismatch" },
+            { status: 409 },
+          );
+        }
+      }
+      if (!registration.ok) throw new Error("edge_registration_failed");
+      const db = indexDbPrimary(this.env);
+      const [, indexed] = await db.batch([
+        this.advanceIndexRevision(db, environmentId, userId, revision),
+        db
+          .prepare(
+            "INSERT INTO endpoints_by_key " +
+              "(endpoint_key, environment_id, user_id, provider_kind, hostname, environment_public_key, updated_at) " +
+              "SELECT ?, ?, ?, 't3_relay', ?, ?, ? " +
+              "WHERE EXISTS (SELECT 1 FROM environment_link_revisions WHERE environment_id = ? AND user_id = ? AND revision = ?) " +
+              "ON CONFLICT(endpoint_key) DO UPDATE SET hostname = excluded.hostname, " +
+              "environment_public_key = excluded.environment_public_key, updated_at = excluded.updated_at " +
+              "WHERE endpoints_by_key.user_id = excluded.user_id AND endpoints_by_key.environment_id = excluded.environment_id",
+          )
+          .bind(
+            endpointKey,
+            environmentId,
+            userId,
+            input.hostname,
+            environmentPublicKey,
+            nowIso,
+            environmentId,
+            userId,
+            revision,
+          ),
+      ]);
+      if (indexed?.meta?.changes !== 1) throw new Error("endpoint_registration_failed");
+      return Response.json({ ok: true });
+    } catch {
+      // An unanswered registration may still complete.
+      await this.unlinkEnvironment(userId, environmentId, nowIso, nowMs);
+      return Response.json({ code: "environment_link_failed" }, { status: 502 });
+    }
+  }
+
   upsertEnvironmentLink(input: VaultEnvironmentLinkRow): void {
     this.assertNotDeleted();
     this.sql.exec(
@@ -799,30 +977,13 @@ export class UserVaultStore {
     this.sql.exec(`UPDATE refresh_sessions SET revoked_at = COALESCE(revoked_at, ?)`, nowIso);
     const links = this.listActiveEnvironmentLinks();
     for (const link of links) {
+      this.enqueueUnlink(userId, link, nowIso);
       this.sql.exec(
         `UPDATE environment_links SET revoked_at = ?, updated_at = ? WHERE environment_id = ?`,
         nowIso,
         nowIso,
         link.environmentId,
       );
-      if (
-        link.endpointProviderKind === "t3_relay" &&
-        link.managedTunnelsEnabled &&
-        link.endpointKey
-      ) {
-        this.sql.exec(
-          `INSERT OR IGNORE INTO deletion_outbox (id, kind, payload_json, created_at)
-           VALUES (?, 'unlink_env', ?, ?)`,
-          `unlink:${link.environmentId}`,
-          JSON.stringify({
-            userId,
-            environmentId: link.environmentId,
-            environmentPublicKey: link.environmentPublicKey,
-            endpointKey: link.endpointKey,
-          }),
-          nowIso,
-        );
-      }
     }
     this.sql.exec(
       `INSERT OR IGNORE INTO deletion_outbox (id, kind, payload_json, created_at)
@@ -845,9 +1006,14 @@ export class UserVaultStore {
   async processDeletionOutbox(
     nowIso: string,
     nowMs: number,
+    onlyId?: string,
   ): Promise<{ readonly pending: number }> {
     const items = this.sql
-      .exec(`SELECT * FROM deletion_outbox WHERE completed_at IS NULL ORDER BY created_at ASC`)
+      .exec(
+        `SELECT * FROM deletion_outbox WHERE completed_at IS NULL AND (? IS NULL OR id = ?) ORDER BY created_at ASC`,
+        onlyId ?? null,
+        onlyId ?? null,
+      )
       .toArray();
     let pending = 0;
     for (const item of items) {
@@ -856,7 +1022,21 @@ export class UserVaultStore {
       const payload = JSON.parse(String(item.payload_json)) as Record<string, string>;
       try {
         if (kind === "unlink_env") {
-          const edgeStub = getEnvEdgeStub(this.env, payload.environmentId!);
+          const revision = Number(payload.revision ?? 0);
+          const environmentId = payload.environmentId!;
+          const userId = payload.userId!;
+          const db = indexDbPrimary(this.env);
+          await db.batch([
+            this.advanceIndexRevision(db, environmentId, userId, revision),
+            db
+              .prepare(
+                `DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?
+                AND environment_id = ? AND EXISTS (SELECT 1 FROM environment_link_revisions
+                  WHERE environment_id = ? AND user_id = ? AND revision = ?)`,
+              )
+              .bind(payload.endpointKey, userId, environmentId, environmentId, userId, revision),
+          ]);
+          const edgeStub = getEnvEdgeStub(this.env, environmentId);
           const res = await edgeStub.fetch("https://edge.internal/internal/unlink-account", {
             method: "POST",
             headers: {
@@ -864,18 +1044,12 @@ export class UserVaultStore {
               "x-openconnect-internal": "1",
             },
             body: JSON.stringify({
-              userId: payload.userId,
+              userId,
               environmentPublicKey: payload.environmentPublicKey,
+              revision,
             }),
           });
           if (!res.ok) throw new Error(`edge unlink failed: ${res.status}`);
-          if (payload.endpointKey) {
-            const db = indexDbPrimary(this.env);
-            await db
-              .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
-              .bind(payload.endpointKey, payload.userId)
-              .run();
-          }
         } else if (kind === "purge_d1_user") {
           const db = indexDbPrimary(this.env);
           await db.batch([
@@ -1102,6 +1276,17 @@ export class UserVaultDO implements DurableObject {
               nowMs,
             }),
           });
+        case "/internal/links/provision":
+          return await this.store.runLinkOperation(() =>
+            this.store.provisionEnvironment(
+              {
+                ...(body as unknown as Parameters<UserVaultStore["provisionEnvironment"]>[0]),
+                linkedAt: nowIso,
+                updatedAt: nowIso,
+              },
+              nowMs,
+            ),
+          );
         case "/internal/links/upsert":
           this.store.upsertEnvironmentLink({
             ...(body as unknown as VaultEnvironmentLinkRow),
@@ -1118,9 +1303,14 @@ export class UserVaultDO implements DurableObject {
             ),
           });
         case "/internal/links/revoke":
-          return Response.json({
-            revoked: this.store.revokeEnvironmentLink(String(body.environmentId), nowIso),
-          });
+          return await this.store.runLinkOperation(() =>
+            this.store.unlinkEnvironment(
+              String(body.userId),
+              String(body.environmentId),
+              nowIso,
+              nowMs,
+            ),
+          );
         case "/internal/devices/upsert":
           this.store.upsertMobileDevice({
             ...(body as unknown as Parameters<UserVaultStore["upsertMobileDevice"]>[0]),
@@ -1140,7 +1330,9 @@ export class UserVaultDO implements DurableObject {
           this.store.deleteMobileDevice(String(body.deviceId));
           return Response.json({ ok: true });
         case "/internal/account/delete":
-          await this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs);
+          await this.store.runLinkOperation(() =>
+            this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs),
+          );
           return Response.json({ ok: true });
         default:
           return new Response("Not Found", { status: 404 });
@@ -1154,6 +1346,6 @@ export class UserVaultDO implements DurableObject {
   }
 
   async alarm(): Promise<void> {
-    await this.store.runAlarm(Date.now());
+    await this.store.runLinkOperation(() => this.store.runAlarm(Date.now()));
   }
 }

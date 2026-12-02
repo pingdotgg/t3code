@@ -1,11 +1,11 @@
 # Formal TLA+ Specifications
 
-This directory contains formal TLA+ specifications and TLC-compatible `.cfg` model configurations for high-value concurrent and lifecycle state machines in `mncode`. All specs are exhaustively model-checked with `everystate 0.4.1` and runtime trace-checked via `everystate conform` in `apps/server/src/formal/TlaConformance.test.ts`.
+This directory contains formal TLA+ specifications and TLC-compatible `.cfg` model configurations for high-value concurrent and lifecycle state machines in `mncode`. The Node runner exhaustively checks the configured bounds with `everystate`. Runtime trace checks for selected models live in `apps/server/src/formal/TlaConformance.test.ts`.
 
 ## Verification Commands
 
 ```bash
-# Run all 6 specs via Node runner (auto-detects everystate)
+# Run every spec via the Node runner (auto-detects everystate)
 node scripts/verify-tla.ts --require-everystate
 
 # Run TypeScript runtime trace conformance + pure-TS invariant checks
@@ -22,6 +22,20 @@ cd apps/server && vp test run src/formal/TlaConformance.test.ts
 | `WorkflowExecution`         | `apps/server/src/workflows/WorkflowStateMachine.ts`, `WorkflowEngine.ts`                                                                                                                                                                                                                    | `TypeOK`, `PoolCapacityBound`, `PausedRunHoldsNoPlace`, `TerminalRunHoldsNoPlace`, `SubscriberNeverAhead`                                     | `TerminalStatusAbsorbing`, `PoolPlaceValidTransitions`, `EventuallyAllRunsTerminate` | `5,400` distinct / `49,675` generated (`depth 15`, `1.42s`)       |
 | `ClientConnectionAndThread` | `packages/client-runtime/src/connection/model.ts`, `supervisor.ts`, `packages/client-runtime/src/state/threadState.ts`, `threads.ts`                                                                                                                                                        | `TypeOK`, `SupervisorStateValid`, `ThreadStateValid`                                                                                          | `DeletedThreadAbsorbing`                                                             | `1,218` distinct / `6,539` generated (`depth 17`, `0.07s`)        |
 | `WebhookDeliveryAndOutbox`  | `apps/server/src/scheduledTasks/WebhookDeliveryStateMachine.ts`, `apps/server/src/orchestration-v2/EffectOutbox.ts`                                                                                                                                                                         | `TypeOK`, `WebhookAtMostOnce`, `WebhookNoStrandedDispatching`, `OutboxLeaseConsistency`, `OutboxCompletedAtConsistency`, `OutboxFifoOrdering` | `TerminalStatesAbsorbing`, `EventuallyAllSettle`                                     | `1,339` distinct / `4,287` generated (`depth 15`, `0.28s`)        |
+
+## OpenConnect link fencing
+
+`OpenConnectLinkFencing` follows the versioned link and unlink commands in
+`UserVaultDO.provisionEnvironment`, `UserVaultDO.processDeletionOutbox`, and
+`EnvironmentEdgeDO`. A provision writes Edge before D1. An unlink writes D1 before Edge and
+acknowledges only after both reply. The model allows each write to be delayed, delivered again,
+or applied without a reply. After an acknowledged unlink, each store stays inactive unless it
+accepts a higher revision from an intentional relink.
+
+TLC 2.19 and the suite runner checked 3,125 distinct states across five revisions. Removing either
+store’s fence produced a counterexample. The model covers one account and environment and assumes
+atomic writes within each store. Legacy requests without revision stamps and eventual completion
+during outages are outside the model.
 
 ## Negative Control (Planted ABA Bug)
 

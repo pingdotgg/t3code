@@ -15,7 +15,7 @@ jobs:
   deploy_relay:
     name: Deploy production OpenConnect relay
     # A manual run from another branch would deploy that branch to production.
-    if: github.repository == 'mneves75/mncode' && github.ref == 'refs/heads/marcus/mncode'
+    if: github.repository == 'mneves75/mncode' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -23,12 +23,11 @@ jobs:
       statuses: write
     environment:
       name: production
-    env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
           sparse-checkout: |
             /*
             !/.repos/
@@ -44,11 +43,60 @@ jobs:
             args:
               - --filter=t3code-openconnect...
 
-      - name: Deploy OpenConnect relay
-        working-directory: infra/openconnect
-        run: vp dlx wrangler@4.166.0 deploy --env=""
+      - name: Validate private production configuration
+        run: node .github/scripts/prepare-relay-production.cjs
         env:
+          OPENCONNECT_WRANGLER_CONFIG_JSON: ${{ vars.OPENCONNECT_WRANGLER_CONFIG_JSON }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          OPENCONNECT_WORKER_NAME: ${{ vars.OPENCONNECT_WORKER_NAME }}
+          OPENCONNECT_D1_DATABASE_ID: ${{ vars.OPENCONNECT_D1_DATABASE_ID }}
+          OPENCONNECT_RELAY_ORIGIN: ${{ vars.OPENCONNECT_RELAY_ORIGIN }}
+
+      - name: Verify D1, apply migrations, and deploy
+        working-directory: infra/openconnect
+        shell: bash
+        run: |
+          set -euo pipefail
+          wrangler() {
+            vp dlx wrangler@4.166.0 "$@" --config wrangler.local.jsonc --env=""
+          }
+
+          wrangler d1 info INDEX_DB --json | node -e '
+            const info = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (info.uuid !== process.env.OPENCONNECT_D1_DATABASE_ID) {
+              throw new Error("Cloudflare D1 did not resolve to the expected production UUID.");
+            }
+          '
+          wrangler deploy --dry-run >/dev/null
+          wrangler d1 time-travel info INDEX_DB
+          wrangler d1 migrations list INDEX_DB --remote
+          wrangler d1 migrations apply INDEX_DB --remote
+          wrangler deploy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OPENCONNECT_D1_DATABASE_ID: ${{ vars.OPENCONNECT_D1_DATABASE_ID }}
+
+      - name: Verify deployed relay
+        shell: bash
+        env:
+          OPENCONNECT_RELAY_ORIGIN: ${{ vars.OPENCONNECT_RELAY_ORIGIN }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 --retry 4 --retry-all-errors \
+            "${OPENCONNECT_RELAY_ORIGIN}/health" |
+          node -e '
+            const fs = require("node:fs");
+            const health = JSON.parse(fs.readFileSync(0, "utf8"));
+            const { version } = require("./apps/server/package.json");
+            if (health.ok !== true || health.engine !== "openconnect-cf" || health.version !== version) {
+              throw new Error("The production relay is not serving the expected release.");
+            }
+          '
+
+      - name: Remove private configuration
+        if: always()
+        run: rm -f infra/openconnect/wrangler.local.jsonc
 
       - name: Publish relay deploy commit status
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0

@@ -403,6 +403,7 @@ jobs:
     outputs:
       relay_url: ${{ steps.public_config.outputs.relay_url }}
     env:
+      OPENCONNECT_RELAY_ORIGIN: ${{ vars.OPENCONNECT_RELAY_ORIGIN }}
       RELAY_DOMAIN: ${{ vars.RELAY_DOMAIN }}
       RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
     steps:
@@ -424,22 +425,32 @@ jobs:
           set -euo pipefail
 
           if [[ "$PREVIEW" == "true" ]]; then
-            RELAY_DOMAIN="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example)"
-          fi
-
-          relay_domain="${RELAY_DOMAIN:-}"
-          if [[ -z "$relay_domain" && -n "${RELAY_API_ZONE_NAME:-}" ]]; then
-            relay_domain="relay.$RELAY_API_ZONE_NAME"
-          fi
-          if [[ -z "$relay_domain" ]]; then
-            relay_domain="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example)"
-          fi
-          if [[ -z "$relay_domain" ]]; then
-            echo "Missing required relay deployment configuration: relay_domain" >&2
+            relay_url="$(sed -n 's|^T3CODE_RELAY_URL=||p' .env.example)"
+          elif [[ -n "${OPENCONNECT_RELAY_ORIGIN:-}" ]]; then
+            relay_url="$OPENCONNECT_RELAY_ORIGIN"
+          elif [[ -n "${RELAY_DOMAIN:-}" ]]; then
+            relay_url="https://$RELAY_DOMAIN"
+          elif [[ -n "${RELAY_API_ZONE_NAME:-}" ]]; then
+            relay_url="https://relay.$RELAY_API_ZONE_NAME"
+          else
+            echo "Missing required production relay origin" >&2
             exit 1
           fi
 
-          echo "relay_url=https://$relay_domain" >> "$GITHUB_OUTPUT"
+          if [[ ! "$relay_url" =~ ^https://[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
+            echo "Relay URL must be an HTTPS origin" >&2
+            exit 1
+          fi
+          if [[ "$PREVIEW" != "true" ]]; then
+            if [[ "$relay_url" == https://example.com || "$relay_url" == https://*.example.com ]]; then
+              echo "Production release requires a real relay origin" >&2
+              exit 1
+            fi
+            curl --fail --silent --show-error --max-time 15 "$relay_url/health" |
+            jq --exit-status '.ok == true and .engine == "openconnect-cf" and (.version | type == "string" and length > 0)' >/dev/null
+          fi
+
+          echo "relay_url=$relay_url" >> "$GITHUB_OUTPUT"
 
   # The platform-independent JS (server bundle, web client, Electron main) is
   # built exactly once here and handed to every platform job as `js-bundle`.

@@ -22,12 +22,12 @@ The host key and E2EE capability come from the relay's discovery response. Witho
 
 ## 60-Second Self-Host Setup (Cloudflare Free Plan)
 
-1. **Create the D1 index database** and update `database_id` in `wrangler.jsonc`:
+1. **Create the D1 index database** and update `database_id` in a private copy of `wrangler.jsonc`. Keep `wrangler.local.jsonc` out of version control.
 
 ```bash
 cd infra/openconnect
+cp wrangler.jsonc wrangler.local.jsonc
 wrangler d1 create openconnect-index
-wrangler d1 migrations apply INDEX_DB --remote
 ```
 
 2. **Generate an Ed25519 JWT signing keypair** and set required Worker secrets:
@@ -40,10 +40,10 @@ wrangler d1 migrations apply INDEX_DB --remote
   trap 'rm -f "$key_dir/private.pem" "$key_dir/public.pem"; rmdir "$key_dir"' EXIT
   openssl genpkey -algorithm ED25519 -out "$key_dir/private.pem"
   openssl pkey -in "$key_dir/private.pem" -pubout -out "$key_dir/public.pem"
-  wrangler secret put OPENCONNECT_SIGNING_PRIVATE_KEY_PEM < "$key_dir/private.pem"
-  wrangler secret put OPENCONNECT_SIGNING_PUBLIC_KEY_PEM < "$key_dir/public.pem"
+  wrangler secret put OPENCONNECT_SIGNING_PRIVATE_KEY_PEM --config wrangler.local.jsonc --env="" < "$key_dir/private.pem"
+  wrangler secret put OPENCONNECT_SIGNING_PUBLIC_KEY_PEM --config wrangler.local.jsonc --env="" < "$key_dir/public.pem"
 )
-wrangler secret put OPENCONNECT_BOOTSTRAP_TOKEN
+wrangler secret put OPENCONNECT_BOOTSTRAP_TOKEN --config wrangler.local.jsonc --env=""
 ```
 
 Optional social providers (enable any subset):
@@ -51,9 +51,8 @@ Optional social providers (enable any subset):
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 - `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY_PEM`
-- `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`
 
-3. **Configure domains** in `wrangler.jsonc`:
+3. **Configure domains** in `wrangler.local.jsonc`:
 
 - Set `OPENCONNECT_RELAY_ORIGIN` (e.g. `https://relay.example.com`) and `OPENCONNECT_ENV_DOMAIN` (e.g. `env-example.com`, separate 1st-level domain for free Universal SSL wildcard `*.env-example.com`).
 - Add Workers Custom Domains / Routes for `relay.example.com/*` and `*.env-example.com/*`.
@@ -72,9 +71,12 @@ Optional social providers (enable any subset):
    See [Cloudflare Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 
 ```bash
-wrangler deploy
-# or with Cloudflare's cf CLI:
-cf deploy
+wrangler d1 info INDEX_DB --json --config wrangler.local.jsonc --env=""
+# Confirm the returned UUID matches your intended D1 database before proceeding.
+wrangler d1 time-travel info INDEX_DB --config wrangler.local.jsonc --env=""
+wrangler d1 migrations list INDEX_DB --remote --config wrangler.local.jsonc --env=""
+wrangler d1 migrations apply INDEX_DB --remote --config wrangler.local.jsonc --env=""
+wrangler deploy --config wrangler.local.jsonc --env=""
 ```
 
 5. **Configure T3 Code clients and server:**
@@ -83,9 +85,33 @@ cf deploy
 - Mobile: set `EXPO_PUBLIC_T3CODE_RELAY_URL=https://relay.example.com`.
 - Server: `T3CODE_RELAY_URL=https://relay.example.com`.
 
+For iOS passkeys, set `OPENCONNECT_APPLE_APP_IDS` in the private Worker configuration to the
+comma-separated Apple application identifiers of the signed builds that use the relay. Each
+identifier includes the signing prefix and bundle ID. Before distributing an iOS build, verify that
+its associated domains contain `webcredentials:<relay-host>` and that
+`https://<relay-host>/.well-known/apple-app-site-association` returns its identifier in
+`webcredentials.apps`.
+
 ## Local Tests
 
 ```bash
 vp test run infra/openconnect/src/openconnect.test.ts
 vp run --filter t3code-openconnect typecheck
 ```
+
+## Production GitHub workflow
+
+Run **Deploy OpenConnect relay** manually on `main` after release approval. In the protected
+GitHub `production` environment, set these variables per deployment.
+
+- `OPENCONNECT_WRANGLER_CONFIG_JSON` holds strict JSON based on the private Wrangler config. Remove
+  comments, trailing commas, and the optional `env` block. Include `account_id`, real domains, the
+  production `INDEX_DB` binding, and both rate-limit namespaces.
+- `CLOUDFLARE_ACCOUNT_ID`, `OPENCONNECT_WORKER_NAME`, `OPENCONNECT_D1_DATABASE_ID`, and
+  `OPENCONNECT_RELAY_ORIGIN` pin the target the workflow must match.
+- Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to the target account and
+  required Workers and D1 operations. Set runtime credentials separately as Cloudflare Worker secrets.
+
+The job verifies the remote D1 UUID, records its Time Travel bookmark, lists and applies pending
+migrations, deploys the Worker, and verifies the release version at `/health`. Production client
+publishing requires a configured HTTPS relay origin and a successful OpenConnect health check.

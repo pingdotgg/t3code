@@ -672,17 +672,13 @@ export function createOpenConnectFetchHandler(options?: {
         ? `${auth.issuer.replace(/^https:/u, "wss:")}/v2/uplink/${encodeURIComponent(verifiedProof.environmentId)}`
         : null;
 
-      // Commit the link in UserVaultDO BEFORE provisioning EnvironmentEdgeDO so deleted accounts reject cleanly.
-      const priorRes = await vault.fetch(
-        `https://vault.internal/internal/links/get?environmentId=${encodeURIComponent(verifiedProof.environmentId)}`,
-      );
-      const { link: priorLink } = (await priorRes.json()) as {
-        readonly link: VaultEnvironmentLinkRow | null;
-      };
-      const vaultUpsertRes = await vault.fetch("https://vault.internal/internal/links/upsert", {
+      const linkRes = await vault.fetch("https://vault.internal/internal/links/provision", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
+          userId: principal.userId,
+          hostname,
+          rawCredential: environmentCredential,
           environmentId: verifiedProof.environmentId,
           label: verifiedProof.descriptor.label || "mncode Environment",
           environmentPublicKey: verifiedProof.environmentPublicKey,
@@ -698,104 +694,7 @@ export function createOpenConnectFetchHandler(options?: {
           lanHints: [],
         }),
       });
-      if (vaultUpsertRes.status === 403) {
-        return withHeaders(Response.json({ error: "account_deleted" }, { status: 403 }), cors);
-      }
-      if (!vaultUpsertRes.ok) {
-        return withHeaders(
-          Response.json({ code: "environment_link_failed" }, { status: 500 }),
-          cors,
-        );
-      }
-
-      const db = indexDbPrimary(env);
-      if (managedTunnelsEnabled) {
-        const edgeStub = getEnvEdgeStub(env, verifiedProof.environmentId, hint);
-        const regRes = await edgeStub.fetch("https://edge.internal/internal/register", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [INTERNAL_HEADER]: "1",
-          },
-          body: JSON.stringify({
-            userId: principal.userId,
-            environmentId: verifiedProof.environmentId,
-            environmentPublicKey: verifiedProof.environmentPublicKey,
-            endpointKey,
-            rawCredential: environmentCredential,
-            holdWebhooksWhileOffline,
-          }),
-        });
-        if (!regRes.ok) {
-          if (priorLink) {
-            await vault.fetch("https://vault.internal/internal/links/upsert", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(priorLink),
-            });
-          } else {
-            await vault.fetch("https://vault.internal/internal/links/revoke", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ environmentId: verifiedProof.environmentId }),
-            });
-          }
-          if (regRes.status === 409) {
-            return withHeaders(
-              Response.json(
-                { code: "environment_link_proof_invalid", reason: "environment_key_mismatch" },
-                { status: 409 },
-              ),
-              cors,
-            );
-          }
-          return withHeaders(
-            Response.json({ code: "environment_link_failed" }, { status: 502 }),
-            cors,
-          );
-        }
-
-        await db
-          .prepare(
-            `INSERT INTO endpoints_by_key
-             (endpoint_key, environment_id, user_id, provider_kind, hostname, environment_public_key, updated_at)
-             VALUES (?, ?, ?, 't3_relay', ?, ?, ?)
-             ON CONFLICT(endpoint_key) DO UPDATE SET
-               environment_id = excluded.environment_id,
-               user_id = excluded.user_id,
-               hostname = excluded.hostname,
-               environment_public_key = excluded.environment_public_key,
-               updated_at = excluded.updated_at`,
-          )
-          .bind(
-            endpointKey,
-            verifiedProof.environmentId,
-            principal.userId,
-            hostname,
-            verifiedProof.environmentPublicKey,
-            new Date().toISOString(),
-          )
-          .run();
-      } else {
-        if (priorLink?.endpointProviderKind === "t3_relay" && priorLink.endpointKey) {
-          const edgeStub = getEnvEdgeStub(env, verifiedProof.environmentId, hint);
-          await edgeStub.fetch("https://edge.internal/internal/unlink-account", {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              [INTERNAL_HEADER]: "1",
-            },
-            body: JSON.stringify({
-              userId: principal.userId,
-              environmentPublicKey: priorLink.environmentPublicKey,
-            }),
-          });
-        }
-        await db
-          .prepare(`DELETE FROM endpoints_by_key WHERE environment_id = ? AND user_id = ?`)
-          .bind(verifiedProof.environmentId, principal.userId)
-          .run();
-      }
+      if (!linkRes.ok) return withHeaders(linkRes, cors);
 
       return withHeaders(
         Response.json(
@@ -834,36 +733,9 @@ export function createOpenConnectFetchHandler(options?: {
       const revRes = await vault.fetch("https://vault.internal/internal/links/revoke", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ environmentId }),
+        body: JSON.stringify({ userId: principal.userId, environmentId }),
       });
-      const { revoked } = (await revRes.json()) as {
-        readonly revoked: VaultEnvironmentLinkRow | null;
-      };
-      if (
-        revoked &&
-        revoked.endpointProviderKind === "t3_relay" &&
-        revoked.managedTunnelsEnabled &&
-        revoked.endpointKey
-      ) {
-        const edgeStub = getEnvEdgeStub(env, revoked.environmentId, hint);
-        await edgeStub.fetch("https://edge.internal/internal/unlink-account", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            [INTERNAL_HEADER]: "1",
-          },
-          body: JSON.stringify({
-            userId: principal.userId,
-            environmentPublicKey: revoked.environmentPublicKey,
-          }),
-        });
-        const db = indexDbPrimary(env);
-        await db
-          .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
-          .bind(revoked.endpointKey, principal.userId)
-          .run();
-      }
-      return withHeaders(Response.json({ ok: true }), cors);
+      return withHeaders(revRes, cors);
     }
 
     // Mobile Devices List (`GET /v2/client/devices` or `GET /v1/client/devices`)

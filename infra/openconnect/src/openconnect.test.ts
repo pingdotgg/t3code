@@ -199,7 +199,11 @@ async function createTestHarness() {
     NodePath.resolve(import.meta.dirname, "../migrations/d1/0001_global_index.sql"),
     "utf8",
   );
-  const indexDb = new MemoryD1(migrationSql);
+  const revisionsSql = NodeFS.readFileSync(
+    NodePath.resolve(import.meta.dirname, "../migrations/d1/0002_environment_link_revisions.sql"),
+    "utf8",
+  );
+  const indexDb = new MemoryD1(migrationSql + revisionsSql);
   const vaults = new Map<
     string,
     {
@@ -3044,6 +3048,108 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     const verified = await Promise.all(keys.map((key) => core.verifyEnvironmentCredential(key)));
     expect(verified.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("retries a failed unlink after restart and prevents an older registration", async () => {
+    const { env, edges, vaults, indexDb } = await createTestHarness();
+    const userId = "owner";
+    const environmentId = "env-revocation";
+    const endpointKey = "dddddddddddddddd";
+    const hostname = endpointKey + ".env.example.com";
+    const vault = env.USER_VAULT.get(env.USER_VAULT.idFromName(userId));
+    const request = (path: string, body: unknown) =>
+      new Request("https://vault.internal/internal/links/" + path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const config = {
+      userId,
+      environmentId,
+      environmentPublicKey: "test-key",
+      endpointKey,
+      rawCredential: "connector",
+      label: "Test environment",
+      hostname,
+      endpointHttpBaseUrl: "https://" + hostname + "/",
+      endpointWsBaseUrl: "wss://" + hostname + "/ws",
+      endpointProviderKind: "t3_relay" as const,
+      managedTunnelsEnabled: true,
+      holdWebhooksWhileOffline: false,
+      lanHints: [],
+    };
+    expect((await vault.fetch(request("provision", config))).status).toBe(200);
+    const { core, doInstance: edge } = edges.get(environmentId)!;
+    const fetchSpy = vi
+      .spyOn(edge, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+
+    expect((await vault.fetch(request("revoke", { userId, environmentId }))).status).toBe(502);
+    expect(
+      await indexDb
+        .prepare("SELECT 1 FROM endpoints_by_key WHERE endpoint_key = ?")
+        .bind(endpointKey)
+        .first(),
+    ).toBeNull();
+    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
+    fetchSpy.mockRestore();
+
+    const state = vaults.get(userId)!.state;
+    const restarted = new UserVaultDO(state as unknown as DurableObjectState, env);
+    expect((await restarted.fetch(request("revoke", { userId, environmentId }))).status).toBe(200);
+    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeNull();
+    expect(
+      await core.registerLinkAndCredential({
+        ...config,
+        nowIso: TEST_NOW_ISO,
+        revision: 1,
+      }),
+    ).toEqual({ ok: false, error: "stale_link" });
+    expect((await restarted.fetch(request("provision", config))).status).toBe(200);
+    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
+  });
+
+  it("fences a delayed D1 registration batch after the vault has revoked the link", async () => {
+    const { env, indexDb } = await createTestHarness();
+    const userId = "owner";
+    const environmentId = "env-delayed-index";
+    const endpointKey = "eeeeeeeeeeeeeeee";
+    const hostname = endpointKey + ".env.example.com";
+    const vault = env.USER_VAULT.get(env.USER_VAULT.idFromName(userId));
+    const batch = indexDb.batch.bind(indexDb);
+    let delayed: Parameters<MemoryD1["batch"]>[0] = [];
+    const batchSpy = vi.spyOn(indexDb, "batch").mockImplementationOnce(async (statements) => {
+      delayed = statements;
+      throw new Error("D1 registration response lost");
+    });
+    const response = await vault.fetch("https://vault.internal/internal/links/provision", {
+      method: "POST",
+      body: JSON.stringify({
+        userId,
+        environmentId,
+        environmentPublicKey: "test-key",
+        endpointKey,
+        rawCredential: "connector",
+        label: "Test environment",
+        hostname,
+        endpointHttpBaseUrl: "https://" + hostname + "/",
+        endpointWsBaseUrl: "wss://" + hostname + "/ws",
+        endpointProviderKind: "t3_relay",
+        managedTunnelsEnabled: true,
+        holdWebhooksWhileOffline: false,
+        lanHints: [],
+      }),
+    });
+    batchSpy.mockRestore();
+    expect(response.status).toBe(502);
+    expect(delayed).toHaveLength(2);
+    await batch(delayed);
+    expect(
+      await indexDb
+        .prepare("SELECT 1 FROM endpoints_by_key WHERE endpoint_key = ?")
+        .bind(endpointKey)
+        .first(),
+    ).toBeNull();
   });
 
   it("upgrades a connector whose credential and endpoint registration are active", async () => {
