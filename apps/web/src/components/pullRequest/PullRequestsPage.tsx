@@ -1749,7 +1749,11 @@ export function PullRequestsPage() {
         context: getShortcutContext(),
       });
       if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-      const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
+      // Layer 6 also closes a surface with tab.close.
+      const isCloseOrToggle =
+        command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        command === "tab.close";
       if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return;
       if (command === "rightPanel.close" || command === "tab.close")

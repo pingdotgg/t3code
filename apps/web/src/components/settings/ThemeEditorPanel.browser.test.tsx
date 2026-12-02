@@ -255,6 +255,8 @@ describe("ThemeEditorPanel", () => {
       />,
     );
 
+    // Layer 6 opens a custom theme in advanced colors, which hide the name field.
+    await userEvent.click(page.getByRole("switch", { name: "Use advanced theme colors" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Theme name" }), target.label);
     await userEvent.click(page.getByRole("button", { name: /Merge into/ }));
 

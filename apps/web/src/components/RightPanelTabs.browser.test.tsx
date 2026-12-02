@@ -233,9 +233,9 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   )!;
   await expect.element(arrows).toBeVisible();
 
-  const stripWidth =
-    arrows.element().getBoundingClientRect().right - viewport.getBoundingClientRect().left;
-  const fitWidth = container.clientWidth + viewport.scrollWidth - stripWidth;
+  // Layer 6's inline strip has the add button and arrows outside the viewport: growing by the
+  // overflow alone is enough once the arrows' own room counts back.
+  const fitWidth = container.clientWidth + viewport.scrollWidth - viewport.clientWidth;
   container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
