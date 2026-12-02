@@ -72,8 +72,8 @@ jobs:
           TEST_PACKAGE: ${{ inputs.package }}
           TEST_FILES: ${{ inputs.files }}
         run: |
-          $package = $env:TEST_PACKAGE
-          $files = $env:TEST_FILES
+          $package = [string]$env:TEST_PACKAGE
+          $files = [string]$env:TEST_FILES
           if ($package -eq '') {
             vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' test
           } elseif ($files -eq '') {
