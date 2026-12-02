@@ -59,9 +59,6 @@ export function PullRequestLinkPreview({
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
-  const [resolvingClick, setResolvingClick] = useState(false);
-  // A repeat click during the lookup claims the open again; the pending lookup reads the latest claim.
-  const isCurrentOpenRef = useRef<() => boolean>(() => true);
   const previewQuery = useEnvironmentQuery(
     open
       ? pullRequestEnvironment.previewCard({
@@ -100,19 +97,16 @@ export function PullRequestLinkPreview({
             event.preventDefault();
             event.stopPropagation();
             setOpen(false);
-            isCurrentOpenRef.current = startOpen?.() ?? (() => true);
-            if (resolvingClick) return;
-            setResolvingClick(true);
+            const isCurrent = startOpen?.() ?? (() => true);
             void readPreview(target)
               .then(async (result) => {
-                if (isAtomCommandInterrupted(result) || !isCurrentOpenRef.current()) return;
+                if (isAtomCommandInterrupted(result) || !isCurrent()) return;
                 if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
                 await onOpenFallback?.(originalUrl);
               })
               .catch((error: unknown) => {
                 console.error("[pull-request-link-preview] failed to open link", error);
-              })
-              .finally(() => setResolvingClick(false));
+              });
           },
         })
       : link;
