@@ -21,6 +21,15 @@ function truncateMiddle(value: string, maxLength: number): string {
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
   let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
   let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+  const emojiSequence =
+    /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
+  for (const match of value.matchAll(emojiSequence)) {
+    const start = match.index;
+    if (start >= tailStart) break;
+    const end = start + match[0].length;
+    if (start < headLength && headLength < end) headEnd = start;
+    if (tailStart < end) tailFrom = end;
+  }
   // Drop a letter whose marks cross the head cut, so the head never grows.
   if (/^\p{M}/u.test(value.slice(headEnd))) {
     headEnd = value.slice(0, headEnd).search(/\P{M}?\p{M}*$/u);
