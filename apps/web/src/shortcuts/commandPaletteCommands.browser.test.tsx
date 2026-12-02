@@ -1,3 +1,11 @@
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -10,6 +18,7 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { useThemeEditorStore } from "../components/settings/themeEditorStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { installCommandPaletteCommands } from "./commandPaletteCommands";
 
 const keybindings = compileResolvedKeybindingsConfig([
@@ -68,6 +77,40 @@ describe("command palette shortcuts", () => {
 
     await screen.rerender(<div />);
     expect(useCommandPaletteStore.getState().open).toBe(false);
+  });
+
+  it.each([
+    { when: "rightPanelOpen", shouldOpen: true },
+    { when: "!rightPanelOpen", shouldOpen: false },
+  ])("honors the thread panel condition $when", async ({ when, shouldOpen }) => {
+    setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const root = createRootRoute();
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/test-env/test-thread"] }),
+    });
+    await router.load();
+    await using _screen = await render(<MountedPalette />);
+    using cleanup = new DisposableStack();
+    const panels = useRightPanelStore.getState();
+    cleanup.defer(() => useRightPanelStore.setState(panels, true));
+    const threadRef = scopeThreadRef(EnvironmentId.make("test-env"), ThreadId.make("test-thread"));
+    const bindings = compileResolvedKeybindingsConfig([
+      { key: "mod+k", command: "commandPalette.toggle", when },
+    ]);
+    cleanup.defer(installCommandPaletteCommands(router, { keybindings: () => bindings }));
+
+    panels.toggle(threadRef, "diff");
+    await userEvent.keyboard("{Control>}k{/Control}");
+    expect(useCommandPaletteStore.getState().open, "panel open").toBe(shouldOpen);
+
+    dispatchCommandPalette({ _tag: "SetOpen", open: false });
+    panels.close(threadRef);
+    await userEvent.keyboard("{Control>}k{/Control}");
+    expect(useCommandPaletteStore.getState().open, "panel closed").toBe(!shouldOpen);
   });
 
   it("ignore composing keydowns, keeping a child search open", async () => {
