@@ -4,6 +4,8 @@ export interface RiparianRuntimeConfig {
   readonly authMode: RiparianAuthMode;
   readonly authBaseUrl: string;
   readonly relayUrl: string;
+  readonly installBaseUrl?: string | undefined;
+  readonly desktopDownloadUrl?: string | undefined;
 }
 
 export const RIPARIAN_CONFIG_STORAGE_KEY = "riparian:config";
@@ -89,30 +91,60 @@ export interface RiparianInstallCommands {
   readonly command: string;
 }
 
+function resolveInstallBaseUrl(cfg: RiparianRuntimeConfig): string {
+  const windowConfig = readWindowConfig();
+  const storedConfig = readStoredConfig();
+  const env = import.meta.env as Record<string, string | undefined>;
+  const explicit = stripTrailingSlashes(
+    normalizeString(windowConfig?.installBaseUrl) ||
+      normalizeString(storedConfig?.installBaseUrl) ||
+      normalizeString(env.VITE_RIPARIAN_INSTALL_BASE_URL),
+  );
+  if (explicit) return explicit;
+  return cfg.authMode === "riparian" ? cfg.authBaseUrl : "";
+}
+
 export function resolveRiparianInstallCommands(baseCommand: string): RiparianInstallCommands {
   const cfg = resolveRiparianConfig();
-  if (cfg.authMode !== "riparian" || !cfg.authBaseUrl) {
+  const installBaseUrl = resolveInstallBaseUrl(cfg);
+
+  let command = baseCommand;
+  if (baseCommand.trim() === "t3 connect" && cfg.relayUrl) {
+    if (cfg.authMode === "riparian") {
+      command = `T3CODE_RELAY_URL=${cfg.relayUrl} T3CODE_SELF_HOSTED_RELAY=1 t3 connect`;
+    } else if (cfg.relayUrl !== "https://relay.t3.codes") {
+      command = `T3CODE_RELAY_URL=${cfg.relayUrl} t3 connect`;
+    }
+  }
+
+  if (!installBaseUrl) {
     return {
       unixInstall: "curl -fsSL https://t3.codes/install.sh | sh",
       windowsInstall: "irm https://t3.codes/install.ps1 | iex",
-      command: baseCommand,
+      command,
     };
   }
-  const cmd =
-    baseCommand.trim() === "t3 connect" && cfg.relayUrl
-      ? `T3CODE_RELAY_URL=${cfg.relayUrl} T3CODE_SELF_HOSTED_RELAY=1 t3 connect`
-      : baseCommand;
   return {
-    unixInstall: `curl -fsSL ${cfg.authBaseUrl}/releases/t3code/install.sh | sh`,
-    windowsInstall: `irm ${cfg.authBaseUrl}/releases/t3code/install.ps1 | iex`,
-    command: cmd,
+    unixInstall: `curl -fsSL ${installBaseUrl}/releases/t3code/install.sh | sh`,
+    windowsInstall: `irm ${installBaseUrl}/releases/t3code/install.ps1 | iex`,
+    command,
   };
 }
 
 export function resolveRiparianDesktopDownloadUrl(): string {
+  const windowConfig = readWindowConfig();
+  const storedConfig = readStoredConfig();
+  const env = import.meta.env as Record<string, string | undefined>;
+  const explicit =
+    normalizeString(windowConfig?.desktopDownloadUrl) ||
+    normalizeString(storedConfig?.desktopDownloadUrl) ||
+    normalizeString(env.VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL);
+  if (explicit) return explicit;
+
   const cfg = resolveRiparianConfig();
-  if (cfg.authMode === "riparian" && cfg.authBaseUrl) {
-    return `${cfg.authBaseUrl}/`;
+  const installBaseUrl = resolveInstallBaseUrl(cfg);
+  if (installBaseUrl) {
+    return `${installBaseUrl}/`;
   }
   return "https://t3.codes/download";
 }

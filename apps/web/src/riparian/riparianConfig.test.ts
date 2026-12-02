@@ -4,6 +4,8 @@ import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../cloud/publicC
 import {
   isRiparianOnPremMode,
   resolveRiparianConfig,
+  resolveRiparianDesktopDownloadUrl,
+  resolveRiparianInstallCommands,
   RIPARIAN_CONFIG_STORAGE_KEY,
 } from "./riparianConfig";
 
@@ -86,5 +88,17 @@ describe("riparianConfig", () => {
 
     expect(resolveCloudPublicConfig().relayUrl).toBeNull();
     expect(hasCloudPublicConfig()).toBe(false);
+  });
+
+  it("uses Riparian install URLs and custom relay URL in clerk cloud mode when configured", () => {
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.riparianai.dev");
+    vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev/");
+
+    expect(resolveRiparianInstallCommands("t3 connect")).toEqual({
+      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/t3code/install.sh | sh",
+      windowsInstall: "irm https://app.riparianai.dev/releases/t3code/install.ps1 | iex",
+      command: "T3CODE_RELAY_URL=https://relay.riparianai.dev t3 connect",
+    });
+    expect(resolveRiparianDesktopDownloadUrl()).toBe("https://app.riparianai.dev/");
   });
 });
