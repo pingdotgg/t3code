@@ -404,12 +404,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
   const autoEnvironmentLabel = automaticEnvironment
     ? draftThread?.loadBalancedEnvironmentId
-      ? gt("Auto balance")
+      ? gt`Auto balance`
       : loadBalancing.pending
-        ? gt("Checking machines…")
+        ? gt`Checking machines…`
         : loadBalancing.failed
-          ? gt("Auto balance unavailable")
-          : gt("Auto balance")
+          ? gt`Auto balance unavailable`
+          : gt`Auto balance`
     : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
@@ -497,6 +497,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         const nextPrompt = replaceTriagePlaybookLink(prompt, triagePrompt);
         if (nextPrompt !== prompt) setPrompt(draftId, nextPrompt);
       }
+      const moved = changesProject(currentDraft, projectRef);
       carryFanoutSelections(currentDraft, target.environmentId);
       if (activeProjectIsScratch) {
         setLogicalProjectDraftThreadId(
@@ -513,7 +514,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...workspace,
         });
       }
-      seedDraftModelSelection(draftId, projectRef);
+      if (moved) seedDraftModelSelection(draftId, projectRef);
     };
     const finish = () => {
       if (environmentChangeRef.current === request) environmentChangeRef.current = null;

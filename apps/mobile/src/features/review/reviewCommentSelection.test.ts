@@ -1,3 +1,4 @@
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -15,6 +16,8 @@ import {
   setReviewCommentTarget,
   startReviewCommentRange,
   parseReviewCommentMessageSegments,
+  reviewCommentChipLabel,
+  reviewCommentComposerDraft,
   parseReviewInlineComments,
   type ReviewCommentTarget,
 } from "./reviewCommentSelection";
@@ -78,9 +81,7 @@ describe("review comment serialization", () => {
   });
 
   it("reads an added review comment after the composer upgrades it to a context chip", () => {
-    const upgraded = upgradeLegacyContextMessage(
-      formatReviewCommentContext(makeTarget(), "Please keep this configurable."),
-    );
+    const upgraded = reviewCommentComposerDraft(makeTarget(), "Please keep this configurable.");
     const comments = parseReviewInlineComments(upgraded.text, {
       version: 1,
       records: upgraded.records,
@@ -101,6 +102,21 @@ describe("review comment serialization", () => {
       },
     ]);
   });
+
+  it.each(["explain </review_comment> please", "Consider ``` here"])(
+    "keeps review markup in the note %j out of the chip's diff",
+    (note) => {
+      const upgraded = reviewCommentComposerDraft(makeTarget(), note);
+
+      expect(upgraded.records).toEqual([
+        expect.objectContaining({
+          text: note,
+          diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+        }),
+      ]);
+      expect(upgraded.text).toBe(formatComposerContextReference(upgraded.records[0]!));
+    },
+  );
 
   it("keeps legacy comments and counts a typed comment only while its chip is present", () => {
     const upgraded = upgradeLegacyContextMessage(
@@ -182,6 +198,41 @@ describe("review comment serialization", () => {
           diff: "# Plan\n- Step one",
         }),
       }),
+    );
+  });
+
+  it("shows a review comment's line range in the app language", () => {
+    // Like the real catalogue lookup: only a message object keeps the context its key needs.
+    const range = JSON.stringify([["start"], " to ", ["end"]]);
+    const french = ((message: string | Msg, values?: Record<string, unknown>) =>
+      typeof message !== "string" &&
+      message.context === "a range of lines in a file or diff" &&
+      JSON.stringify(message.tree) === range
+        ? `${String(message.values.start)} à ${String(message.values.end)}`
+        : mFallback(message, values)) as NonNullable<
+      Parameters<typeof parseReviewCommentMessageSegments>[1]
+    >;
+    const [segment] = parseReviewCommentMessageSegments(
+      [
+        '<review_comment sectionId="section-1" sectionTitle="Working tree" filePath="src/app.ts" startIndex="0" endIndex="1" rangeLabel="+12 to +13">',
+        "Rename this.",
+        "```diff",
+        "+one",
+        "+two",
+        "```",
+        "</review_comment>",
+      ].join("\n"),
+      french,
+    );
+
+    expect(segment).toEqual(
+      expect.objectContaining({
+        kind: "review-comment",
+        comment: expect.objectContaining({ rangeLabel: "+12 à +13" }),
+      }),
+    );
+    expect(reviewCommentChipLabel("app.ts +12 to +13", "+12 to +13", french)).toBe(
+      "app.ts +12 à +13",
     );
   });
 

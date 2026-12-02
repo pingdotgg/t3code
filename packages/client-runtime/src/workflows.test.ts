@@ -743,12 +743,44 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
+    expect(workflowOneLine("See [the issue](https://example.com/file(test)). Fixed.")).toBe(
+      "See the issue.",
+    );
+    expect(
+      workflowOneLine(
+        'Check [docs](<https://example.com/a(b)>) and [fn](https://example.com/foo(bar(1)) "title"). Next.',
+      ),
+    ).toBe("Check docs and fn.");
     expect(workflowOneLine("_italic_ __bold__ *italic* **bold** (_nested_) **yes**_now_.")).toBe(
       "italic bold italic bold (nested) yesnow.",
     );
     expect(workflowOneLine("Fixed **`foo_bar`** and _see `x`_ now.")).toBe(
       "Fixed foo_bar and see x now.",
     );
+    expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
+    expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+  });
+
+  it("keeps glob asterisks literal and still strips emphasis", () => {
+    for (const [text, line] of [
+      [
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+      ],
+      ["Lint **/*.ts and **/*.tsx now.", "Lint **/*.ts and **/*.tsx now."],
+      ["Match *.ts,*.tsx and *this*.", "Match *.ts,*.tsx and this."],
+      ["Updated *.ts and *important* files.", "Updated *.ts and important files."],
+      ["Renamed a*.ts and src\\*.{ts,tsx} here.", "Renamed a*.ts and src\\*.{ts,tsx} here."],
+      ["*Moved src/*.ts files* today.", "Moved src/*.ts files today."],
+      ["The build is un*break*able and foo*bar* too.", "The build is unbreakable and foobar too."],
+      ["Passed **12**/12 tests in **README**.md.", "Passed 12/12 tests in README.md."],
+      ["***important*** and **.env** changed.", "important and .env changed."],
+      ["已修复**登录问题**。", "已修复登录问题。"],
+      ["Passed **3** of **4** and *a* *b* here.", "Passed 3 of 4 and a b here."],
+    ]) {
+      expect(workflowOneLine(text!)).toBe(line);
+    }
   });
 
   it("keeps underscores inside identifiers, paths and code", () => {
@@ -758,6 +790,18 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("Run `__init__`, ``*glob*`` and `[api](url)` now.")).toBe(
       "Run __init__, *glob* and [api](url) now.",
     );
+  });
+
+  it.each([
+    ["See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."],
+    ["See [A [`x]`]](one).", "See A [x]]."],
+    [String.raw`See [Review \[draft\] \\ notes](one).`, String.raw`See Review [draft] \ notes.`],
+    ["See [Review ![draft](draft.png) notes](one).", "See Review draft notes."],
+    [String.raw`See [Review \![draft]](one).`, "See Review ![draft]."],
+    ["See ![Review [draft](one)](badge).", "See Review draft."],
+    ["See [before ![foo [bar](one)](badge) after](outer).", "See [before foo bar after](outer)."],
+  ])("keeps balanced brackets in the label of %s", (input, expected) => {
+    expect(workflowOneLine(input)).toBe(expected);
   });
 
   it("skips fenced code blocks to read the prose sentence after them", () => {
@@ -795,6 +839,15 @@ describe("workflowOneLine", () => {
       "Deployment succeeded.",
     );
     expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("skips a heading before prose with %j line endings", (eol) => {
+    expect(workflowOneLine(`## Report${eol}${eol}Deployment succeeded.`)).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine(`\`\`\`ts${eol}code${eol}\`\`\`${eol}Build passed.`)).toBe(
+      "Build passed.",
+    );
   });
 });
 

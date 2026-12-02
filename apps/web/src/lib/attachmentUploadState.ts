@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -22,7 +22,7 @@ export type AttachmentUploadState =
       readonly environmentId: EnvironmentId;
       readonly reason: string;
       /** `reason` as a `msg()`, so the composer shows it in the current language. */
-      readonly reasonMessage?: string;
+      readonly reasonMessage?: string | Msg;
       /** Retry/release deletes this id; never use a persisted draft attachment id. */
       readonly attachmentId?: string;
       readonly previous?: ReadyAttachmentUpload;

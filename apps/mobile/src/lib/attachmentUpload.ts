@@ -139,7 +139,7 @@ function supportedImageWireMimeType(
     (type) => type === attachment.mimeType.toLowerCase() || type === inferred,
   );
   if (!mimeType) {
-    throw new Error(m(msg("Unsupported image type for ''{name}''.", { name: attachment.name })));
+    throw new Error(m(msg`Unsupported image type for '${{ name: attachment.name }}'.`));
   }
   return mimeType;
 }
@@ -252,10 +252,7 @@ async function uploadFileBytes(
     if (result.status < 200 || result.status >= 300) {
       throw new Error(
         m(
-          msg("Upload failed for ''{name}'' ({status}).", {
-            name: attachment.name,
-            status: String(result.status),
-          }),
+          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
         ),
       );
     }
@@ -344,7 +341,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       ? new Error(m(msg("This connection cannot upload attachments.")))
       : result.error instanceof Error
         ? result.error
-        : new Error(m(msg("Upload failed for ''{name}''.", { name: attachment.name }))),
+        : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
   );
 });
 
