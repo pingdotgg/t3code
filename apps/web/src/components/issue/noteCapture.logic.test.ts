@@ -503,6 +503,178 @@ describe("runNoteSave", () => {
     expect(retryCreate).not.toHaveBeenCalled();
   });
 
+  describe("a create that passed its deadline", () => {
+    function deferred() {
+      let resolve!: (value: { key: string }) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<{ key: string }>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    async function timedOutAttempt(slow: Promise<{ key: string }>) {
+      const controller = new AbortController();
+      const createNote = vi.fn(() => slow);
+      const first = runNoteSave({
+        create,
+        attempt: null,
+        listNotes: async () => [existing],
+        updateNote: noUpdate,
+        createNote,
+        signal: controller.signal,
+      });
+      await vi.waitFor(() => expect(createNote).toHaveBeenCalledTimes(1));
+      controller.abort(new Error("deadline"));
+      const outcome = await first;
+      if (outcome.kind !== "failed" || outcome.attempt === null) {
+        throw new Error("the timed-out try should fail with an attempt");
+      }
+      return outcome.attempt;
+    }
+
+    it("sends a fresh create on Retry once the original create has rejected", async () => {
+      const slow = deferred();
+      const attempt = await timedOutAttempt(slow.promise);
+      slow.reject(new Error("connection dropped"));
+
+      const createNote = vi.fn(async () => ({ key: "2026-12-01-cccccccc" }));
+      const retried = await runNoteSave({
+        create,
+        attempt,
+        listNotes: async () => [existing],
+        updateNote: noUpdate,
+        createNote,
+      });
+      expect(retried).toEqual({ kind: "created", key: "2026-12-01-cccccccc" });
+      expect(createNote).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears the rejected create from the attempt when the fresh create fails too", async () => {
+      const slow = deferred();
+      const attempt = await timedOutAttempt(slow.promise);
+      slow.reject(new Error("connection dropped"));
+
+      const error = new Error("still down");
+      const retried = await runNoteSave({
+        create,
+        attempt,
+        listNotes: async () => [existing],
+        updateNote: noUpdate,
+        createNote: async () => {
+          throw error;
+        },
+      });
+      expect(retried.kind).toBe("failed");
+      if (retried.kind !== "failed") return;
+      expect(retried.error).toBe(error);
+      expect(retried.attempt?.pendingCreate).toBeUndefined();
+    });
+
+    it("waits for a create that is still writing and does not create again", async () => {
+      const slow = deferred();
+      const attempt = await timedOutAttempt(slow.promise);
+
+      const controller = new AbortController();
+      const listNotes = vi.fn(async () => [existing]);
+      const createNote = vi.fn(async () => ({ key: "duplicate" }));
+      let settled = false;
+      const retried = runNoteSave({
+        create,
+        attempt,
+        listNotes,
+        updateNote: noUpdate,
+        createNote,
+        signal: controller.signal,
+      }).finally(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => expect(listNotes).toHaveBeenCalledTimes(1));
+      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+      expect(settled).toBe(false);
+      expect(createNote).not.toHaveBeenCalled();
+
+      controller.abort(new Error("gave up"));
+      const outcome = await retried;
+      expect(outcome.kind).toBe("failed");
+      if (outcome.kind !== "failed") return;
+      expect(outcome.attempt?.pendingCreate).toBeDefined();
+      expect(createNote).not.toHaveBeenCalled();
+    });
+
+    it("returns the note of a create that resolves after the deadline, with one create in total", async () => {
+      const slow = deferred();
+      const createNote = vi.fn(() => slow.promise);
+      const controller = new AbortController();
+      const first = runNoteSave({
+        create,
+        attempt: null,
+        listNotes: async () => [existing],
+        updateNote: noUpdate,
+        createNote,
+        signal: controller.signal,
+      });
+      await vi.waitFor(() => expect(createNote).toHaveBeenCalledTimes(1));
+      controller.abort(new Error("deadline"));
+      const outcome = await first;
+      if (outcome.kind !== "failed") throw new Error("expected the first try to fail");
+
+      slow.resolve({ key: "2026-12-01-dddddddd" });
+      const retried = await runNoteSave({
+        create,
+        attempt: outcome.attempt,
+        listNotes: async () => [existing],
+        updateNote: noUpdate,
+        createNote,
+      });
+      expect(retried).toEqual({ kind: "created", key: "2026-12-01-dddddddd" });
+      expect(createNote).toHaveBeenCalledTimes(1);
+    });
+
+    it("uses the listed note instead of creating again when the rejected create's note shows up", async () => {
+      const slow = deferred();
+      const attempt = await timedOutAttempt(slow.promise);
+      slow.reject(new Error("connection dropped"));
+
+      const createNote = vi.fn(async () => ({ key: "duplicate" }));
+      const retried = await runNoteSave({
+        create,
+        attempt,
+        listNotes: async () => [mine, existing],
+        updateNote: noUpdate,
+        createNote,
+      });
+      expect(retried).toEqual({ kind: "created", key: mine.key });
+      expect(createNote).not.toHaveBeenCalled();
+    });
+
+    it("stops waiting without a create when the signal aborts during the wait", async () => {
+      const slow = deferred();
+      const attempt = await timedOutAttempt(slow.promise);
+
+      const controller = new AbortController();
+      const reason = new Error("closed");
+      const createNote = vi.fn(async () => ({ key: "duplicate" }));
+      const listNotes = vi.fn(async () => [existing]);
+      const retried = runNoteSave({
+        create,
+        attempt,
+        listNotes,
+        updateNote: noUpdate,
+        createNote,
+        signal: controller.signal,
+      });
+      await vi.waitFor(() => expect(listNotes).toHaveBeenCalledTimes(1));
+      controller.abort(reason);
+      const outcome = await retried;
+      expect(outcome.kind).toBe("failed");
+      if (outcome.kind !== "failed") return;
+      expect(outcome.error).toBe(reason);
+      expect(createNote).not.toHaveBeenCalled();
+    });
+  });
+
   it("records the body the first try sent, so a failed create can be told apart from an edit", async () => {
     const withBody = { ...create, body: "first draft" };
     const outcome = await runNoteSave({

@@ -255,9 +255,15 @@ export async function runNoteSave(input: {
           note.title.trim() === title &&
           (note.repository ?? "") === repository,
       );
-      // The deadline only stops waiting. A listing can miss a create that is still writing.
-      const key =
-        existing?.key ?? (pending && (await raceSignal(pending.result, input.signal)).key);
+      let key = existing?.key;
+      if (key === undefined && pending) {
+        // The deadline only stops waiting. A listing can miss a create that is still writing.
+        try {
+          key = (await raceSignal(pending.result, input.signal)).key;
+        } catch (error) {
+          if (input.signal?.aborted) throw error;
+        }
+      }
       if (key !== undefined) {
         const body = input.create.body ?? "";
         if (body !== attempt.sentBody) {
