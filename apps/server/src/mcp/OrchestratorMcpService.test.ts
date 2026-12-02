@@ -2656,6 +2656,95 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect(
+    "answers a repeated identical delegate_task with the live task, and launches again once it ended",
+    () =>
+      Effect.gen(function* () {
+        const commands: Array<unknown> = [];
+        let status = "running";
+        const live = () => ({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          origin: "app_owned",
+          providerInstanceId: codexInstanceId,
+          driver: "codex",
+          childThreadId,
+          model: "gpt-5.4",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          prompt: "Rebase #42 onto main.",
+          title: "Rebase #42",
+          status,
+          result: null,
+        });
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId ? parentProjection([live()]) : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: live() } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            {
+              ...providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+              }),
+              models: ["gpt-5.4", "gpt-5.5"].map((slug) => ({
+                slug,
+                name: slug,
+                isCustom: false,
+                capabilities: null,
+              })),
+            },
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const again = (task: string, model = "gpt-5.4") =>
+            service.delegateTask(scope, {
+              task,
+              title: "Rebase #42 again",
+              target: { providerInstanceId: codexInstanceId, model },
+            });
+
+          // A re-run turn asks again: the running task answers and no second child starts.
+          const repeated = yield* again("  Rebase #42 onto main.\n");
+          assert.equal(repeated.taskId, taskId);
+          assert.include(repeated.next ?? "", "no second child started");
+          assert.deepEqual(commands, []);
+
+          // Other work, or the same work on another model, is a new launch.
+          yield* again("Rebase #43 onto main.");
+          yield* again("Rebase #42 onto main.", "gpt-5.5");
+          assert.equal(commands.length, 2);
+
+          // Relaunching after a cancel stays allowed.
+          status = "cancelled";
+          yield* again("Rebase #42 onto main.");
+          assert.equal(commands.length, 3);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect("delegates to a model only the parent project's folder config advertises", () =>
     Effect.gen(function* () {
       const opencodeInstanceId = ProviderInstanceId.make("opencode");
