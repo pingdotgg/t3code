@@ -145,6 +145,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     Option.some({ accountId: "account-1" }),
   );
   const thumbprint = yield* Ref.make("thumbprint-1");
+  const thumbprintReads = yield* Ref.make(0);
   const tokenReads = yield* Queue.unbounded<EnvironmentId>();
   const proofInputs = yield* Ref.make<
     ReadonlyArray<{
@@ -179,7 +180,9 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
       }),
   });
   const signer = ManagedRelay.ManagedRelayDpopSigner.of({
-    thumbprint: Ref.get(thumbprint),
+    thumbprint: Ref.update(thumbprintReads, (count) => count + 1).pipe(
+      Effect.andThen(Ref.get(thumbprint)),
+    ),
     createProof: (proofInput) =>
       Ref.update(proofInputs, (current) => [...current, proofInput]).pipe(
         Effect.as(`proof:${proofInput.url}`),
@@ -251,6 +254,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     relayInputs,
     session,
     thumbprint,
+    thumbprintReads,
     tokenReads,
   };
 });
@@ -426,6 +430,66 @@ describe("RemoteEnvironmentAuthorization", () => {
         `${ENDPOINT.httpBaseUrl}/ws`,
       ]);
     }),
+  );
+
+  it.effect(
+    "pre-warms the local DPoP key while verifying a plain-HTTP direct descriptor without sending credentials on mismatch",
+    () =>
+      Effect.gen(function* () {
+        const descriptorStarted = Promise.withResolvers<void>();
+        const releaseDescriptor = Promise.withResolvers<Response>();
+        const plainHttp = "http://192.168.1.50:3773";
+        const plainWs = "ws://192.168.1.50:3773";
+        const harness = yield* makeHarness({
+          directWebSocketHeaders: true,
+          responses: [
+            () => {
+              descriptorStarted.resolve();
+              return releaseDescriptor.promise;
+            },
+          ],
+          credentials: [
+            [
+              "direct-lan",
+              new DpopConnectionCredential({
+                accessToken: "lan-token",
+                expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+              }),
+            ],
+          ],
+        });
+
+        const exit = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          const fiber = yield* remote
+            .authorizeDirectDpop({
+              expectedEnvironmentId: ENVIRONMENT_ID,
+              connectionId: "direct-lan",
+              httpBaseUrl: plainHttp,
+              wsBaseUrl: plainWs,
+            })
+            .pipe(Effect.exit, Effect.forkScoped);
+
+          yield* Effect.promise(() => descriptorStarted.promise);
+          yield* Effect.yieldNow;
+          // Local key warmup runs while the descriptor HTTP request is still in flight.
+          expect(yield* Ref.get(harness.thumbprintReads)).toBe(1);
+          expect(yield* Ref.get(harness.proofInputs)).toEqual([]);
+
+          releaseDescriptor.resolve(
+            Response.json({
+              ...DESCRIPTOR,
+              environmentId: EnvironmentId.make("wrong-environment"),
+            }),
+          );
+          return yield* Fiber.join(fiber);
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(exit._tag).toBe("Failure");
+        expect(yield* Ref.get(harness.proofInputs)).toEqual([]);
+        expect(harness.fetch.calls).toHaveLength(1);
+        expect(String(harness.fetch.calls[0]?.[0])).toBe(`${plainHttp}/.well-known/t3/environment`);
+      }),
   );
 
   it.effect("renews another direct host while the first host is unresponsive", () =>

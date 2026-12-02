@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 import { HttpClient } from "effect/http";
+import { Platform } from "react-native";
 
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { DISABLED_SPAN, RelayClientTracer } from "@t3tools/shared/relayTracing";
@@ -27,7 +28,40 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+function createAndroidPlatformFetch(): typeof globalThis.fetch {
+  if (
+    Platform.OS !== "android" ||
+    (typeof process !== "undefined" && Boolean(process.env?.VITEST))
+  ) {
+    return fetch;
+  }
+  const { fetch: expoFetch } = require("expo/fetch") as typeof import("expo/fetch");
+  // Expo's native JSI fetch talks directly to OkHttp without React Native's XMLHttpRequest +
+  // BlobModule/FileReader bridge, and omitting browser cookies avoids Android WebView CookieManager
+  // cold-start stalls on token-authorized API requests.
+  return ((input, init) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    let headers = init?.headers;
+    if (init?.cache === "no-store") {
+      const normalized = new Headers(headers);
+      if (!normalized.has("cache-control")) {
+        normalized.set("cache-control", "no-store");
+      }
+      headers = normalized;
+    }
+    return expoFetch(url, {
+      ...(init?.method === undefined ? {} : { method: init.method }),
+      ...(headers === undefined ? {} : { headers }),
+      ...(init?.body === undefined || init.body === null ? {} : { body: init.body as never }),
+      ...(init?.signal === undefined ? {} : { signal: init.signal }),
+      credentials: init?.credentials ?? "omit",
+      ...(init?.redirect === undefined ? {} : { redirect: init.redirect }),
+    }) as unknown as Promise<Response>;
+  }) satisfies typeof globalThis.fetch;
+}
+
+const layerHttpClient = layerRemoteHttpClient(createAndroidPlatformFetch());
 
 // Builds Tracing.layer (OTLP batcher + diagnostics preference read) only after post-live idle so
 // runtime initialization and initial WS sync stay free of OTLP setup work.
