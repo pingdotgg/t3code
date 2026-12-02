@@ -94,6 +94,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -4549,6 +4550,75 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* worker.drain();
       assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.issues, []);
       assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.issues, []);
+    }),
+  );
+
+  it.effect("keeps a client stop when an agent watch start reads the host late", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-client-stop");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-client-stop-create"),
+        threadId,
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "Watch",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(
+              Layer.mock(PullRequestService.PullRequestService)({
+                addressedProject: () => Effect.undefined,
+                summary: (ref) =>
+                  Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.as({
+                      ...ref,
+                      provider: SourceControlProviderKind.make("github"),
+                      url,
+                      title: "Watch",
+                      state: "open" as const,
+                      headBranch: "feature",
+                      baseBranch: "main",
+                      updatedAt: "2026-10-02T12:30:00Z",
+                    }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+      const starting = yield* service
+        .setWatching({ threadId, target: { url }, watching: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      // The web, desktop and mobile clients dispatch watch changes directly.
+      for (const watching of [true, false]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-client-${watching}`),
+          threadId,
+          ...key,
+          watching,
+          ...(watching && { link: { url, source: "manual" as const } }),
+        });
+      }
+      yield* Deferred.succeed(release, undefined);
+      assert.isFalse((yield* Fiber.join(starting)).watching);
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),
   );
 

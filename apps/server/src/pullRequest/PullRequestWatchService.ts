@@ -170,9 +170,16 @@ const make = Effect.gen(function* () {
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
-    if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
-      const current = yield* requireThread(thread.id);
-      return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+    if (watching) {
+      const now = watchedLink(yield* requireThread(thread.id));
+      // Clients stop watches without this service; any stop moves the watch to `endedWatch`.
+      const stoppedSince =
+        now?.watch === undefined &&
+        now?.endedWatch !== undefined &&
+        now.endedWatch.startedAt !== before?.endedWatch?.startedAt;
+      if (stoppedSince || (stoppedBy.get(callKey) ?? 0) > call) {
+        return { ...target, watching: now?.watch !== undefined, wasWatching };
+      }
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
