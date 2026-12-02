@@ -577,6 +577,20 @@ export const make = Effect.gen(function* () {
     return { _tag: "Authorized", token } as const;
   });
 
+  // `t3 connect logout` runs its own manager, so the semaphore cannot order its
+  // removal against this process's refresh. A credential removed or replaced
+  // while we refreshed wins over the refreshed one.
+  const persistUnlessReplaced = Effect.fn("cloud.cli_token.persist_unless_replaced")(function* (
+    refreshedFrom: PersistedToken,
+    refreshed: PersistedToken,
+  ) {
+    const current = yield* read();
+    if (Option.isNone(current) || current.value.refreshToken !== refreshedFrom.refreshToken) {
+      return current;
+    }
+    return Option.some(yield* persist(refreshed));
+  });
+
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
     const token = yield* read();
     if (Option.isNone(token)) return token;
@@ -584,10 +598,11 @@ export const make = Effect.gen(function* () {
     if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
       return token;
     }
-    return Option.some(
-      // The endpoint can rotate the refresh token before shutdown interrupts us.
-      // Keep the lock through persistence; the exchange still times out internally.
-      yield* refresh(token.value).pipe(Effect.flatMap(persist), Effect.uninterruptible),
+    // The endpoint can rotate the refresh token before shutdown interrupts us.
+    // Keep the lock through persistence; the exchange still times out internally.
+    return yield* refresh(token.value).pipe(
+      Effect.flatMap((refreshed) => persistUnlessReplaced(token.value, refreshed)),
+      Effect.uninterruptible,
     );
   });
 

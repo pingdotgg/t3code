@@ -201,7 +201,7 @@ it.effect(
         const reader = yield* manager.getExisting.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
-        assert.equal(reads, 1, "credential lock must cover persistence");
+        assert.equal(reads, 2, "credential lock must cover persistence");
         yield* Deferred.succeed(releasePersist, undefined);
         yield* Fiber.join(interruption);
         const token = Option.getOrThrow(yield* Fiber.join(reader));
@@ -215,52 +215,58 @@ it.effect(
     }),
 );
 
-it.effect("a clear during a refresh is not undone by the refreshed credential", () =>
-  Effect.gen(function* () {
-    const requestStarted = yield* Deferred.make<void>();
-    const releaseRequest = yield* Deferred.make<void>();
-    let stored = Option.some(expiredStoredToken);
-    const httpClient = HttpClient.make((request) =>
-      Effect.gen(function* () {
-        yield* Deferred.succeed(requestStarted, undefined);
-        yield* Deferred.await(releaseRequest);
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json({
-            access_token: "rotated-access",
-            refresh_token: "rotated-refresh",
-            expires_in: 3600,
-            token_type: "bearer",
+it.effect.each(["this manager", "another process"] as const)(
+  "a credential removed by %s during a refresh stays removed",
+  (remover) =>
+    Effect.gen(function* () {
+      const requestStarted = yield* Deferred.make<void>();
+      const releaseRequest = yield* Deferred.make<void>();
+      let stored = Option.some(expiredStoredToken);
+      const httpClient = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(requestStarted, undefined);
+          yield* Deferred.await(releaseRequest);
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              access_token: "rotated-access",
+              refresh_token: "rotated-refresh",
+              expires_in: 3600,
+              token_type: "bearer",
+            }),
+          );
+        }),
+      );
+      const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: () => Effect.sync(() => stored),
+        set: (_name, value) =>
+          Effect.sync(() => {
+            stored = Option.some(new Uint8Array(value));
           }),
-        );
-      }),
-    );
-    const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-      get: () => Effect.sync(() => stored),
-      set: (_name, value) =>
-        Effect.sync(() => {
-          stored = Option.some(new Uint8Array(value));
-        }),
-      remove: () =>
-        Effect.sync(() => {
-          stored = Option.none();
-        }),
-    });
+        remove: () =>
+          Effect.sync(() => {
+            stored = Option.none();
+          }),
+      });
 
-    yield* Effect.gen(function* () {
-      const manager = yield* CliTokenManager.CloudCliTokenManager;
-      const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
-      yield* Deferred.await(requestStarted);
-      const clear = yield* manager.clear.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(releaseRequest, undefined);
-      yield* Fiber.join(refresh);
-      yield* Fiber.join(clear);
-      assert.isTrue(Option.isNone(stored), "refresh resurrected a cleared credential");
-    }).pipe(
-      Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
-      provideRefreshManager(httpClient, secrets),
-    );
-  }),
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
+        yield* Deferred.await(requestStarted);
+        const clear =
+          remover === "this manager"
+            ? yield* manager.clear.pipe(Effect.forkChild({ startImmediately: true }))
+            : null;
+        if (remover === "another process") stored = Option.none();
+        yield* Deferred.succeed(releaseRequest, undefined);
+        yield* Fiber.join(refresh);
+        if (clear !== null) yield* Fiber.join(clear);
+        assert.isTrue(Option.isNone(stored), "refresh resurrected a removed credential");
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
+        provideRefreshManager(httpClient, secrets),
+      );
+    }),
 );
 
 it.effect.each([
