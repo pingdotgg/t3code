@@ -2452,9 +2452,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 type: "user_input_request",
                 requestId,
                 questions: [
-                  question ??
-                    askUser?.question ??
-                    piQuestion(nativeRequestId, method, title, event),
+                  planConfirmationToken === undefined
+                    ? (question ??
+                      askUser?.question ??
+                      piQuestion(nativeRequestId, method, title, event))
+                    : {
+                        ...piQuestion(nativeRequestId, method, title, event),
+                        allowCustomAnswer: false,
+                      },
                 ],
               };
         const pending: PendingPiPrompt = {

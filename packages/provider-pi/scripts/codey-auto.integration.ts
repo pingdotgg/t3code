@@ -476,6 +476,7 @@ const program = Effect.gen(function* () {
             const { requestId, questions } = event.turnItem;
             const [question] = questions ?? [];
             NodeAssert.ok(question);
+            NodeAssert.equal(question.allowCustomAnswer, false);
             NodeAssert.deepEqual(
               question.options.map(({ value }) => value),
               ["Return to Auto", "Stay in Plan"],
