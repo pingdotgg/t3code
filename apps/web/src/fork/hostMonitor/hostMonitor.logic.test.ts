@@ -3,14 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
-  collectServiceCollapsibleKeys,
-  type FlattenOptions,
-  flattenVisibleProcesses,
+  flattenFocusedProcessTree,
+  flattenProcessList,
   formatDuration,
   pressureLevel,
   resolveSnapshotReceivedAt,
-  sparklinePath,
   splitCommandDisplay,
+  type FocusedTreeOptions,
+  type ProcessListOptions,
 } from "./hostMonitor.logic";
 
 function triplet(live: number | null, ewma30s = live, ewma5m = live) {
@@ -39,33 +39,44 @@ function makeProcess(
   };
 }
 
-const defaults: FlattenOptions = {
-  viewMode: "tree",
+const listDefaults: ProcessListOptions = {
   sortBy: "cpu",
   sortDir: "desc",
-  collapsedKeys: new Set(),
   searchQuery: "",
 };
 
-// 1 ─┬─ 2 (cpu 5) ── 4 (cpu 50)
-//    └─ 3 (cpu 20)
+const focusedDefaults: Omit<FocusedTreeOptions, "targetKey"> = {
+  sortBy: "cpu",
+  sortDir: "desc",
+  collapsedKeys: new Set(),
+};
+
+// 1 ─┬─ 2 (cpu 5, rss 200) ─┬─ 4 (cpu 50, rss 400)
+//    │                      └─ 5 (cpu 10, rss 150)
+//    └─ 3 (cpu 20, rss 300)
 const processes = [
-  makeProcess(1, 0, { cpu: 1, rss: 100 }),
-  makeProcess(2, 1, { cpu: 5, rss: 200 }),
-  makeProcess(3, 1, { cpu: 20, rss: 300, name: "worker", user: "svc" }),
-  makeProcess(4, 2, { cpu: 50, rss: 400, command: "/opt/tool --serve" }),
+  makeProcess(1, 0, { cpu: 1, rss: 100, uptimeSeconds: 900 }),
+  makeProcess(2, 1, { cpu: 5, rss: 200, uptimeSeconds: 300 }),
+  makeProcess(3, 1, { cpu: 20, rss: 300, name: "worker", user: "svc", uptimeSeconds: 600 }),
+  makeProcess(4, 2, {
+    cpu: 50,
+    rss: 400,
+    command: "/opt/tool --serve",
+    uptimeSeconds: 120,
+  }),
+  makeProcess(5, 2, { cpu: 10, rss: 150, uptimeSeconds: null }),
 ];
 
 describe("buildProcessTree", () => {
   it("nests by parent pid and rolls subtree totals up", () => {
     const [root] = buildProcessTree(processes, "live");
     expect(root!.process.pid).toBe(1);
-    expect(root!.descendantCount).toBe(3);
-    expect(root!.subtree.cpu).toBe(76);
-    expect(root!.subtree.rss).toBe(1000);
+    expect(root!.descendantCount).toBe(4);
+    expect(root!.subtree.cpu).toBe(86);
+    expect(root!.subtree.rss).toBe(1150);
     const two = root!.children.find((child) => child.process.pid === 2)!;
-    expect(two.subtree.cpu).toBe(55);
-    expect(two.descendantCount).toBe(1);
+    expect(two.subtree.cpu).toBe(65);
+    expect(two.descendantCount).toBe(2);
   });
 
   it("promotes orphans to roots and cuts pid cycles at the smallest pid", () => {
@@ -106,109 +117,102 @@ describe("buildProcessTree", () => {
     expect(byPid.get(1)!.self.cpu).toBeNull();
     expect(byPid.get(3)!.subtree.cpu).toBe(7);
     const order = (sortDir: "asc" | "desc") =>
-      flattenVisibleProcesses(forest, { ...defaults, viewMode: "list", sortDir }).map(
-        (row) => row.process.pid,
-      );
+      flattenProcessList(forest, { ...listDefaults, sortDir }).map((row) => row.process.pid);
     expect(order("desc")).toEqual([4, 2, 1, 3]);
     expect(order("asc")).toEqual([2, 4, 1, 3]);
   });
 });
 
-describe("flattenVisibleProcesses", () => {
+describe("flattenProcessList", () => {
   const forest = buildProcessTree(processes, "live");
-  const pids = (options: Partial<FlattenOptions> = {}) =>
-    flattenVisibleProcesses(forest, { ...defaults, ...options }).map((row) => row.process.pid);
+  const pids = (options: Partial<ProcessListOptions> = {}) =>
+    flattenProcessList(forest, { ...listDefaults, ...options }).map((row) => row.process.pid);
 
-  it("orders tree siblings by subtree total and shows self numbers when expanded", () => {
-    const rows = flattenVisibleProcesses(forest, defaults);
-    expect(rows.map((row) => [row.process.pid, row.depth])).toEqual([
-      [1, 0],
-      [2, 1],
-      [4, 2],
-      [3, 1],
-    ]);
-    expect(rows[0]!.metrics.cpu).toBe(1);
-    expect(rows[0]!.rolledUpCount).toBe(0);
-  });
-
-  it("rolls a collapsed subtree into its row", () => {
-    const rows = flattenVisibleProcesses(forest, {
-      ...defaults,
-      collapsedKeys: new Set(["2:20"]),
-    });
-    expect(rows.map((row) => row.process.pid)).toEqual([1, 2, 3]);
-    const two = rows.find((row) => row.process.pid === 2)!;
-    expect(two.expanded).toBe(false);
-    expect(two.rolledUpCount).toBe(1);
-    expect(two.metrics.cpu).toBe(55);
-    expect(two.metrics.rss).toBe(600);
-  });
-
-  it("lists every process flat by its own number", () => {
-    expect(pids({ viewMode: "list" })).toEqual([4, 3, 2, 1]);
-    expect(pids({ viewMode: "list", sortBy: "memory", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
-    expect(pids({ viewMode: "list", sortBy: "pid", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
+  it("sorts flat rows by cpu, memory, uptime, pid, and displayed program name", () => {
+    expect(pids()).toEqual([4, 3, 5, 2, 1]);
+    expect(pids({ sortBy: "memory", sortDir: "desc" })).toEqual([4, 3, 2, 5, 1]);
+    expect(pids({ sortBy: "uptime", sortDir: "desc" })).toEqual([1, 3, 2, 4, 5]);
+    expect(pids({ sortBy: "uptime", sortDir: "asc" })).toEqual([4, 2, 3, 1, 5]);
+    expect(pids({ sortBy: "pid", sortDir: "asc" })).toEqual([1, 2, 3, 4, 5]);
     // By the shown program, so pid 3 sorts as `proc-3` and pid 4 as `tool`.
-    expect(pids({ viewMode: "list", sortBy: "name", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
+    expect(pids({ sortBy: "name", sortDir: "asc" })).toEqual([1, 2, 3, 5, 4]);
   });
 
-  it("searches name, command, user and pid, keeping ancestors open", () => {
-    const collapsed = { collapsedKeys: collectServiceCollapsibleKeys(forest) };
-    expect(pids({ ...collapsed, searchQuery: "SERVE" })).toEqual([1, 2, 4]);
-    expect(pids({ ...collapsed, searchQuery: "svc" })).toEqual([1, 3]);
-    expect(pids({ searchQuery: "4" })).toEqual([1, 2, 4]);
-    expect(pids({ viewMode: "list", searchQuery: "worker" })).toEqual([3]);
+  it("filters by name, command, user, and pid", () => {
+    expect(pids({ searchQuery: "SERVE" })).toEqual([4]);
+    expect(pids({ searchQuery: "svc" })).toEqual([3]);
+    expect(pids({ searchQuery: "worker" })).toEqual([3]);
+    expect(pids({ searchQuery: "5" })).toEqual([5]);
     expect(pids({ searchQuery: "nothing-matches" })).toEqual([]);
-  });
-
-  it("collapses every row with children except the init root", () => {
-    expect([...collectServiceCollapsibleKeys(forest)].toSorted()).toEqual(["2:20"]);
   });
 });
 
-describe("collectServiceCollapsibleKeys", () => {
-  it("keeps systemd and systemd --user open and folds each service tree", () => {
-    const forest = buildProcessTree(
-      [
-        makeProcess(1, 0, { name: "systemd" }),
-        makeProcess(10, 1, { name: "systemd", command: "/usr/lib/systemd/systemd --user" }),
-        makeProcess(11, 10, { name: "node" }),
-        makeProcess(12, 11, { name: "MainThread" }),
-        makeProcess(20, 1, { name: "containerd" }),
-        makeProcess(21, 20, { name: "containerd-shim" }),
-        makeProcess(30, 1, { name: "sshd" }),
-        makeProcess(31, 30, { name: "systemd" }),
-        makeProcess(32, 31, { name: "bash" }),
-      ],
-      "live",
-    );
-    expect([...collectServiceCollapsibleKeys(forest)].toSorted()).toEqual([
-      "11:110",
-      "20:200",
-      "30:300",
-      "31:310",
-    ]);
-    const rows = flattenVisibleProcesses(forest, {
-      ...defaults,
-      sortBy: "pid",
-      sortDir: "asc",
-      collapsedKeys: collectServiceCollapsibleKeys(forest),
+describe("flattenFocusedProcessTree", () => {
+  const forest = buildProcessTree(processes, "live");
+
+  it("shows only the root-to-target ancestor chain, target, and descendants", () => {
+    const rows = flattenFocusedProcessTree(forest, {
+      ...focusedDefaults,
+      targetKey: "2:20",
     });
-    expect(rows.map((row) => [row.process.pid, row.rolledUpCount])).toEqual([
-      [1, 0],
-      [10, 0],
-      [11, 1],
-      [20, 1],
-      [30, 2],
+    expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
+      [1, 0, false],
+      [2, 1, true],
+      [4, 2, false],
+      [5, 2, false],
     ]);
+    // Sibling pid 3 is excluded.
+    expect(rows.some((row) => row.process.pid === 3)).toBe(false);
+    expect(rows[0]!.hasChildren).toBe(true);
+    expect(rows[2]!.hasChildren).toBe(false);
   });
 
-  it("folds a root that is not init", () => {
-    const forest = buildProcessTree(
-      [makeProcess(5, 0, { name: "tmux" }), makeProcess(6, 5, { name: "zsh" })],
-      "live",
-    );
-    expect([...collectServiceCollapsibleKeys(forest)]).toEqual(["5:50"]);
+  it("excludes siblings of every ancestor when focusing on a leaf", () => {
+    const rows = flattenFocusedProcessTree(forest, {
+      ...focusedDefaults,
+      targetKey: "4:40",
+    });
+    expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
+      [1, 0, false],
+      [2, 1, false],
+      [4, 2, true],
+    ]);
+    expect(rows[2]!.hasChildren).toBe(false);
+  });
+
+  it("rolls up only focused descendants when collapsing the target or an ancestor", () => {
+    const collapsedTarget = flattenFocusedProcessTree(forest, {
+      ...focusedDefaults,
+      targetKey: "2:20",
+      collapsedKeys: new Set(["2:20"]),
+    });
+    expect(collapsedTarget.map((row) => row.process.pid)).toEqual([1, 2]);
+    const two = collapsedTarget[1]!;
+    expect(two.expanded).toBe(false);
+    expect(two.rolledUpCount).toBe(2);
+    expect(two.metrics.cpu).toBe(65);
+    expect(two.metrics.rss).toBe(750);
+
+    // Collapsing root pid 1 must NOT include unrelated sibling pid 3 (cpu 20, rss 300).
+    const collapsedAncestor = flattenFocusedProcessTree(forest, {
+      ...focusedDefaults,
+      targetKey: "2:20",
+      collapsedKeys: new Set(["1:10"]),
+    });
+    expect(collapsedAncestor.map((row) => row.process.pid)).toEqual([1]);
+    const root = collapsedAncestor[0]!;
+    expect(root.expanded).toBe(false);
+    expect(root.rolledUpCount).toBe(3);
+    expect(root.metrics.cpu).toBe(66);
+    expect(root.metrics.rss).toBe(850);
+  });
+
+  it("returns empty when the target process has exited", () => {
+    const rows = flattenFocusedProcessTree(forest, {
+      ...focusedDefaults,
+      targetKey: "999:9990",
+    });
+    expect(rows).toEqual([]);
   });
 });
 
@@ -256,14 +260,6 @@ describe("formatting helpers", () => {
     // 0.896 shows as 90%, so it reads as critical like any other 90%.
     expect(pressureLevel(0.896)).toBe("critical");
     expect(pressureLevel(0.744)).toBe("normal");
-  });
-
-  it("draws sparklines only with two or more points", () => {
-    expect(sparklinePath([0.5], 100, 32, 1)).toBeNull();
-    expect(sparklinePath([null, 0, 1], 100, 32, 1)).toEqual({
-      line: "M50.0,32.0L100.0,0.0",
-      area: "M50.0,32.0L100.0,0.0L100.0,32L50.0,32Z",
-    });
   });
 
   it("keeps snapshot arrival time across unchanged polls and cloned objects", () => {

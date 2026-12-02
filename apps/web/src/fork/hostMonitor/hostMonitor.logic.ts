@@ -5,8 +5,7 @@ import type {
   HostMonitorSnapshot,
 } from "@t3tools/contracts";
 
-export type ProcessViewMode = "tree" | "list";
-export type ProcessSortBy = "cpu" | "memory" | "pid" | "name";
+export type ProcessSortBy = "cpu" | "memory" | "uptime" | "pid" | "name";
 export type SortDirection = "asc" | "desc";
 
 /** `cpu` is `null` until the server has two samples of the process. */
@@ -30,17 +29,23 @@ export interface ProcessRow {
   readonly depth: number;
   readonly hasChildren: boolean;
   readonly expanded: boolean;
+  readonly isTarget: boolean;
   /** Descendants folded into this row's numbers, or 0 when the row shows only itself. */
   readonly rolledUpCount: number;
   readonly metrics: ProcessMetrics;
 }
 
-export interface FlattenOptions {
-  readonly viewMode: ProcessViewMode;
+export interface ProcessListOptions {
+  readonly sortBy: ProcessSortBy;
+  readonly sortDir: SortDirection;
+  readonly searchQuery: string;
+}
+
+export interface FocusedTreeOptions {
+  readonly targetKey: string;
   readonly sortBy: ProcessSortBy;
   readonly sortDir: SortDirection;
   readonly collapsedKeys: ReadonlySet<string>;
-  readonly searchQuery: string;
 }
 
 export function metricValue(
@@ -164,8 +169,18 @@ export function buildProcessTree(
   return roots;
 }
 
-function sortValue(metrics: ProcessMetrics, sortBy: "cpu" | "memory"): number | null {
-  return sortBy === "cpu" ? metrics.cpu : metrics.rss;
+function compareNullableNumber(
+  leftValue: number | null,
+  rightValue: number | null,
+  leftPid: number,
+  rightPid: number,
+  sign: number,
+): number {
+  // Unmeasured values go last in either direction.
+  if (leftValue === rightValue) return leftPid - rightPid;
+  if (leftValue === null) return 1;
+  if (rightValue === null) return -1;
+  return sign * (leftValue - rightValue);
 }
 
 function compareNodes(
@@ -184,13 +199,24 @@ function compareNodes(
       ) || left.process.command.localeCompare(right.process.command);
     return byName === 0 ? left.process.pid - right.process.pid : sign * byName;
   }
-  const leftValue = sortValue(useSubtree ? left.subtree : left.self, sortBy);
-  const rightValue = sortValue(useSubtree ? right.subtree : right.self, sortBy);
-  // Unmeasured values go last in either direction.
-  if (leftValue === rightValue) return left.process.pid - right.process.pid;
-  if (leftValue === null) return 1;
-  if (rightValue === null) return -1;
-  return sign * (leftValue - rightValue);
+  if (sortBy === "uptime") {
+    return compareNullableNumber(
+      left.process.uptimeSeconds,
+      right.process.uptimeSeconds,
+      left.process.pid,
+      right.process.pid,
+      sign,
+    );
+  }
+  const leftMetrics = useSubtree ? left.subtree : left.self;
+  const rightMetrics = useSubtree ? right.subtree : right.self;
+  return compareNullableNumber(
+    sortBy === "cpu" ? leftMetrics.cpu : leftMetrics.rss,
+    sortBy === "cpu" ? rightMetrics.cpu : rightMetrics.rss,
+    left.process.pid,
+    right.process.pid,
+    sign,
+  );
 }
 
 function matchesQuery(process: HostMonitorProcess, query: string): boolean {
@@ -202,99 +228,94 @@ function matchesQuery(process: HostMonitorProcess, query: string): boolean {
   );
 }
 
-/** The rows to draw, in order, for the current view, sort, collapsed rows, and search. */
-export function flattenVisibleProcesses(
+/** Flat process rows sorted by each process's own metrics and filtered by search query. */
+export function flattenProcessList(
   forest: ReadonlyArray<ProcessNode>,
-  options: FlattenOptions,
+  options: ProcessListOptions,
 ): ReadonlyArray<ProcessRow> {
   const query = options.searchQuery.trim().toLowerCase();
-  const rows: ProcessRow[] = [];
-
-  if (options.viewMode === "list") {
-    const all: ProcessNode[] = [];
-    const stack = [...forest];
-    while (stack.length > 0) {
-      const node = stack.pop()!;
-      if (query === "" || matchesQuery(node.process, query)) all.push(node);
-      stack.push(...node.children);
-    }
-    for (const node of all.toSorted((left, right) =>
-      compareNodes(left, right, options.sortBy, options.sortDir, false),
-    )) {
-      rows.push({
-        key: node.key,
-        process: node.process,
-        depth: 0,
-        hasChildren: false,
-        expanded: false,
-        rolledUpCount: 0,
-        metrics: node.self,
-      });
-    }
-    return rows;
+  const all: ProcessNode[] = [];
+  const stack = [...forest];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (query === "" || matchesQuery(node.process, query)) all.push(node);
+    stack.push(...node.children);
   }
+  return all
+    .toSorted((left, right) => compareNodes(left, right, options.sortBy, options.sortDir, false))
+    .map((node) => ({
+      key: node.key,
+      process: node.process,
+      depth: 0,
+      hasChildren: false,
+      expanded: false,
+      isTarget: false,
+      rolledUpCount: 0,
+      metrics: node.self,
+    }));
+}
 
-  // With a search, keep each match and the ancestors leading to it.
-  const visible = new Set<string>();
-  if (query !== "") {
-    const mark = (node: ProcessNode): boolean => {
-      let keep = matchesQuery(node.process, query);
-      for (const child of node.children) {
-        if (mark(child)) keep = true;
-      }
-      if (keep) visible.add(node.key);
-      return keep;
+function findAncestorPath(
+  nodes: ReadonlyArray<ProcessNode>,
+  targetKey: string,
+): ProcessNode[] | null {
+  for (const node of nodes) {
+    if (node.key === targetKey) return [node];
+    const childPath = findAncestorPath(node.children, targetKey);
+    if (childPath !== null) return [node, ...childPath];
+  }
+  return null;
+}
+
+/**
+ * Single-process lineage tree: ancestors from root to target, the target itself, and its
+ * descendants. Subtree totals and counts cover only nodes inside this focused tree.
+ */
+export function flattenFocusedProcessTree(
+  forest: ReadonlyArray<ProcessNode>,
+  options: FocusedTreeOptions,
+): ReadonlyArray<ProcessRow> {
+  const path = findAncestorPath(forest, options.targetKey);
+  if (path === null) return [];
+
+  let focusedRoot: ProcessNode = path.at(-1)!;
+  for (let index = path.length - 2; index >= 0; index -= 1) {
+    const ancestor = path[index]!;
+    focusedRoot = {
+      key: ancestor.key,
+      process: ancestor.process,
+      self: ancestor.self,
+      subtree: addMetrics(ancestor.self, focusedRoot.subtree),
+      descendantCount: 1 + focusedRoot.descendantCount,
+      children: [focusedRoot],
     };
-    for (const root of forest) mark(root);
   }
-  const sortNodes = (nodes: ReadonlyArray<ProcessNode>) =>
-    nodes.toSorted((left, right) =>
+
+  const rows: ProcessRow[] = [];
+  const walk = (node: ProcessNode, depth: number) => {
+    const hasChildren = node.children.length > 0;
+    const expanded = hasChildren && !options.collapsedKeys.has(node.key);
+    const rolledUp = hasChildren && !expanded;
+    rows.push({
+      key: node.key,
+      process: node.process,
+      depth,
+      hasChildren,
+      expanded,
+      isTarget: node.key === options.targetKey,
+      rolledUpCount: rolledUp ? node.descendantCount : 0,
+      metrics: rolledUp ? node.subtree : node.self,
+    });
+    if (!expanded) return;
+    const sortedChildren = node.children.toSorted((left, right) =>
       compareNodes(left, right, options.sortBy, options.sortDir, true),
     );
-  const walk = (nodes: ReadonlyArray<ProcessNode>, depth: number) => {
-    for (const node of sortNodes(nodes)) {
-      if (query !== "" && !visible.has(node.key)) continue;
-      const children =
-        query === "" ? node.children : node.children.filter((child) => visible.has(child.key));
-      const hasChildren = children.length > 0;
-      const forcedOpen = query !== "" && hasChildren;
-      const expanded = hasChildren && (forcedOpen || !options.collapsedKeys.has(node.key));
-      const rolledUp = hasChildren && !expanded;
-      rows.push({
-        key: node.key,
-        process: node.process,
-        depth,
-        hasChildren,
-        expanded,
-        rolledUpCount: rolledUp ? node.descendantCount : 0,
-        metrics: rolledUp ? node.subtree : node.self,
-      });
-      if (expanded) walk(children, depth + 1);
+    for (const child of sortedChildren) {
+      walk(child, depth + 1);
     }
   };
-  walk(forest, 0);
+  walk(focusedRoot, 0);
   return rows;
-}
-
-/** Init (`pid 1`) and a user `systemd` under it wrap every service, so collapsing them hides all. */
-function isInitWrapper(node: ProcessNode, depth: number): boolean {
-  const { pid, name } = node.process;
-  if (depth === 0) return pid === 1 || name === "systemd" || name === "init";
-  return depth === 1 && name === "systemd";
-}
-
-/** Rows that `Collapse all` folds: every row with children except the init wrappers. */
-export function collectServiceCollapsibleKeys(
-  forest: ReadonlyArray<ProcessNode>,
-): ReadonlySet<string> {
-  const keys = new Set<string>();
-  const stack = forest.map((node) => ({ node, depth: 0 }));
-  while (stack.length > 0) {
-    const { node, depth } = stack.pop()!;
-    if (node.children.length > 0 && !isInitWrapper(node, depth)) keys.add(node.key);
-    for (const child of node.children) stack.push({ node: child, depth: depth + 1 });
-  }
-  return keys;
 }
 
 export function formatPercent(value: number | null, digits = 0): string {
@@ -321,30 +342,6 @@ export function pressureLevel(fraction: number | null): "normal" | "warning" | "
   if (pct >= 90) return "critical";
   if (pct >= 75) return "warning";
   return "normal";
-}
-
-/** Points for an area sparkline in a `width` by `height` box; values are clamped at 0. */
-export function sparklinePath(
-  values: ReadonlyArray<number | null>,
-  width: number,
-  height: number,
-  maxValue: number,
-): { readonly line: string; readonly area: string } | null {
-  const points = values
-    .map((value, index) => ({ value, index }))
-    .filter((point): point is { value: number; index: number } => point.value !== null);
-  if (points.length < 2 || maxValue <= 0) return null;
-  const step = values.length > 1 ? width / (values.length - 1) : width;
-  const coords = points.map(({ value, index }) => {
-    const x = index * step;
-    const y = height - (Math.min(Math.max(value, 0), maxValue) / maxValue) * height;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const line = `M${coords.join("L")}`;
-  const first = points[0]!.index * step;
-  const last = points.at(-1)!.index * step;
-  const area = `${line}L${last.toFixed(1)},${height}L${first.toFixed(1)},${height}Z`;
-  return { line, area };
 }
 
 export interface SnapshotReceipt {

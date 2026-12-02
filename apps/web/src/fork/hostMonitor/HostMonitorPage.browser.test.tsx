@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { dismissContextMenu } from "../../contextMenuFallback";
 import type { HostMonitorView } from "./hostMonitorState";
 
 interface FakeEnvironment {
@@ -112,6 +113,8 @@ function hostMonitorFixture(sampledAt = NOW): HostMonitorSnapshot {
     diskReadBytesPerSec: triplet(2_000_000 + 1_500_000 * Math.sin(index / 3), 2_000_000, 1_800_000),
     diskWriteBytesPerSec: triplet(800_000, 700_000, 600_000),
   }));
+  const liveCores = [0.2, 0.95, 0.5, 0.1, 0.8, 0.3, 0.6, 0.05];
+  const fiveMinCores = [0.15, 0.64, 0.4, 0.08, 0.55, 0.25, 0.45, 0.04];
   return {
     version: 7,
     sampledAt,
@@ -122,7 +125,7 @@ function hostMonitorFixture(sampledAt = NOW): HostMonitorSnapshot {
     cpuTotal: triplet(0.42, 0.38, 0.3),
     cpuCores: Array.from({ length: 8 }, (_, id) => ({
       id,
-      utilization: triplet([0.2, 0.95, 0.5, 0.1, 0.8, 0.3, 0.6, 0.05][id]!),
+      utilization: triplet(liveCores[id]!, liveCores[id]!, fiveMinCores[id]!),
     })),
     memoryTotalBytes: 32 * GiB,
     memoryUsedBytes: triplet(20 * GiB, 19 * GiB, 18 * GiB),
@@ -149,18 +152,30 @@ function hostMonitorFixture(sampledAt = NOW): HostMonitorSnapshot {
     diskWriteBytesPerSec: triplet(900_000, 700_000, 500_000),
     history,
     processes: [
-      proc(1, 0, "systemd", 0.2, 0.01, { uid: 0, user: "root", command: "/sbin/init splash" }),
-      proc(100, 1, "t3-server", 12, 0.6, { isT3Process: true }),
-      proc(101, 100, "claude", 35, 1.2, { isT3Process: true }),
-      proc(102, 101, "node", 18, 0.4, { isT3Process: true }),
-      proc(103, 100, "codex", 9, 0.8, { isT3Process: true }),
-      proc(200, 1, "postgres", 4, 2.5, { user: "postgres", uid: 70 }),
-      proc(201, 200, "postgres: writer", 1, 0.3, { user: "postgres", uid: 70 }),
+      proc(1, 0, "systemd", 0.2, 0.01, {
+        uid: 0,
+        user: "root",
+        command: "/sbin/init splash",
+        uptimeSeconds: 86_400,
+      }),
+      proc(100, 1, "t3-server", 12, 0.6, { isT3Process: true, uptimeSeconds: 7_200 }),
+      proc(101, 100, "claude", 35, 1.2, { isT3Process: true, uptimeSeconds: 3_725 }),
+      proc(102, 101, "node", 18, 0.4, { isT3Process: true, uptimeSeconds: 1_800 }),
+      proc(103, 100, "codex", 9, 0.8, { isT3Process: true, uptimeSeconds: 900 }),
+      proc(200, 1, "postgres", 4, 2.5, { user: "postgres", uid: 70, uptimeSeconds: null }),
+      proc(201, 200, "postgres: writer", 1, 0.3, {
+        user: "postgres",
+        uid: 70,
+        uptimeSeconds: 45,
+      }),
       proc(400, 1, "python3", 0, 0.9, {
         command: "python3 train.py --config configs/large.yaml --epochs 40",
         cpuPercent: { live: null, ewma30s: null, ewma5m: null },
+        uptimeSeconds: 120,
       }),
-      proc(300, 1, "chrome-headless-shell-with-a-very-long-process-name", 22, 3.1),
+      proc(300, 1, "chrome-headless-shell-with-a-very-long-process-name", 22, 3.1, {
+        uptimeSeconds: 500,
+      }),
     ],
   };
 }
@@ -191,6 +206,33 @@ function reset(view: HostMonitorView) {
 }
 
 const dialog = () => page.getByRole("dialog", { name: "System" });
+
+function bodyRows(): HTMLElement[] {
+  const table = (dialog().element() as HTMLElement).querySelector('[role="table"]')!;
+  return [...table.querySelectorAll<HTMLElement>('[role="row"]')].slice(1);
+}
+
+function rowByProgram(program: string): HTMLElement {
+  const match = bodyRows().find((row) => {
+    const firstCell = row.querySelector('[role="cell"]');
+    return firstCell?.textContent?.includes(program) ?? false;
+  });
+  if (!match) throw new Error(`Row for "${program}" not found`);
+  return match;
+}
+
+function openRowContextMenu(program: string) {
+  rowByProgram(program).dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      button: 2,
+      clientX: 120,
+      clientY: 160,
+    }),
+  );
+}
 
 async function useViewport(width: number, height: number) {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -272,48 +314,319 @@ describe("HostMonitorPage", () => {
     await expect.element(picker).toHaveTextContent("Build box");
   });
 
-  it("shows the cards, follows the average mode, and rolls up a collapsed subtree", async () => {
+  it("shows htop-style per-core CPU bars without sparklines and follows Live/30s/5m", async () => {
     reset(ready());
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
     const cpuCard = dialog().getByRole("region", { name: "CPU" });
+    const memoryCard = dialog().getByRole("region", { name: "Memory" });
+    const diskCard = dialog().getByRole("region", { name: "Disk" });
+
     await expect.element(cpuCard.getByText("8 cores")).toBeVisible();
     await expect.element(cpuCard.getByText("42%")).toBeVisible();
-    await expect.element(dialog().getByText("Active 14.0 GB · Cache 8.00 GB")).toBeVisible();
-    await expect.element(dialog().getByText("120 GB free")).toBeVisible();
+    await expect.element(cpuCard.getByText("95%")).toBeVisible();
+    await expect.element(memoryCard.getByText("Cache 8.00 GB")).toBeVisible();
+    await expect.element(diskCard.getByText("120 GB free")).toBeVisible();
+
+    // No sparkline SVGs anywhere in the resource cards.
+    for (const card of [cpuCard, memoryCard, diskCard]) {
+      expect((card.element() as HTMLElement).querySelectorAll("svg").length).toBe(0);
+    }
 
     await dialog().getByRole("button", { name: "5m" }).click();
     await expect.element(cpuCard.getByText("30%")).toBeVisible();
-
-    await dialog().getByRole("button", { name: "t3-server", exact: true }).click();
-    await expect.element(dialog().getByText("+3")).toBeVisible();
-    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
-
-    await dialog().getByRole("button", { name: "Expand all" }).click();
-    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+    await expect.element(cpuCard.getByText("64%")).toBeVisible();
   });
 
-  it("shows each command line inline and keeps init open on collapse all", async () => {
+  it("defaults to a clean list view with inline uptime and descending-only CPU/Memory sorting", async () => {
     reset(ready());
+    await using _viewport = await useViewport(1280, 800);
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
-    // Arguments show in the row itself, before any detail tray opens.
+
+    // No global Tree/List toggle or Collapse/Expand buttons.
+    await expect.element(dialog().getByRole("button", { name: "Tree" })).not.toBeInTheDocument();
+    await expect.element(dialog().getByRole("button", { name: "List" })).not.toBeInTheDocument();
+    await expect
+      .element(dialog().getByRole("button", { name: "Collapse all" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(dialog().getByRole("button", { name: "Expand all" }))
+      .not.toBeInTheDocument();
+
+    // Inline command arguments and inline uptime are shown directly in list rows.
     await expect
       .element(dialog().getByText("train.py --config configs/large.yaml --epochs 40"))
       .toBeVisible();
-    await expect.element(dialog().getByRole("term")).not.toBeInTheDocument();
-    // pid 1 runs `/sbin/init splash`, so its row reads `init splash`.
-    await expect.element(dialog().getByText("splash", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("1h 2m", { exact: true })).toBeVisible();
 
-    await dialog().getByRole("button", { name: "Collapse all" }).click();
-    await expect
-      .element(dialog().getByRole("button", { name: "init", exact: true }))
-      .toHaveAttribute("aria-expanded", "true");
-    await expect
-      .element(dialog().getByRole("button", { name: "t3-server", exact: true }))
-      .toHaveAttribute("aria-expanded", "false");
-    await expect.element(dialog().getByText("+3", { exact: true })).toBeVisible();
-    await expect.element(dialog().getByText("+1", { exact: true })).toBeVisible();
+    const cpuHeader = dialog().getByRole("columnheader", { name: "CPU" });
+    const memoryHeader = dialog().getByRole("columnheader", { name: "Memory" });
+    const pidHeader = dialog().getByRole("columnheader", { name: "PID" });
+    const uptimeHeader = dialog().getByRole("columnheader", { name: "Uptime" });
+    const processHeader = dialog().getByRole("columnheader", { name: "Process" });
+
+    // Default CPU descending: claude (35%) first, unmeasured python3 last.
+    await expect.element(cpuHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("claude");
+    expect(bodyRows().at(-1)!.textContent).toContain("python3");
+
+    // Clicking CPU again stays descending (never flips to ascending).
+    await cpuHeader.click();
+    await expect.element(cpuHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("claude");
+
+    // Clicking Memory sorts descending and stays descending on repeat click.
+    await memoryHeader.click();
+    await expect.element(memoryHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("chrome-headless-shell");
+    await memoryHeader.click();
+    await expect.element(memoryHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("chrome-headless-shell");
+
+    // PID, Uptime, and Process toggle between ascending and descending.
+    await pidHeader.click();
+    await expect.element(pidHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(bodyRows()[0]!.textContent).toContain("init");
+    await pidHeader.click();
+    await expect.element(pidHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("python3");
+
+    await uptimeHeader.click();
+    await expect.element(uptimeHeader).toHaveAttribute("aria-sort", "descending");
+    expect(bodyRows()[0]!.textContent).toContain("init");
+    await uptimeHeader.click();
+    await expect.element(uptimeHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(bodyRows()[0]!.textContent).toContain("postgres");
+
+    await processHeader.click();
+    await expect.element(processHeader).toHaveAttribute("aria-sort", "ascending");
+    await processHeader.click();
+    await expect.element(processHeader).toHaveAttribute("aria-sort", "descending");
+
+    // Clicking or hovering a list row never opens a detail tray or hover tooltip.
+    await dialog().getByText("python3", { exact: true }).click();
+    await expect.element(dialog().getByRole("term")).not.toBeInTheDocument();
+    await userEvent.hover(dialog().getByText("python3", { exact: true }));
+    await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("filters processes in list view and shows the empty result", async () => {
+    reset(ready());
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
+    await search.fill("writer");
+    await expect.element(dialog().getByText("writer --serve")).toBeVisible();
     await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
-    await expect.element(dialog().getByText("writer --serve")).not.toBeInTheDocument();
+    await search.fill("no-such-process");
+    await expect.element(dialog().getByText("No matching processes.")).toBeVisible();
+  });
+
+  it("copies PID and command from the row right-click context menu", async () => {
+    reset(ready());
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+    using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+
+    openRowContextMenu("python3");
+    const copyPid = page.getByRole("menuitem", { name: "Copy PID", exact: true });
+    await expect
+      .element(page.getByRole("menuitem", { name: "Show process tree", exact: true }))
+      .toBeVisible();
+    await expect.element(copyPid).toBeVisible();
+    await userEvent.click(copyPid);
+    await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("400"));
+
+    openRowContextMenu("python3");
+    const copyCommand = page.getByRole("menuitem", { name: "Copy command", exact: true });
+    await expect.element(copyCommand).toBeVisible();
+    await userEvent.click(copyCommand);
+    await vi.waitFor(() =>
+      expect(clipboard).toHaveBeenCalledWith(
+        "python3 train.py --config configs/large.yaml --epochs 40",
+      ),
+    );
+  });
+
+  it("opens the row context menu from the keyboard on list rows", async () => {
+    reset(ready());
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+
+    const row = rowByProgram("claude");
+    expect(row.getAttribute("tabindex")).toBe("0");
+    row.focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const showTree = page.getByRole("menuitem", { name: "Show process tree", exact: true });
+    await expect.element(showTree).toBeVisible();
+    await userEvent.click(showTree);
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+  });
+
+  it("opens the row context menu on touch long-press and cancels when dragging", async () => {
+    reset(ready());
+    await using _viewport = await useViewport(361, 662);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+
+    const row = rowByProgram("claude");
+    const bounds = row.getBoundingClientRect();
+    const startX = Math.round(bounds.left + 20);
+    const startY = Math.round(bounds.top + bounds.height / 2);
+
+    // Dragging cancels the long-press timer so scrolling never opens the menu.
+    row.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: startX,
+        clientY: startY,
+      }),
+    );
+    row.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: startX,
+        clientY: startY + 24,
+      }),
+    );
+    row.dispatchEvent(
+      new PointerEvent("pointerup", {
+        bubbles: true,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: "touch",
+      }),
+    );
+    await expect
+      .element(page.getByRole("menuitem", { name: "Show process tree", exact: true }))
+      .not.toBeInTheDocument();
+
+    // Holding stationary opens the menu after the long-press threshold.
+    row.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        isPrimary: true,
+        pointerId: 2,
+        pointerType: "touch",
+        clientX: startX,
+        clientY: startY,
+      }),
+    );
+    const showTree = page.getByRole("menuitem", { name: "Show process tree", exact: true });
+    await expect.element(showTree).toBeVisible();
+    await userEvent.click(showTree);
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+  });
+
+  it("updates the focused tree heading when the process execs a new program", async () => {
+    const snapshot = hostMonitorFixture();
+    reset(ready(snapshot));
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+
+    openRowContextMenu("claude");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+
+    mockState.view = ready({
+      ...snapshot,
+      version: snapshot.version + 1,
+      processes: snapshot.processes.map((item) =>
+        item.pid === 101 ? { ...item, name: "worker", command: "/usr/bin/worker --run" } : item,
+      ),
+    });
+    await dialog().getByRole("button", { name: "30s" }).click();
+    await expect.element(dialog().getByText("Process tree · worker (PID 101)")).toBeVisible();
+  });
+
+  it("opens a focused single-process tree, folds by row click or keyboard, re-focuses, and restores list search on Back", async () => {
+    reset(ready());
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+
+    const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
+    await search.fill("claude");
+    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+
+    openRowContextMenu("claude");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+
+    // Toolbar shows Back and focused process label.
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+    // Shows only root-to-target chain (init -> t3-server -> claude) and descendant (node).
+    expect(bodyRows().map((row) => row.querySelector('[role="cell"]')!.textContent)).toEqual([
+      "initsplash",
+      "t3-server--serve",
+      "claude--serve",
+      "node--serve",
+    ]);
+    await expect.element(dialog().getByText("codex", { exact: true })).not.toBeInTheDocument();
+    await expect.element(dialog().getByText("postgres", { exact: true })).not.toBeInTheDocument();
+
+    // Right-clicking the currently focused target omits `Show process tree`.
+    openRowContextMenu("claude");
+    await expect
+      .element(page.getByRole("menuitem", { name: "Copy PID", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Show process tree", exact: true }))
+      .not.toBeInTheDocument();
+    dismissContextMenu(false);
+
+    // Leaf row has no aria-expanded.
+    expect(rowByProgram("node").hasAttribute("aria-expanded")).toBe(false);
+
+    // Clicking anywhere on an ancestor row collapses its focused subtree (+2, excluding codex).
+    await dialog().getByText("t3-server", { exact: true }).click();
+    await expect.element(dialog().getByText("+2", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
+
+    // Keyboard Enter and Space toggle expand/collapse on the focused row.
+    const t3Row = rowByProgram("t3-server");
+    t3Row.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(t3Row.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+
+    await userEvent.keyboard(" ");
+    expect(t3Row.getAttribute("aria-expanded")).toBe("false");
+    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
+
+    // Right-clicking an ancestor re-focuses the tree on that ancestor (now showing codex too).
+    openRowContextMenu("t3-server");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await expect.element(dialog().getByText("Process tree · t3-server (PID 100)")).toBeVisible();
+    await expect.element(dialog().getByText("codex", { exact: true })).toBeVisible();
+
+    // Clicking Back returns to List view with the previous search query intact.
+    await dialog().getByRole("button", { name: "Back" }).click();
+    await expect.element(search).toHaveValue("claude");
+    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("codex", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("shows an exited message when the focused process stops running", async () => {
+    const snapshot = hostMonitorFixture();
+    reset(ready(snapshot));
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+
+    openRowContextMenu("claude");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+
+    mockState.view = ready({
+      ...snapshot,
+      version: snapshot.version + 1,
+      processes: snapshot.processes.filter((item) => item.pid !== 101),
+    });
+    await dialog().getByRole("button", { name: "30s" }).click();
+    await expect.element(dialog().getByText("This process is no longer running.")).toBeVisible();
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
   });
 
   it("fits every process row on a phone without horizontal scroll", async () => {
@@ -333,61 +646,30 @@ describe("HostMonitorPage", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   });
 
-  it("toggles a subtree from its chevron by keyboard without opening the tray", async () => {
-    reset(ready());
+  it("keeps a deep focused process tree inside the process column on a phone", async () => {
+    const deep = Array.from({ length: 12 }, (_, index) =>
+      proc(500 + index, index === 0 ? 1 : 499 + index, `deep-${index + 1}`, 1, 0.1),
+    );
+    const fixture = hostMonitorFixture();
+    reset(ready({ ...fixture, processes: [...fixture.processes, ...deep] }));
+    await using _viewport = await useViewport(361, 662);
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
-    const chevron = dialog().getByRole("button", { name: "t3-server", exact: true });
-    const tray = dialog().getByText("/usr/bin/t3-server --serve");
-    (chevron.element() as HTMLElement).focus();
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
 
-    await userEvent.keyboard("{Enter}");
-    await expect.element(chevron).toHaveAttribute("aria-expanded", "false");
-    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
-    await expect.element(tray).not.toBeInTheDocument();
+    openRowContextMenu("deep-12");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    const deepest = dialog().getByText("deep-12", { exact: true });
+    await expect.element(deepest).toBeVisible();
 
-    await userEvent.keyboard(" ");
-    await expect.element(chevron).toHaveAttribute("aria-expanded", "true");
-    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
-    await expect.element(tray).not.toBeInTheDocument();
-  });
-
-  it("filters processes and shows the empty result", async () => {
-    reset(ready());
-    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
-    const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
-    await search.fill("writer");
-    await expect.element(dialog().getByText("writer --serve")).toBeVisible();
-    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
-    // Collapse edits wait for the filter to clear, so they cannot change hidden state.
-    await expect.element(dialog().getByRole("button", { name: "Collapse all" })).toBeDisabled();
-    await expect.element(dialog().getByRole("button", { name: "Expand all" })).toBeDisabled();
-    await expect
-      .element(dialog().getByRole("button", { name: "postgres", exact: true }))
-      .toBeDisabled();
-    await search.fill("no-such-process");
-    await expect.element(dialog().getByText("No matching processes.")).toBeVisible();
-    await dialog().getByRole("button", { name: "List" }).click();
-    await expect.element(dialog().getByText("No matching processes.")).toBeVisible();
-  });
-
-  it("opens a read-only detail tray with the full command line", async () => {
-    reset(ready());
-    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
-    await dialog().getByText("python3", { exact: true }).click();
-    await expect
-      .element(dialog().getByText("python3 train.py --config configs/large.yaml --epochs 40"))
-      .toBeVisible();
-    for (const label of ["PID", "PPID", "User", "Uptime", "Command"]) {
-      await expect
-        .element(dialog().getByRole("term").getByText(label, { exact: true }))
-        .toBeVisible();
-    }
-    await expect.element(dialog().getByText("1h 2m")).toBeVisible();
-    expect(
-      dialog()
-        .getByRole("button", { name: /^(Stop|Kill)$/ })
-        .elements(),
-    ).toEqual([]);
+    const row = (deepest.element() as HTMLElement).closest('[role="row"]')!;
+    const cells = row.querySelectorAll<HTMLElement>('[role="cell"]');
+    const nameCell = cells[0]!;
+    const cpuCell = cells[3]!;
+    expect(nameCell.getBoundingClientRect().right).toBeLessThanOrEqual(
+      cpuCell.getBoundingClientRect().left,
+    );
+    expect(nameCell.scrollWidth).toBeLessThanOrEqual(nameCell.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   });
 
   it("needs environment maintain access", async () => {
@@ -451,25 +733,5 @@ describe("HostMonitorPage", () => {
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
     await expect.element(dialog().getByRole("region", { name: "CPU" })).toBeVisible();
     await expect.element(dialog().getByText(/^Last updated .+ ago$/)).not.toBeInTheDocument();
-  });
-
-  it("keeps a deep process tree inside the process column on a phone", async () => {
-    const deep = Array.from({ length: 12 }, (_, index) =>
-      proc(500 + index, index === 0 ? 1 : 499 + index, `deep-${index + 1}`, 1, 0.1),
-    );
-    const fixture = hostMonitorFixture();
-    reset(ready({ ...fixture, processes: [...fixture.processes, ...deep] }));
-    await using _viewport = await useViewport(361, 662);
-    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
-    await dialog().getByRole("button", { name: "Expand all" }).click();
-    const deepest = dialog().getByText("deep-12", { exact: true });
-    await expect.element(deepest).toBeInTheDocument();
-    const nameCell = (deepest.element() as HTMLElement).closest('[role="cell"]')!;
-    const cpuCell = nameCell.nextElementSibling!.nextElementSibling!;
-    const chevron = nameCell.querySelector("button, span.size-4")!;
-    expect(chevron.getBoundingClientRect().right).toBeLessThanOrEqual(
-      cpuCell.getBoundingClientRect().left,
-    );
-    expect(nameCell.scrollWidth).toBeLessThanOrEqual(nameCell.clientWidth);
   });
 });
