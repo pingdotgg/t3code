@@ -12,6 +12,7 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
@@ -59,7 +60,8 @@ const Draft = Schema.Struct({
   identityFile: Schema.String,
   port: Schema.String,
   appId: Schema.String,
-  token: Schema.String,
+  /** `Redacted`, so the Router never writes this section's state into history. */
+  token: Schema.Redacted(Schema.String),
   clearToken: Schema.Boolean,
   gatewayUrl: Schema.String,
   maxConcurrentSessions: Schema.String,
@@ -77,7 +79,6 @@ const DraftField = Schema.Literals([
   "identityFile",
   "port",
   "appId",
-  "token",
   "gatewayUrl",
   "maxConcurrentSessions",
   "maxSessionMinutes",
@@ -100,6 +101,7 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   PressedAddHost: { kind: HostKind },
   PressedEditHost: { kind: HostKind, id: Schema.String },
   ChangedDraftField: { field: DraftField, value: Schema.String },
+  ChangedDraftToken: { value: Schema.Redacted(Schema.String) },
   PressedClearToken: {},
   PressedCancelDraft: {},
   PressedSaveDraft: {},
@@ -148,6 +150,14 @@ const DeviceSourcesModel = Schema.Struct({
 });
 type DeviceSourcesModel = typeof DeviceSourcesModel.Type;
 
+const emptyToken = Redacted.make("");
+
+/** The typed token, trimmed, or null when nothing is typed. */
+function typedToken(draft: Draft): Redacted.Redacted<string> | null {
+  const token = Redacted.value(draft.token).trim();
+  return token.length > 0 ? Redacted.make(token) : null;
+}
+
 const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   originalId: null,
   label: "",
@@ -155,7 +165,7 @@ const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   identityFile: "",
   port: "",
   appId: "",
-  token: "",
+  token: emptyToken,
   clearToken: false,
   gatewayUrl: "",
   maxConcurrentSessions: "2",
@@ -192,7 +202,8 @@ const int = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value.trim()
 
 /** The token to save: a new literal, a cleared one, or the value the host already holds. */
 function nextToken(draft: Draft, existing: SettingsSecretValue | undefined): SettingsSecretValue {
-  if (draft.token.trim().length > 0) return draft.token.trim();
+  const typed = typedToken(draft);
+  if (typed !== null) return Redacted.value(typed);
   if (draft.clearToken) return "";
   return existing ?? "";
 }
@@ -249,7 +260,7 @@ function draftProblem(draft: Draft): string {
       // With in-range limits, a draft that still fails has a bad gateway URL.
       return Option.isNone(
         buildSimlock(
-          { ...draft, token: "token", maxLeases: "1", maxLeaseMinutes: "60" },
+          { ...draft, token: Redacted.make("token"), maxLeases: "1", maxLeaseMinutes: "60" },
           "draft",
           undefined,
         ),
@@ -368,6 +379,25 @@ const Field = (
       .attr("placeholder", options.placeholder ?? ""),
   );
 
+const TokenField = (
+  h: H,
+  options: {
+    readonly label: string;
+    readonly value: Redacted.Redacted<string>;
+    readonly placeholder: string;
+  },
+) =>
+  h.label.class("block space-y-1.5 text-sm").children(
+    h.span.children(options.label),
+    Input(h, {
+      value: Redacted.value(options.value),
+      onUpdate: (value) => DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
+    })
+      .attr("type", "password")
+      .attr("spellcheck", "false")
+      .attr("placeholder", options.placeholder),
+  );
+
 const CheckLine = (h: H, check: Check | undefined, m: M) =>
   check === undefined
     ? null
@@ -467,12 +497,10 @@ const DraftEditor = (
                 ),
               ),
             Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
-            Field(h, {
-              field: "token",
+            TokenField(h, {
               label: m(msg("Expo access token")),
               value: draft.token,
               placeholder: m(msg("Optional")),
-              type: "password",
             }),
             h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
               h.span.children(
@@ -571,12 +599,10 @@ const DraftEditor = (
               value: draft.gatewayUrl,
               placeholder: "https://gateway.example.ts.net:4700",
             }),
-            Field(h, {
-              field: "token",
+            TokenField(h, {
               label: m(msg("Agent token")),
               value: draft.token,
               placeholder: m(msg("Optional")),
-              type: "password",
             }),
             h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
               h.span.children(
@@ -1042,8 +1068,10 @@ export const AgentsDeviceSources = Html.component({
       },
       ChangedDraftField: ($, { field, value }) =>
         $.evolve({ draft: (draft) => evolveDraft(draft, { [field]: value }) }),
+      ChangedDraftToken: ($, { value }) =>
+        $.evolve({ draft: (draft) => evolveDraft(draft, { token: value }) }),
       PressedClearToken: ($) =>
-        $.evolve({ draft: (draft) => evolveDraft(draft, { clearToken: true, token: "" }) }),
+        $.evolve({ draft: (draft) => evolveDraft(draft, { clearToken: true, token: emptyToken }) }),
       PressedCancelDraft: ($) => $.evolve({ draft: null }),
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
@@ -1138,7 +1166,7 @@ export const AgentsDeviceSources = Html.component({
       PressedCheckEasAccount: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
-        const token = draft.token.trim();
+        const token = typedToken(draft);
         return $.evolve({
           checks: (checks) => ({
             ...checks,
@@ -1151,8 +1179,8 @@ export const AgentsDeviceSources = Html.component({
           }),
         }).run(
           CheckEasAccount.make({
-            hostId: token.length === 0 && !draft.clearToken ? draft.originalId : null,
-            accessToken: token.length > 0 ? token : null,
+            hostId: token === null && !draft.clearToken ? draft.originalId : null,
+            accessToken: token,
           }).pipe(
             Command.map(({ account, error }) =>
               DeviceSourcesMessage.CompletedCheckEasAccount({ account, error }),
@@ -1192,7 +1220,7 @@ export const AgentsDeviceSources = Html.component({
       PressedCheckSimlockToken: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
-        const token = draft.token.trim();
+        const token = typedToken(draft);
         return $.evolve({
           checks: (checks) => ({
             ...checks,
@@ -1201,8 +1229,8 @@ export const AgentsDeviceSources = Html.component({
         }).run(
           CheckSimlockIdentity.make({
             gatewayUrl: draft.gatewayUrl.trim(),
-            hostId: token.length === 0 && !draft.clearToken ? draft.originalId : null,
-            agentToken: token.length > 0 ? token : null,
+            hostId: token === null && !draft.clearToken ? draft.originalId : null,
+            agentToken: token,
           }).pipe(
             Command.map(({ identity, error }) =>
               DeviceSourcesMessage.CompletedCheckSimlockToken(

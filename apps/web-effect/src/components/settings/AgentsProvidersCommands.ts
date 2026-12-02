@@ -7,6 +7,8 @@ import {
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as EffectRecord from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
@@ -74,8 +76,9 @@ export class RunProviderAuthStep extends Command.Service<RunProviderAuthStep>()(
       flowId: Schema.NullOr(Schema.String),
       interactionId: Schema.NullOr(Schema.String),
       methodId: Schema.NullOr(Schema.String),
-      text: Schema.String,
-      values: Schema.Record(Schema.String, Schema.String),
+      /** The pasted callback URL of a `complete` step, which carries the authorization code. */
+      text: Schema.Redacted(Schema.String),
+      values: Schema.Record(Schema.String, Schema.Redacted(Schema.String)),
     },
     success: AuthOutcome,
     invalidates: () => [AgentsEnvironmentTag],
@@ -90,12 +93,18 @@ export class RunProviderAuthStep extends Command.Service<RunProviderAuthStep>()(
           step === "start"
             ? api.startProviderAuthMethod({ instanceId, methodId })
             : step === "credentials"
-              ? api.respondProviderAuth({ ...flow, response: { type: "credentials", values } })
+              ? api.respondProviderAuth({
+                  ...flow,
+                  response: {
+                    type: "credentials",
+                    values: EffectRecord.map(values, Redacted.value),
+                  },
+                })
               : step === "complete"
                 ? api.completeProviderAuth({
                     instanceId,
                     flowId: flowId ?? "",
-                    callbackUrl: text.trim(),
+                    callbackUrl: Redacted.value(text).trim(),
                   })
                 : api.removeProviderAuthMethod({ instanceId, methodId: methodId ?? "" });
         return authOutcome(effect);
@@ -265,7 +274,7 @@ const TextGeneratorCheck = Schema.Struct({
 export class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
   "settings-agents/CheckTextGenerator",
   {
-    args: { id: ProviderInstanceId, config: TextGeneratorConfig },
+    args: { id: ProviderInstanceId, config: Schema.Redacted(TextGeneratorConfig) },
     success: TextGeneratorCheck,
   },
 ) {
@@ -273,7 +282,7 @@ export class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       return ({ id, config }) =>
-        api.listTextGeneratorModels({ id, refresh: false, config }).pipe(
+        api.listTextGeneratorModels({ id, refresh: false, config: Redacted.value(config) }).pipe(
           Effect.map((models) => ({ modelCount: models.length, error: null })),
           Effect.catch((error) =>
             Effect.succeed({

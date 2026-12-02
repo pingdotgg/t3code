@@ -3,6 +3,7 @@ import { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -18,15 +19,19 @@ export const PairingScreenProps = Schema.Struct({
 });
 export type PairingScreenProps = typeof PairingScreenProps.Type;
 
+const Secret = Schema.Redacted(Schema.String);
+const emptyToken = Redacted.make("");
+
+/** The token is `Redacted`, so the Router never writes this screen's state into history. */
 export const PairingScreenModel = Schema.Struct({
-  token: Schema.String,
+  token: Secret,
   error: Schema.NullOr(Schema.String),
   bootstrapMethods: Schema.Array(Schema.String),
 });
 export type PairingScreenModel = typeof PairingScreenModel.Type;
 
 export const PairingScreenMessage = UiSchema.TaggedEnum({
-  UpdatedToken: { value: Schema.String },
+  UpdatedToken: { value: Secret },
   SubmittedForm: {},
   PressedReload: {},
   SucceededPair: {},
@@ -41,7 +46,7 @@ export const PairingScreenEvents = UiSchema.TaggedEnum({
 export type PairingScreenEvents = typeof PairingScreenEvents.Type;
 
 export class PairServer extends Command.Service<PairServer>()("t3/PairServer", {
-  args: { token: Schema.String },
+  args: { token: Secret },
   success: PairingScreenMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -49,7 +54,7 @@ export class PairServer extends Command.Service<PairServer>()("t3/PairServer", {
       OnboardingApi.OnboardingApi,
       (api) =>
         ({ token }) =>
-          api.pair(token).pipe(
+          api.pair(Redacted.value(token)).pipe(
             Effect.match({
               onSuccess: () => PairingScreenMessage.SucceededPair(),
               onFailure: (error) =>
@@ -144,18 +149,19 @@ export const PairingScreen = Html.component({
   .make({
     init: ($) =>
       $.set({
-        token: "",
+        token: emptyToken,
         error: $.props.initialError ?? null,
         bootstrapMethods: [],
       }).run(FetchPairingAuthInfo.make({})),
     update: {
       UpdatedToken: ($, { value }) => $.evolve({ token: value, error: null }),
       SubmittedForm: ($) =>
-        $.model.token.trim().length === 0
+        Redacted.value($.model.token).trim().length === 0
           ? $.evolve({ error: msg("Enter a pairing token to continue.") })
           : $.evolve({ error: null }).run(PairServer.make({ token: $.model.token })),
       PressedReload: ($) => $.run(ReloadApp.make({})),
-      SucceededPair: ($) => $.evolve({ token: "", error: null }).emit(PairingScreenEvents.Paired()),
+      SucceededPair: ($) =>
+        $.evolve({ token: emptyToken, error: null }).emit(PairingScreenEvents.Paired()),
       FailedPair: ($, { message }) => $.evolve({ error: message }),
       SucceededFetchAuthInfo: ($, { bootstrapMethods }) => $.evolve({ bootstrapMethods }),
     },
@@ -177,9 +183,10 @@ export const PairingScreen = Html.component({
                 .class("text-sm font-medium")
                 .children(m(msg("Pairing token"))),
               Input(h, {
-                value: model.token,
+                value: Redacted.value(model.token),
                 disabled: pairing,
-                onUpdate: (value) => PairingScreenMessage.UpdatedToken({ value }),
+                onUpdate: (value) =>
+                  PairingScreenMessage.UpdatedToken({ value: Redacted.make(value) }),
               })
                 .attr("id", "pairing-token")
                 .attr("autocomplete", "off")

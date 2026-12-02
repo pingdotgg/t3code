@@ -1,4 +1,5 @@
 import { Mount } from "@effect/ui";
+import * as Redacted from "effect/Redacted";
 import type { Html } from "@effect/ui/html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -516,7 +517,9 @@ export const VariablesEditor = (
                       .attr("placeholder", "value")
                       .class(textInput("w-48"))
                       .value(draft.value)
-                      .on("input", ({ value }) => Msg.ChangedNewVariableValue({ value })),
+                      .on("input", ({ value }) =>
+                        Msg.ChangedNewVariableValue({ value: Redacted.make(value) }),
+                      ),
                     Checkbox(h, {
                       key: `new-variable-sensitive:${instanceId}`,
                       checked: draft.sensitive,
@@ -921,7 +924,11 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
                 .class(TEXT_INPUT)
                 .value(values[field.name] ?? "")
                 .on("input", ({ value }) =>
-                  Msg.ChangedCredentialValue({ instanceId, name: field.name, value }),
+                  Msg.ChangedCredentialValue({
+                    instanceId,
+                    name: field.name,
+                    value: Redacted.make(value),
+                  }),
                 ),
             ),
         ),
@@ -950,7 +957,9 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
           .attr("placeholder", "http://localhost:…")
           .class(textInput("flex-1"))
           .value(model.callbackUrl[instanceId] ?? "")
-          .on("input", ({ value }) => Msg.ChangedCallbackUrl({ instanceId, value })),
+          .on("input", ({ value }) =>
+            Msg.ChangedCallbackUrl({ instanceId, value: Redacted.make(value) }),
+          ),
         Button(h, {
           variant: "outline",
           size: "compact",

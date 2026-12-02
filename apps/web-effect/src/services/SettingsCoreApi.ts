@@ -42,6 +42,7 @@ import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -266,7 +267,7 @@ export class SettingsCoreApi extends Context.Service<
     /** Saves (or with null removes) a provider's API key on the environment. */
     readonly setCloudSpeechKey: (
       provider: CloudSpeechProvider,
-      key: string | null,
+      key: Redacted.Redacted<string> | null,
     ) => Effect.Effect<void, SpeechRequestError>;
   }
 >()("@t3tools/web-effect/services/SettingsCoreApi") {}
@@ -840,9 +841,11 @@ const make = Effect.gen(function* () {
     ),
     setCloudSpeechKey: Effect.fn("SettingsCoreApi.setCloudSpeechKey")(function* (
       provider: CloudSpeechProvider,
-      key: string | null,
+      key: Redacted.Redacted<string> | null,
     ) {
-      yield* speechPost(`/api/voice/cloud/${provider}/key`, { key });
+      yield* speechPost(`/api/voice/cloud/${provider}/key`, {
+        key: key === null ? null : Redacted.value(key),
+      });
     }),
     runSpeechAction: Effect.fn("SettingsCoreApi.runSpeechAction")(function* (
       action: CoreSpeechAction,
@@ -1113,7 +1116,7 @@ export const makeMemory = (options?: {
         cloudSpeechModels: Effect.succeed(MEMORY_CLOUD_MODELS),
         setCloudSpeechKey: Effect.fn("SettingsCoreApiMemory.setCloudSpeechKey")(function* (
           provider: CloudSpeechProvider,
-          key: string | null,
+          key: Redacted.Redacted<string> | null,
         ) {
           yield* SubscriptionRef.update(cloudKeys, (keys) => ({
             ...keys,

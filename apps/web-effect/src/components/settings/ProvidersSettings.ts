@@ -11,6 +11,8 @@ import {
 } from "@t3tools/contracts";
 import { CircleArrowUp, Plus, RefreshCw, TriangleAlert } from "lucide";
 import * as Effect from "effect/Effect";
+import * as EffectRecord from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -192,8 +194,8 @@ const authStep = (
     flowId: state?.flowId ?? null,
     interactionId: state?.interactionId ?? null,
     methodId: extra.methodId ?? null,
-    text: extra.text ?? "",
-    values: extra.values ?? {},
+    text: Redacted.make(extra.text ?? ""),
+    values: EffectRecord.map(extra.values ?? {}, (value) => Redacted.make(value)),
   }).pipe(
     Command.map(({ state: next, error }) =>
       Msg.CompletedProviderAuth({ instanceId, state: next, error }),
@@ -701,6 +703,24 @@ const Editor = (
   );
 };
 
+/** Typed secrets never reach history.state, and in-flight flags would wait on nothing after Back. */
+export const restoreProvidersSettings = (
+  model: ProvidersSettingsModel,
+): ProvidersSettingsModel => ({
+  ...model,
+  credentialValues: {},
+  callbackUrl: {},
+  variableDraft: model.variableDraft === null ? null : { ...model.variableDraft, value: "" },
+  nowMs: Date.now(),
+  authPending: null,
+  authWatching: null,
+  installWatching: null,
+  terminalError: {},
+  acpPreparing: null,
+  refreshing: false,
+  updating: [],
+});
+
 const ProvidersSettingsDefinition = Html.component({
   name: "ProvidersSettings",
   props: SettingsSectionProps,
@@ -723,17 +743,7 @@ const ProvidersSettingsDefinition = Html.component({
         model.adding && model.addShowMore ? { query: model.acpQuery } : undefined,
     },
   },
-  restore: (model) => ({
-    ...model,
-    nowMs: Date.now(),
-    authPending: null,
-    authWatching: null,
-    installWatching: null,
-    terminalError: {},
-    acpPreparing: null,
-    refreshing: false,
-    updating: [],
-  }),
+  restore: restoreProvidersSettings,
 });
 
 /** Runs `next` with the row for `instanceId`, or leaves the Model alone when it is gone. */
@@ -1065,7 +1075,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     ChangedNewVariableName: ($, { value }) =>
       $.evolve({ variableDraft: (draft) => (draft === null ? null : { ...draft, name: value }) }),
     ChangedNewVariableValue: ($, { value }) =>
-      $.evolve({ variableDraft: (draft) => (draft === null ? null : { ...draft, value }) }),
+      $.evolve({
+        variableDraft: (draft) =>
+          draft === null ? null : { ...draft, value: Redacted.value(value) },
+      }),
     ToggledNewVariableSensitive: ($) =>
       $.evolve({
         variableDraft: (draft) =>
@@ -1264,7 +1277,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       $.evolve({
         credentialValues: (all) => ({
           ...all,
-          [instanceId]: { ...all[instanceId], [name]: value },
+          [instanceId]: { ...all[instanceId], [name]: Redacted.value(value) },
         }),
       }),
     PressedSubmitCredentials: ($, { instanceId }) =>
@@ -1274,7 +1287,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         }),
       ),
     ChangedCallbackUrl: ($, { instanceId, value }) =>
-      $.evolve({ callbackUrl: (urls) => ({ ...urls, [instanceId]: value }) }),
+      $.evolve({ callbackUrl: (urls) => ({ ...urls, [instanceId]: Redacted.value(value) }) }),
     PressedSubmitCallbackUrl: ($, { instanceId }) =>
       $.evolve({ authPending: instanceId }).run(
         authStep("complete", instanceId, $.model.auth[instanceId], {

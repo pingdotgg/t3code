@@ -16,6 +16,7 @@ import {
   type SecretRequestAnswerInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
@@ -44,8 +45,13 @@ const answerCases = {
   FailedAnswer: { message: Schema.String },
 } as const;
 
+const Secret = Schema.Redacted(Schema.String);
+/** Field name → typed value. The empty key is a request's single unnamed value. */
+const SecretValues = Schema.Record(Schema.String, Secret);
+const emptySecret = Redacted.make("");
+
 const SecretCardMessage = UiSchema.TaggedEnum({
-  UpdatedValue: { key: Schema.String, value: Schema.String },
+  UpdatedValue: { key: Schema.String, value: Secret },
   ToggledReveal: {},
   PressedSave: {},
   PressedDecline: {},
@@ -67,15 +73,16 @@ const LinkCardMessage = UiSchema.TaggedEnum({
   ...answerCases,
 });
 
+/** Saves `values`, or declines with null. The values stay `Redacted` until the request is built. */
 class AnswerSecret extends Command.Service<AnswerSecret>()("t3/thread/AnswerSecret", {
-  args: { input: Schema.Unknown },
+  args: { threadId: ThreadId, turnItemId: TurnItemId, values: Schema.NullOr(SecretValues) },
   success: SecretCardMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ input }) =>
-        api.answerSecret(input as SecretRequestAnswerInput).pipe(
+      return ({ threadId, turnItemId, values }) =>
+        api.answerSecret({ threadId, turnItemId, answer: secretAnswer(values) }).pipe(
           Effect.match({
             onSuccess: () => SecretCardMessage.SucceededAnswer(),
             onFailure: (error) =>
@@ -89,6 +96,17 @@ class AnswerSecret extends Command.Service<AnswerSecret>()("t3/thread/AnswerSecr
         );
     }),
   );
+}
+
+function secretAnswer(values: typeof SecretValues.Type | null): SecretRequestAnswerInput["answer"] {
+  if (values === null) return { type: "decline" };
+  const entries = Object.entries(values).map(
+    ([key, value]) => [key, Redacted.value(value)] as const,
+  );
+  const single = entries.length === 1 ? entries[0] : undefined;
+  return single !== undefined && single[0] === ""
+    ? { type: "save", secret: single[1] }
+    : { type: "save", values: Object.fromEntries(entries) };
 }
 
 class AnswerFeedback extends Command.Service<AnswerFeedback>()("t3/thread/AnswerFeedback", {
@@ -197,12 +215,15 @@ function answered<M>(
     );
 }
 
-/** An agent's request for a secret. The value goes to the server's secret store, never the chat. */
+/**
+ * An agent's request for a secret. The value goes to the server's secret store, never the chat.
+ * The values are `Redacted`, so the Router never writes this card's state into history.
+ */
 export const SecretRequestCard = Html.component({
   name: "SecretRequestCard",
   props: ThreadRow.cases.SecretRequest,
   model: Schema.Struct({
-    values: Schema.Record(Schema.String, Schema.String),
+    values: SecretValues,
     reveal: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
   }),
@@ -215,31 +236,27 @@ export const SecretRequestCard = Html.component({
       UpdatedValue: ($, { key, value }) => $.evolve({ values: (v) => ({ ...v, [key]: value }) }),
       ToggledReveal: ($) => $.evolve({ reveal: (r) => !r }),
       PressedSave: ($) => {
-        const base = {
-          threadId: $.props.threadId,
-          turnItemId: $.props.id,
-        };
         const entries = $.props.inputs.map(
-          (input) => [input.key, ($.model.values[input.key] ?? "").trim()] as const,
+          (input) =>
+            [
+              input.key,
+              Redacted.make(Redacted.value($.model.values[input.key] ?? emptySecret).trim()),
+            ] as const,
         );
-        if (entries.some(([, value]) => value.length === 0)) {
+        if (entries.some(([, value]) => Redacted.value(value).length === 0)) {
           return $.evolve({ error: msg("Fill in every field first.") });
         }
-        const input: SecretRequestAnswerInput =
-          entries.length === 1 && entries[0]![0] === ""
-            ? { ...base, answer: { type: "save", secret: entries[0]![1] } }
-            : { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
-        return $.evolve({ error: null }).run(AnswerSecret.make({ input }));
+        return $.evolve({ error: null }).run(
+          AnswerSecret.make({
+            threadId: $.props.threadId,
+            turnItemId: $.props.id,
+            values: Object.fromEntries(entries),
+          }),
+        );
       },
       PressedDecline: ($) =>
         $.evolve({ error: null }).run(
-          AnswerSecret.make({
-            input: {
-              threadId: $.props.threadId,
-              turnItemId: $.props.id,
-              answer: { type: "decline" },
-            } satisfies SecretRequestAnswerInput,
-          }),
+          AnswerSecret.make({ threadId: $.props.threadId, turnItemId: $.props.id, values: null }),
         ),
       SucceededAnswer: ($) => $.evolve({ values: {} }),
       FailedAnswer: ($, { message }) => $.evolve({ error: message }),
@@ -278,9 +295,13 @@ export const SecretRequestCard = Html.component({
                   row.inputs.length > 1 &&
                     h.span.class("text-muted-foreground").children(input.label),
                   Input(h, {
-                    value: model.values[input.key] ?? "",
+                    value: Redacted.value(model.values[input.key] ?? emptySecret),
                     size: "sm",
-                    onUpdate: (value) => SecretCardMessage.UpdatedValue({ key: input.key, value }),
+                    onUpdate: (value) =>
+                      SecretCardMessage.UpdatedValue({
+                        key: input.key,
+                        value: Redacted.make(value),
+                      }),
                   })
                     .attr("type", input.secret && !model.reveal ? "password" : "text")
                     .attr("autocomplete", "off")

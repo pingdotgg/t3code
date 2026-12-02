@@ -32,11 +32,13 @@ const SshPasswordPromptMessage = UiSchema.TaggedEnum({
   ReceivedPrompt: { request: PromptRequest },
   SettledPrompt: { requestId: Schema.String },
   Ticked: { now: Schema.Number },
-  UpdatedPassword: { value: Schema.String },
+  UpdatedPassword: { value: Schema.Redacted(Schema.String) },
   SubmittedPassword: {},
   PressedCancel: {},
   CompletedRespond: { requestId: Schema.String, error: Schema.NullOr(Schema.String) },
 });
+
+const emptyPassword = Redacted.make("");
 
 const expiredMessage = () => msg("This SSH verification prompt expired. Try connecting again.");
 
@@ -89,7 +91,7 @@ export const SshPasswordPromptDialog = Html.component({
   props: Schema.Struct({}),
   model: Schema.Struct({
     queue: Schema.Array(PromptRequest),
-    password: Schema.String,
+    password: Schema.Redacted(Schema.String),
     responding: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     /** Epoch milliseconds from the clock; 0 until the first tick. */
@@ -100,7 +102,7 @@ export const SshPasswordPromptDialog = Html.component({
   restore: false,
 })
   .make({
-    init: () => ({ queue: [], password: "", responding: false, error: null, now: 0 }),
+    init: () => ({ queue: [], password: emptyPassword, responding: false, error: null, now: 0 }),
     subscriptions: ({ model }) =>
       desktopBridge === undefined
         ? []
@@ -138,7 +140,7 @@ export const SshPasswordPromptDialog = Html.component({
         const current = $.model.queue[0];
         const queue = $.model.queue.filter((request) => request.requestId !== requestId);
         return current?.requestId === requestId
-          ? $.evolve({ queue, password: "", error: null, responding: false })
+          ? $.evolve({ queue, password: emptyPassword, error: null, responding: false })
           : $.evolve({ queue });
       },
       Ticked: ($, { now }) => $.evolve({ now }),
@@ -151,7 +153,7 @@ export const SshPasswordPromptDialog = Html.component({
         return $.evolve({ responding: true, error: null }).run(
           RespondSshPasswordPrompt.make({
             requestId: current.requestId,
-            password: Redacted.make($.model.password),
+            password: $.model.password,
             fallbackError: m(msg("SSH verification prompt failed.")),
           }),
         );
@@ -161,7 +163,7 @@ export const SshPasswordPromptDialog = Html.component({
         if (current === undefined || $.model.responding) return $.model;
         const dismissed = $.evolve({
           queue: (queue) => queue.slice(1),
-          password: "",
+          password: emptyPassword,
           error: null,
         });
         if (isExpired(current, $.model.now)) return dismissed;
@@ -179,7 +181,7 @@ export const SshPasswordPromptDialog = Html.component({
         if (error === null) {
           return $.evolve({
             queue: (queue) => queue.slice(1),
-            password: "",
+            password: emptyPassword,
             error: null,
             responding: false,
           });
@@ -240,9 +242,10 @@ export const SshPasswordPromptDialog = Html.component({
                                 .children(expired ? m(msg("Expired")) : remaining),
                         ),
                       Input(h, {
-                        value: model.password,
+                        value: Redacted.value(model.password),
                         disabled: model.responding || expired,
-                        onUpdate: (value) => SshPasswordPromptMessage.UpdatedPassword({ value }),
+                        onUpdate: (value) =>
+                          SshPasswordPromptMessage.UpdatedPassword({ value: Redacted.make(value) }),
                       })
                         .attr("type", "password")
                         .attr("name", "ssh-password")

@@ -19,6 +19,7 @@ import { Check, Info, Server } from "lucide";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
+import * as Redacted from "effect/Redacted";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";
@@ -69,7 +70,8 @@ const UsageSourceDraft = Schema.Struct({
   kind: Schema.Literals(["cliproxy", "http"]),
   url: Schema.String,
   label: Schema.String,
-  key: Schema.String,
+  /** `Redacted`, so the Router never writes this section's state into history. */
+  key: Schema.Redacted(Schema.String),
 });
 type UsageSourceDraft = typeof UsageSourceDraft.Type;
 
@@ -77,7 +79,7 @@ const UsageSourcesMessage = UiSchema.TaggedEnum({
   PressedAddSource: { kind: Schema.Literals(["cliproxy", "http"]) },
   ChangedDraftUrl: { value: Schema.String },
   ChangedDraftLabel: { value: Schema.String },
-  ChangedDraftKey: { value: Schema.String },
+  ChangedDraftKey: { value: Schema.Redacted(Schema.String) },
   PressedCancelDraft: {},
   PressedSaveDraft: {},
   ToggledSource: { id: UsageLimitSourceId, enabled: Schema.Boolean },
@@ -114,7 +116,7 @@ function usageSourceId(
 /** apps/web's AddUsageLimitSourceDialog check: an HTTP source needs a credential-free http(s) URL. */
 function canSaveUsageDraft(draft: UsageSourceDraft): boolean {
   const url = draft.url.trim();
-  if (draft.kind === "cliproxy") return url.length > 0 && draft.key.trim() !== "";
+  if (draft.kind === "cliproxy") return url.length > 0 && Redacted.value(draft.key).trim() !== "";
   const endpoint = URL.parse(url);
   return (
     endpoint !== null &&
@@ -150,7 +152,8 @@ export const UsageSourcesSettings = Html.component({
 }).make({
   init: () => ({ draft: null, removing: null, error: null }),
   update: {
-    PressedAddSource: ($, { kind }) => $.evolve({ draft: { kind, url: "", label: "", key: "" } }),
+    PressedAddSource: ($, { kind }) =>
+      $.evolve({ draft: { kind, url: "", label: "", key: Redacted.make("") } }),
     ChangedDraftUrl: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, url: value }) }),
     ChangedDraftLabel: ($, { value }) =>
@@ -171,7 +174,7 @@ export const UsageSourcesSettings = Html.component({
               kind: draft.kind,
               url,
               ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
-              managementKey: draft.key.trim(),
+              managementKey: Redacted.value(draft.key).trim(),
               enabled: true,
             },
           },
@@ -329,10 +332,11 @@ const UsageSourceDialog = (
                 }),
                 DialogField(h, {
                   label: http ? m(msg("Bearer token (optional)")) : m(msg("Management key")),
-                  value: draft.key,
+                  value: Redacted.value(draft.key),
                   placeholder: m(msg("Not set")),
                   type: "password",
-                  onInput: (value) => UsageSourcesMessage.ChangedDraftKey({ value }),
+                  onInput: (value) =>
+                    UsageSourcesMessage.ChangedDraftKey({ value: Redacted.make(value) }),
                 }),
                 DialogField(h, {
                   label: m(msg("Label (optional)")),
@@ -442,15 +446,16 @@ const TextGeneratorsMessage = UiSchema.TaggedEnum({
   PressedEdit: { id: ProviderInstanceId },
   ChangedPreset: { preset: Schema.String },
   ChangedDraftField: {
-    field: Schema.Literals(["baseUrl", "label", "apiKey"]),
+    field: Schema.Literals(["baseUrl", "label"]),
     value: Schema.String,
   },
+  ChangedDraftApiKey: { value: Schema.Redacted(Schema.String) },
   ChangedWizardStep: { step: Schema.Number },
   PressedCancelDraft: {},
   PressedConnect: {},
   CompletedCheck: {
     id: ProviderInstanceId,
-    config: TextGeneratorConfig,
+    config: Schema.Redacted(TextGeneratorConfig),
     modelCount: Schema.Number,
     error: Schema.NullOr(Schema.String),
   },
@@ -558,15 +563,27 @@ const newDraft = (
   modelCount: 0,
 });
 
+export const TextGeneratorsModel = Schema.Struct({
+  draft: Schema.NullOr(GeneratorDraft),
+  removing: Schema.NullOr(ProviderInstanceId),
+  showingModels: Schema.NullOr(ProviderInstanceId),
+  error: Schema.NullOr(Schema.String),
+});
+type TextGeneratorsModel = typeof TextGeneratorsModel.Type;
+
+/**
+ * The typed key stays a plain string so Back still restores `savedId`; it is cleared here so it
+ * never reaches history.state. `checking` would wait on a request that isn't running.
+ */
+export const restoreTextGenerators = (model: TextGeneratorsModel): TextGeneratorsModel => ({
+  ...model,
+  draft: model.draft === null ? null : { ...model.draft, apiKey: "", checking: false },
+});
+
 export const TextGeneratorsSettings = Html.component({
   name: "TextGeneratorsSettings",
   props: Schema.Struct({ environmentId: Schema.NullOr(EnvironmentId) }),
-  model: Schema.Struct({
-    draft: Schema.NullOr(GeneratorDraft),
-    removing: Schema.NullOr(ProviderInstanceId),
-    showingModels: Schema.NullOr(ProviderInstanceId),
-    error: Schema.NullOr(Schema.String),
-  }),
+  model: TextGeneratorsModel,
   message: TextGeneratorsMessage,
   reads: { i18n: I18n },
   queries: {
@@ -587,6 +604,7 @@ export const TextGeneratorsSettings = Html.component({
         })),
     },
   },
+  restore: restoreTextGenerators,
 }).make({
   init: () => ({ draft: null, removing: null, showingModels: null, error: null }),
   update: {
@@ -631,6 +649,13 @@ export const TextGeneratorsSettings = Html.component({
             ? draft
             : { ...draft, [field]: value, ...(field === "label" ? {} : { checkError: null }) },
       }),
+    ChangedDraftApiKey: ($, { value }) =>
+      $.evolve({
+        draft: (draft) =>
+          draft === null || draft.checking
+            ? draft
+            : { ...draft, apiKey: Redacted.value(value), checkError: null },
+      }),
     ChangedWizardStep: ($, { step }) =>
       $.evolve({
         draft: (draft) =>
@@ -647,8 +672,9 @@ export const TextGeneratorsSettings = Html.component({
         return $.model;
       const existing =
         draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
-      const config = draftConfig(draft, existing);
-      if (config === null) return $.model;
+      const plain = draftConfig(draft, existing);
+      if (plain === null) return $.model;
+      const config = Redacted.make(plain);
       const id = draft.savedId ?? nextGeneratorId(draft.preset, settings, environment);
       return $.evolve({ draft: { ...draft, checking: true, checkError: null } }).run(
         CheckTextGenerator.make({ id, config }).pipe(
@@ -665,7 +691,7 @@ export const TextGeneratorsSettings = Html.component({
         return $.evolve({ draft: { ...draft, checking: false, checkError: error } });
       return $.evolve({
         draft: { ...draft, checking: false, savedId: id, modelCount, step: 1 },
-      }).run(saveGenerators({ textGenerators: { [id]: config } }));
+      }).run(saveGenerators({ textGenerators: { [id]: Redacted.value(config) } }));
     },
     ToggledGenerator: ($, { id, enabled }) => {
       const config = settingsOf($.queries.settings)?.textGenerators[id];
@@ -1047,7 +1073,7 @@ const GeneratorWizard = (
                       disabled: draft.checking,
                       autofocus: existing === undefined && preset.id !== "custom",
                       onInput: (value) =>
-                        TextGeneratorsMessage.ChangedDraftField({ field: "apiKey", value }),
+                        TextGeneratorsMessage.ChangedDraftApiKey({ value: Redacted.make(value) }),
                     }),
                     DialogField(h, {
                       label: m(msg("Name (optional)")),

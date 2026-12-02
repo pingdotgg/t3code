@@ -39,7 +39,9 @@ export const ProvidersSettingsModel = Schema.Struct({
   authMethod: Schema.Record(ProviderInstanceId, Schema.String),
   /** Why the sign-in terminal of this instance stopped working. */
   terminalError: Schema.Record(ProviderInstanceId, Schema.Literals(["load", "respond"])),
+  /** Typed sign-in secrets. Plain here so the page still restores; `restore` clears them. */
   credentialValues: Schema.Record(ProviderInstanceId, Schema.Record(Schema.String, Schema.String)),
+  /** A pasted OAuth callback URL, which carries the authorization code; `restore` clears it. */
   callbackUrl: Schema.Record(ProviderInstanceId, Schema.String),
   install: Schema.Record(ProviderInstanceId, AgentsInstallState),
   installWatching: Schema.NullOr(ProviderInstanceId),
@@ -117,7 +119,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedRemoveVariable: { ...Instance, index: Schema.Number },
   PressedAddVariable: Instance,
   ChangedNewVariableName: { value: Schema.String },
-  ChangedNewVariableValue: { value: Schema.String },
+  ChangedNewVariableValue: { value: Schema.Redacted(Schema.String) },
   ToggledNewVariableSensitive: {},
   PressedSaveNewVariable: {},
   PressedCancelNewVariable: {},
@@ -146,9 +148,13 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedAuthMethod: { ...Instance, methodId: Schema.String },
   PressedRemoveAuthMethod: { ...Instance, methodId: Schema.String },
   FailedAuthTerminal: { ...Instance, reason: Schema.Literals(["load", "respond"]) },
-  ChangedCredentialValue: { ...Instance, name: Schema.String, value: Schema.String },
+  ChangedCredentialValue: {
+    ...Instance,
+    name: Schema.String,
+    value: Schema.Redacted(Schema.String),
+  },
   PressedSubmitCredentials: Instance,
-  ChangedCallbackUrl: { ...Instance, value: Schema.String },
+  ChangedCallbackUrl: { ...Instance, value: Schema.Redacted(Schema.String) },
   PressedSubmitCallbackUrl: Instance,
   CompletedProviderAuth: {
     ...Instance,

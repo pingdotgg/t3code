@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { ArrowDown, ArrowUp, GripVertical, KeyRound, X } from "lucide";
@@ -109,7 +110,7 @@ const CloudVoiceDialogMessage = UiSchema.TaggedEnum({
   CompletedLoadCloudModels: { models: Schema.Array(CloudSpeechModel) },
   FailedLoadCloudModels: {},
   PressedRetryCloudModels: {},
-  UpdatedKeyDraft: { value: Schema.String },
+  UpdatedKeyDraft: { value: Schema.Redacted(Schema.String) },
   RequestedOpenModels: {},
   RequestedCloseModels: {},
   UpdatedModelQuery: { value: Schema.String },
@@ -178,7 +179,7 @@ class LoadCloudModels extends Command.Service<LoadCloudModels>()(
 class SaveCloudVoice extends Command.Service<SaveCloudVoice>()("t3/settingsCore/SaveCloudVoice", {
   args: {
     provider: CloudSpeechProvider,
-    key: Schema.optional(Schema.NullOr(Schema.String)),
+    key: Schema.optional(Schema.NullOr(Schema.Redacted(Schema.String))),
     enable: Schema.NullOr(CoreDevicePreferencesPatch),
   },
   success: CloudVoiceDialogMessage,
@@ -209,7 +210,8 @@ const CloudVoiceDialog = Html.component({
     keysFailed: Schema.Boolean,
     models: Schema.NullOr(Schema.Array(CloudSpeechModel)),
     modelsFailed: Schema.Boolean,
-    draft: Schema.String,
+    /** `Redacted`, so the Router never writes this dialog's state into history. */
+    draft: Schema.Redacted(Schema.String),
     model: Schema.String,
     modelQuery: Schema.String,
     modelsOpen: Schema.Boolean,
@@ -228,7 +230,7 @@ const CloudVoiceDialog = Html.component({
         keysFailed: false,
         models: null,
         modelsFailed: false,
-        draft: "",
+        draft: Redacted.make(""),
         model: $.props.active ? ($.props.currentModel ?? "") : "",
         modelQuery: "",
         modelsOpen: false,
@@ -304,9 +306,10 @@ const CloudVoiceDialog = Html.component({
         m(msg`Ask an administrator on ${{ environment }} to add an API key.`),
       );
       const keyInput = Input(h, {
-        value: model.draft,
+        value: Redacted.value(model.draft),
         disabled: model.busy,
-        onUpdate: (value) => CloudVoiceDialogMessage.UpdatedKeyDraft({ value }),
+        onUpdate: (value) =>
+          CloudVoiceDialogMessage.UpdatedKeyDraft({ value: Redacted.make(value) }),
       })
         .attr("id", "voice-cloud-key")
         .attr("type", "password")
@@ -333,7 +336,7 @@ const CloudVoiceDialog = Html.component({
         h.p
           .class("text-sm text-muted-foreground")
           .children(
-            model.draft.trim() && state.credential === undefined
+            state.typed && state.credential === undefined
               ? m(msg("Enter an API key, not a URL or secret reference."))
               : active && !routed
                 ? m(msg("Updating the key keeps dictation enabled."))
@@ -736,15 +739,15 @@ const CleanupModelControl = Html.component({
 type CloudDialogModel = {
   readonly keys: CloudSpeechKeys | null;
   readonly models: ReadonlyArray<CloudSpeechModel> | null;
-  readonly draft: string;
+  readonly draft: Redacted.Redacted<string>;
   readonly model: string;
 };
 
 function cloudDialogState(props: typeof CloudVoiceDialogProps.Type, model: CloudDialogModel) {
   const routed = props.provider === "openrouter";
   const saved = model.keys === null ? undefined : model.keys[props.provider];
-  const trimmed = model.draft.trim();
-  const credential = isApiKey(trimmed) ? trimmed : undefined;
+  const trimmed = Redacted.value(model.draft).trim();
+  const credential = isApiKey(trimmed) ? Redacted.make(trimmed) : undefined;
   const keyChanged = credential !== undefined;
   const modelChosen =
     isModelId(model.model) && (model.models?.some((entry) => entry.id === model.model) ?? false);
@@ -753,6 +756,7 @@ function cloudDialogState(props: typeof CloudVoiceDialogProps.Type, model: Cloud
   return {
     routed,
     saved,
+    typed: trimmed.length > 0,
     credential,
     keyChanged,
     modelChanged,

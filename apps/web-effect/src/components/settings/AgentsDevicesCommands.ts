@@ -92,7 +92,10 @@ export class TestSshDeviceHost extends Command.Service<TestSshDeviceHost>()(
 export class CheckEasAccount extends Command.Service<CheckEasAccount>()(
   "settings-agents/CheckEasAccount",
   {
-    args: { hostId: Schema.NullOr(Schema.String), accessToken: Schema.NullOr(Schema.String) },
+    args: {
+      hostId: Schema.NullOr(Schema.String),
+      accessToken: Schema.NullOr(Schema.Redacted(Schema.String)),
+    },
     success: Schema.Struct({
       account: Schema.NullOr(AgentsEasAccount),
       error: Schema.NullOr(Schema.String),
@@ -127,7 +130,7 @@ export class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>(
     args: {
       gatewayUrl: Schema.String,
       hostId: Schema.NullOr(Schema.String),
-      agentToken: Schema.NullOr(Schema.String),
+      agentToken: Schema.NullOr(Schema.Redacted(Schema.String)),
     },
     success: Schema.Struct({
       identity: Schema.NullOr(AgentsSimlockIdentity),

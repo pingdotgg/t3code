@@ -1,5 +1,6 @@
 import { WS_METHODS, type SshDeviceHostConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
@@ -82,12 +83,12 @@ export interface AgentsDevicesApi {
   >;
   readonly checkEasAccount: (input: {
     readonly hostId?: string;
-    readonly accessToken?: string;
+    readonly accessToken?: Redacted.Redacted<string>;
   }) => Effect.Effect<AgentsEasAccount, AgentsDevicesRequestError | AgentsConnectionError>;
   readonly checkSimlockIdentity: (input: {
     readonly gatewayUrl: string;
     readonly hostId?: string;
-    readonly agentToken?: string;
+    readonly agentToken?: Redacted.Redacted<string>;
   }) => Effect.Effect<AgentsSimlockIdentity, AgentsDevicesRequestError | AgentsConnectionError>;
   readonly retryDeviceHost: (
     hostId: string,
@@ -148,7 +149,11 @@ export const make = Effect.gen(function* () {
     }),
     checkEasAccount: Effect.fn("SettingsAgentsApi.checkEasAccount")(function* (input) {
       const client = yield* getClient;
-      return yield* client[WS_METHODS.deviceEasAccount](input).pipe(
+      const { accessToken, ...rest } = input;
+      return yield* client[WS_METHODS.deviceEasAccount]({
+        ...rest,
+        ...(accessToken === undefined ? {} : { accessToken: Redacted.value(accessToken) }),
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new AgentsDevicesRequestError({
@@ -161,7 +166,11 @@ export const make = Effect.gen(function* () {
     }),
     checkSimlockIdentity: Effect.fn("SettingsAgentsApi.checkSimlockIdentity")(function* (input) {
       const client = yield* getClient;
-      return yield* client[WS_METHODS.deviceSimlockIdentity](input).pipe(
+      const { agentToken, ...rest } = input;
+      return yield* client[WS_METHODS.deviceSimlockIdentity]({
+        ...rest,
+        ...(agentToken === undefined ? {} : { agentToken: Redacted.value(agentToken) }),
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new AgentsDevicesRequestError({
