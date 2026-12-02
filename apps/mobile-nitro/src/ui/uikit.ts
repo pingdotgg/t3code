@@ -213,6 +213,18 @@ export function setAndroidNavigationStyle(style: string): void {
   native.setAndroidNavigationStyle(style);
 }
 
+/** See T3UIKit.chromePosture. */
+export function getChromePosture(): string {
+  native ??= new T3UIKit();
+  return native.chromePosture();
+}
+
+/** See T3UIKit.setOnChromePostureChanged. */
+export function setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void {
+  native ??= new T3UIKit();
+  native.setOnChromePostureChanged(listener);
+}
+
 /** A native alert with Cancel and `actionTitle`; resolves whether the action was chosen. */
 export function confirmAction(input: {
   readonly title: string;

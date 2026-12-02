@@ -274,6 +274,15 @@ export declare class T3UIKit extends HybridObject {
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
 
-  /** Android-only: switches the bottom navigation bar between `"one-ui"` (floating) and `"material"` (docked). */
+  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,
+   * or `"duo-unfolded-landscape"`. Android always reports `"phone"`.
+   */
+  chromePosture(): string;
+
+  /** Subscribes to iOS chrome posture changes (folding/unfolding or rotating an iPhone Duo). */
+  setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void;
 }

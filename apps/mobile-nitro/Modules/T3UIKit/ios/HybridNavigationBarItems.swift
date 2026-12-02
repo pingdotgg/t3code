@@ -128,6 +128,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private var actionButtons: [UIBarButtonItem] = []
   private var appliedActionKey: String?
   private var appliedHasMenu = false
+  private var appliedGroupedTrailing = false
+  private var ownsBottomSearchToolbar = false
+  private var keyboardVisible = false
+  private var keyboardDismissItems: [UIBarButtonItem] = []
 
   private var composeButton: UIBarButtonItem?
   private var splitDetailComposeButton: UIBarButtonItem?
@@ -137,11 +141,29 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     isHidden = true
     isUserInteractionEnabled = false
     NotificationCenter.default.addObserver(
-      self, selector: #selector(railComposeChanged), name: RailCompose.changed, object: nil)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(railComposeChanged), name: SplitDetailCompose.changed, object: nil)
+      self, selector: #selector(railComposeChanged), name: WorkspaceComposeAction.changed, object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(railComposeChanged), name: ComposeTab.splitLayoutChanged, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(railComposeChanged), name: ComposeTab.chromePostureChanged, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleKeyboardFrameChange(_:)),
+      name: UIResponder.keyboardWillShowNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleKeyboardFrameChange(_:)),
+      name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleKeyboardWillHide),
+      name: UIResponder.keyboardWillHideNotification, object: nil)
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+        (view: NavigationBarItemsView, _: UITraitCollection) in
+        view.dirty = true
+        view.applyIfNeeded()
+      }
+    }
+    #endif
   }
 
   deinit {
@@ -149,6 +171,28 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   @objc private func railComposeChanged() {
+    dirty = true
+    applyIfNeeded()
+  }
+
+  @objc private func handleKeyboardFrameChange(_ notification: Notification) {
+    guard let window,
+      let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+    else { return }
+    // Hardware keyboards on Simulator / iPad emit a tiny (<80 pt) shortcut bar; only show the
+    // Duo rail keyboard-dismiss button when an actual software keyboard overlaps the window.
+    let converted = window.convert(endFrame, from: nil)
+    let overlap = max(0, window.bounds.maxY - converted.minY)
+    let nextVisible = endFrame.height > 80 && overlap > 80
+    guard nextVisible != keyboardVisible else { return }
+    keyboardVisible = nextVisible
+    dirty = true
+    applyIfNeeded()
+  }
+
+  @objc private func handleKeyboardWillHide() {
+    guard keyboardVisible else { return }
+    keyboardVisible = false
     dirty = true
     applyIfNeeded()
   }
@@ -179,11 +223,21 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   /// The navigation item this view last configured, so it can take its items back out when the
   /// screen swaps it for another (e.g. the forge tab switching between PRs and issues).
   private weak var configuredItem: UINavigationItem?
+  private weak var configuredController: UIViewController?
 
   private func removeItems() {
-    guard let item = configuredItem else { return }
+    if ownsBottomSearchToolbar, let controller = configuredController {
+      controller.toolbarItems = nil
+      controller.navigationController?.setToolbarHidden(true, animated: false)
+      ownsBottomSearchToolbar = false
+    }
+    guard let item = configuredItem else {
+      configuredController = nil
+      return
+    }
     let mine: [UIBarButtonItem] =
       actionButtons
+      + keyboardDismissItems
       + [filterButton, composeButton, splitDetailComposeButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
@@ -201,12 +255,15 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       item.subtitle = nil
     }
     actionButtons = []
+    keyboardDismissItems = []
     appliedActionKey = nil
     appliedHasMenu = false
+    appliedGroupedTrailing = false
     filterButton = nil
     composeButton = nil
     splitDetailComposeButton = nil
     configuredItem = nil
+    configuredController = nil
     dirty = true
   }
 
@@ -261,7 +318,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     #if canImport(UIKit, _version: 9127.0.85)
     guard #available(iOS 27.0, *) else { return }
     var configuration = item.navigationBarMinimization
-    switch baseMinimization {
+    // Matches apps/mobile's V5StackHeader: Duo resolves `automatic` to minimize on scroll, so the
+    // tall unfolded portrait display opts out while short folded/landscape poses keep opt-ins.
+    let posture = ComposeTab.currentPosture()
+    let effective = posture == "duo-unfolded-portrait" ? "never" : baseMinimization
+    switch effective {
     case "never": configuration.minimizationBehavior = .never
     case "scrollUp": configuration.minimizationBehavior = .onScrollUp
     default: configuration.minimizationBehavior = .automatic
@@ -351,6 +412,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let item = controller.navigationItem
     let itemChanged = configuredItem !== item
     configuredItem = item
+    configuredController = controller
 
     if #available(iOS 26.0, *) {
       let desiredStyle: UINavigationItem.ItemStyle = prefersStandardItemStyle ? .navigator : .editor
@@ -365,20 +427,69 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
     let columnInfo = splitColumn(for: controller)
     let inInspector = columnInfo?.column == .inspector
+    let isPresentedModal =
+      controller.presentingViewController != nil
+      || controller.navigationController?.presentingViewController != nil
+    let posture = ComposeTab.currentPosture()
+    let duoBottomSearch =
+      posture == "duo-unfolded-landscape" && columnInfo?.column == .primary && !inInspector
 
     if let searchPlaceholder {
-      let search = searchController ?? makeSearchController()
-      search.searchBar.placeholder = searchPlaceholder
-      if item.searchController !== search { item.searchController = search }
+      var search = searchController ?? makeSearchController()
       item.hidesSearchBarWhenScrolling = false
       if #available(iOS 26.0, *) {
-        item.searchBarPlacementAllowsToolbarIntegration = true
-        // Matches apps/mobile's FilesBrowserHeader: inspector search uses automatic placement
-        // so the top-right inspector-close button stays cleanly separated at the trailing edge.
-        item.preferredSearchBarPlacement = inInspector ? .automatic : .integratedButton
+        let prevPlacement = item.preferredSearchBarPlacement
+        let prevAllowsToolbar = item.searchBarPlacementAllowsToolbarIntegration
+        let duoTopSearchButton =
+          (posture == "duo-unfolded-portrait" && columnInfo?.column == .primary)
+          || posture == "duo-folded"
+        if inInspector {
+          item.searchBarPlacementAllowsToolbarIntegration = true
+          // Matches apps/mobile's FilesBrowserHeader: inspector search uses automatic placement
+          // so the top-right inspector-close button stays cleanly separated at the trailing edge.
+          item.preferredSearchBarPlacement = .automatic
+          clearBottomSearchToolbar(for: controller)
+        } else if duoBottomSearch {
+          // Matches apps/mobile's WorkspaceToolbar on Duo unfolded landscape: search lives in the
+          // sidebar's bottom toolbar so the sidebar header stays clear.
+          item.searchBarPlacementAllowsToolbarIntegration = true
+          item.preferredSearchBarPlacement = .integrated
+          let searchSlot = item.searchBarPlacementBarButtonItem
+          if controller.toolbarItems?.contains(searchSlot) != true {
+            controller.toolbarItems = [searchSlot]
+          }
+          controller.navigationController?.setToolbarHidden(false, animated: false)
+          ownsBottomSearchToolbar = true
+        } else if duoTopSearchButton {
+          // Matches apps/mobile's WorkspaceToolbar on Duo unfolded portrait & Duo folded:
+          // disable toolbar integration so the magnifying glass stays in the top bar.
+          item.searchBarPlacementAllowsToolbarIntegration = false
+          item.preferredSearchBarPlacement = .integratedButton
+          clearBottomSearchToolbar(for: controller)
+        } else {
+          item.searchBarPlacementAllowsToolbarIntegration = true
+          item.preferredSearchBarPlacement = .integratedButton
+          clearBottomSearchToolbar(for: controller)
+        }
+        // UIKit caches toolbar-slot binding on UISearchController across fold/rotation placement
+        // transitions; rebuild the search controller when leaving .integrated toolbar mode.
+        if item.searchController === search,
+          prevPlacement != item.preferredSearchBarPlacement
+            || prevAllowsToolbar != item.searchBarPlacementAllowsToolbarIntegration
+        {
+          let text = search.searchBar.text
+          search = makeSearchController()
+          search.searchBar.text = text
+          item.searchController = nil
+        }
       }
-    } else if item.searchController === searchController {
-      item.searchController = nil
+      search.searchBar.placeholder = searchPlaceholder
+      if item.searchController !== search { item.searchController = search }
+    } else {
+      if item.searchController === searchController {
+        item.searchController = nil
+      }
+      clearBottomSearchToolbar(for: controller)
     }
 
     applyTitle(item)
@@ -388,53 +499,71 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     // Action buttons sit right of the filter button, in their given order.
     // Inline menu buttons are encoded via action id "__menu__:<menuId>" paired with menuItems
     // prefixed "__menu__:<menuId>:". Unprefixed menuItems render a trailing ellipsis menu.
+    // On iPhone Duo, UIKit's vertical rail never overflows and slides extra tools under the tabs,
+    // so >1 trailing tools collapse into a single "More actions" menu (matching apps/mobile's AppBar).
     let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
     let hasOverflowMenu = !unprefixedMenuItems.isEmpty
+    let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
+    let groupTrailing =
+      ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
     let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
     let buttonsChanged =
-      appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu || itemChanged
+      appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
+      || appliedGroupedTrailing != groupTrailing || itemChanged
     if buttonsChanged {
       appliedActionKey = actionKey
       appliedHasMenu = hasOverflowMenu
+      appliedGroupedTrailing = groupTrailing
       let others = (item.rightBarButtonItems ?? []).filter { button in
         !actionButtons.contains { $0 === button }
       }
-      actionButtons = actions.map { action in
-        let button: UIBarButtonItem
-        if action.id.hasPrefix("__menu__:") {
-          let menuKey = action.id
-          let menuTitle = action.title
-          let deferred = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-              completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
-            }
-          ])
-          button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
-        } else {
-          button = UIBarButtonItem(
-            image: UIImage(systemName: action.systemImage),
-            primaryAction: UIAction(title: action.title) { [weak self] _ in
-              self?.onActionSelected?.callAndForget(action.id)
-            })
-        }
-        button.accessibilityLabel = action.title
-        if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
-          button.sharesBackground = false
-        }
-        return button
-      }
-      if hasOverflowMenu {
+      if groupTrailing {
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
-            completion(self?.moreMenuElements() ?? [])
+            completion(self?.groupedDuoMenuElements() ?? [])
           }
         ])
         let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = menuTitle ?? "More"
-        actionButtons.append(button)
+        button.accessibilityLabel = "More actions"
+        actionButtons = [button]
+      } else {
+        actionButtons = actions.map { action in
+          let button: UIBarButtonItem
+          if action.id.hasPrefix("__menu__:") {
+            let menuKey = action.id
+            let menuTitle = action.title
+            let deferred = UIMenu(children: [
+              UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
+              }
+            ])
+            button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
+          } else {
+            button = UIBarButtonItem(
+              image: UIImage(systemName: action.systemImage),
+              primaryAction: UIAction(title: action.title) { [weak self] _ in
+                self?.onActionSelected?.callAndForget(action.id)
+              })
+          }
+          button.accessibilityLabel = action.title
+          if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
+            button.sharesBackground = false
+          }
+          return button
+        }
+        if hasOverflowMenu {
+          let deferred = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+              completion(self?.moreMenuElements() ?? [])
+            }
+          ])
+          let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
+          button.accessibilityLabel = menuTitle ?? "More"
+          actionButtons.append(button)
+        }
       }
       item.rightBarButtonItems = actionButtons.reversed() + others
-    } else if hasOverflowMenu, let menuButton = actionButtons.last {
+    } else if !groupTrailing, hasOverflowMenu, let menuButton = actionButtons.last {
       let nextLabel = menuTitle ?? "More"
       if menuButton.accessibilityLabel != nextLabel {
         menuButton.accessibilityLabel = nextLabel
@@ -455,28 +584,59 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
               completion(self?.filterMenuElements() ?? [])
             }
           ]))
+      #if canImport(UIKit, _version: 9127.0.85)
+      if #available(iOS 27.1, *), columnInfo?.column == .primary {
+        button.axisBehavior = .horizontalOnly
+      }
+      #endif
       filterButton = button
       if item.rightBarButtonItems?.contains(button) != true {
         item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
       }
     }
-    applyCompose(item, controller: controller, columnInfo: columnInfo)
+    applyCompose(
+      item, controller: controller, columnInfo: columnInfo, posture: posture,
+      inInspector: inInspector, isPresentedModal: isPresentedModal)
+    applyKeyboardDismiss(
+      item, controller: controller, columnInfo: columnInfo, inInspector: inInspector,
+      isPresentedModal: isPresentedModal)
   }
 
-  /// Duo rail: compose sits in the Chats list's right bar.
-  /// iPad Split View: compose sits in the detail column's leading bar beside the sidebar toggle
-  /// (matching apps/mobile's ThreadHeader + AppBar).
+  private func clearBottomSearchToolbar(for controller: UIViewController) {
+    guard ownsBottomSearchToolbar else { return }
+    ownsBottomSearchToolbar = false
+    controller.toolbarItems = nil
+    controller.navigationController?.setToolbarHidden(true, animated: false)
+  }
+
+  /// Places compose per device posture, matching apps/mobile:
+  /// - Duo folded: Chats root's trailing bar (UIKit lifts it into the vertical rail); never on pushed threads.
+  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail); never in sidebar.
+  /// - iPad Split View: detail column's leading bar beside the sidebar toggle.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
-    columnInfo: (split: UISplitViewController, column: SplitColumnKind)?
+    columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
+    posture: String, inInspector: Bool, isPresentedModal: Bool
   ) {
+    let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
+    let isUnfoldedDuo = posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait"
+    let wantsTrailingCompose =
+      railCompose
+      && WorkspaceComposeAction.action != nil
+      && !inInspector
+      && !isPresentedModal
+      && ((posture == "duo-folded" && isRootOfColumn)
+        || (isUnfoldedDuo
+          && columnInfo?.column == .secondary
+          && columnInfo?.split.isCollapsed == false
+          && isRootOfColumn))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
-    if railCompose, let action = RailCompose.action {
+    if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
       let button =
         composeButton
         ?? UIBarButtonItem(
           image: UIImage(systemName: action.systemImage),
-          primaryAction: UIAction(title: action.title) { _ in RailCompose.action?.run() })
+          primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
       button.accessibilityLabel = action.title
       if #available(iOS 26.0, *) { button.sharesBackground = false }
       composeButton = button
@@ -488,18 +648,20 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
     let wantsSplitDetailCompose =
       railCompose
-      && RailCompose.action == nil
-      && SplitDetailCompose.action != nil
+      && WorkspaceComposeAction.action != nil
+      && posture == "pad"
+      && !inInspector
+      && !isPresentedModal
       && columnInfo?.column == .secondary
       && columnInfo?.split.isCollapsed == false
-      && controller.navigationController?.viewControllers.first === controller
+      && isRootOfColumn
     let withoutLeft = (item.leftBarButtonItems ?? []).filter { $0 !== splitDetailComposeButton }
-    if wantsSplitDetailCompose, let action = SplitDetailCompose.action {
+    if wantsSplitDetailCompose, let action = WorkspaceComposeAction.action {
       let button =
         splitDetailComposeButton
         ?? UIBarButtonItem(
           image: UIImage(systemName: action.systemImage),
-          primaryAction: UIAction(title: action.title) { _ in SplitDetailCompose.action?.run() })
+          primaryAction: UIAction(title: action.title) { _ in WorkspaceComposeAction.action?.run() })
       button.accessibilityLabel = action.title
       if #available(iOS 26.0, *) { button.sharesBackground = false }
       splitDetailComposeButton = button
@@ -511,6 +673,43 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     } else {
       if splitDetailComposeButton != nil { item.leftBarButtonItems = withoutLeft }
       splitDetailComposeButton = nil
+    }
+  }
+
+  /// Matches apps/mobile's V5StackHeader: the Duo vertical bar has no keyboard accessory row, so
+  /// it carries its own high-priority keyboard dismiss button while the keyboard is visible.
+  private func applyKeyboardDismiss(
+    _ item: UINavigationItem, controller: UIViewController,
+    columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
+    inInspector: Bool, isPresentedModal: Bool
+  ) {
+    let hasRail = ComposeTab.hasVerticalRail()
+    let rootCompact = ComposeTab.rootTraitCollection()?.horizontalSizeClass == .compact
+    let wantsDismiss =
+      keyboardVisible && hasRail && !inInspector && !isPresentedModal
+      && (columnInfo?.column != .primary || rootCompact)
+    let withoutDismiss = (item.rightBarButtonItems ?? []).filter { button in
+      !keyboardDismissItems.contains { $0 === button }
+    }
+    if wantsDismiss {
+      if keyboardDismissItems.isEmpty {
+        let dismiss = UIBarButtonItem(
+          image: UIImage(systemName: "keyboard.chevron.compact.down"),
+          primaryAction: UIAction(title: "Dismiss keyboard") { _ in
+            UIApplication.shared.sendAction(
+              #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          })
+        dismiss.accessibilityLabel = "Dismiss keyboard"
+        if #available(iOS 26.0, *) { dismiss.sharesBackground = false }
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.0, *) { dismiss.visibilityPriority = .high }
+        #endif
+        keyboardDismissItems = [UIBarButtonItem.flexibleSpace(), dismiss]
+      }
+      item.rightBarButtonItems = withoutDismiss + keyboardDismissItems
+    } else if !keyboardDismissItems.isEmpty {
+      item.rightBarButtonItems = withoutDismiss
+      keyboardDismissItems = []
     }
   }
 
@@ -628,6 +827,35 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       return [UIMenu(title: title, options: .displayInline, children: actions)]
     }
     return actions
+  }
+
+  /// Combines all trailing actions, inline menus, and overflow menu items into one "More actions"
+  /// menu on iPhone Duo so tools never overflow behind the vertical rail's workspace tabs.
+  private func groupedDuoMenuElements() -> [UIMenuElement] {
+    var elements: [UIMenuElement] = []
+    for action in actions {
+      if action.id.hasPrefix("__menu__:") {
+        let children = encodedMenuElements(for: action.id, title: "")
+        elements.append(
+          UIMenu(
+            title: action.title,
+            image: UIImage(systemName: action.systemImage),
+            children: children))
+      } else {
+        elements.append(
+          UIAction(
+            title: action.title,
+            image: UIImage(systemName: action.systemImage)
+          ) { [weak self] _ in
+            self?.onActionSelected?.callAndForget(action.id)
+          })
+      }
+    }
+    let overflow = moreMenuElements()
+    if !overflow.isEmpty {
+      elements.append(contentsOf: overflow)
+    }
+    return elements
   }
 
   private func filterMenuElements() -> [UIMenuElement] {

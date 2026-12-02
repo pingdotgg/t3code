@@ -1006,6 +1006,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun chromePosture(): String = "phone"
+
+  override fun setOnChromePostureChanged(listener: Callback<(posture: String) -> Unit>?) {
+    // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"

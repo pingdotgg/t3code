@@ -55,6 +55,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
@@ -440,15 +441,22 @@ export function Composer(props: {
   const m = useMessages();
   const sides = useSafeArea("left", "right");
   const splitExpanded = useIsSplitExpanded();
-  const usesLargeControls = Platform.OS === "ios" && splitExpanded;
+  const chromePosture = useIOSChromePosture();
+  const usesLargeControls =
+    Platform.OS === "ios" && usesLargeIOSComposerControls(chromePosture, splitExpanded);
   const minHeight = usesLargeControls ? 62 : 52;
   const rowPadding = usesLargeControls ? 9 : 4;
   const pillRadius = minHeight / 2;
+  // Matches apps/mobile's ComposerSurface: align large controls with iPad/Duo portrait sidebar picker.
+  const duoPortraitOffset = chromePosture === "duo-unfolded-portrait" ? -3 : 0;
   const composerBottom =
     Platform.OS === "ios"
-      ? usesLargeControls
-        ? Math.max(props.bottomInset, 12) + 2
-        : Math.max(props.bottomInset, 12)
+      ? Math.max(
+          0,
+          (usesLargeControls
+            ? Math.max(props.bottomInset, 12) + 2
+            : Math.max(props.bottomInset, 12)) + duoPortraitOffset,
+        )
       : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);

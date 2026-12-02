@@ -73,6 +73,18 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     // Android-only preference; no-op on iOS.
   }
 
+  func chromePosture() throws -> String {
+    MainActor.assumeIsolated { ComposeTab.currentPosture() }
+  }
+
+  func setOnChromePostureChanged(listener: (any Callback<(String), Void>)?) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        ComposeTab.setPostureListener(listener)
+      }
+    }
+  }
+
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return -1 }
@@ -707,8 +719,11 @@ private final class WorkspaceTabBar: UITabBar {
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
+  static let chromePostureChanged = Notification.Name("T3ChromePostureChanged")
 
   private static var current: ComposeTab?
+  private static var postureListener: (any Callback<(String), Void>)?
+  private static var lastPublishedPosture: String?
   private static let hostHeight: CGFloat = 128
 
   private weak var controller: UITabBarController?
@@ -730,6 +745,65 @@ final class ComposeTab: UIView, UITabBarDelegate {
   private var observation: NSKeyValueObservation?
   /// Tab icons that load asynchronously (bundled images) arrive after the items are built.
   private var imageObservations: [NSKeyValueObservation] = []
+
+  static func setPostureListener(_ listener: (any Callback<(String), Void>)?) {
+    postureListener = listener
+    if let listener {
+      let posture = currentPosture()
+      lastPublishedPosture = posture
+      listener.callAndForget(posture)
+    }
+  }
+
+  static var isDuoDevice: Bool {
+    UIDevice.current.userInterfaceIdiom != .pad && hasHinge
+  }
+
+  static func rootTraitCollection() -> UITraitCollection? {
+    current?.controller?.traitCollection
+      ?? current?.window?.rootViewController?.traitCollection
+      ?? UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.traitCollection }
+        .first
+  }
+
+  static func hasVerticalRail(for traits: UITraitCollection? = nil) -> Bool {
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      // UIKit leaves verticalBarEdge unset in some child columns (e.g. inspector); prefer root traits.
+      let resolved = rootTraitCollection() ?? traits
+      if let resolved {
+        switch resolved.verticalBarEdge {
+        case .leading, .trailing: return true
+        default: break
+        }
+      }
+    }
+    #endif
+    return false
+  }
+
+  static func currentPosture() -> String {
+    if UIDevice.current.userInterfaceIdiom == .pad { return "pad" }
+    // Always read root window / tab controller traits: UISplitViewController overrides a sidebar
+    // column's horizontalSizeClass to .compact even when the Duo inner display is regular-width.
+    let resolved = rootTraitCollection()
+    let rail = hasVerticalRail(for: resolved)
+    if rail, !hasHinge { hasHinge = true }
+    guard hasHinge else { return "phone" }
+    if resolved?.horizontalSizeClass == .regular {
+      return rail ? "duo-unfolded-landscape" : "duo-unfolded-portrait"
+    }
+    return "duo-folded"
+  }
+
+  private static func publishPostureIfNeeded() {
+    let posture = currentPosture()
+    guard lastPublishedPosture != posture else { return }
+    lastPublishedPosture = posture
+    postureListener?.callAndForget(posture)
+    NotificationCenter.default.post(name: chromePostureChanged, object: nil)
+  }
 
   private init(
     controller: UITabBarController, title: String, systemImage: String,
@@ -849,21 +923,16 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return tabBar.hitTest(convert(point, to: tabBar), with: event)
   }
 
-  /// The iPhone Duo's system rail holds the tab bar, like apps/mobile's: the floating capsule steps
-  /// aside, and compose moves into the bar of a screen that asks for it (UIKit lifts it into the rail).
+  /// The iPhone Duo's system vertical rail holds the tab bar in folded and unfolded-landscape
+  /// postures. In unfolded portrait (`verticalBarEdge == .none`), there is no vertical rail, so
+  /// the system tab bar is hidden and the floating sidebar tab picker takes over like apps/mobile.
   private static var hasHinge = false
 
   private var usesRail: Bool {
-    if Self.hasHinge { return true }
-    #if canImport(UIKit, _version: 9127.0.85)
-    if #available(iOS 27.1, *) {
-      switch (controller?.traitCollection ?? traitCollection).verticalBarEdge {
-      case .leading, .trailing: return true
-      default: return false
-      }
-    }
-    #endif
-    return false
+    let traits = controller?.traitCollection ?? traitCollection
+    let rail = Self.hasVerticalRail(for: traits)
+    if rail, !Self.hasHinge { Self.hasHinge = true }
+    return rail
   }
 
   /// A screen pushed in the selected tab covers the floating bar; the rail's tab bar stays.
@@ -960,13 +1029,16 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return nil
   }
 
-  /// Sidebar width when this floating tab bar anchors inside a split view's sidebar column
-  /// (iPad / regular width), or `nil` on compact phones where it spans the full width.
-  private func expandedSidebarWidth(for controller: UITabBarController) -> CGFloat? {
+  /// Sidebar geometry when this floating tab bar anchors inside a split view's sidebar column
+  /// (iPad / Duo unfolded portrait), or `nil` on compact phones where it spans the full width.
+  private func expandedSidebarPlacement(
+    for controller: UITabBarController, posture: String
+  ) -> (leading: CGFloat, width: CGFloat)? {
     guard controller.traitCollection.horizontalSizeClass == .regular,
       controller.view.bounds.width >= 640
     else { return nil }
     let maxReasonable = min(440, controller.view.bounds.width * 0.5)
+    let isDuoPortrait = posture == "duo-unfolded-portrait"
     if let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
       !split.isCollapsed
@@ -979,12 +1051,19 @@ final class ComposeTab: UIView, UITabBarDelegate {
       } else if fallbackWidth.isFinite, fallbackWidth >= 240, fallbackWidth <= maxReasonable {
         measured = fallbackWidth
       } else {
-        measured = 336
+        measured = isDuoPortrait ? 350 : 336
       }
-      return max(280, min(maxReasonable, measured))
+      let columnWidth = max(280, min(maxReasonable, measured))
+      if isDuoPortrait {
+        // Matches apps/mobile's WorkspaceTabDock on Duo portrait (maxWidth: 280 centered in sidebar).
+        let barWidth = min(280, columnWidth)
+        return (leading: max(0, floor((columnWidth - barWidth) / 2)), width: barWidth)
+      }
+      return (leading: 0, width: columnWidth)
     }
     // Keep the floating dock anchored at bottom-left on regular widths even on full-width tabs like Usage.
-    return min(maxReasonable, 336)
+    let fallbackWidth: CGFloat = isDuoPortrait ? 280 : min(maxReasonable, 336)
+    return (leading: isDuoPortrait ? 8 : 0, width: fallbackWidth)
   }
 
   /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the compact phone tab bar
@@ -995,11 +1074,22 @@ final class ComposeTab: UIView, UITabBarDelegate {
       && selectedSystemImages[index] == "text.bubble.fill"
   }
 
+  private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
+    guard let selected = controller.selectedViewController,
+      let split = Self.firstSplitViewController(in: selected),
+      !split.isCollapsed
+    else { return false }
+    return split.displayMode == .secondaryOnly
+  }
+
   fileprivate func applyPlacement(animated: Bool = false) {
     guard let controller else { return }
     let rail = usesRail
+    let posture = Self.currentPosture()
+    Self.publishPostureIfNeeded()
     appliedRail = rail
-    let hidden = rail || Self.pushed
+    let sidebarHidden = !rail && isActiveSplitSidebarHidden(in: controller)
+    let hidden = rail || Self.pushed || sidebarHidden
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)
@@ -1011,9 +1101,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
       controller.additionalSafeAreaInsets.bottom = 0
     }
 
-    let sidebarWidth = rail ? nil : expandedSidebarWidth(for: controller)
+    let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
+    let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && isChatsTabSelected(in: controller)
+    let showsCompose = isCompact && !Self.isDuoDevice && isChatsTabSelected(in: controller)
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
@@ -1021,10 +1112,14 @@ final class ComposeTab: UIView, UITabBarDelegate {
     tabBarTrailing.constant = showsCompose ? -64 : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
-      if let sidebarWidth {
+      if let sidebarPlacement {
         if trailingConstraint.isActive { trailingConstraint.isActive = false }
-        if leadingConstraint.constant != 0 { leadingConstraint.constant = 0 }
-        if widthConstraint.constant != sidebarWidth { widthConstraint.constant = sidebarWidth }
+        if leadingConstraint.constant != sidebarPlacement.leading {
+          leadingConstraint.constant = sidebarPlacement.leading
+        }
+        if widthConstraint.constant != sidebarPlacement.width {
+          widthConstraint.constant = sidebarPlacement.width
+        }
         if !widthConstraint.isActive { widthConstraint.isActive = true }
       } else {
         if widthConstraint.isActive { widthConstraint.isActive = false }
@@ -1045,16 +1140,13 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
 
-    let action: RailCompose.Action = (title, systemImage, { [onPress] in onPress.callAndForget(()) })
-    let nextRail: RailCompose.Action? = rail ? action : nil
-    if (RailCompose.action == nil) != (nextRail == nil) {
-      RailCompose.action = nextRail
-      NotificationCenter.default.post(name: RailCompose.changed, object: nil)
-    }
-    let nextDetailCompose: RailCompose.Action? = !rail ? action : nil
-    if (SplitDetailCompose.action == nil) != (nextDetailCompose == nil) {
-      SplitDetailCompose.action = nextDetailCompose
-      NotificationCenter.default.post(name: SplitDetailCompose.changed, object: nil)
+    let action: WorkspaceComposeAction.Action = (
+      title, systemImage, { [onPress] in onPress.callAndForget(()) }
+    )
+    let wasNil = WorkspaceComposeAction.action == nil
+    WorkspaceComposeAction.action = action
+    if wasNil {
+      NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
     }
   }
 
@@ -1182,8 +1274,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     let rail = usesRail
-    let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarWidth(for: $0) }
-    let expectedCompose = !rail && expectedSidebar == nil && (controller.map { isChatsTabSelected(in: $0) } ?? false)
+    let posture = Self.currentPosture()
+    Self.publishPostureIfNeeded()
+    let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
+    let expectedCompose =
+      !rail && !Self.isDuoDevice && expectedSidebar == nil
+      && (controller.map { isChatsTabSelected(in: $0) } ?? false)
     if appliedRail != rail
       || appliedSidebarWidth != expectedSidebar
       || appliedShowsCompose != expectedCompose
@@ -1215,17 +1311,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 }
 
-/// Compose for the tab roots' navigation bars while the Duo's rail holds the tab bar.
+/// Shared compose action provided by TabsScreen; NavigationBarItemsView places it per device posture
+/// (Duo folded list rail, Duo unfolded detail trailing bar, or iPad detail leading bar).
 @MainActor
-enum RailCompose {
+enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)
-  static let changed = Notification.Name("T3RailComposeChanged")
+  static let changed = Notification.Name("T3WorkspaceComposeActionChanged")
   static var action: Action?
-}
-
-/// Compose for the detail column's leading navigation bar on iPad Split View (matching apps/mobile's ThreadHeader).
-@MainActor
-enum SplitDetailCompose {
-  static let changed = Notification.Name("T3SplitDetailComposeChanged")
-  static var action: RailCompose.Action?
 }

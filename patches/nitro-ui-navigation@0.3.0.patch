@@ -50,9 +50,10 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
+index c226d16550bdb66acfe23c318cd2719a58445beb..34e45490cfa9c88b13738c10fff820aabb228feb 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-@@ -57,6 +57,10 @@
+@@ -57,6 +57,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private var updatesInspectorSoon = false
    // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
    private var checksCollapsedOnLayout = true
@@ -60,10 +61,14 @@ diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/Nit
 +  private weak var sidebarToggleHost: UIViewController?
 +  private var sidebarToggleItem: UIBarButtonItem?
 +  private var lastReportedPrimaryWidth: CGFloat = -1
++  private static var hasHinge = false
++  // 0 = unset, 1 = portrait overlay, 2 = landscape tile
++  private var appliedDuoOrientation = 0
++  private var appliedDuoSidebarWidth: CGFloat = -1
  
    private(set) var isCollapsed: Bool
  
-@@ -79,7 +83,10 @@
+@@ -79,7 +87,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var showsSidebarToggle = true {
@@ -75,16 +80,64 @@ diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/Nit
    }
  
    var preferredSidebarWidth: Double? {
-@@ -120,6 +127,8 @@
+@@ -99,20 +110,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   }
+ 
+   var preferredInspectorWidth: Double? {
+-    didSet {
+-      guard #available(iOS 26.0, *) else { return }
+-      // UIKit sizes the column anywhere between its limits, so all three hold it at the width asked for.
+-      let width = columnWidth(preferredInspectorWidth)
+-      splitController.preferredInspectorColumnWidth = width
+-      splitController.minimumInspectorColumnWidth = width
+-      splitController.maximumInspectorColumnWidth = width
+-    }
++    didSet { syncInspectorWidth() }
+   }
+ 
+   var minimumDetailWidth: Double? {
+     didSet {
+       guard #available(iOS 26.0, *) else { return }
+       splitController.minimumSecondaryColumnWidth = columnWidth(minimumDetailWidth)
++      syncInspectorWidth()
+     }
+   }
+ 
+@@ -120,6 +125,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
-+    splitController.primaryBackgroundStyle = .none
++    // Matches apps/mobile's createWorkspaceStackNavigator: iPad uses .none, iPhone Duo uses .sidebar.
++    splitController.primaryBackgroundStyle =
++      UIDevice.current.userInterfaceIdiom == .pad ? .none : .sidebar
 +    splitController.displayModeButtonVisibility = .never
++    #if canImport(UIKit, _version: 9127.0.85)
++    if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom != .pad {
++      splitController.view.addInteraction(UIHingeInteraction { [weak self] _, update in
++        guard update.hinge != nil else { return }
++        if !Self.hasHinge { Self.hasHinge = true }
++        self?.syncDuoSplitBehavior()
++      })
++    }
++    #endif
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
-@@ -374,6 +383,7 @@
+@@ -313,8 +331,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   private func setCollapsed(_ collapsed: Bool) {
+     guard isCollapsed != collapsed else { return }
+     isCollapsed = collapsed
++    if !collapsed { appliedDuoOrientation = 0 }
+     // UIKit animates between the two arrangements itself.
+     updateControllers(animated: false)
++    syncDuoSplitBehavior()
++    syncInspectorWidth()
++    NotificationCenter.default.post(
++      name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
+     let currentListeners = Array(collapsedListeners.values)
+     for listener in currentListeners {
+       do {
+@@ -374,6 +397,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -92,18 +145,130 @@ diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/Nit
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -461,10 +471,68 @@
+@@ -457,14 +481,183 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     }
+   }
+ 
++  private var isDuoDevice: Bool {
++    guard UIDevice.current.userInterfaceIdiom != .pad else { return false }
++    #if canImport(UIKit, _version: 9127.0.85)
++    if #available(iOS 27.1, *) {
++      switch splitController.traitCollection.verticalBarEdge {
++      case .leading, .trailing:
++        Self.hasHinge = true
++      default:
++        break
++      }
++    }
++    #endif
++    return Self.hasHinge
++  }
++
++  /// Matches apps/mobile's Duo split geometry: unfolded portrait floats a 350 pt overlay sidebar
++  /// over the full detail column (opening on empty detail, closing on selected threads), while
++  /// unfolded landscape tiles side-by-side aligned to the fold division when it fits.
++  private func syncDuoSplitBehavior() {
++    guard isDuoDevice, !isCollapsed, isInWindow else { return }
++    let bounds = splitController.view.bounds
++    guard bounds.width > 0, bounds.height > 0 else { return }
++    let isPortrait = bounds.height > bounds.width
++    let nextOrientation = isPortrait ? 1 : 2
++    if isPortrait {
++      if splitController.preferredSplitBehavior != .overlay {
++        splitController.preferredSplitBehavior = .overlay
++      }
++      let targetWidth: CGFloat = 350
++      if abs(appliedDuoSidebarWidth - targetWidth) >= 0.5 {
++        appliedDuoSidebarWidth = targetWidth
++        splitController.minimumPrimaryColumnWidth = targetWidth
++        splitController.maximumPrimaryColumnWidth = targetWidth
++        splitController.preferredPrimaryColumnWidth = targetWidth
++      }
++      if appliedDuoOrientation != nextOrientation {
++        appliedDuoOrientation = nextOrientation
++        let onPlaceholder =
++          screens.first.map {
++            secondary.navigation.viewControllers.first === $0.viewController.viewController
++          } ?? true
++        splitController.preferredDisplayMode = onPlaceholder ? .oneOverSecondary : .secondaryOnly
++      }
++    } else {
++      if splitController.preferredSplitBehavior != .tile {
++        splitController.preferredSplitBehavior = .tile
++      }
++      var targetWidth = min(380, max(280, round(bounds.width * 0.32)))
++      #if canImport(UIKit, _version: 9127.0.85)
++      if #available(iOS 27.1, *) {
++        let safeArea = splitController.view.safeAreaInsets
++        for region in splitController.view.reservedRegions(kind: .division) where region.isActive {
++          let frame = region.frame.intersection(bounds)
++          guard !frame.isNull, !frame.isEmpty,
++            frame.height >= bounds.height / 2,
++            frame.minX - safeArea.left >= 280,
++            bounds.width - frame.maxX - safeArea.right >= 320
++          else { continue }
++          targetWidth = frame.minX + frame.width / 2
++          break
++        }
++      }
++      #endif
++      if abs(appliedDuoSidebarWidth - targetWidth) >= 0.5 {
++        appliedDuoSidebarWidth = targetWidth
++        splitController.minimumPrimaryColumnWidth = 280
++        splitController.maximumPrimaryColumnWidth = max(380, targetWidth)
++        splitController.preferredPrimaryColumnWidth = targetWidth
++      }
++      if appliedDuoOrientation != nextOrientation {
++        appliedDuoOrientation = nextOrientation
++        splitController.preferredDisplayMode = .oneBesideSecondary
++      }
++    }
++  }
++
++  /// Matches apps/mobile's nativeInspectorColumnWidth: clamps inspector width inside the safe
++  /// area so UIKit never drops the inspector on Duo (where the vertical bar takes width or the
++  /// 669 pt portrait inner display leaves 349 pt beside a 320 pt detail minimum).
++  private func syncInspectorWidth() {
++    guard #available(iOS 26.0, *) else { return }
++    guard let preferredInspectorWidth else {
++      splitController.preferredInspectorColumnWidth = UISplitViewController.automaticDimension
++      splitController.minimumInspectorColumnWidth = UISplitViewController.automaticDimension
++      splitController.maximumInspectorColumnWidth = UISplitViewController.automaticDimension
++      return
++    }
++    let preferred = CGFloat(preferredInspectorWidth)
++    let boundsWidth = splitController.viewIfLoaded?.bounds.width ?? 0
++    let width: CGFloat
++    if boundsWidth > 0 {
++      let safeArea = splitController.view.safeAreaInsets
++      let horizontalSafeArea = safeArea.left + safeArea.right
++      let minDetail = CGFloat(minimumDetailWidth ?? 320)
++      let maxWidth = min(boundsWidth * 0.6, boundsWidth - horizontalSafeArea - minDetail)
++      width = max(260, min(maxWidth, preferred))
++    } else {
++      width = preferred
++    }
++    if splitController.preferredInspectorColumnWidth != width {
++      splitController.preferredInspectorColumnWidth = width
++      splitController.minimumInspectorColumnWidth = width
++      splitController.maximumInspectorColumnWidth = width
++    }
++  }
++
+   private func didLayout() {
      if checksCollapsedOnLayout, isInWindow {
        checksCollapsedOnLayout = false
        setCollapsed(splitController.isCollapsed)
-+    }
+     }
++    syncDuoSplitBehavior()
++    syncInspectorWidth()
 +    syncSidebarToggle()
 +    let width = splitController.primaryColumnWidth
 +    if width.isFinite, abs(width - lastReportedPrimaryWidth) >= 0.5 {
 +      lastReportedPrimaryWidth = width
 +      NotificationCenter.default.post(
 +        name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
-     }
++    }
      reportDisplayModeSoon()
    }
  
@@ -141,6 +306,9 @@ diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/Nit
 +          }
 +        })
 +      if #available(iOS 26.0, *) { button.sharesBackground = false }
++      #if canImport(UIKit, _version: 9127.0.85)
++      if #available(iOS 27.1, *) { button.axisBehavior = .horizontalOnly }
++      #endif
 +      sidebarToggleItem = button
 +      return button
 +    }()
@@ -161,7 +329,7 @@ diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/Nit
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +545,12 @@
+@@ -477,9 +670,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
