@@ -607,6 +607,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string | null;
       snapshot: WorktreeSetupSnapshot;
+      embedded?: boolean;
     }
   | {
       kind: "work";
@@ -3243,6 +3244,7 @@ export function deriveMessagesTimelineRows(
             id: WORKTREE_SETUP_ROW_ID,
             createdAt: setup.startedAt,
             snapshot: setup,
+            embedded: setupHandedOff,
           },
     );
   }

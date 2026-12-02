@@ -90,18 +90,29 @@ function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
  * A run of resolved or automatic entries collapsed into one quiet row; opens in place to the
  * individual entries and opens immediately (without animation) when revealed by a link target.
  */
+// Right-panel tabs unmount when switched away, so an opened fold or card outlives the component.
+const openConversations = new LRUCache<boolean>(256, 64 * 1024);
+
 export function PullRequestConversationFold({
   label,
   authors,
   revealCount = 0,
+  openKey,
   children,
 }: {
   label: string;
   authors: ReadonlyArray<string>;
   revealCount?: number;
+  openKey?: string | undefined;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState<boolean | "revealed">(revealCount > 0 ? "revealed" : false);
+  const [open, setOpenState] = useState<boolean | "revealed">(() =>
+    revealCount > 0 ? "revealed" : openKey ? (openConversations.get(openKey) ?? false) : false,
+  );
+  const setOpen = (next: boolean | "revealed") => {
+    if (openKey) openConversations.set(openKey, next !== false, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
@@ -313,9 +324,6 @@ export function PullRequestReviewEntry({
     </Collapsible>
   );
 }
-
-// Right-panel tabs unmount when switched away, so an opened card outlives the component.
-const openConversations = new LRUCache<boolean>(256, 64 * 1024);
 
 /** A finished thread folded to one quiet line; it opens into the full conversation. */
 export function PullRequestResolvedThreadRow({

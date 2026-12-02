@@ -1576,6 +1576,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   {quietFoldSummary !== null ? (
                     <PullRequestConversationFold
                       key={`${detail.url}:quiet-fold`}
+                      openKey={`${commentEditing.viewKey}:quiet-fold`}
                       label={formatPullRequestConversationFoldLabel(quietFoldSummary, resolve)}
                       authors={quietFoldSummary.authors}
                       revealCount={linkedQuietIndex >= 0 ? (linked?.count ?? 0) : 0}

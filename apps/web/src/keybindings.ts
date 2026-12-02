@@ -243,7 +243,7 @@ function matchShortcutCommand(
 
   // Every scope resolves every keydown, so rule out other keys before the full match.
   const keyboardLayoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
-  const eventKeys = resolveEventKeys(event, keyboardLayoutMap);
+  const eventKeys = resolveEventKeys(event, keyboardLayoutMap, allowDottedIFallback);
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;

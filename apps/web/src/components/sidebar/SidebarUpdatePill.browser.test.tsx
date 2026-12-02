@@ -254,7 +254,11 @@ describe("SidebarUpdatePill update everything", () => {
         },
       ],
     });
-    await using screen = await render(<SidebarUpdatePill />);
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
     await userEvent.click(screen.getByRole("button", { name: /0\.0\.50-nightly\.2/ }));
 
     await userEvent.click(page.getByRole("button", { name: "1 skipped" }));

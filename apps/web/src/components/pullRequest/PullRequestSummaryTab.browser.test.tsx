@@ -567,6 +567,7 @@ it("keeps an opened resolved conversation open when the right panel remounts the
   try {
     {
       await using screen = await render(value);
+      await userEvent.click(screen.getByRole("button", { name: /1 resolved thread/ }));
       await userEvent.click(
         screen.getByRole("button", { name: /Resolved thread on README\.md:1/ }),
       );
