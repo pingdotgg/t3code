@@ -1301,7 +1301,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
   }
 }
 
-async function archive(path: string): Promise<Map<string, string>> {
+async function archive(path: string, extension: string): Promise<Map<string, string>> {
   const zip = await new Promise<Yauzl.ZipFile>((resolve, reject) =>
     Yauzl.open(
       path,
@@ -1325,7 +1325,10 @@ async function archive(path: string): Promise<Map<string, string>> {
           reject(new Error("Encrypted archive"));
           return;
         }
-        if (!/\.(xml|rels|xhtml|html|htm|opf|svg)$/i.test(entry.fileName)) {
+        if (
+          !/\.(xml|rels|xhtml|html|htm|opf|svg)$/i.test(entry.fileName) &&
+          !(extension === ".epub" && /\.xht$/i.test(entry.fileName))
+        ) {
           zip.readEntry();
           return;
         }
@@ -1786,7 +1789,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
   if (extension === ".ipynb") yield* notebook(await NodeFSP.readFile(path, "utf8"));
   else if (extension === ".rtf") yield* rtf((await NodeFSP.readFile(path)).toString("latin1"));
   else {
-    const files = await archive(path);
+    const files = await archive(path, extension);
     // OPC part names compare case-insensitively for ASCII letters; exact names win.
     const foldAscii = (name: string) => name.replaceAll(/[A-Z]/gu, (char) => char.toLowerCase());
     const folded = new Map<string, string>();

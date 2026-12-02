@@ -1183,6 +1183,18 @@ describe("question answer paths", () => {
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
+              '<package><manifest><item id="dawn" href="dawn.xht" media-type="application/xhtml+xml"/><item id="arrival" href="arrival.XHT" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="dawn"/><itemref idref="arrival"/></spine></package>',
+            "arrival.XHT": "<html><body><p>Meet at Pier 8.</p></body></html>",
+            "dawn.xht": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+          },
+          expected: [],
+          exact: "## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8.",
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
               '<package><manifest><item id="ch" href="ch.xhtml"/><item id="fig" href="fig.svg"/></manifest><spine><itemref idref="ch"/><itemref idref="fig"/></spine></package>',
             "ch.xhtml":
               '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
