@@ -130,6 +130,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as DowntimeRecoveryService from "./bots/DowntimeRecoveryService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
@@ -1405,6 +1406,7 @@ export const layerWsRpc = (
       const botImport = yield* BotImportService.BotImportService;
       const teams = yield* TeamService.TeamService;
       const pipelines = yield* PipelineService.PipelineService;
+      const downtimeRecovery = yield* DowntimeRecoveryService.DowntimeRecoveryService;
       const workflows = yield* Workflows.Workflows;
       const telegramNotifier = yield* TelegramNotifier.TelegramNotifier;
       const telegramRemoteControl = yield* TelegramRemoteControl.TelegramRemoteControl;
@@ -2360,6 +2362,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "pipeline.id": input.pipelineId }).pipe(
             Effect.andThen(pipelines.run(input)),
           ),
+        [WS_METHODS.downtimeRecoveryList]: (input) => downtimeRecovery.list(input),
+        [WS_METHODS.downtimeRecoverySubscribe]: (input) => downtimeRecovery.subscribeList(input),
+        [WS_METHODS.downtimeRecoveryResume]: (input) => downtimeRecovery.resume(input),
+        [WS_METHODS.downtimeRecoveryCancel]: (input) => downtimeRecovery.cancel(input),
         [WS_METHODS.botsImportScan]: (input) => botImport.scan(input),
         [WS_METHODS.botsImportApply]: (input) => botImport.apply(input),
         [WS_METHODS.botsExport]: (input) => botImport.exportBots(input),

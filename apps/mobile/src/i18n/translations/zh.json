@@ -4181,6 +4181,8 @@
   "8c8cf0bc2721cb2c": "使用上次的项目",
   "7d8bec2dc3f0e1a6": "在此设备上你最近使用的项目中开始新会话。",
   "e2720410a76346cd": "测试版：{feature}",
+  "db54e5d243e037e7": "Downtime recovery",
+  "a767dbe28d15821c": "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动收尾默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话收起到“运行中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",

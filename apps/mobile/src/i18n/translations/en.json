@@ -4186,6 +4186,8 @@
   "8c8cf0bc2721cb2c": "Use last project",
   "7d8bec2dc3f0e1a6": "Start new threads in the last project you used on this device.",
   "e2720410a76346cd": "Beta: {feature}",
+  "db54e5d243e037e7": "Downtime recovery",
+  "a767dbe28d15821c": "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",

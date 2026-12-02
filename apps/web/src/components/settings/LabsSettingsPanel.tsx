@@ -25,6 +25,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotDowntimeRecoveryRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -181,6 +182,36 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label={gt("Linked environments")}
+        />
+      }
+    />
+  );
+}
+
+function BotDowntimeRecoveryRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-downtime-recovery")}
+      settingKeys={["botDowntimeRecoveryEnabled"]}
+      description={
+        <T>
+          After downtime, missed scheduled tasks are listed once in Scheduled tasks so you can
+          resume the last occurrence by hand. Nothing ever replays a backlog on its own.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["botDowntimeRecoveryEnabled"]}
+          checked={settings.botDowntimeRecoveryEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botDowntimeRecoveryEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Downtime recovery")}
         />
       }
     />

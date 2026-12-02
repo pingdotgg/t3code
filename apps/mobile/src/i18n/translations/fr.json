@@ -4179,6 +4179,8 @@
   "8c8cf0bc2721cb2c": "Utiliser le dernier projet",
   "7d8bec2dc3f0e1a6": "Démarre les nouveaux fils dans le dernier projet utilisé sur cet appareil.",
   "e2720410a76346cd": "Bêta : {feature}",
+  "db54e5d243e037e7": "Downtime recovery",
+  "a767dbe28d15821c": "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
   "c8c52fccfab3ed12": "Jours d’inactivité",
   "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
   "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",

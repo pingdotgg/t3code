@@ -1674,6 +1674,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:pipelines:live",
       tag: WS_METHODS.pipelinesSubscribe,
     }),
+    downtimeRecoveryLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:downtime-recovery:live",
+      tag: WS_METHODS.downtimeRecoverySubscribe,
+    }),
     bot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:get",
       tag: WS_METHODS.botsGet,
@@ -2042,6 +2046,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pipelinesDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    resumeDowntimeRecovery: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:downtime-recovery:resume",
+      tag: WS_METHODS.downtimeRecoveryResume,
+    }),
+    cancelDowntimeRecovery: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:downtime-recovery:cancel",
+      tag: WS_METHODS.downtimeRecoveryCancel,
     }),
     // Deliberately not on the config lane, same as runBotNow.
     runPipeline: createEnvironmentRpcCommand(runtime, {

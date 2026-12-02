@@ -102,6 +102,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pipelinesDelete]: AuthOrchestrationOperateScope,
   // A run starts agents that act on a project, as running a bot by hand does.
   [WS_METHODS.pipelinesRun]: AuthOrchestrationOperateScope,
+  // Resuming or cancelling decides whether a missed run executes on a project.
+  [WS_METHODS.downtimeRecoveryResume]: AuthOrchestrationOperateScope,
+  [WS_METHODS.downtimeRecoveryCancel]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

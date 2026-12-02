@@ -4179,6 +4179,8 @@
   "8c8cf0bc2721cb2c": "Usar o último projeto",
   "7d8bec2dc3f0e1a6": "Inicia novas threads no último projeto que você usou neste dispositivo.",
   "e2720410a76346cd": "Beta: {feature}",
+  "db54e5d243e037e7": "Downtime recovery",
+  "a767dbe28d15821c": "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
   "c8c52fccfab3ed12": "Dias inativos",
   "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
