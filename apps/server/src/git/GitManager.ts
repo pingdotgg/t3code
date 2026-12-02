@@ -6584,10 +6584,11 @@ export const make = Effect.gen(function* () {
 
         const currentBranch = branchStep.name ?? initialStatus.branch;
         const commitAction = wantsCommit && isCommitAction(input.action) ? input.action : null;
-        const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
+        const changeRequestTerms =
+          wantsPr || maintainStack ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
         // before anything is committed or pushed to it.
-        if (changeRequestTerms && !featureBranch && initialStatus.branch) {
+        if (wantsPr && changeRequestTerms && !featureBranch && initialStatus.branch) {
           yield* ensurePrHeadIsNotBase(
             input.cwd,
             { ...initialStatus, branch: initialStatus.branch },
@@ -6707,11 +6708,13 @@ export const make = Effect.gen(function* () {
             0,
             localStack.layers.findIndex((layer) => layer.branch === currentBranch) + 1,
           );
-          const restore = gitCore.switchRef({
-            cwd: input.cwd,
-            refName: currentBranch!,
-            requireClean: true,
-          });
+          const restore = wantsPr
+            ? gitCore.switchRef({
+                cwd: input.cwd,
+                refName: currentBranch!,
+                requireClean: true,
+              })
+            : Effect.void;
           const knownReviews = new Map<
             string,
             GitStackStatusResult["layers"][number]["pullRequest"]
@@ -6733,6 +6736,13 @@ export const make = Effect.gen(function* () {
           });
           const reviews = Effect.fn("GitManager.publishStackReviews")(function* () {
             for (const layer of prefix) {
+              const existing = !wantsPr
+                ? yield* branchPullRequest(
+                    { cwd: input.cwd, branch: layer.branch },
+                    { refresh: true },
+                  )
+                : null;
+              if (!wantsPr && existing?.state !== "open") continue;
               const startReviewStep = Effect.fn("GitManager.startStackReviewStep")(function* (
                 label: string,
               ) {
@@ -6742,30 +6752,42 @@ export const make = Effect.gen(function* () {
                 ];
                 const message = `${label} for ${layer.branch}...`;
                 yield* onProgress({ label: message, steps: [...coreSteps, ...reviewSteps] });
-                yield* Ref.set(currentPhase, Option.some("pr"));
-                yield* progress.emit({ kind: "phase_started", phase: "pr", label: message });
+                const phase = wantsPr ? "pr" : "push";
+                yield* Ref.set(currentPhase, Option.some(phase));
+                yield* progress.emit({ kind: "phase_started", phase, label: message });
               });
-              yield* gitCore.switchRef({
-                cwd: input.cwd,
-                refName: layer.branch,
-                requireClean: true,
-              });
-              yield* gitCore.writeConfigValue({
-                cwd: input.cwd,
-                key: `branch.${layer.branch}.t3-merge-base`,
-                value: layer.parent,
-              });
-              const pr = yield* runPrStep(
-                textGenerationSettings,
-                input.cwd,
-                layer.branch,
-                input.threadId,
-                progress.emit,
-                undefined,
-                layer.branch,
-                layer.parent,
-                () => startReviewStep(`Create ${changeRequestTerms?.shortLabel ?? "review"}`),
-              );
+              if (wantsPr) {
+                yield* gitCore.switchRef({
+                  cwd: input.cwd,
+                  refName: layer.branch,
+                  requireClean: true,
+                });
+                yield* gitCore.writeConfigValue({
+                  cwd: input.cwd,
+                  key: `branch.${layer.branch}.t3-merge-base`,
+                  value: layer.parent,
+                });
+              }
+              const pr = wantsPr
+                ? yield* runPrStep(
+                    textGenerationSettings,
+                    input.cwd,
+                    layer.branch,
+                    input.threadId,
+                    progress.emit,
+                    undefined,
+                    layer.branch,
+                    layer.parent,
+                    () => startReviewStep(`Create ${changeRequestTerms?.shortLabel ?? "review"}`),
+                  )
+                : {
+                    status: "opened_existing" as const,
+                    url: existing!.url,
+                    number: existing!.number,
+                    baseBranch: existing!.baseRef,
+                    headBranch: existing!.headRef,
+                    title: existing!.title,
+                  };
               if (pr.url && pr.number)
                 knownReviews.set(layer.branch, { url: pr.url, number: pr.number, state: "open" });
               if (options?.onPullRequest) yield* options.onPullRequest(pr, "stack");
@@ -6790,7 +6812,8 @@ export const make = Effect.gen(function* () {
                   baseBranch: layer.parent,
                 });
               }
-              if (layer.branch === currentBranch) stackPr = { ...pr, baseBranch: layer.parent };
+              if (wantsPr && layer.branch === currentBranch)
+                stackPr = { ...pr, baseBranch: layer.parent };
               const reviewStep = reviewSteps.find((step) => step.group === layer.branch);
               if (reviewStep) {
                 reviewSteps = reviewSteps.map((step) =>
@@ -6803,17 +6826,15 @@ export const make = Effect.gen(function* () {
               }
             }
           });
-          if (wantsPr) {
-            const outcome = yield* Effect.exit(reviews());
-            const dependencies = yield* Effect.exit(syncDependencies());
-            if (Exit.isFailure(outcome)) {
-              yield* restore.pipe(Effect.ignore);
-              return yield* Effect.failCause(outcome.cause);
-            }
-            if (Exit.isFailure(dependencies)) {
-              yield* restore.pipe(Effect.ignore);
-              return yield* Effect.failCause(dependencies.cause);
-            }
+          const outcome = yield* Effect.exit(reviews());
+          const dependencies = yield* Effect.exit(syncDependencies());
+          if (Exit.isFailure(outcome)) {
+            yield* restore.pipe(Effect.ignore);
+            return yield* Effect.failCause(outcome.cause);
+          }
+          if (Exit.isFailure(dependencies)) {
+            yield* restore.pipe(Effect.ignore);
+            return yield* Effect.failCause(dependencies.cause);
           }
           yield* restore;
           return {

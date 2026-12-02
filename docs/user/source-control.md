@@ -294,7 +294,9 @@ resolve and stage its files, then choose **Continue**, or **Abort** to restore l
 **Untrack** stops T3 maintenance without deleting branches
 and disables automatic tracking for those branches. Choose **Update stack** or save the hierarchy in **Edit layers** to enable it again.
 
-On GitLab, saving layers and creating the stack's MRs also synchronize merge request
+Pushing a stack publishes branches through the selected layer and repairs existing MR targets.
+It does not create missing MRs; use **Push & create MR** for that.
+On GitLab, pushing, saving layers, and creating the stack's MRs also synchronize merge request
 dependencies, including on a clean checkout. Each MR depends on its preceding layer's MR once both
 exist. Other manual blockers remain unless the new chain still enforces them; T3 preserves those
 requirements across later stack edits. Dependency synchronization requires GitLab Premium or Ultimate.

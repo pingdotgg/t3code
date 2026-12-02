@@ -7342,6 +7342,8 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
   it.effect.each([
     { layer: "stack/second", action: "commit_push" },
     { layer: "stack/second", action: "push" },
+    { layer: "stack/second", action: "push", retarget: true },
+    { layer: "stack/second", action: "commit_push", retarget: true },
     { layer: "stack/second", action: "commit_push_pr" },
     { layer: "stack/second", action: "commit_push_pr", retarget: true },
     { layer: "stack/second", action: "commit" },
@@ -7434,8 +7436,8 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
     }),
   );
 
-  it.effect.each(["adopt", "edit", "update"] as const)(
-    "synchronizes GitLab MR dependencies on a clean %s",
+  it.effect.each(["adopt", "edit", "update", "push", "commit_push", "push-middle"] as const)(
+    "maintains GitLab MR dependencies for a clean %s",
     (action) =>
       Effect.gen(function* () {
         const cwd = yield* createStackedBranches();
@@ -7485,13 +7487,26 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
         if (action !== "adopt")
           yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
         edges.clear();
-        yield* manager.manageStack({ cwd, action, base: "main", branches });
-        expect(edges.get(reviews["stack/second"]![0]!.url)?.map((edge) => edge.url)).toEqual([
-          reviews["stack/first"]![0]!.url,
-        ]);
-        expect(edges.get(reviews["stack/feature"]![0]!.url)?.map((edge) => edge.url)).toEqual([
-          reviews["stack/second"]![0]!.url,
-        ]);
+        if (action === "push" || action === "commit_push" || action === "push-middle") {
+          yield* runGit(cwd, [
+            "checkout",
+            action === "push-middle" ? "stack/second" : "stack/feature",
+          ]);
+          yield* runStackedAction(manager, {
+            cwd,
+            action: action === "push-middle" ? "push" : action,
+          });
+        } else {
+          yield* manager.manageStack({ cwd, action, base: "main", branches });
+        }
+        expect(edges.get(reviews["stack/second"]![0]!.url)?.map((edge) => edge.url)).toEqual(
+          action === "update" ? undefined : [reviews["stack/first"]![0]!.url],
+        );
+        expect(edges.get(reviews["stack/feature"]![0]!.url)?.map((edge) => edge.url)).toEqual(
+          action === "update" || action === "push-middle"
+            ? undefined
+            : [reviews["stack/second"]![0]!.url],
+        );
         expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout.trim()).toBe("");
         expect(created(fake.calls)).toEqual([]);
       }),
