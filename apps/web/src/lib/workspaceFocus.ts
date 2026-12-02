@@ -8,6 +8,9 @@ import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 const PANE_SELECTOR = "[data-layout-tab-id]";
+// Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
+const DIALOG_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
 const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
@@ -485,8 +488,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostAreaKey = lostArea ? workspaceAreaKey(lostArea) : undefined;
     // Focus lost inside the timeline goes back to that pane's composer, as on main.
     const toComposer = lostArea?.dataset.workspaceArea === "conversation";
-    // A dialog that is still open returns focus itself when it closes (a submit disabled while saving).
-    const dialog = lost.closest('[role="dialog"], [role="alertdialog"]');
+    const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const tabId = lost.closest<HTMLElement>(PANE_SELECTOR)?.dataset.layoutTabId;
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
@@ -496,7 +498,6 @@ export function createWorkspaceFocusController(doc: Document) {
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
-        dialog?.isConnected ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
         lost.closest("[inert][data-workspace-scroll-swap]") ||
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
@@ -545,7 +546,11 @@ export function createWorkspaceFocusController(doc: Document) {
                 workspaceAreaKey(candidate) === lostAreaKey && isWorkspaceElementVisible(candidate),
             )
           : undefined;
-        if (!area || !focusArea(area, true, true, true)) focus("content");
+        if (!area || !focusArea(area, true, true, true)) {
+          if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
+          // A dialog without a tabindex cannot take focus.
+          if (doc.activeElement !== dialog) focus("content");
+        }
       }
     });
   };

@@ -1,6 +1,9 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import {
+  worktreeSetupAgentStarted,
+  worktreeSetupSettledTurn,
+} from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { changedFileTotals } from "@t3tools/client-runtime/state/thread-repositories";
 import { isLiveSubagentTurnItem } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -2679,9 +2682,12 @@ export function deriveMessagesTimelineRows(
     endedRunId !== null &&
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
+  const workingRowSuppressed =
+    compactionOnlyRunFinished ||
+    zenAnswerLanded ||
+    (runningCompactionRunId !== null && activeCompactionRunId === null);
   const appendWorkingRow = () => {
-    if (compactionOnlyRunFinished || zenAnswerLanded) return;
-    if (runningCompactionRunId !== null && activeCompactionRunId === null) return;
+    if (workingRowSuppressed) return;
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
@@ -3198,14 +3204,33 @@ export function deriveMessagesTimelineRows(
   // A running or finished setup belongs to its turn, and the working row draws its stages.
   const setupInTurn = setup !== null && (setup.phase === "running" || setup.phase === "done");
   const setupOwnsWorkingSlot = setupInTurn && !setupHandedOff;
-  const setupDrawnByWorkingRow = setupInTurn && nextRows.some((row) => row.kind === "working");
+  const setupDrawnByWorkingRow =
+    setup !== null &&
+    (!setupHandedOff ? setupInTurn : setup.phase === "running") &&
+    nextRows.some((row) => row.kind === "working");
   if (setup !== null && !setupDrawnByWorkingRow) {
-    const firstUserRowIndex = nextRows.findIndex(
-      (row) => row.kind === "message" && row.message.role === "user",
+    const userRows = nextRows.flatMap((row, index) =>
+      row.kind === "message" && row.message.role === "user"
+        ? [{ index, sentAt: row.createdAt }]
+        : [],
     );
+    const firstUserRowIndex = userRows[0]?.index ?? -1;
+    // A background setup that settles after a follow-up belongs at the end of that turn.
+    const lateTurn = setupHandedOff
+      ? worktreeSetupSettledTurn(
+          setup,
+          userRows.map((row) => row.sentAt),
+        )
+      : -1;
+    const insertAt =
+      lateTurn > 0
+        ? (userRows[lateTurn + 1]?.index ?? nextRows.length)
+        : firstUserRowIndex >= 0
+          ? firstUserRowIndex + 1
+          : nextRows.length;
     // A setup that ended the run keeps its stages above the run's outcome.
     nextRows.splice(
-      firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length,
+      insertAt,
       0,
       setupOwnsWorkingSlot
         ? {

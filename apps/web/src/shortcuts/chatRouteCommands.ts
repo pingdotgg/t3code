@@ -10,7 +10,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
-import { isBrowserSurfaceFocused } from "../lib/previewFocus";
+import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
@@ -264,8 +264,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.zoomIn": zoomCommand("zoom-in"),
       "preview.zoomOut": zoomCommand("zoom-out"),
       "preview.resetZoom": zoomCommand("reset-zoom"),
-      // Unclaimed, the browser's own find runs when no thread handles panel find.
       "preview.find": (event) => {
+        if (!isPanelFindAvailable()) return false;
         const environmentId = readRouteEnvironmentId();
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);

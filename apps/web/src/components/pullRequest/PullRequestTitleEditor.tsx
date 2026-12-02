@@ -39,16 +39,16 @@ export function PullRequestTitleEditor({
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
 
-  const saveTitle = async (next: string) => {
+  const saveTitle = async (next: string, closeTitleEditor: () => void) => {
     const title = next.trim();
     if (!canWriteSourceControl || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
-      onValueChange(null);
+      closeTitleEditor();
       return;
     }
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
-    onValueChange(null);
+    closeTitleEditor();
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
@@ -80,7 +80,7 @@ export function PullRequestTitleEditor({
           other: "Pull request",
         },
       )} title`}
-      onSave={(next) => void saveTitle(next)}
+      onSave={(next, closeTitleEditor) => void saveTitle(next, closeTitleEditor)}
     />
   );
 }
@@ -106,11 +106,11 @@ export function WorkItemTitleEditor({
   saving: boolean;
   canSave?: boolean;
   label: string;
-  onSave: (draft: string) => void;
+  onSave: (draft: string, closeTitleEditor: () => void) => void;
 }) {
   const gt = useGT();
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const cancelTitle = () => {
+  const closeTitleEditor = () => {
     flushSync(() => onDraftChange(null));
     editButtonRef.current?.focus({ preventScroll: true });
   };
@@ -136,7 +136,17 @@ export function WorkItemTitleEditor({
     );
   }
   return (
-    <div className="space-y-2">
+    <div
+      className="space-y-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        closeTitleEditor();
+      }}
+    >
       <Input
         autoFocus
         size="sm"
@@ -148,23 +158,19 @@ export function WorkItemTitleEditor({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            onSave(draft);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            cancelTitle();
+            onSave(draft, closeTitleEditor);
           }
         }}
       />
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={saving} onClick={cancelTitle}>
+        <Button size="xs" variant="ghost" disabled={saving} onClick={closeTitleEditor}>
           <T>Cancel</T>
         </Button>
         <Button
           size="xs"
           variant="secondary"
           disabled={!canSave || saving || draft.trim().length === 0}
-          onClick={() => onSave(draft)}
+          onClick={() => onSave(draft, closeTitleEditor)}
         >
           {saving ? gt`Saving...` : gt`Save`}
         </Button>

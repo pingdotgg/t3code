@@ -14,6 +14,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { LRUCache } from "~/lib/lruCache";
 import { formatFullTimestamp } from "~/timestampFormat";
 
 import { InlineButton } from "../ui/button";
@@ -313,6 +314,9 @@ export function PullRequestReviewEntry({
   );
 }
 
+// Right-panel tabs unmount when switched away, so an opened card outlives the component.
+const openConversations = new LRUCache<boolean>(256, 64 * 1024);
+
 /** A finished thread folded to one quiet line; it opens into the full conversation. */
 export function PullRequestResolvedThreadRow({
   path,
@@ -327,8 +331,10 @@ export function PullRequestResolvedThreadRow({
   action,
   children,
   defaultOpen = false,
+  openKey,
 }: {
   defaultOpen?: boolean;
+  openKey?: string | undefined;
   path: string | null;
   line: number | null | undefined;
   outdated: boolean;
@@ -343,7 +349,13 @@ export function PullRequestResolvedThreadRow({
   children: ReactNode;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpenState] = useState(
+    () => defaultOpen || (openKey ? (openConversations.get(openKey) ?? false) : false),
+  );
+  const setOpen = (next: boolean) => {
+    if (openKey) openConversations.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const label =
     path === null
       ? gt({ context: "pull request conversation, not tied to a file" })`Overview`

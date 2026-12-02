@@ -916,27 +916,25 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  const questions = Effect.flatMap(store.requests, (waits) =>
-    Effect.forEach(
-      waits.filter((wait) => wait.request_json !== null),
-      (wait) =>
-        Effect.map(store.latestThread(wait.run_id), (thread) => {
-          const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
-          const kind =
-            request !== null && typeof request === "object" && !Array.isArray(request)
-              ? (request as { readonly kind?: unknown }).kind
-              : undefined;
-          return {
-            runId: wait.run_id,
-            name: wait.name,
-            request,
-            ...(typeof kind === "string" ? { kind } : {}),
-            askedAt: wait.opened_at,
-            thread,
-          };
-        }),
-    ),
-  );
+  const questions = Effect.gen(function* () {
+    const waits = (yield* store.requests).filter((wait) => wait.request_json !== null);
+    const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
+    return waits.map((wait) => {
+      const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
+      const kind =
+        request !== null && typeof request === "object" && !Array.isArray(request)
+          ? (request as { readonly kind?: unknown }).kind
+          : undefined;
+      return {
+        runId: wait.run_id,
+        name: wait.name,
+        request,
+        ...(typeof kind === "string" ? { kind } : {}),
+        askedAt: wait.opened_at,
+        thread: threads.get(wait.run_id) ?? null,
+      };
+    });
+  });
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;

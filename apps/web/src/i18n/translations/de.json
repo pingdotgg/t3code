@@ -16370,7 +16370,6 @@
   "739c6af9b23c2762": "Auto-Merge konnte nicht deaktiviert werden",
   "4567f447ab644255": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast und der Basis-Branch nicht so abgewichen ist, dass der Host nicht mergen kann.",
   "5aeab156de5a401f": "Der Host hat es abgelehnt. Prüfe, ob Auto-Merge für dieses Repository aktiviert ist und du Schreibzugriff hast.",
-  "359ab84295216d99": [["closed"], " von ", ["total"], " Pull Requests geschlossen"],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -23657,5 +23656,16 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "1739c231b22644c5": "Diese Datei ist kein UTF-8-Text. Öffne sie in einer anderen App, um ihren Inhalt anzuzeigen.",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " von ", ["total"], " Pull Request geschlossen"],
+        "other": [["closed"], " von ", ["total"], " Pull Requests geschlossen"]
+      }
+    ]
+  ]
 }
