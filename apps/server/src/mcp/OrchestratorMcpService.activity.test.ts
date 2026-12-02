@@ -264,6 +264,8 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.thread.pendingBackgroundTasks).toEqual([
       { taskId: "task-subagent", kind: "subagent", childThreadId },
     ]);
+    // The first page answers "where is it" from the shell, with no transcript paging.
+    expect(result.thread.statusDigest).toContain("Background: subagent");
     // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
     // A thread with many open PRs previews a few, watched first, then newest.
     const listed = result.thread.pullRequests ?? [];

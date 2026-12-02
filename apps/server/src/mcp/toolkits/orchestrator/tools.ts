@@ -287,7 +287,7 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 
 const ThreadUpdateTool = Tool.make("t3_thread_update", {
   description:
-    "Rename a thread (`action:'rename'` with `title`) or regenerate its title. Omit `threadId` for this thread. Workspace and branch cannot change here. Home can rename threads in any environment; regenerating stays in its own.",
+    "Rename a thread (`action:'rename'` with `title`), regenerate its title, or set its brief (`action:'brief'` with one-line `goal` and `next`), which T3 shows the user and answers status questions from. Omit `threadId` for this thread. Workspace and branch cannot change here. Home can rename threads in any environment; the rest stays in its own.",
   // Keeps the input's action/field check, which rebuilding the struct would drop.
   parameters: ThreadMetadataMcpUpdateInput.mapFields(
     Struct.assign({ environmentId: OrchestratorMcpEnvironmentTarget }),

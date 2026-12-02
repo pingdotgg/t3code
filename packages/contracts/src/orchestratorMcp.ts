@@ -403,6 +403,12 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 });
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
+const OrchestratorMcpThreadBrief = Schema.Struct({
+  goal: Schema.String,
+  next: Schema.NullOr(Schema.String),
+  updatedAt: IsoDateTime,
+});
+
 export const OrchestratorMcpThreadListItem = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -435,6 +441,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** The goal and next step its agent keeps. Absent when unset or from older peers. */
+  brief: Schema.optional(OrchestratorMcpThreadBrief),
   itemCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -508,6 +516,10 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
+  /** The goal and next step its agent keeps. Absent when unset or from older peers. */
+  brief: Schema.optional(OrchestratorMcpThreadBrief),
+  /** T3's status digest: goal, next step, PRs and checks, children, background work. First page only. */
+  statusDigest: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

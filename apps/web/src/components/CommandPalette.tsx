@@ -263,6 +263,7 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { useCommandPaletteQuickPromptItem } from "./CommandPaletteQuickPromptItem";
+import { useCommandPaletteStatusBoardItem } from "./CommandPaletteStatusBoardItem";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -598,6 +599,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const quickPromptItem = useCommandPaletteQuickPromptItem();
+  const statusBoardItem = useCommandPaletteStatusBoardItem(quickPromptItem);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -1573,6 +1575,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (portForwardItem) actionItems.push(portForwardItem);
+  actionItems.push(statusBoardItem);
   if (quickPromptItem) actionItems.push(quickPromptItem);
 
   const promptLinkTarget = paletteRouteTarget

@@ -7432,6 +7432,24 @@
   "69154433587763c0": "Brak pasujących akcji.",
   "90c3a382ecefa0ce": "Brak pasujących poleceń, projektów ani wątków.",
   "55d9530a0a1374e0": ["Ustawienia · ", ["section"]],
+  "56d22d7c1b72e1f4": "Kopiuj wszystkie statusy",
+  "bdb2c9ea378c8c55": "Skopiowano statusy",
+  "1504f4dd4ea6fe9d": "Nie udało się skopiować statusów",
+  "c16401625ef812e9": "Status pracujących czatów",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pracujący czat"],
+        "few": [["count"], " pracujące czaty"],
+        "many": [["count"], " pracujących czatów"],
+        "other": [["count"], " pracującego czatu"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Pracujące czaty",
+  "629174f94aa4bb83": "Mimo to wyślij szybki prompt",
   "0462710704f77d56": "Systemowy",
   "4aba6b8ab9dc0484": "Jasny",
   "cfa1cbe98de1978a": "Ciemny",
@@ -11254,6 +11272,7 @@
   "2a2fa55f8a6965af": "Cel",
   "80de5b45f1bfe113": "Nie udało się wznowić celu.",
   "7fd704ecd22e0262": "Nie udało się wyczyścić celu.",
+  "256148f1a73c1d67": "Status wątku",
   "ec4a8e73f4673cde": "Zamknij powiadomienie o zmianie gałęzi",
   "c186a804cc67f057": "Otwórz zatwierdzenie",
   "f7a70ef48552c98f": "Otwórz pytanie",

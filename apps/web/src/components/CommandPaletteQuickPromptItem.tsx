@@ -34,7 +34,7 @@ type BroadcastCandidate = Parameters<typeof isThreadWorking>[0] &
  * subagents still run. Done chats and chats waiting on the user sit in the list instead: a
  * message there would read as the answer to their request.
  */
-function quickPromptBroadcastTargets<Thread extends BroadcastCandidate>(
+export function quickPromptBroadcastTargets<Thread extends BroadcastCandidate>(
   threads: ReadonlyArray<Thread>,
   now: string,
 ): Thread[] {

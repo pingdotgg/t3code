@@ -74,6 +74,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { formatThreadStatus, threadStatusDigest } from "@t3tools/shared/threadStatus";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
@@ -1066,6 +1067,17 @@ function threadBackgroundWork(
   };
 }
 
+function threadBrief(
+  thread: Pick<OrchestrationV2ThreadShell, "brief">,
+): Pick<OrchestratorMcpThreadListItem, "brief"> {
+  const brief = thread.brief;
+  return brief == null
+    ? {}
+    : {
+        brief: { goal: brief.goal, next: brief.next, updatedAt: brief.updatedAt },
+      };
+}
+
 function threadPullRequests(
   links: OrchestrationV2ThreadShell["pullRequests"],
   includeLinks = true,
@@ -1149,6 +1161,7 @@ export function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...threadBrief(shell),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -1226,6 +1239,7 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
+    ...threadBrief(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -1555,17 +1569,22 @@ export const readThreadPage = Effect.fn("OrchestratorMcp.readThreadPage")(functi
     { concurrency: 1 },
   );
   const messagesByThreadId = new Map(sourceMessages);
-  const thread = threadDetail(
-    scope,
-    target,
-    runCount,
-    timeline.totalItems,
-    shell,
-    yield* Clock.currentTimeMillis,
+  const nowMs = yield* Clock.currentTimeMillis;
+  const firstPage =
     input.afterPosition === undefined &&
-      input.itemId === undefined &&
-      (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
-  );
+    input.itemId === undefined &&
+    (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
+  const thread = {
+    ...threadDetail(scope, target, runCount, timeline.totalItems, shell, nowMs, firstPage),
+    // The shell's own status answers "where is it" without the reader paging the transcript.
+    ...(firstPage
+      ? {
+          statusDigest: formatThreadStatus(threadStatusDigest({ shell, nowMs }), {
+            link: threadLinkFor(scope, shell.id, shell.title),
+          }),
+        }
+      : {}),
+  };
   const recentRuns = target.runs
     .toSorted((left, right) => right.ordinal - left.ordinal)
     .slice(0, input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT)

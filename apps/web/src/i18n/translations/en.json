@@ -6580,6 +6580,22 @@
   "69154433587763c0": "No matching actions.",
   "90c3a382ecefa0ce": "No matching commands, projects, or threads.",
   "55d9530a0a1374e0": ["Settings · ", ["section"]],
+  "56d22d7c1b72e1f4": "Copy all statuses",
+  "bdb2c9ea378c8c55": "Copied statuses",
+  "1504f4dd4ea6fe9d": "Could not copy statuses",
+  "c16401625ef812e9": "Status of working chats",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " working chat"],
+        "other": [["count"], " working chats"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Working chats",
+  "629174f94aa4bb83": "Send quick prompt anyway",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Light",
   "cfa1cbe98de1978a": "Dark",
@@ -10122,6 +10138,7 @@
   "2a2fa55f8a6965af": "Goal objective",
   "80de5b45f1bfe113": "Failed to resume goal.",
   "7fd704ecd22e0262": "Failed to clear goal.",
+  "256148f1a73c1d67": "Thread status",
   "ec4a8e73f4673cde": "Dismiss branch change notice",
   "c186a804cc67f057": "Open approval",
   "f7a70ef48552c98f": "Open question",

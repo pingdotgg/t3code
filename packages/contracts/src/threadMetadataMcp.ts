@@ -7,6 +7,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { THREAD_BRIEF_TEXT_MAX_CHARS } from "./threadBrief.ts";
 import { ThreadLinkedPullRequest } from "./threadPullRequest.ts";
 import { ThreadTitleRegeneration } from "./threadTitle.ts";
 
@@ -40,19 +41,40 @@ const ThreadMetadataClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLe
   )
   .annotate({ description: "Stable idempotency key to reuse when retrying this mutation." });
 
-export const ThreadMetadataMcpAction = Schema.Literals(["rename", "regenerate_title"]);
+const ThreadMetadataBriefText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(THREAD_BRIEF_TEXT_MAX_CHARS),
+  Schema.makeFilter((value) => (/[\r\n\u2028\u2029]/u.test(value) ? "One line." : true)),
+);
+
+export const ThreadMetadataMcpAction = Schema.Literals(["rename", "regenerate_title", "brief"]);
 export type ThreadMetadataMcpAction = typeof ThreadMetadataMcpAction.Type;
 
 export const ThreadMetadataMcpUpdateInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   action: ThreadMetadataMcpAction,
   title: Schema.optional(ThreadMetadataTitle),
+  goal: Schema.optional(
+    ThreadMetadataBriefText.annotate({
+      description: "brief only: the outcome this thread works toward, one line.",
+    }),
+  ),
+  next: Schema.optional(
+    Schema.NullOr(ThreadMetadataBriefText).annotate({
+      description: "brief only: the next step, or what it waits on, one line. null when done.",
+    }),
+  ),
   clientRequestId: Schema.optional(ThreadMetadataClientRequestId),
 }).check(
   Schema.makeFilter((input) =>
     (input.action === "rename") === (input.title !== undefined)
       ? true
-      : "rename requires title; regenerate_title does not accept one.",
+      : "rename requires title; other actions do not accept one.",
+  ),
+  Schema.makeFilter((input) =>
+    (input.action === "brief") === (input.goal !== undefined) &&
+    (input.action === "brief" || input.next === undefined)
+      ? true
+      : "brief requires goal and takes next; other actions accept neither.",
   ),
 );
 export type ThreadMetadataMcpUpdateInput = typeof ThreadMetadataMcpUpdateInput.Type;
@@ -65,6 +87,10 @@ export const ThreadMetadataMcpUpdateResult = Schema.Struct({
   title: Schema.String,
   titleRegeneration: Schema.NullOr(ThreadTitleRegeneration),
   linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
+  /** Absent from linked environments that predate briefs. */
+  brief: Schema.optional(
+    Schema.NullOr(Schema.Struct({ goal: Schema.String, next: Schema.NullOr(Schema.String) })),
+  ),
   updatedAt: IsoDateTime,
 });
 export type ThreadMetadataMcpUpdateResult = typeof ThreadMetadataMcpUpdateResult.Type;

@@ -917,7 +917,7 @@ it.effect("rechecks run ownership immediately before calling the provider", () =
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
-it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
+it.effect("passes the thread's MCP app context and T3's turn notes to the provider", () =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -961,6 +961,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         createdBy: "user",
         creationSource: "web",
       },
+      threadNotes: [{ key: "t3_linked_threads", text: "Importer: working\nNext: rebase #41" }],
       modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
       runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd() },
     });
@@ -972,6 +973,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         text: "2 overdue",
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
+      { key: "t3_linked_threads", text: "Importer: working\nNext: rebase #41" },
     ]);
   }).pipe(
     Effect.provide(

@@ -23,6 +23,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -51,6 +52,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { readThreadStatus } from "./ThreadStatusReader.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -1421,6 +1423,94 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     const parentAfterChildLink = yield* projections.getThreadProjection(parentThreadId);
     assert.deepEqual(parentAfterChildLink.thread.linkedPullRequest, parentPullRequest);
     assert.deepEqual(parentAfterChildLink.thread.pullRequests, parent.thread.pullRequests);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps an agent's brief on the thread and answers status from T3's own records", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parentThreadId = ThreadId.make("thread:brief-parent");
+    const projectId = ProjectId.make("project:brief");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-brief-parent"),
+      threadId: parentThreadId,
+      projectId,
+      title: "Make sync never stall",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("brief-parent"),
+      threadId: parentThreadId,
+      brief: { goal: "Sync never stalls on a slow owner", next: "Verify the fix in a child" },
+    });
+    const briefed = yield* projections.getThreadProjection(parentThreadId);
+    assert.equal(briefed.thread.brief?.goal, "Sync never stalls on a slow owner");
+    assert.equal(briefed.thread.brief?.next, "Verify the fix in a child");
+    assert.equal(
+      (yield* orchestrator.getThreadShell(parentThreadId))?.brief?.goal,
+      briefed.thread.brief?.goal,
+    );
+
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-brief-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:brief-parent"),
+      text: "Delegate a verification",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-brief-child"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Verify the fix",
+      title: "Verify the fix",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const childThreadId = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!
+      .childThreadId!;
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("brief-child"),
+      threadId: childThreadId,
+      brief: { goal: "Prove the fix", next: "Reproduce the stall on main" },
+    });
+
+    const status = yield* readThreadStatus(orchestrator, parentThreadId, {
+      nowMs: yield* Clock.currentTimeMillis,
+    });
+    assert.isNotNull(status);
+    assert.include(status!.text, "Goal: Sync never stalls on a slow owner");
+    assert.include(status!.text, "Next: Verify the fix in a child");
+    assert.include(status!.text, "Subagents: 1 running, 0 done");
+    assert.include(status!.text, "Reproduce the stall on main");
+
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("clear-brief-parent"),
+      threadId: parentThreadId,
+      brief: null,
+    });
+    assert.isUndefined((yield* orchestrator.getThreadShell(parentThreadId))?.brief);
   }).pipe(Effect.provide(layerTest)),
 );
 

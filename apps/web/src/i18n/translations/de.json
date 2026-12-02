@@ -6783,6 +6783,22 @@
   "69154433587763c0": "Keine passenden Aktionen.",
   "90c3a382ecefa0ce": "Keine passenden Befehle, Projekte oder Threads.",
   "55d9530a0a1374e0": ["Einstellungen · ", ["section"]],
+  "56d22d7c1b72e1f4": "Alle Status kopieren",
+  "bdb2c9ea378c8c55": "Status kopiert",
+  "1504f4dd4ea6fe9d": "Status konnten nicht kopiert werden",
+  "c16401625ef812e9": "Status der aktiven Chats",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Chat"],
+        "other": [["count"], " aktive Chats"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Aktive Chats",
+  "629174f94aa4bb83": "Schnell-Prompt trotzdem senden",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Hell",
   "cfa1cbe98de1978a": "Dunkel",
@@ -10390,6 +10406,7 @@
   "2a2fa55f8a6965af": "Zielvorgabe",
   "80de5b45f1bfe113": "Ziel konnte nicht fortgesetzt werden.",
   "7fd704ecd22e0262": "Ziel konnte nicht gelöscht werden.",
+  "256148f1a73c1d67": "Thread-Status",
   "ec4a8e73f4673cde": "Hinweis zur Branch-Änderung schließen",
   "c186a804cc67f057": "Genehmigung öffnen",
   "f7a70ef48552c98f": "Frage öffnen",
