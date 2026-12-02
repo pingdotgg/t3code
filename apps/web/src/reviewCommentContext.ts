@@ -12,6 +12,11 @@ const ReviewCommentSelectionSchema = Schema.Struct({
 });
 type ReviewCommentSelection = typeof ReviewCommentSelectionSchema.Type;
 
+const ReviewCommentSurroundingSchema = Schema.Struct({
+  before: Schema.Array(Schema.String),
+  after: Schema.Array(Schema.String),
+});
+
 export const ReviewCommentContextSchema = Schema.Struct({
   id: Schema.String,
   sectionId: Schema.String,
@@ -24,9 +29,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   diff: Schema.String,
   fenceLanguage: Schema.optional(Schema.String),
   selection: Schema.optional(ReviewCommentSelectionSchema),
-  surrounding: Schema.optional(
-    Schema.Struct({ before: Schema.Array(Schema.String), after: Schema.Array(Schema.String) }),
-  ),
+  surrounding: Schema.optional(ReviewCommentSurroundingSchema),
   pullRequest: Schema.optional(PullRequestContextMetadata),
 });
 
@@ -43,9 +46,7 @@ export interface ReviewCommentContext {
   readonly fenceLanguage?: string | undefined;
   readonly selection?: ReviewCommentSelection | undefined;
   /** Diff rows next to the quoted ones, which tell repeated copies of them apart. */
-  readonly surrounding?:
-    | { readonly before: ReadonlyArray<string>; readonly after: ReadonlyArray<string> }
-    | undefined;
+  readonly surrounding?: typeof ReviewCommentSurroundingSchema.Type | undefined;
   readonly pullRequest?: PullRequestContextMetadata | undefined;
 }
 
