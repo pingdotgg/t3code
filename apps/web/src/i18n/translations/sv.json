@@ -8772,6 +8772,14 @@
   ],
   "5ac1024352ce36a5": "Inställningsinnehåll",
   "dc06ede61ff5d1cc": "Återställ enhetens standardvärden",
+  "461b80a9e5d3c527": [
+    "Läser in inställningar för ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
   "dc82afec0b71a847": [
     "Återanslut ",
     {
@@ -15439,6 +15447,7 @@
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
   "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
+  "ebebfe5c3c194e19": "Läser in klienter…",
   "d7b3a54919b1e460": "Inga parkopplingslänkar eller klientsessioner.",
   "cbff27b770de81c2": "Konfiguration krävs",
   "1c5879d287821457": "Ange som standard",

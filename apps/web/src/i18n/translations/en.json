@@ -8673,6 +8673,14 @@
   ],
   "5ac1024352ce36a5": "Settings content",
   "dc06ede61ff5d1cc": "Restore device defaults",
+  "461b80a9e5d3c527": [
+    "Loading ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " settings…"
+  ],
   "dc82afec0b71a847": [
     "Reconnect ",
     {
@@ -15313,6 +15321,7 @@
   "4e3d361728cb9b37": "Read only",
   "e9b142be5c4b1e9a": "Select at least one permission.",
   "3ac47fc45cfe7327": "This client can create or revoke access for other devices.",
+  "ebebfe5c3c194e19": "Loading clients…",
   "d7b3a54919b1e460": "No pairing links or client sessions.",
   "cbff27b770de81c2": "Setup required",
   "1c5879d287821457": "Set as default",

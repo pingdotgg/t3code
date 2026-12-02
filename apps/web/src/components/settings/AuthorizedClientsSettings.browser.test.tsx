@@ -1,4 +1,5 @@
 import {
+  AuthSessionId,
   AuthStandardClientScopes,
   EnvironmentId,
   managedCapabilityDenial,
@@ -9,7 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -108,5 +109,61 @@ describe("AuthorizedClientsHeaderAction", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+});
+
+describe("PairingClientsList", () => {
+  const session = {
+    sessionId: AuthSessionId.make("session-1"),
+    subject: "client",
+    scopes: [],
+    method: "bearer-access-token",
+    client: { label: "Living room iPad", deviceType: "tablet" },
+    issuedAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: "2026-12-31T00:00:00.000Z",
+    lastConnectedAt: null,
+    connected: true,
+    current: false,
+  } as const;
+
+  const renderList = (isLoading: boolean, clientSessions: ReadonlyArray<typeof session>) =>
+    render(
+      <PairingClientsList
+        servedByEnvironment
+        endpointUrl={null}
+        endpoints={[]}
+        defaultEndpointKey={null}
+        isLoading={isLoading}
+        pairingLinks={[]}
+        createdPairingCredentials={new Map()}
+        sharedPairingLinkId={null}
+        clientSessions={clientSessions}
+        revokingPairingLinkId={null}
+        revokingClientSessionId={null}
+        onRevokePairingLink={() => {}}
+        onRevokeClientSession={() => {}}
+        canRevoke={false}
+      />,
+    );
+
+  it("shows a loading status instead of a blank or empty list while pending", async () => {
+    await using screen = await renderList(true, []);
+
+    await expect.element(screen.getByText("Loading clients…")).toBeVisible();
+    expect(screen.getByText("No pairing links or client sessions.").query()).toBeNull();
+  });
+
+  it("says the list is empty once an empty snapshot arrives", async () => {
+    await using screen = await renderList(false, []);
+
+    await expect.element(screen.getByText("No pairing links or client sessions.")).toBeVisible();
+    expect(screen.getByText("Loading clients…").query()).toBeNull();
+  });
+
+  it("shows client rows once a populated snapshot arrives", async () => {
+    await using screen = await renderList(false, [session]);
+
+    await expect.element(screen.getByText("Living room iPad")).toBeVisible();
+    expect(screen.getByText("Loading clients…").query()).toBeNull();
   });
 });
