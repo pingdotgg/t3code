@@ -240,6 +240,20 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
   );
 });
 
+it("shows only curated Codey review preflight failures", () => {
+  const failure = (reason: string) =>
+    makeProviderFailure({
+      cause: {
+        _tag: "ProviderAdapterTurnStartError",
+        cause: { _tag: "CodeyReviewRejection", reason, message: "untrusted provider text" },
+      },
+    }).message;
+  assert.match(failure("usage"), /Use \/review/);
+  assert.match(failure("base-unsupported"), /Update Codey/);
+  assert.match(failure("unknown"), /could not start/);
+  assert.isFalse(/untrusted provider text/.test(failure("unknown")));
+});
+
 it("names a managed Codex policy that refuses the thread's access mode", () => {
   const message = makeProviderFailure({
     cause: {

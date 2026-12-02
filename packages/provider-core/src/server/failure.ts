@@ -38,6 +38,34 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
   }
 }
 
+const CodeyReviewRejectionReason = Schema.Literals([
+  "usage",
+  "native-required",
+  "base-unsupported",
+  "current-unsupported",
+]);
+
+const isCodeyReviewRejectionReason = Schema.is(CodeyReviewRejectionReason);
+
+const codeyReviewRejectionMessages: Record<typeof CodeyReviewRejectionReason.Type, string> = {
+  usage: "Use /review [local-branch] with a local branch name and no attachments.",
+  "native-required":
+    "Review in Codey Auto requires the native macOS sandbox. Start a native Auto session or use Supervised.",
+  "base-unsupported":
+    "This Codey version cannot review a local base branch in Auto. Update Codey to use /review <local-branch>.",
+  "current-unsupported":
+    "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
+};
+
+export class CodeyReviewRejection extends Schema.TaggedError<CodeyReviewRejection>()(
+  "CodeyReviewRejection",
+  { reason: CodeyReviewRejectionReason },
+) {
+  override get message() {
+    return codeyReviewRejectionMessages[this.reason];
+  }
+}
+
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
@@ -128,6 +156,13 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
+        case "CodeyReviewRejection": {
+          const reason = (cause as Record<string, unknown>).reason;
+          if (isCodeyReviewRejectionReason(reason)) {
+            return { known: codeyReviewRejectionMessages[reason], category: categoryMessage() };
+          }
+          break;
+        }
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
         case "ContextHandoffBackgroundWorkError":

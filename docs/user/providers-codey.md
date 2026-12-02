@@ -27,3 +27,11 @@ In **Settings → Providers → Codey**, turn on **Enable Plan for new Auto chat
 - Send `/plan` or `/plan <task>` to start. Follow-up messages stay in read-only Plan.
 - Send `/plan cancel` to discard the draft and stay in Plan.
 - Send `/plan execute` once you have a plan. In the question card, choose **Return to Auto** to leave Plan or **Stay in Plan** to keep planning. Confirming never starts execution. Send a separate message when you want Codey to act.
+
+## Review in Codey Auto
+
+In a native macOS Auto chat, send `/review` to review staged, unstaged, and untracked changes.
+Send `/review <local-branch>` to review only committed changes from the merge base with that
+local branch to the current commit. Use a Codey build that includes
+[local base branch review](https://github.com/yaoshining/codey/pull/66).
+Branch review does not fetch or include pending workspace changes.

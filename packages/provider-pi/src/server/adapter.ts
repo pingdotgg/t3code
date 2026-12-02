@@ -63,6 +63,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
+  CodeyReviewRejection,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
@@ -4291,32 +4292,32 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 ? /^\/plan(?:\s+([\s\S]*))?$/.exec(userText)
                 : null;
             const promptText = planCommand?.[1] === "execute" ? "/plan execute" : userText;
-            const currentReview =
-              !continuation &&
-              lane === "native" &&
-              turnInput.message.text.trim() === "/review" &&
-              turnInput.message.attachments.length === 0;
+            const nativeReview = !continuation && auto && /^\/review(?:\s|$)/.test(userText);
+            if (nativeReview) {
+              const review = /^\/review(?:[ \t]+(\S+))?$/.exec(userText);
+              if (review === null || turnInput.message.attachments.length > 0)
+                return yield* new CodeyReviewRejection({ reason: "usage" });
+              if (lane !== "native")
+                return yield* new CodeyReviewRejection({ reason: "native-required" });
+              const liveState = yield* request({ type: "get_state" }, 2_000);
+              const hasBase = review[1] !== undefined;
+              const version = hasBase ? "codeyBaseReviewVersion" : "codeyCurrentReviewVersion";
+              if (recordNumber(liveState, version) !== 1) {
+                return yield* new CodeyReviewRejection({
+                  reason: hasBase ? "base-unsupported" : "current-unsupported",
+                });
+              }
+            }
             if (
               auto &&
               (turnInput.message.attachments.length > 0 ||
-                (!currentReview && !planCommand && /^\s*[/!@]/.test(turnInput.message.text)))
+                (!nativeReview && !planCommand && /^\s*[/!@]/.test(turnInput.message.text)))
             )
               return yield* protocolError(
-                turnInput.message.text.trim() === "/review" &&
-                  turnInput.message.attachments.length === 0
-                  ? "Review in Codey Auto requires the native macOS sandbox; use Supervised or start a native Auto session."
-                  : /^\/plan(?:\s|$)/.test(userText) && !planEnabled
-                    ? "Enable Plan for new Auto chats in Codey settings, then start a new chat."
-                    : "Codey Auto accepts text and supported commands without attachments.",
+                /^\/plan(?:\s|$)/.test(userText) && !planEnabled
+                  ? "Enable Plan for new Auto chats in Codey settings, then start a new chat."
+                  : "Codey Auto accepts text and supported commands without attachments.",
               );
-            if (currentReview) {
-              const liveState = yield* request({ type: "get_state" }, 2_000);
-              if (recordNumber(liveState, "codeyCurrentReviewVersion") !== 1) {
-                return yield* protocolError(
-                  "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
-                );
-              }
-            }
             // Resolve attachments before turn installation so failures cannot strand activeTurn.
             // Inject instructions through before_agent_start; wrapping user text breaks slash-command expansion.
             const compactCommand = continuation
@@ -4416,11 +4417,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: currentReview
-                        ? "/review"
-                        : planCommand
-                          ? promptText
-                          : payload.message,
+                      message: nativeReview ? userText : planCommand ? promptText : payload.message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
