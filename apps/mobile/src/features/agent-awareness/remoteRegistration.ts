@@ -447,6 +447,7 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   // Once sent, the request finishes so a sign-out's unregistration can follow it.
   yield* Effect.uninterruptible(
     Effect.suspend(() => {
+      if (expectedGeneration !== deviceRegistrationGeneration) return Effect.void;
       let settle = () => {};
       const sent = new Promise<void>((resolve) => {
         settle = resolve;
