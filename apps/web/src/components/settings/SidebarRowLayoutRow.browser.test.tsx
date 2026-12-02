@@ -3,18 +3,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { SidebarRowLayoutSection } from "./SidebarRowLayoutRow";
 
-describe("SidebarRowLayoutRow", () => {
-  // A release outside the dialog leaves its outside-press handler armed, and the next click inside
-  // closes the dialog.
-  it("releases a dragged layout item inside the dialog", async () => {
-    // Wide enough for the card and the samples side by side, as the dialog opens on a desktop.
+describe("SidebarRowLayoutSection", () => {
+  // Settings is a dialog: a release that lands outside it, such as on a portaled drag ghost, leaves
+  // its outside-press handler armed, and the next click inside closes Settings.
+  it("releases a dragged layout item inside the editor", async () => {
+    // Wide enough for the card and the samples side by side, as Settings opens on a desktop.
     await page.viewport(1280, 900);
-    await using screen = await render(<SidebarRowLayoutRow />);
-    await userEvent.click(screen.getByRole("button", { name: "Customize" }));
-    const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
-    await expect.element(dialog).toBeVisible();
+    await using screen = await render(<SidebarRowLayoutSection />);
+    const section = screen.getByRole("region", { name: "Sidebar thread rows" });
+    await expect.element(section).toBeVisible();
 
     const releases: EventTarget[] = [];
     const record = (event: MouseEvent) => {
@@ -23,8 +22,8 @@ describe("SidebarRowLayoutRow", () => {
     document.addEventListener("mouseup", record, true);
     try {
       await userEvent.dragAndDrop(
-        dialog.getByRole("button", { name: "Move Spacer" }).first(),
-        dialog.getByRole("button", { name: "Move Project name" }),
+        section.getByRole("button", { name: "Move Spacer" }).first(),
+        section.getByRole("button", { name: "Move Project name" }),
         { steps: 10 },
       );
     } finally {
@@ -32,7 +31,7 @@ describe("SidebarRowLayoutRow", () => {
     }
 
     const topLine = [
-      ...dialog.element().querySelectorAll<HTMLElement>("[data-layout-item-line=top]"),
+      ...section.element().querySelectorAll<HTMLElement>("[data-layout-item-line=top]"),
     ];
     expect(topLine.map((item) => item.dataset.layoutKey)).toEqual([
       "projectIcon",
@@ -41,6 +40,6 @@ describe("SidebarRowLayoutRow", () => {
       "time",
     ]);
     expect(releases).toHaveLength(1);
-    expect(dialog.element().contains(releases[0] as Node)).toBe(true);
+    expect(section.element().contains(releases[0] as Node)).toBe(true);
   });
 });
