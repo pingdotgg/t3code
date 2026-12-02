@@ -1700,7 +1700,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       // With no gh login when the app is refused, the app made the last request; a login that
       // turns up afterwards is not named.
       const appOnly = yield* listUnreadableRepository(app, undefined, gh);
-      assert.isUndefined(appOnly.error.accessHint);
+      expect(appOnly.error.accessHint).toContain("its T3 Code for GitHub sign-in for github.com");
+      expect(appOnly.error.accessHint).toContain("Settings → Source control & issues");
+      expect(appOnly.error.accessHint).not.toContain("gh account");
       expect(appOnly.sentWith).toEqual(["Bearer app", "Bearer app"]);
     }),
   );

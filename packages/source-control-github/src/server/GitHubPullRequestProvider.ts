@@ -150,9 +150,7 @@ function gitHubProviderFailure(
             : "failed",
       };
     case "GitHubApiNotFoundError":
-      return error.credential === undefined || error.credential === "app"
-        ? { reason: "not-found" }
-        : { reason: "not-found", accessHint: error.accessHint };
+      return { reason: "not-found", accessHint: error.accessHint };
     default:
       return { reason: "failed" };
   }
