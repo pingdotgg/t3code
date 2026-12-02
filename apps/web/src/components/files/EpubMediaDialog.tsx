@@ -31,7 +31,7 @@ export function EpubMediaDialog(props: {
   const title =
     media.title ||
     media.getAttribute("aria-label") ||
-    (isVideo ? gt("Video preview") : gt("Audio preview"));
+    (isVideo ? gt`Video preview` : gt`Audio preview`);
   return (
     <Dialog
       open
