@@ -79,6 +79,7 @@ describe("createCodeViewScrollRestore", () => {
     });
     restore.onScroll(0, loading.instance);
     restore.onScroll(150, loading.instance);
+    restore.onScroll(0, loading.instance);
     restore.flush();
     expect(batches).toBe(2);
     loading.instance.scrollHeight = 10_000;
@@ -88,7 +89,7 @@ describe("createCodeViewScrollRestore", () => {
 
     const again = viewer(10_000);
     mount("thread-e", again);
-    expect(again.scrolls).toEqual([{ type: "position", position: 182 }]);
+    expect(again.scrolls).toEqual([]);
   });
 
   it("forgets a position that a reveal or collapsing every file replaced", () => {
