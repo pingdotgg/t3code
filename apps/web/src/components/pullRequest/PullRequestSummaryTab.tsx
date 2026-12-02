@@ -40,7 +40,6 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
-import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -302,9 +301,6 @@ function AddToChatButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-// Right-panel tabs unmount when switched away, so an opened conversation outlives the component.
-const openedConversations = new LRUCache<boolean>(256, 64 * 1024);
-
 function CollapsedComment({
   comment,
   editing,
@@ -318,6 +314,8 @@ function CollapsedComment({
   replies = null,
   moreReplies = null,
   onAddToChat,
+  open,
+  setOpen,
 }: {
   comment: PullRequestComment;
   editing: CommentEditing;
@@ -331,14 +329,10 @@ function CollapsedComment({
   replies?: ReactNode;
   moreReplies?: ReactNode;
   onAddToChat?: (() => void) | undefined;
+  open: boolean;
+  setOpen: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const openKey = `${editing.viewKey}:${comment.id}`;
-  const [open, setOpenState] = useState(() => openedConversations.get(openKey) ?? false);
-  const setOpen = (next: boolean) => {
-    openedConversations.set(openKey, next, 8 + openKey.length * 2);
-    setOpenState(next);
-  };
   const statusTriggerRef = useRef<HTMLButtonElement>(null);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -502,6 +496,7 @@ interface SummaryView {
   readonly order: "newest" | "oldest";
   readonly shown: number;
   readonly scrollTop: number;
+  readonly openConversations: ReadonlySet<string>;
 }
 // Session-only: switching right-panel tabs unmounts the Summary, which comes back as it was left.
 const summaryViewByScopeKey = new Map<string, SummaryView>();
@@ -565,6 +560,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       order: "newest",
       shown: COMMENT_PAGE,
       scrollTop: 0,
+      openConversations: new Set<string>(),
     };
     summaryViewByScopeKey.set(viewKey, { ...view, ...patch });
   };
@@ -577,6 +573,18 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     rememberView({ shown: next.count });
   };
   const shownConversations = shown.url === detail.url ? shown.count : COMMENT_PAGE;
+  const [opened, setOpenedState] = useState(() => ({
+    url: detail.url,
+    keys: summaryViewByScopeKey.get(viewKey)?.openConversations ?? new Set<string>(),
+  }));
+  const openConversations = opened.url === detail.url ? opened.keys : new Set<string>();
+  const setConversationOpen = (key: string, open: boolean) => {
+    const keys = new Set(openConversations);
+    if (open) keys.add(key);
+    else keys.delete(key);
+    setOpenedState({ url: detail.url, keys });
+    rememberView({ openConversations: keys });
+  };
   const [commentFilter, setCommentFilter] = useLocalStorage(
     COMMENT_FILTER_STORAGE_KEY,
     DEFAULT_COMMENT_FILTER,
@@ -914,6 +922,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       ) : null;
     if (isPullRequestCommentFinished(comment, thread)) {
       const chat = chatSubject(comment, thread);
+      const openKey = `${item.kind}:${item.id}`;
       return (
         <CollapsedComment
           key={`${detail.url}:${item.kind}:${item.id}`}
@@ -933,6 +942,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           onAddToChat={onAddToChat && chat !== null ? () => onAddToChat(chat) : undefined}
           reactionBar={reactionBarFor(comment)}
           resolveButton={resolveButtonFor(thread)}
+          open={openConversations.has(openKey)}
+          setOpen={(open) => setConversationOpen(openKey, open)}
         />
       );
     }
