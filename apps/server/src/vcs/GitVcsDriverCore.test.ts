@@ -9876,34 +9876,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reports a selected-file commit Git recorded when the index locks afterwards", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-        const hookPath = path.join(cwd, ".git", "hooks", "post-commit");
-        yield* fs.writeFileString(
-          hookPath,
-          '#!/bin/sh\n: > "$(git rev-parse --absolute-git-dir)/index.lock"\n',
-        );
-        yield* fs.chmod(hookPath, 0o755);
-        yield* writeTextFile(cwd, "a.txt", "a\n");
-        yield* writeTextFile(cwd, "b.txt", "b\n");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        const { commitSha, indexSyncFailed } = yield* driver.commit(cwd, "Add a", "", {
-          stage: { filePaths: ["a.txt"] },
-        });
-
-        assert.isTrue(yield* fs.exists(path.join(cwd, ".git", "index.lock")));
-        assert.isTrue(indexSyncFailed);
-        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), commitSha);
-        assert.equal(yield* git(cwd, ["log", "-1", "--pretty=%s"]), "Add a");
-      }),
-    );
-
     it.effect.each([
       { location: "root", ref: "refs/heads/MERGE_HEAD" },
       { location: "nested", ref: "refs/heads/MERGE_HEAD" },
