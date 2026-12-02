@@ -251,7 +251,7 @@ def run_cleanup(
     elif plan.level in {"routine", "aggressive", "critical"} and _level_rank(
         apply_threshold.level
     ) >= _level_rank(plan.level):
-        _execute(config, runner, plan, report)
+        _execute(config, runner, plan, report, include_sizes=include_sizes)
     else:
         for decision in report.decisions:
             if decision.outcome == "planned":
@@ -314,7 +314,9 @@ def _refresh_snapshot(config: Config, plan: Plan | None = None) -> T3Snapshot | 
     return live
 
 
-def _execute(config: Config, runner: CommandRunner, plan: Plan, report: Report) -> None:
+def _execute(
+    config: Config, runner: CommandRunner, plan: Plan, report: Report, *, include_sizes: bool,
+) -> None:
     docker_kinds = {"container", "volume", "network", "image", "build-cache"}
     for decision in report.decisions:
         if decision.outcome != "planned":
@@ -328,7 +330,7 @@ def _execute(config: Config, runner: CommandRunner, plan: Plan, report: Report) 
             )
             continue
         try:
-            _execute_one(config, runner, plan, report, decision)
+            _execute_one(config, runner, plan, report, decision, include_sizes=include_sizes)
         except Exception as exc:  # noqa: BLE001 - a single failure must not stop the sweep
             decision.outcome = "failed"
             decision.error = str(exc)[:2000]
@@ -351,6 +353,8 @@ def _execute_one(
     plan: Plan,
     report: Report,
     decision: Decision,
+    *,
+    include_sizes: bool = True,
 ) -> None:
     action = decision.action or ""
     if decision.kind in {"worktree", "volume", "scratch"}:
@@ -360,10 +364,8 @@ def _execute_one(
         if action == "remove-browser":
             _keep(decision, "Playwright removal is report-only; no command was run")
         else:
-            # Native cache commands measure the affected path before and after,
-            # so a successful exit code does not claim the whole cache.
             execute_cache_decision(
-                decision, runner, dry_run=False,
+                decision, runner, dry_run=False, include_sizes=include_sizes,
                 before_action=lambda: _pressure_allows(config, plan, decision),
             )
         return
@@ -477,7 +479,8 @@ def _age_too_young(
 
 def _refresh_docker_inventory(client: DockerClient, plan: Plan) -> DockerInventory | None:
     try:
-        inventory = client.inventory(measure_volumes=False)
+        # Revalidation still checks the CLI inventory; volume backing stores are report-only.
+        inventory = client.inventory(measure_volumes=False, probe_volumes=False)
     except Exception as exc:  # noqa: BLE001 - incomplete inventory must latch off Docker actions
         plan.docker_ok = False
         plan.warnings.append(f"could not refresh Docker inventory: {exc}")

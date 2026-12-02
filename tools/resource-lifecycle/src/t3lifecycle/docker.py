@@ -415,7 +415,7 @@ class DockerClient:
             )
         return value
 
-    def inventory(self, measure_volumes: bool = True) -> DockerInventory:
+    def inventory(self, measure_volumes: bool = True, *, probe_volumes: bool = True) -> DockerInventory:
         inv = DockerInventory()
         # Warnings must not leak between inventory calls; a transient failure in
         # one sweep must not permanently mark every later inventory incomplete.
@@ -495,7 +495,9 @@ class DockerClient:
             )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
         records = self._inspect("volume", volume_names, exact_names=True)
-        local_by_name = self._inspect_local_volumes(volume_names, inv.warnings) if records else {}
+        local_by_name = (
+            self._inspect_local_volumes(volume_names, inv.warnings) if probe_volumes and records else {}
+        )
         probes: dict[str, tuple[str, int, str]] = {}
         volumes: list[DockerVolume] = []
         for raw in records:

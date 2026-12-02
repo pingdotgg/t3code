@@ -10,6 +10,15 @@ from typing import Any
 from .model import Ownership, iso, utcnow
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
 class RegistryError(RuntimeError):
     """An existing registry could not be trusted; writes are refused."""
 
@@ -35,7 +44,7 @@ class Registry:
         except (OSError, UnicodeDecodeError) as exc:
             return registry._invalid(f"could not read ownership registry {path}: {exc}")
         try:
-            raw = json.loads(text)
+            raw = json.loads(text, object_pairs_hook=_unique_json_object)
         except ValueError as exc:
             return registry._invalid(f"could not read ownership registry {path}: {exc}")
         if not isinstance(raw, dict):

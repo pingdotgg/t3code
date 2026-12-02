@@ -570,6 +570,26 @@ class DockerInventoryTests(unittest.TestCase):
                 warning = "could not be verified" if case == "lost-peer" else "volume v2"
                 self.assertTrue(any(warning in w for w in inv.warnings))
 
+    def test_revalidation_skips_local_probes_but_checks_volume_inventory(self):
+        raw = {"Name": "v1", "Driver": "local", "Mountpoint": "/volumes/v1"}
+        inspect = ("docker", "volume", "inspect", "v1")
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                runner = StubRunner(outputs={
+                    ("docker", "volume", "ls", "-q"): "v1\n",
+                    inspect: json.dumps([raw if valid else {**raw, "Name": "other"}]),
+                })
+                client = DockerClient(runner)
+                with mock.patch.object(client, "_inspect_local_volumes") as probe:
+                    inv = client.inventory(measure_volumes=False, probe_volumes=False)
+                probe.assert_not_called()
+                self.assertIn(list(inspect), runner.commands)
+                self.assertEqual(bool(inv.errors), not valid)
+                if valid:
+                    volume, = inv.volumes
+                    self.assertEqual((volume.name, volume.instance_id, volume.size_bytes), ("v1", "", 0))
+                    self.assertEqual(inv.warnings, [])
+
     def test_null_repotags_is_accepted_for_untagged_images(self):
         image_id = "sha256:" + "f" * 64
         payload = json.dumps(
@@ -1184,7 +1204,7 @@ class FakeDockerClient:
     def __init__(self, runner=None):
         pass
 
-    def inventory(self, measure_volumes=True):
+    def inventory(self, measure_volumes=True, *, probe_volumes=True):
         return self.inventory_data
 
     def _result(self, action: str, target: str, extra: dict | None = None) -> CommandResult:
@@ -1661,8 +1681,8 @@ class ExecutorTests(unittest.TestCase):
         self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
         order: list[str] = []
 
-        def recording_inventory(measure_volumes=True):
-            order.append("inventory")
+        def recording_inventory(measure_volumes=True, *, probe_volumes=True):
+            order.append("inventory" if probe_volumes else "revalidation inventory")
             return self.client.inventory_data
 
         real_load = load_t3_snapshot
@@ -1678,7 +1698,8 @@ class ExecutorTests(unittest.TestCase):
         ):
             self._run(dry_run=False)
         # The final apply-time pair must be Docker inventory, then fresh T3 state.
-        self.assertEqual(order[-2:], ["inventory", "state"])
+        self.assertIn("inventory", order[:-2])
+        self.assertEqual(order[-2:], ["revalidation inventory", "state"])
 
     def test_below_threshold_does_not_execute_planned_actions(self):
         self._state_file()
@@ -1723,7 +1744,7 @@ class ExecutorTests(unittest.TestCase):
             class FlakyClient(base):
                 reads = 0
 
-                def inventory(self, measure_volumes=True):
+                def inventory(self, measure_volumes=True, *, probe_volumes=True):
                     FlakyClient.reads += 1
                     if FlakyClient.reads == 2:
                         if raises:
@@ -1811,9 +1832,9 @@ class ExecutorTests(unittest.TestCase):
         for used in (80, 95):
             current = StorageSnapshot("/", 100, used, 100 - used, used)
 
-            def inspect(measure_volumes=True):
+            def inspect(measure_volumes=True, *, probe_volumes=True):
                 nonlocal current
-                if not measure_volumes:
+                if not probe_volumes:
                     current = low
                 return resources
 
@@ -1826,6 +1847,27 @@ class ExecutorTests(unittest.TestCase):
                 self.assertEqual(entry.outcome, "kept")
                 self.assertIn("storage pressure fell", entry.reason)
 
+    def test_no_sizes_skips_cache_walks_but_keeps_pressure_gate(self):
+        self.config.storage.routine_percent = 75
+        self.config.caches.enabled = True
+        target = Path(self.config.paths.npm_cache)
+        target.mkdir(parents=True)
+        routine = StorageSnapshot("/", 100, 80, 20, 80.0)
+        low = StorageSnapshot("/", 100, 60, 40, 60.0)
+        for allowed in (True, False):
+            current = routine if allowed else low
+            runner = StubRunner()
+            with self.subTest(allowed=allowed), \
+                 mock.patch("t3lifecycle.caches.dir_size") as size, \
+                 mock.patch("t3lifecycle.executor.snapshot", side_effect=[routine, routine, current, current]):
+                result = self._run(dry_run=False, docker=False, include_sizes=False, runner=runner)
+            size.assert_not_called()
+            entry = next(d for d in result.report.decisions if d.name == str(target))
+            self.assertEqual(entry.outcome, "removed" if allowed else "kept")
+            self.assertEqual(entry.bytes, 0)
+            self.assertEqual(result.report.reclaimed_bytes, 0)
+            self.assertEqual(runner.commands, [["npm", "cache", "verify", "--cache", str(target)]] if allowed else [])
+
     def test_pressure_drop_during_cache_measurement_prevents_dispatch(self):
         self.config.storage.routine_percent = 75
         self.config.caches.enabled = True
@@ -1833,15 +1875,19 @@ class ExecutorTests(unittest.TestCase):
         target.mkdir(parents=True)
         current = StorageSnapshot("/", 100, 80, 20, 80.0)
 
+        walks = 0
+
         def measure(_):
-            nonlocal current
-            current = StorageSnapshot("/", 100, 60, 40, 60.0)
+            nonlocal current, walks
+            walks += 1
+            if walks == 2:  # The first walk is for planning.
+                current = StorageSnapshot("/", 100, 60, 40, 60.0)
             return 100
 
         runner = StubRunner()
         with mock.patch("t3lifecycle.caches.dir_size", side_effect=measure), \
              mock.patch("t3lifecycle.executor.snapshot", side_effect=lambda _: current):
-            result = self._run(dry_run=False, docker=False, include_sizes=False, runner=runner)
+            result = self._run(dry_run=False, docker=False, runner=runner)
         entry = next(d for d in result.report.decisions if d.name == str(target))
         self.assertEqual(entry.outcome, "kept")
         self.assertIn("storage pressure fell", entry.reason)
@@ -2507,6 +2553,25 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(decision.bytes, len("0123456789"))
 
 
+    def test_registry_rejects_duplicate_keys_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            for contents, key in (
+                (b'{"schema":2,"schema":1,"resources":{}}', "schema"),
+                (b'{"schema":1,"resources":{},"resources":{}}', "resources"),
+                (b'{"schema":1,"resources":{"volume:v1":{},"volume:v1":{}}}', "volume:v1"),
+                (b'{"schema":1,"resources":{"volume:v1":{"owner":"old","owner":"new"}}}', "owner"),
+            ):
+                with self.subTest(key=key):
+                    path.write_bytes(contents)
+                    registry = Registry.load(path)
+                    self.assertTrue(registry.load_failed)
+                    self.assertEqual(registry.resources, {})
+                    self.assertTrue(any(f"duplicate JSON key {key!r}" in w for w in registry.warnings))
+                    with self.assertRaises(RegistryError):
+                        registry.save()
+                    self.assertEqual(path.read_bytes(), contents)
+
     def test_registry_without_resources_key_is_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "registry.json"
@@ -2693,12 +2758,15 @@ class RegressionTests(unittest.TestCase):
             clean = Path(tmp) / "clean"
             dirty = Path(tmp) / "dirty"
             runner = CommandRunner()
-            for repo in (clean, dirty):
-                repo.mkdir()
-                for args in (["init", "-q"], ["-c", "user.name=Test", "-c", "user.email=test@example.com",
-                                               "commit", "--allow-empty", "-qm", "initial"]):
-                    result = runner.run(["git", "-C", str(repo), *args])
-                    self.assertTrue(result.ok, result.stderr)
+            git_config = Path(tmp) / "gitconfig"
+            git_config.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/test-signer\n")
+            with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(git_config)}):
+                for repo in (clean, dirty):
+                    repo.mkdir()
+                    for args in (["init", "-q"], ["-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                                   "commit", "--no-gpg-sign", "--allow-empty", "-qm", "initial"]):
+                        result = runner.run(["git", "-C", str(repo), *args])
+                        self.assertTrue(result.ok, result.stderr)
             (dirty / "untracked").write_text("change")
             with mock.patch.dict(os.environ, {
                 "GIT_DIR": str(clean / ".git"),

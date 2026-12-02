@@ -464,6 +464,7 @@ def execute_cache_decision(
     runner: CommandRunner,
     dry_run: bool,
     *,
+    include_sizes: bool = True,
     before_action: Callable[[], bool] | None = None,
 ) -> None:
     if decision.outcome != "planned":
@@ -476,15 +477,20 @@ def execute_cache_decision(
     if action.startswith("cmd:"):
         command = action[4:]
         argv = shlex.split(command)
-        before = dir_size(Path(decision.name)) if Path(decision.name).exists() else 0
+        path = Path(decision.name)
+        before = dir_size(path) if include_sizes and path.exists() else 0
         if before_action is not None and not before_action():
             return
         result = runner.run(argv, timeout=600)
-        after = dir_size(Path(decision.name)) if Path(decision.name).exists() else 0
+        after = dir_size(path) if include_sizes and path.exists() else 0
         if result.ok:
             decision.outcome = "removed"
-            decision.bytes = max(0, before - after)
-            decision.reason += f" (freed {human_bytes(decision.bytes)})"
+            if include_sizes:
+                decision.bytes = max(0, before - after)
+                decision.reason += f" (freed {human_bytes(decision.bytes)})"
+            else:
+                decision.bytes = 0
+                decision.reason += " (reclaimed bytes not measured)"
         else:
             decision.outcome = "failed"
             decision.error = (result.stderr or result.stdout).strip()[:2000]
