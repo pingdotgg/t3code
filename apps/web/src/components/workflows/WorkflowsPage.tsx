@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
@@ -30,6 +30,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
+import { wakeLinkedThreadEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import {
@@ -404,12 +405,34 @@ export function WorkflowsPage() {
               paneOpen={paneOpen}
               shownTab={shownTab}
               onSelect={selectRun}
-              onOpenThread={(runId, thread) =>
-                togglePane(runId, {
+              onOpenThread={(runId, thread) => {
+                const tab = {
                   thread: thread.threadId,
                   ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
-                })
-              }
+                };
+                const shown = activeWorkflowPaneTab(
+                  toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
+                );
+                // The click that opens a transcript on a machine this client is not connected to
+                // is what may start that machine; closing the tab, or a restored one, does not.
+                const on =
+                  thread.environmentId === null ? null : EnvironmentId.make(thread.environmentId);
+                if (
+                  on !== null &&
+                  on !== environmentId &&
+                  !connectedIds.includes(on) &&
+                  shown !== null &&
+                  "thread" in shown &&
+                  shown.thread === thread.threadId
+                ) {
+                  wakeLinkedThreadEnvironment({
+                    viaEnvironmentId: environmentId,
+                    environmentId: on,
+                    threadId: ThreadId.make(thread.threadId),
+                  });
+                }
+                togglePane(runId, tab);
+              }}
               onOpenReference={(runId, reference: WorkflowRunSubject, opener) => {
                 // A thread opens as an agent's does, as its transcript.
                 const threadId = workflowReferenceThreadId(reference);

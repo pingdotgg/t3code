@@ -6,7 +6,7 @@ import {
 } from "@react-navigation/native";
 import {
   isLinkedThreadWorking,
-  linkedThreadFailure,
+  linkedThreadReadState,
   type LinkedThreadFailure,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
@@ -28,6 +28,7 @@ import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
+import { wakeLinkedThreadEnvironment } from "../../state/peerLinks";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -269,10 +270,14 @@ export function LinkedThreadView(props: {
   // The stream runs only while this screen is the one being looked at.
   const focused = useIsFocused();
   const appActive = useSyncExternalStore(subscribeAppState, appIsActive);
-  const { view, error, retry } = useLinkedThreadView(target, focused && appActive);
+  const { view, error, wake, retry } = useLinkedThreadView(target, focused && appActive);
   const projection = view?.thread.projection ?? null;
   const label = target.label;
-  const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+  const { waking, failure } = linkedThreadReadState({ error, wake, names: { via, label } }, m);
+  const tryAgain = () => {
+    wakeLinkedThreadEnvironment(target);
+    retry();
+  };
   const [feedCache] = useState(() => createThreadFeedCache());
   const feed =
     projection === null
@@ -351,11 +356,11 @@ export function LinkedThreadView(props: {
               <View className="flex-row items-center gap-2 pt-6">
                 <AppActivityIndicator size="small" />
                 <Text className="text-sm text-foreground-muted">
-                  {gt`Reading from ${{ label }}…`}
+                  {waking ? gt`Waking ${{ label }}…` : gt`Reading from ${{ label }}…`}
                 </Text>
               </View>
             ) : (
-              <FailureCard failure={failure} stale={false} onRetry={retry} />
+              <FailureCard failure={failure} stale={false} onRetry={tryAgain} />
             )
           ) : (
             <>
@@ -388,7 +393,14 @@ export function LinkedThreadView(props: {
               {feed.map((entry) => (
                 <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
               ))}
-              {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
+              {waking ? (
+                <View className="flex-row items-center gap-2">
+                  <AppActivityIndicator size="small" />
+                  <Text className="text-sm text-foreground-muted">{gt`Waking ${{ label }}…`}</Text>
+                </View>
+              ) : failure === null ? null : (
+                <FailureCard failure={failure} stale onRetry={tryAgain} />
+              )}
             </>
           )}
         </ScrollView>

@@ -1,0 +1,140 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as PeerLinks from "./PeerLinks.ts";
+import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import * as PeerLinkWake from "./PeerLinkWake.ts";
+
+const laptop = descriptorOf("environment-laptop", "Laptop");
+const box = descriptorOf("environment-box", "Box");
+// A stopped machine's address answers as nothing this link knows.
+const stopped = descriptorOf("environment-other", "Other");
+
+const output = (code: number, stdout = "", stderr = ""): ProcessRunner.ProcessRunOutput => ({
+  stdout,
+  stderr,
+  code: code as ProcessRunner.ProcessRunOutput["code"],
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
+/** A, holding the link to B, with `run` standing in for the shell its wake command runs in. */
+const setup = (run: (script: string) => Effect.Effect<ProcessRunner.ProcessRunOutput>) =>
+  Effect.gen(function* () {
+    const b = yield* servePeer(box, Layer.empty);
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const ran = yield* Ref.make<ReadonlyArray<string>>([]);
+    const waking = yield* PeerLinkWake.layer.pipe(
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Ref.update(ran, (scripts) => [...scripts, input.args.at(-1) ?? ""]).pipe(
+              Effect.andThen(run(input.args.at(-1) ?? "")),
+            ),
+        }),
+      ),
+      Layer.build,
+    );
+    const links = Context.get(linking, PeerLinks.PeerLinks);
+    yield* linkTo(links, b);
+    return {
+      b,
+      links,
+      ran,
+      settings: Context.get(linking, ServerSettings.ServerSettingsService),
+      wake: Context.get(waking, PeerLinkWake.PeerLinkWake).wake(box.environmentId),
+    };
+  });
+
+it.effect("runs nothing for a linked environment that answers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() => Effect.succeed(output(0)));
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      expect(yield* a.wake).toEqual({ type: "answering" });
+      expect(yield* Ref.get(a.ran)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("says a stopped linked environment has no wake command", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() => Effect.succeed(output(0)));
+      yield* Ref.set(a.b.descriptor, stopped);
+      expect(yield* a.wake).toEqual({ type: "no_wake_command" });
+      expect(yield* Ref.get(a.ran)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("runs the link's wake command once for readers who open together", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      let b: { readonly descriptor: Ref.Ref<typeof box> } | undefined;
+      const a = yield* setup(() =>
+        // The command returns once the machine is up, as a resume does.
+        Effect.suspend(() => Ref.set(b!.descriptor, box)).pipe(Effect.as(output(0))),
+      );
+      b = a.b;
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Ref.set(a.b.descriptor, stopped);
+
+      const results = yield* Effect.all([a.wake, a.wake], { concurrency: "unbounded" });
+      expect(results.map((result) => result.type).toSorted()).toEqual(["answering", "woken"]);
+      expect(yield* Ref.get(a.ran)).toEqual(["fleetctl resume box"]);
+      // A wake adds no address: only those the link was made at are asked afterwards.
+      expect((yield* a.links.list).map((link) => link.urls)).toEqual([[a.b.url]]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reports a failed wake command with its last line", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() =>
+        Effect.succeed(output(3, "resuming box\n", "daily start limit reached\n\n")),
+      );
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Ref.set(a.b.descriptor, stopped);
+      expect(yield* a.wake).toEqual({
+        type: "failed",
+        message: "The wake command for Box failed (exit 3): daily start limit reached",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses an environment this one holds no link to", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() => Effect.succeed(output(0)));
+      yield* a.links.unlink(box.environmentId);
+      expect((yield* a.wake.pipe(Effect.flip)).reason).toBe("unknown_link");
+      expect(yield* Ref.get(a.ran)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("wakes nothing while Linked environments is off", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() => Effect.succeed(output(0)));
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Ref.set(a.b.descriptor, stopped);
+      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      expect((yield* a.wake.pipe(Effect.flip)).reason).toBe("disabled");
+      expect(yield* Ref.get(a.ran)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -84,6 +84,8 @@ Link two T3 Code machines (beta) so agents on one can launch, message, delegate 
 
 Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
 
+If a linked machine is stopped between runs, the machine that holds the link can start it for you. Set the command once there with `t3 environment wake <environment-id> --command "<command>"` (`--clear` removes it; the id is in `t3 environment list`). Opening one of its threads, or **Try again**, then runs the command on the linking machine, shows that the machine is waking, and loads the thread once it answers; if the command fails you see its last line. A view that is merely left open never starts the machine. The machine has to come back at an address the link already has, so link it by a name that stays the same across restarts. Waking needs permission to run threads on the linking machine.
+
 ### Continue a thread on another machine
 
 A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.

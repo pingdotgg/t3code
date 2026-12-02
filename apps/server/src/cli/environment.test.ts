@@ -141,3 +141,56 @@ it.effect("links a file of environments, reports each line, and fails when one d
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );
+
+it.effect("sets, shows and clears the command that wakes a linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-cli-" });
+      const { settingsPath } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      yield* fs.makeDirectory(NodePath.dirname(settingsPath), { recursive: true });
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ linkedEnvironmentsEnabled: true }));
+      const box = yield* serveMachine(descriptorOf("environment-box", "Box"));
+      const pairing = yield* box.auth.issuePairingCredential({
+        access: "auto",
+        purpose: "peer-link",
+      });
+      yield* runCli([
+        "environment",
+        "link",
+        box.url,
+        "--pairing-code",
+        pairing.credential,
+        "--access",
+        "auto",
+        "--base-dir",
+        baseDir,
+      ]);
+      const wake = (...args: ReadonlyArray<string>) =>
+        runCli(["environment", "wake", ...args, "--base-dir", baseDir]).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.map((lines) => lines.at(-1)),
+        );
+
+      expect(yield* wake("environment-box")).toBe("environment-box has no wake command.\n");
+      yield* wake("environment-box", "--command", "fleetctl resume box");
+      expect(yield* wake("environment-box")).toBe("fleetctl resume box\n");
+      expect(yield* wake("environment-other", "--command", "true")).toBe(
+        "No linked environment environment-other.\n",
+      );
+      const both = yield* runCli([
+        "environment",
+        "wake",
+        "environment-box",
+        "--command",
+        "true",
+        "--clear",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.flip);
+      expect(both).toMatchObject({ _tag: "EnvironmentLinkUsageError" });
+      yield* wake("environment-box", "--clear");
+      expect(yield* wake("environment-box")).toBe("environment-box has no wake command.\n");
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);

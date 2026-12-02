@@ -3,6 +3,7 @@ import { use } from "react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { linkedThreadStep } from "../../lib/android-workspace-navigation";
+import { wakeLinkedThreadEnvironment } from "../../state/peerLinks";
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import {
   ThreadInspectorNavigationContext,
@@ -58,6 +59,7 @@ export function useOpenLinkedThreadRead() {
       readonly replace?: boolean;
     },
   ) => {
+    wakeLinkedThreadEnvironment({ viaEnvironmentId: linked.viaEnvironmentId, ...thread });
     const params = linkedThreadRouteParams(thread, linked, title);
     const target: ThreadInspectorTarget = {
       type: "linkedThread",

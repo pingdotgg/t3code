@@ -58,7 +58,10 @@ vi.mock("../../state/linkedThread", () => ({
   useConnectLinkedEnvironment: () => ({ state: { phase: "idle" } }),
   useLinkedThreadView: vi.fn(),
 }));
-vi.mock("../../state/peerLinks", () => ({ peerLinkEnvironment: {} }));
+vi.mock("../../state/peerLinks", () => ({
+  peerLinkEnvironment: {},
+  wakeLinkedThreadEnvironment: () => {},
+}));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({}) }));
 vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () => ({}) }));
 vi.mock("./ReadOnlyComposerBar", () => ({
@@ -114,6 +117,7 @@ it.effect(
           vi.mocked(useLinkedThreadView).mockReturnValue({
             view,
             error: view.error ?? null,
+            wake: { phase: "idle" },
             retry() {},
           });
           act(() => root.render(<LinkedThreadView target={target} />));
@@ -192,6 +196,7 @@ function openLinkedRow(
       loadEarlier() {},
     } as unknown as LinkedThreadState,
     error: null,
+    wake: { phase: "idle" },
     retry() {},
   });
   try {

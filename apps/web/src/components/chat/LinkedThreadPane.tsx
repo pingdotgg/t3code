@@ -1,4 +1,7 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
+import {
+  isLinkedThreadWorking,
+  linkedThreadReadState,
+} from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
@@ -7,6 +10,7 @@ import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
+import { wakeLinkedThreadEnvironment } from "../../state/peerLinks";
 import {
   linkedThreadItemSource,
   useConnectLinkedEnvironment,
@@ -94,7 +98,7 @@ export function LinkedThread(props: {
   const gt = useGT();
   const m = useMessages();
   const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt`this environment`;
-  const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
+  const { view, error, wake, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;
   const projection = view?.thread.projection ?? null;
@@ -160,10 +164,14 @@ export function LinkedThread(props: {
       </span>
     </Button>
   );
-  const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+  const { waking, failure } = linkedThreadReadState({ error, wake, names: { via, label } }, m);
+  const tryAgain = () => {
+    wakeLinkedThreadEnvironment(surface);
+    retry();
+  };
   const retryAction = failure?.retryable ? (
     <AlertAction>
-      <Button size="sm" variant="outline" onClick={retry}>
+      <Button size="sm" variant="outline" onClick={tryAgain}>
         <T>Try again</T>
       </Button>
     </AlertAction>
@@ -203,9 +211,13 @@ export function LinkedThread(props: {
               {failure === null ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Spinner size="sm" />
-                  <T>
-                    Reading from <Var>{label}</Var>…
-                  </T>
+                  {waking ? (
+                    gt`Waking ${{ label }}…`
+                  ) : (
+                    <T>
+                      Reading from <Var>{label}</Var>…
+                    </T>
+                  )}
                 </div>
               ) : (
                 <Alert variant="error">
@@ -238,7 +250,18 @@ export function LinkedThread(props: {
         >
           {() => (
             <>
-              {failure === null ? null : (
+              {waking ? (
+                <div className="chat-composer-lane shrink-0 pb-2">
+                  <div className="chat-content-lane">
+                    <Alert variant="info">
+                      <AlertTitle>{gt`Waking ${{ label }}…`}</AlertTitle>
+                      <AlertDescription>
+                        <T>Showing what was read before.</T>
+                      </AlertDescription>
+                    </Alert>
+                  </div>
+                </div>
+              ) : failure === null ? null : (
                 <div className="chat-composer-lane shrink-0 pb-2">
                   <div className="chat-content-lane">
                     <Alert variant="warning">

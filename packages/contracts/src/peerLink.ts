@@ -160,6 +160,25 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
   },
 ) {}
 
+/**
+ * What came of asking this environment to wake one it links to. `failed` carries the reason in
+ * words, ending with the wake command's last line of output when it printed one.
+ */
+export const PeerLinkWakeResult = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literals([
+      /** The linked environment answered, so nothing was run. */
+      "answering",
+      /** The wake command ran and the linked environment answers now. */
+      "woken",
+      /** The linked environment does not answer and its link has no wake command. */
+      "no_wake_command",
+    ]),
+  }),
+  Schema.Struct({ type: Schema.Literal("failed"), message: Schema.String }),
+]);
+export type PeerLinkWakeResult = typeof PeerLinkWakeResult.Type;
+
 /** A client of this environment asks to pair with one it links to, without typing a code. */
 export const PeerLinkClientPairingInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkClientPairingInput = typeof PeerLinkClientPairingInput.Type;

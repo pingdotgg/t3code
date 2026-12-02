@@ -1,12 +1,16 @@
 import {
+  AuthOrchestrationOperateScope,
+  type AuthSessionState,
   EnvironmentId,
   PeerLinkThreadReadError,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkSummary,
+  type PeerLinkWakeResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,11 +30,18 @@ import {
 } from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
-import type { LinkedThreadView } from "../linkedThread.ts";
+import { LINKED_THREAD_RETRY_MS, type LinkedThreadView } from "../linkedThread.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+
+vi.mock("./session.ts", () => ({
+  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
+}));
+const sessions = Atom.family((_id: EnvironmentId) =>
+  Atom.make<AsyncResult.AsyncResult<AuthSessionState, string>>(AsyncResult.initial()),
+);
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -197,6 +208,107 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+describe("wake", () => {
+  it.effect("is asked for by a person only: a view that reads again never wakes the machine", () =>
+    Effect.gen(function* () {
+      const target = new PrimaryConnectionTarget({
+        environmentId: id("via"),
+        label: "Via",
+        httpBaseUrl: "https://via.example.test",
+        wsBaseUrl: "wss://via.example.test",
+      });
+      let reads = 0;
+      const wakes: Array<unknown> = [];
+      let outcome: PeerLinkWakeResult = { type: "woken" };
+      const client = {
+        [WS_METHODS.peerLinksSubscribeThread]: (input: unknown) =>
+          Stream.suspend(() => {
+            reads += 1;
+            // The read carries nothing a server could take for a request to wake.
+            expect(input).toEqual({ environmentId: id("linked"), threadId: v2ThreadId });
+            return Stream.fail(
+              new PeerLinkThreadReadError({
+                reason: "unreachable",
+                label: "Linked",
+                message: "Linked did not answer.",
+              }),
+            );
+          }),
+        [WS_METHODS.peerLinksWake]: (input: unknown) =>
+          Effect.sync(() => {
+            wakes.push(input);
+            return outcome;
+          }),
+      } as unknown as WsRpcProtocolClient;
+      const session = { client } as unknown as RpcSession;
+      const supervisor = EnvironmentSupervisor.of({
+        target,
+        state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connected",
+        }),
+        session: yield* SubscriptionRef.make(Option.some(session)),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+      } as unknown as EnvironmentSupervisor["Service"]);
+      const environment = EnvironmentRegistry.of({
+        run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+        followStream: (_id, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+      } as EnvironmentRegistry["Service"]);
+      const links = createPeerLinkEnvironmentAtoms(
+        Atom.runtime(Layer.succeed(EnvironmentRegistry, environment)),
+      );
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
+      );
+      const view = {
+        environmentId: target.environmentId,
+        input: { environmentId: id("linked"), threadId: v2ThreadId },
+      };
+      registry.mount(sessions(target.environmentId));
+      registry.set(
+        sessions(target.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "remote-reachable",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+          permissions: [AuthOrchestrationOperateScope],
+        }),
+      );
+
+      // A mounted view, its own retry after a wait, and a refresh such as a reconnect's.
+      registry.mount(links.threadView(view));
+      yield* TestClock.adjust(0);
+      yield* TestClock.adjust(LINKED_THREAD_RETRY_MS);
+      registry.refresh(links.threadView(view));
+      yield* TestClock.adjust(0);
+      const passive = reads;
+      expect(passive).toBeGreaterThan(1);
+      expect(wakes).toEqual([]);
+
+      // The person's open: one request, and the view reads again once the machine is up.
+      yield* links.wake.run(registry, view);
+      yield* TestClock.adjust(0);
+      expect(wakes).toEqual([view.input]);
+      expect(registry.get(links.wakeState(view))).toEqual({ phase: "idle" });
+      expect(reads).toBe(passive + 1);
+
+      outcome = { type: "failed", message: "The wake command for Linked failed (exit 1)." };
+      yield* links.wake.run(registry, view);
+      expect(registry.get(links.wakeState(view))).toEqual({
+        phase: "failed",
+        message: "The wake command for Linked failed (exit 1).",
+      });
+      expect(reads).toBe(passive + 1);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("refreshNamesLacking", () => {

@@ -20,6 +20,7 @@ import {
   followLinkedThread,
   keepLinkedThreadView,
   LINKED_THREAD_RETRY_MS,
+  linkedThreadReadState,
   type LinkedThreadView,
 } from "./linkedThread.ts";
 import { v2MessageRow, v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
@@ -241,6 +242,50 @@ it.effect("brings back the turns a closed view had loaded when it opens again", 
     expect(asked).toEqual(["before-recent", "before-latest", "before-recent"]);
   }).pipe(Effect.scoped),
 );
+
+describe("linkedThreadReadState", () => {
+  const names = { via: "Laptop", label: "Box" };
+  const unreachable = { ...failure("unreachable"), message: "Box did not answer." };
+
+  it("says the machine is waking only while its read is not answered", () => {
+    const wake = { phase: "waking" } as const;
+    expect(linkedThreadReadState({ error: unreachable, wake, names })).toEqual({
+      waking: true,
+      failure: null,
+    });
+    // A read that arrives, or fails for a reason a wake cannot mend, keeps its own account.
+    expect(linkedThreadReadState({ error: null, wake, names })).toEqual({
+      waking: false,
+      failure: null,
+    });
+    expect(linkedThreadReadState({ error: failure("expired"), wake, names })).toMatchObject({
+      waking: false,
+      failure: { title: "The link from Laptop to Box expired", retryable: false },
+    });
+  });
+
+  it("says why a wake failed, in the linking environment's words", () => {
+    const wake = {
+      phase: "failed",
+      message: "The wake command for Box failed (exit 3): daily start limit reached",
+    } as const;
+    expect(linkedThreadReadState({ error: unreachable, wake, names }).failure).toEqual({
+      title: "Could not wake Box",
+      detail: wake.message,
+      retryable: true,
+    });
+  });
+
+  it("says the machine is not answering when nothing woke it", () => {
+    expect(
+      linkedThreadReadState({ error: unreachable, wake: { phase: "idle" }, names }).failure,
+    ).toEqual({
+      title: "Box is not answering Laptop",
+      detail: "Box did not answer.",
+      retryable: true,
+    });
+  });
+});
 
 describe("connectLinkedEnvironment", () => {
   const lan = "http://192.168.1.20:3773";

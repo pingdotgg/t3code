@@ -124,6 +124,15 @@ export class PeerLinks extends Context.Service<
     readonly resolve: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
+    /** The command this environment runs to start the linked machine, when the link has one. */
+    readonly wakeCommand: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<string>, PeerLinkError>;
+    /** Sets or, with null, clears a link's wake command. False when there is no such link. */
+    readonly setWakeCommand: (
+      environmentId: EnvironmentId,
+      command: string | null,
+    ) => Effect.Effect<boolean, PeerLinkError>;
     /** Records the outcome of a call, so listing shows whether the peer answered last time. */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
@@ -148,6 +157,7 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  readonly wake_command: string | null;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -789,6 +799,21 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const wakeCommand: PeerLinks["Service"]["wakeCommand"] = (environmentId) =>
+    readRow(environmentId).pipe(
+      Effect.map(Option.flatMap((row) => Option.fromNullishOr(row.wake_command))),
+    );
+
+  const setWakeCommand: PeerLinks["Service"]["setWakeCommand"] = (environmentId, command) =>
+    sql<{ environment_id: string }>`
+      UPDATE peer_environment_links SET wake_command = ${command}
+      WHERE environment_id = ${environmentId}
+      RETURNING environment_id
+    `.pipe(
+      Effect.catch(failStorage),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
     DateTime.now.pipe(
       Effect.flatMap((now) =>
@@ -822,6 +847,8 @@ const make = Effect.gen(function* () {
     get,
     unlink,
     resolve,
+    wakeCommand,
+    setWakeCommand,
     recordOutcome,
     recordExpiry,
   });

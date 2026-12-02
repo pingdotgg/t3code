@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
+import { useEnvironment } from "../../state/environments";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -68,6 +69,14 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
+  const environment = useEnvironment(threadRef.environmentId);
+  const phase = environment?.connection.phase;
+  // A saved environment that is not connecting has no snapshot on the way.
+  const offline =
+    environment !== null &&
+    phase !== "connected" &&
+    phase !== "connecting" &&
+    phase !== "reconnecting";
   const openFull = () => openThreadPage(threadRef);
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
@@ -77,7 +86,11 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   };
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
-      {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
+      {snapshotLoaded
+        ? gt`This thread is no longer there.`
+        : offline
+          ? gt`${{ environment: environment.label }} is offline`
+          : gt`Loading the thread…`}
     </p>
   ) : (
     // The attribute is how the embedded chat knows the keyboard is meant for it.
