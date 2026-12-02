@@ -25,16 +25,13 @@ const OPEN_POPUP = [
 
 export function hasOpenShortcutLayer({
   allowRightPanel = false,
-  allowPopups = false,
   composerTarget,
 }: {
   allowRightPanel?: boolean;
-  allowPopups?: boolean;
   composerTarget?: EventTarget | null | undefined;
 } = {}): boolean {
   if (isContextMenuOpen()) return true;
   if (document.querySelector(allowRightPanel ? OPEN_DIALOG : OPEN_DIALOG_OR_PANEL)) return true;
-  if (allowPopups) return false;
   if (composerTarget === undefined) return document.querySelector(OPEN_POPUP) !== null;
   const owner = sideChatShortcutOwner(composerTarget);
   return Array.from(document.querySelectorAll(OPEN_POPUP)).some(

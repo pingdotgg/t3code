@@ -31,25 +31,22 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.editQueuedMessage",
 ]);
 
-const POPUP_REPLACING_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
-  "modelPicker.toggle",
-  "composer.host",
-  "composer.effort",
-  "composer.mode",
-  "composer.workspace",
-  "composer.branch",
+// Commands that act behind the open layer, so they wait until it closes.
+const LAYER_BLOCKED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "chat.find",
+  "terminal.toggle",
+  "thread.settle",
+  "thread.pin",
+  "thread.regenerateTitle",
 ]);
 
 function isBlockedByLayer(command: KeybindingCommand, event: KeyboardEvent, embedded: boolean) {
-  if (command === "thread.stop" && event.key !== "Escape") return false;
-  const allowRightPanel =
-    embedded || isRightPanelShortcut(command) || command === "terminal.toggle";
-  const adjustsEffort =
-    command === "composer.increaseEffort" || command === "composer.decreaseEffort";
+  const rightPanel = isRightPanelShortcut(command);
+  const escapeStop = command === "thread.stop" && event.key === "Escape";
+  if (!rightPanel && !escapeStop && !LAYER_BLOCKED_COMMANDS.has(command)) return false;
   return hasOpenShortcutLayer({
-    allowRightPanel,
-    allowPopups: POPUP_REPLACING_COMMANDS.has(command),
-    composerTarget: adjustsEffort ? event.target : undefined,
+    allowRightPanel: embedded || rightPanel || command === "terminal.toggle",
+    composerTarget: event.target,
   });
 }
 

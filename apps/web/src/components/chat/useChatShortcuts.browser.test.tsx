@@ -380,12 +380,13 @@ function ComposerPopup({ label }: { label: string }) {
   );
 }
 
-it("routes the model picker shortcut in a portalled composer menu to its own chat", async () => {
+it("routes find and the model picker shortcut in a portalled composer menu to its own chat", async () => {
   const toggles: string[] = [];
+  const finds: string[] = [];
   await using screen = await render(
     <>
-      <Chat composerKeys={[]} toggles={toggles} />
-      <SideChat toggles={toggles} stops={[]} />
+      <Chat composerKeys={[]} toggles={toggles} finds={finds} />
+      <SideChat toggles={toggles} stops={[]} finds={finds} />
       <ComposerPopup label="Main composer tools" />
     </>,
     options,
@@ -395,10 +396,12 @@ it("routes the model picker shortcut in a portalled composer menu to its own cha
     await screen.getByRole("button", { name: label }).click();
     const item = page.getByRole("menuitem", { name: "Copy" });
     await expect.element(item).toBeVisible();
+    await userEvent.keyboard("{Control>}f{/Control}");
     await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
     await expect.element(item).not.toBeInTheDocument();
   }
 
+  expect(finds).toEqual(["side", "main"]);
   expect(toggles).toEqual(["model", "main"]);
 });
 
