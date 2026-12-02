@@ -72,6 +72,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutGrid,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -1681,6 +1682,25 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  const canvasThreadRef =
+    paletteRouteTarget?.kind === "server"
+      ? paletteRouteTarget.threadRef
+      : activeDraftThread
+        ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
+        : null;
+  if (canvasThreadRef) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-canvas",
+      title: gt("Open canvas"),
+      searchTerms: ["design", "board", "frames"],
+      icon: <LayoutGrid className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(canvasThreadRef, "canvas");
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

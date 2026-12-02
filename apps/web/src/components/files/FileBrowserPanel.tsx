@@ -34,6 +34,7 @@ import {
 } from "~/pierre-tree-theme";
 
 import { joinHostPath } from "./filePath";
+import { addFileMentionToChat } from "./addFileMentionToChat";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
@@ -301,23 +302,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "add-to-chat") {
-          const composer = composerRef?.current;
-          if (!composer) {
-            toastManager.add({
-              type: "error",
-              title: gt("Unable to add to chat"),
-              description: gt("Open a chat for this project and try again."),
-            });
-            return;
-          }
-          const inserted = composer.insertTextAtEnd(`${mention} `, { ensureLeadingBoundary: true });
-          if (!inserted) {
-            toastManager.add({
-              type: "error",
-              title: gt("Unable to add to chat"),
-              description: gt("The chat isn't ready to accept input right now."),
-            });
-          }
+          addFileMentionToChat(composerRef?.current, mention);
         }
       }).then((result) => {
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);

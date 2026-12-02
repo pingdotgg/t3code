@@ -13300,5 +13300,29 @@
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
   "cc33fdbe7deb587e": "Selecione uma execução primeiro",
   "e3588d60727537d6": "Não foi possível mover a mensagem da fila para o stash",
-  "4cc9772e657ae667": "A mensagem ainda está na fila."
+  "4cc9772e657ae667": "A mensagem ainda está na fila.",
+  "3a281319cf68d966": "Abrir tela de design",
+  "38093c11ce810ffb": "Tela de design",
+  "3147f1a1e4ece7b0": "Esta conversa não tem uma pasta de trabalho.",
+  "62aecee3b03eb68a": "Não foi possível carregar a tela de design.",
+  "1794ed4c3f483044": "Exibindo os primeiros {limit} quadros. {count, plural, one {{count} quadro está oculto.} other {{count} quadros estão ocultos.}}",
+  "a5a7abeb2a814fb8": "Ainda não há uma tela de design",
+  "fd4fc1c8018cf2ea": "{file} é inválido. Os quadros usam o layout padrão.",
+  "081f0f637f74d1a5": "{file} é grande demais. Os quadros usam o layout padrão.",
+  "7fd124df32fa87e3": "Não foi possível ler {file}. Os quadros usam o layout padrão.",
+  "04970a33c54d2f08": "Recolher aviso da tela de design",
+  "e54cbc9a1661260a": "Expandir aviso da tela de design",
+  "cf29a939866a8bf3": "Redefinir zoom para 100%",
+  "7fc12a74dd5dfd90": "Ajustar a todos os quadros",
+  "8bb1084cd2081ea7": "Abrir {name} em uma aba de arquivo",
+  "ce0014ffb61ece75": "Carregando a tela de design…",
+  "c8dc50fabbe7c433": [
+    "Peça ao agente para criar um design. Uma tela de design reúne arquivos HTML que ficam na pasta ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " dentro da pasta de trabalho desta conversa."
+  ]
 }

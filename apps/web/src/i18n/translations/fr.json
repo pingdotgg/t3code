@@ -13300,5 +13300,29 @@
   "987dc6b9898eff50": "Exécution du workflow",
   "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
   "e3588d60727537d6": "Impossible de déplacer le message en file d’attente vers le stash",
-  "4cc9772e657ae667": "Le message est toujours en file d’attente."
+  "4cc9772e657ae667": "Le message est toujours en file d’attente.",
+  "3a281319cf68d966": "Ouvrir le canevas",
+  "38093c11ce810ffb": "Canevas",
+  "3147f1a1e4ece7b0": "Ce fil n’a pas de dossier de travail.",
+  "62aecee3b03eb68a": "Impossible de charger le canevas.",
+  "1794ed4c3f483044": "Les {limit} premiers cadres sont affichés. {count, plural, one {{count} cadre est masqué.} other {{count} cadres sont masqués.}}",
+  "a5a7abeb2a814fb8": "Aucun canevas pour l’instant",
+  "fd4fc1c8018cf2ea": "{file} n’est pas valide. Les cadres utilisent la disposition par défaut.",
+  "081f0f637f74d1a5": "{file} est trop volumineux. Les cadres utilisent la disposition par défaut.",
+  "7fd124df32fa87e3": "Impossible de lire {file}. Les cadres utilisent la disposition par défaut.",
+  "04970a33c54d2f08": "Réduire l’avertissement du canevas",
+  "e54cbc9a1661260a": "Développer l’avertissement du canevas",
+  "cf29a939866a8bf3": "Rétablir le zoom à 100 %",
+  "7fc12a74dd5dfd90": "Ajuster la vue à tous les cadres",
+  "8bb1084cd2081ea7": "Ouvrir {name} dans un onglet de fichier",
+  "ce0014ffb61ece75": "Chargement du canevas…",
+  "c8dc50fabbe7c433": [
+    "Demandez à l’agent de concevoir quelque chose. Un canevas rassemble des fichiers HTML dans le dossier ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " du dossier de travail de ce fil."
+  ]
 }

@@ -13308,5 +13308,29 @@
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
   "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
   "e3588d60727537d6": "Nie udało się przenieść wiadomości z kolejki do schowka",
-  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce."
+  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce.",
+  "3a281319cf68d966": "Otwórz płótno",
+  "38093c11ce810ffb": "Płótno",
+  "3147f1a1e4ece7b0": "Ten wątek nie ma folderu roboczego.",
+  "62aecee3b03eb68a": "Nie udało się wczytać płótna.",
+  "1794ed4c3f483044": "Wyświetlono pierwsze {limit} ramek. {count, plural, one {Ukryto {count} ramkę.} few {Ukryto {count} ramki.} many {Ukryto {count} ramek.} other {Ukryto {count} ramki.}}",
+  "a5a7abeb2a814fb8": "Nie ma jeszcze płótna",
+  "fd4fc1c8018cf2ea": "Plik {file} jest nieprawidłowy. Ramki używają domyślnego układu.",
+  "081f0f637f74d1a5": "Plik {file} jest za duży. Ramki używają domyślnego układu.",
+  "7fd124df32fa87e3": "Nie można odczytać pliku {file}. Ramki używają domyślnego układu.",
+  "04970a33c54d2f08": "Zwiń ostrzeżenie płótna",
+  "e54cbc9a1661260a": "Rozwiń ostrzeżenie płótna",
+  "cf29a939866a8bf3": "Przywróć powiększenie do 100%",
+  "7fc12a74dd5dfd90": "Dopasuj widok do wszystkich ramek",
+  "8bb1084cd2081ea7": "Otwórz {name} na karcie pliku",
+  "ce0014ffb61ece75": "Wczytywanie płótna…",
+  "c8dc50fabbe7c433": [
+    "Poproś agenta o zaprojektowanie czegoś. Płótno to tablica plików HTML w folderze ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " w folderze roboczym tego wątku."
+  ]
 }

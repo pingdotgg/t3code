@@ -527,6 +527,31 @@ describe("rightPanelStore", () => {
     expect(selectThreadRightPanelState(migrated.byThreadKey, refA).maximized).toBe(true);
   });
 
+  it("restores a single canvas tab alongside files and reopens it after closing", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.open(refA, "canvas");
+    store.open(refA, "canvas");
+
+    await reloadRightPanelStore();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual(["files", "canvas"]);
+    expect(panel().activeSurfaceId).toBe("canvas");
+
+    store.closeSurface(refA, "canvas");
+    expect(panel().activeSurfaceId).toBe("files");
+    expect(
+      await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+        workspaceAvailable: false,
+        openPreview: () => {
+          throw new Error("Unexpected browser session");
+        },
+      }),
+    ).toBe(true);
+    expect(panel().activeSurfaceId).toBe("canvas");
+  });
+
   it("opens a linked thread once per thread and environment it is read through", () => {
     const store = useRightPanelStore.getState();
     const target = {

@@ -13300,5 +13300,29 @@
   "987dc6b9898eff50": "Workflow-Lauf",
   "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus",
   "e3588d60727537d6": "Die Nachricht in der Warteschlange konnte nicht in den Stash verschoben werden",
-  "4cc9772e657ae667": "Die Nachricht ist weiterhin in der Warteschlange."
+  "4cc9772e657ae667": "Die Nachricht ist weiterhin in der Warteschlange.",
+  "3a281319cf68d966": "Leinwand öffnen",
+  "38093c11ce810ffb": "Leinwand",
+  "3147f1a1e4ece7b0": "Dieser Thread hat keinen Arbeitsordner.",
+  "62aecee3b03eb68a": "Die Leinwand konnte nicht geladen werden.",
+  "1794ed4c3f483044": "Die ersten {limit} Frames werden angezeigt. {count, plural, one {{count} Frame ist ausgeblendet.} other {{count} Frames sind ausgeblendet.}}",
+  "a5a7abeb2a814fb8": "Noch keine Leinwand",
+  "fd4fc1c8018cf2ea": "{file} ist ungültig. Die Frames verwenden das Standardlayout.",
+  "081f0f637f74d1a5": "{file} ist zu groß. Die Frames verwenden das Standardlayout.",
+  "7fd124df32fa87e3": "{file} konnte nicht gelesen werden. Die Frames verwenden das Standardlayout.",
+  "04970a33c54d2f08": "Leinwandwarnung einklappen",
+  "e54cbc9a1661260a": "Leinwandwarnung ausklappen",
+  "cf29a939866a8bf3": "Zoom auf 100 % zurücksetzen",
+  "7fc12a74dd5dfd90": "Alle Frames einpassen",
+  "8bb1084cd2081ea7": "{name} in einem Datei-Tab öffnen",
+  "ce0014ffb61ece75": "Leinwand wird geladen…",
+  "c8dc50fabbe7c433": [
+    "Bitte den Agenten, etwas zu entwerfen. Eine Leinwand besteht aus HTML-Dateien im Ordner ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " im Arbeitsordner dieses Threads."
+  ]
 }

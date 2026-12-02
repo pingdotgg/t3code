@@ -13308,5 +13308,30 @@
   "987dc6b9898eff50": "Workflow run",
   "cc33fdbe7deb587e": "Select a run first",
   "e3588d60727537d6": "Could not move the queued message to the stash",
-  "4cc9772e657ae667": "The message is still queued."
+  "4cc9772e657ae667": "The message is still queued.",
+  "3a281319cf68d966": "Open canvas",
+  "38093c11ce810ffb": "Canvas",
+  "3147f1a1e4ece7b0": "This thread has no working folder.",
+  "62aecee3b03eb68a": "Unable to load the canvas.",
+  "1794ed4c3f483044": "Showing the first {limit} frames. {count, plural, one {{count} frame is hidden.} other {{count} frames are hidden.}}",
+  "a5a7abeb2a814fb8": "No canvas yet",
+  "fd4fc1c8018cf2ea": "{file} is invalid. Frames use the default layout.",
+  "081f0f637f74d1a5": "{file} is too large. Frames use the default layout.",
+  "7fd124df32fa87e3": "{file} could not be read. Frames use the default layout.",
+  "04970a33c54d2f08": "Collapse canvas warning",
+  "e54cbc9a1661260a": "Expand canvas warning",
+  "cf29a939866a8bf3": "Reset zoom to 100%",
+  "7fc12a74dd5dfd90": "Fit all frames",
+  "8bb1084cd2081ea7": "Open {name} in a file tab",
+  "ce0014ffb61ece75": "Loading canvas…",
+  "c8dc50fabbe7c433": [
+    "Ask the agent to design something. A canvas is a board of HTML files in the",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " folder in this thread's working folder."
+  ]
 }

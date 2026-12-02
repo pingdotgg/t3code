@@ -37,6 +37,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const CanvasPanel = lazy(() => import("../canvas/CanvasPanel"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -265,6 +266,20 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "canvas":
+      return (
+        <Suspense fallback={null}>
+          <CanvasPanel
+            key={scopedThreadKey(threadRef)}
+            surface={surface}
+            threadRef={threadRef}
+            draft={typeof props.composerDraftTarget === "string"}
+            cwd={props.files.workspaceRoot}
+            workspaceMutationId={props.workspaceMutationId}
+            onOpenFile={props.files.onOpenFile}
           />
         </Suspense>
       );
