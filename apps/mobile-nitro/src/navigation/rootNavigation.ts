@@ -6,8 +6,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
 import type { NavigationContainer } from "nitro-ui-navigation";
+
+import { m } from "../i18n/messages.ts";
 
 import {
   resolvePendingNewTaskPromptLink,
@@ -218,7 +221,7 @@ export function openAppLink(link: AppLink): void {
       const params = {
         environmentId: EnvironmentId.make(link.environmentId),
         runId: link.runId,
-        title: "Run",
+        title: m(msg("Workflow")),
       };
       pushInTab(
         "PullRequests",

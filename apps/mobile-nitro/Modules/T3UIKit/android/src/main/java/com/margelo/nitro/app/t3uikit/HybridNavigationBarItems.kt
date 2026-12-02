@@ -13,6 +13,7 @@ import android.widget.PopupMenu
 import android.widget.SearchView
 import android.widget.Toolbar
 import androidx.fragment.app.FragmentActivity
+import java.util.WeakHashMap
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.ActivityAttachment
@@ -142,7 +143,7 @@ private constructor(
       lastSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
-      wasShown = false
+      clearToolbar()
     } else if (shown) {
       val toolbar = configuredToolbar
       if (toolbar != null) {
@@ -260,10 +261,13 @@ private constructor(
     configuredToolbar = null
     lastSignature = null
     wasShown = false
-    toolbar.subtitle = null
-    toolbar.menu.clear()
-    toolbar.setOnMenuItemClickListener(null)
-    toolbar.setOnClickListener(null)
+    if (activeOwnerByToolbar[toolbar] === this) {
+      activeOwnerByToolbar.remove(toolbar)
+      toolbar.subtitle = null
+      toolbar.menu.clear()
+      toolbar.setOnMenuItemClickListener(null)
+      toolbar.setOnClickListener(null)
+    }
   }
 
   private fun applyToToolbar() {
@@ -273,6 +277,8 @@ private constructor(
       clearToolbar()
     }
     configuredToolbar = toolbar
+    wasShown = true
+    activeOwnerByToolbar[toolbar] = this
     styleToolbar(toolbar)
     runCatching { HybridT3UIKit.styleTabBar(AndroidHost.activity) }
 
@@ -446,6 +452,7 @@ private constructor(
   }
 
   companion object : HybridNavigationBarItemsSpec.Companion {
+    private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
     private const val ID_SEARCH = 1001
     private const val ID_COMPOSE = 1002
     private const val ID_FILTER = 1003
