@@ -648,63 +648,71 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     }).pipe(Effect.provide(layerRelayTest));
   });
 
-  it.effect("unregisters on sign-out only after an in-flight device registration settles", () => {
-    let markRequested = () => {};
-    const requested = new Promise<void>((resolve) => {
-      markRequested = resolve;
-    });
-    let respond = () => {};
-    const relayRequests: string[] = [];
-    let registrationSignal: AbortSignal | null | undefined;
-    stubRelayFetch((request, init) => {
-      const method = new Request(request, init).method;
-      relayRequests.push(method);
-      if (method !== "POST") return Promise.resolve(Response.json({ ok: true }));
-      registrationSignal = request instanceof Request ? request.signal : init?.signal;
-      markRequested();
-      return new Promise((resolve) => {
-        respond = () => resolve(Response.json({ ok: true }));
+  it.effect.each(["queued", "preference"] as const)(
+    "unregisters on sign-out only after an in-flight %s device registration settles",
+    (source) => {
+      let markRequested = () => {};
+      const requested = new Promise<void>((resolve) => {
+        markRequested = resolve;
       });
-    });
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+      let respond = () => {};
+      const relayRequests: string[] = [];
+      let registrationSignal: AbortSignal | null | undefined;
+      stubRelayFetch((request, init) => {
+        const method = new Request(request, init).method;
+        relayRequests.push(method);
+        if (method !== "POST") return Promise.resolve(Response.json({ ok: true }));
+        registrationSignal = request instanceof Request ? request.signal : init?.signal;
+        markRequested();
+        return new Promise((resolve) => {
+          respond = () => resolve(Response.json({ ok: true }));
+        });
+      });
+      Constants.expoConfig!.extra = {
+        relay: {
+          url: "https://relay.example.test/",
+        },
+      };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
 
-    return Effect.gen(function* () {
-      const registration = backgroundRuntime.pending.find((pending) => pending.signal)!;
-      const fiber = yield* Effect.forkChild(
-        registration.operation as Effect.Effect<
-          unknown,
-          AgentAwarenessRegistrationError,
-          AgentAwarenessRegistrationServices
-        >,
-      );
-      yield* Effect.promise(() => requested);
+      return Effect.gen(function* () {
+        const queued = backgroundRuntime.pending.find((pending) => pending.signal)!;
+        const fiber = yield* Effect.forkChild(
+          source === "queued"
+            ? (queued.operation as Effect.Effect<
+                unknown,
+                AgentAwarenessRegistrationError,
+                AgentAwarenessRegistrationServices
+              >)
+            : updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: false }),
+        );
+        yield* Effect.promise(() => requested);
 
-      setAgentAwarenessRelayTokenProvider(null);
-      expect(registration.signal?.aborted).toBe(true);
-      // Stands in for the app runtime, which interrupts the run when its signal aborts.
-      const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
-      const unregistration = yield* Effect.forkChild(
-        unregisterAgentAwarenessDeviceForCurrentUser(() => Promise.resolve("clerk-token-user-a")),
-      );
-      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- One macrotask turn, not a timed wait: it proves an absence, since an unregistration that skipped the in-flight request would reach the relay within it.
-      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-      expect(relayRequests).toEqual(["POST"]);
-      expect(registrationSignal?.aborted).toBe(false);
+        setAgentAwarenessRelayTokenProvider(null);
+        expect(queued.signal?.aborted).toBe(true);
+        // Stands in for the app runtime, which interrupts a queued run when its signal aborts.
+        const interruption = yield* Effect.forkChild(
+          source === "queued" ? Fiber.interrupt(fiber) : Effect.void,
+        );
+        if (source === "preference") queued.resolve(Exit.interrupt());
+        const unregistration = yield* Effect.forkChild(
+          unregisterAgentAwarenessDeviceForCurrentUser(() => Promise.resolve("clerk-token-user-a")),
+        );
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- One macrotask turn, not a timed wait: it proves an absence, since an unregistration that skipped the in-flight request would reach the relay within it.
+        yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+        expect(relayRequests).toEqual(["POST"]);
+        expect(registrationSignal?.aborted).toBe(false);
 
-      respond();
-      yield* Fiber.join(interruption);
-      registration.resolve(yield* Fiber.await(fiber));
-      yield* Fiber.join(unregistration);
+        respond();
+        yield* Fiber.join(interruption);
+        yield* Fiber.await(fiber);
+        yield* Fiber.join(unregistration);
 
-      expect(relayRequests).toEqual(["POST", "DELETE"]);
-      expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
-    }).pipe(Effect.provide(layerRelayTest));
-  });
+        expect(relayRequests).toEqual(["POST", "DELETE"]);
+        expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
+      }).pipe(Effect.provide(layerRelayTest));
+    },
+  );
 
   it.effect("keeps a registered status when a later refresh fails", () => {
     stubRelayFetch();

@@ -155,18 +155,8 @@ let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   readonly context: string;
 } | null = null;
-// The relay may still apply a request it already received, so unregistration waits for it.
-let cancelledDeviceRegistrations: Promise<unknown> = Promise.resolve();
-
-function cancelActiveDeviceRegistration(): void {
-  if (!activeDeviceRegistration) return;
-  activeDeviceRegistration.controller.abort();
-  cancelledDeviceRegistrations = Promise.all([
-    cancelledDeviceRegistrations,
-    activeDeviceRegistration.operation,
-  ]);
-  activeDeviceRegistration = null;
-}
+// The relay may still apply a registration it already received, so unregistration waits for it.
+const sentDeviceRegistrations = new Set<Promise<void>>();
 
 interface DeviceRegistrationInput {
   readonly observedPushToken?: string;
@@ -224,7 +214,8 @@ export function setAgentAwarenessRelayTokenProvider(
     }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
-    cancelActiveDeviceRegistration();
+    activeDeviceRegistration?.controller.abort();
+    activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
   }
@@ -269,7 +260,8 @@ export function releaseAgentAwarenessRelayTokenProvider(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
-  cancelActiveDeviceRegistration();
+  activeDeviceRegistration?.controller.abort();
+  activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
   androidDeviceReplayedAt = null;
   pushTokenSubscription?.remove();
@@ -453,12 +445,23 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
 
   const client = yield* ManagedRelay.ManagedRelayClient;
   // Once sent, the request finishes so a sign-out's unregistration can follow it.
-  yield* client
-    .registerDevice({
-      clerkToken: token,
-      payload,
-    })
-    .pipe(Effect.uninterruptible);
+  yield* Effect.uninterruptible(
+    Effect.suspend(() => {
+      let settle = () => {};
+      const sent = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      sentDeviceRegistrations.add(sent);
+      return client.registerDevice({ clerkToken: token, payload }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            sentDeviceRegistrations.delete(sent);
+            settle();
+          }),
+        ),
+      );
+    }),
+  );
   if (expectedGeneration !== deviceRegistrationGeneration) {
     // Signed out while the request was in flight: the sign-out path already
     // reset the status and cleared the record for the next account, so a
@@ -909,7 +912,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   deviceRegistrationGeneration++;
   activeDeviceRegistration?.controller.abort();
   activeDeviceRegistration = null;
-  cancelledDeviceRegistrations = Promise.resolve();
+  sentDeviceRegistrations.clear();
   pendingDeviceRegistration = null;
   registrationStatus = "unknown";
   registeredWithPushToken = false;
@@ -941,7 +944,7 @@ export const unregisterAgentAwarenessDeviceForCurrentUser: (
     if (!deviceId) {
       return;
     }
-    yield* Effect.promise(() => cancelledDeviceRegistrations);
+    yield* Effect.promise(() => Promise.all(sentDeviceRegistrations));
     yield* unregisterDeviceWithRelay({ deviceId, tokenProvider });
   },
   Effect.catch((error) =>
