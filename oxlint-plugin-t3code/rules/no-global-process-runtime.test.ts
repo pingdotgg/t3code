@@ -32,6 +32,14 @@ describe("t3code/no-global-process-runtime", () => {
     `,
   );
 
+  rule.valid(
+    "allows destructuring with a computed identifier key",
+    `
+      const platform = "version";
+      const { [platform]: version } = process;
+    `,
+  );
+
   rule.invalid(
     "reports direct platform reads",
     `
@@ -49,6 +57,18 @@ describe("t3code/no-global-process-runtime", () => {
     `,
     (output) => {
       assert.match(output, /Use HostProcess\.Architecture/);
+    },
+  );
+
+  rule.invalid(
+    "reports destructured platform reads",
+    `
+      const { platform } = process;
+
+      export const currentPlatform = platform;
+    `,
+    (output) => {
+      assert.match(output, /Use HostProcess\.Platform/);
     },
   );
 
