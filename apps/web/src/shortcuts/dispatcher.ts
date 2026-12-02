@@ -59,7 +59,7 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
 // event it is handling.
 function trackChordKeyDown(event: KeyboardEvent): void {
   // A shortcut recorder must see every key, including a chord's first key.
-  if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) return;
+  if (isInsideKeybindingCapture(event.target)) return;
   const swallow = advanceChord(
     event,
     appAtomRegistry.get(primaryServerKeybindingsAtom),
@@ -71,8 +71,12 @@ function trackChordKeyDown(event: KeyboardEvent): void {
   event.stopImmediatePropagation();
 }
 
-function isInsideConfirmation(target: EventTarget | null): boolean {
+export function isInsideConfirmation(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
+}
+
+export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
@@ -120,6 +124,7 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
+  if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
 

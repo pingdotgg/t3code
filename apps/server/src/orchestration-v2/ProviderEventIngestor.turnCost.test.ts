@@ -35,9 +35,10 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 
-const layerStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
-);
+const layerStores = Layer.merge(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+).pipe(Layer.provide(SqlitePersistence.layerMemory));
 const layerEventSink = EventSink.layer.pipe(
   Layer.provide(Layer.mergeAll(layerStores, SqlitePersistence.layerMemory)),
 );

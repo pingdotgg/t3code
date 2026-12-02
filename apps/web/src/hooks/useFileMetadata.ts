@@ -3,12 +3,19 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolvePathLinkTarget, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import {
+  joinPath,
+  parseFileUrlHref,
+  resolvePathLinkTarget,
+  splitFilePathPosition,
+} from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
+  isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { useContext } from "react";
 
 import { useEnvironmentScope } from "../state/session";
@@ -21,10 +28,21 @@ export function getFileMetadataQueryAtom(
   path: string,
   cwd?: string,
   threadRef?: ScopedThreadRef | null,
+  literal = false,
 ) {
-  const hostPath = splitFilePathPosition(path).path;
+  const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
+  const hostPath = literal ? path : splitFilePathPosition(path).path;
   const targetPath = normalizeProjectPathForComparison(
-    hostPath.startsWith("~/") || !cwd ? hostPath : resolvePathLinkTarget(hostPath, cwd),
+    uri
+      ? safeDecodeURIComponent(uri.path)
+      : hostPath.startsWith("~/") || !cwd
+        ? hostPath
+        : // A POSIX name may end in `:<digits>`; Windows names cannot contain `:`.
+          literal && !isWindowsAbsolutePath(cwd)
+          ? isAbsolutePath(hostPath)
+            ? hostPath
+            : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
+          : resolvePathLinkTarget(hostPath, cwd),
   );
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
   return (
@@ -50,6 +68,8 @@ export function useFileMetadata(
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
   return useEnvironmentQuery(
-    environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef) : null,
+    environmentId && canRead
+      ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
+      : null,
   ).data;
 }

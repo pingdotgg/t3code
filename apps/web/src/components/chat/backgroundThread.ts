@@ -14,3 +14,6 @@ export const HiddenThreadViewContext = createContext(false);
 
 /** True for a tile on the tile wall: its small timeline renders little beyond what it shows. */
 export const TileThreadContext = createContext(false);
+
+/** True only for a thread kept mounted out of sight under Settings or Usage. */
+export const HiddenThreadContext = createContext(false);

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { PanelLeftIcon } from "lucide-react";
+import { T } from "gt-react";
 
 import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -16,6 +17,7 @@ export function NoActiveThreadState() {
   // Open it once on arrival so the projects/threads list is the primary
   // surface; if the user dismisses it we don't force it back open.
   const autoOpenedRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the mobile sidebar sheet once when a phone lands here, not on every mobile render
   useEffect(() => {
     if (!isMobile || autoOpenedRef.current) return;
     autoOpenedRef.current = true;
@@ -35,11 +37,13 @@ export function NoActiveThreadState() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
           {isElectron ? (
-            <span className="text-xs text-muted-foreground/50">No active thread</span>
+            <span className="text-xs text-muted-foreground/50">
+              <T>No active thread</T>
+            </span>
           ) : (
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-                No active thread
+                <T>No active thread</T>
               </span>
             </div>
           )}
@@ -51,9 +55,11 @@ export function NoActiveThreadState() {
         <Empty className="flex-1">
           <div className="w-full max-w-lg px-8 py-12">
             <EmptyHeader className="max-w-none">
-              <EmptyTitle>Pick a thread to continue</EmptyTitle>
+              <EmptyTitle>
+                <T>Pick a thread to continue</T>
+              </EmptyTitle>
               <EmptyDescription>
-                Select an existing thread or create a new one to get started.
+                <T>Select an existing thread or create a new one to get started.</T>
               </EmptyDescription>
             </EmptyHeader>
             {!sidebarVisible && (

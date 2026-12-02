@@ -71,25 +71,53 @@ describe("034_035 fork migration offset", () => {
 
       const executed = yield* runMigrations();
       // Every upstream migration from upstream-35 (TitleRegeneration) on runs,
-      // none is skipped, and the ids are contiguous 36..92.
+      // none is skipped, and the ids are contiguous 36..129.
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        Array.from({ length: 92 - 35 }, (_, index) => 36 + index),
+        Array.from({ length: 129 - 35 }, (_, index) => 36 + index),
       );
       assert.deepStrictEqual(executed[0], [36, "ProjectionThreadTitleRegeneration"]);
       assert.deepStrictEqual(
         executed.find(([, name]) => name === "OrchestrationV2"),
         [56, "OrchestrationV2"],
       );
-      assert.deepStrictEqual(executed.at(-31), [62, "PullRequestReviewGuides"]);
-      assert.deepStrictEqual(executed.at(-30), [63, "AuthSessionClientIps"]);
-      assert.deepStrictEqual(executed.at(-28), [65, "Notifications"]);
-      assert.deepStrictEqual(executed.at(-27), [66, "ThreadFailureLookupIndex"]);
-      assert.deepStrictEqual(executed.at(-25), [68, "CanonicalizeThreadPullRequestLinks"]);
-      assert.deepStrictEqual(executed.at(-24), [69, "CodexUsageNativeTurnIndex"]);
-      assert.deepStrictEqual(executed.at(-17), [76, "WaitingLinkRequestIndex"]);
-      assert.deepStrictEqual(executed.at(-13), [80, "ProjectionProjectsPinArchive"]);
-      assert.deepStrictEqual(executed.at(-1), [92, "TurnItemTypeStatusIndex"]);
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 62),
+        [62, "PullRequestReviewGuides"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 63),
+        [63, "AuthSessionClientIps"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 65),
+        [65, "Notifications"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 66),
+        [66, "ThreadFailureLookupIndex"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 68),
+        [68, "CanonicalizeThreadPullRequestLinks"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 69),
+        [69, "CodexUsageNativeTurnIndex"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 76),
+        [76, "WaitingLinkRequestIndex"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 80),
+        [80, "ProjectionProjectsPinArchive"],
+      );
+      assert.deepStrictEqual(
+        executed.find(([id]) => id === 92),
+        [92, "TurnItemTypeStatusIndex"],
+      );
+      assert.deepStrictEqual(executed.at(-1), [129, "WorkflowRunReferenceLookup"]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
       // The recorded ledger equals this build's manifest (no divergence warning).

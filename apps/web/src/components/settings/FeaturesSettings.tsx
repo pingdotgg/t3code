@@ -136,7 +136,7 @@ export function FeaturesSettingsPanel() {
               resetAction={
                 visibility !== DEFAULT_HEADER_CONTROL_VISIBILITY ? (
                   <SettingResetButton
-                    label={`${row.title} visibility`}
+                    ariaLabel={`Reset ${row.title} visibility to default`}
                     onClick={() => updateSettings({ [row.key]: DEFAULT_HEADER_CONTROL_VISIBILITY })}
                   />
                 ) : null

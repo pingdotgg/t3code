@@ -384,13 +384,14 @@ export function selectHeaderUsageStats(input: {
       }
       case "context": {
         if (contextWindow) {
+          const tooltip = contextTooltip(contextWindow);
           stats.push({
             id: definition.id,
             label: "Context",
             shortLabel: "Ctx",
             value: formatContextWindowTokens(contextWindow.usedTokens),
             colorClass: definition.colorClass,
-            ...(contextTooltip(contextWindow) ? { tooltip: contextTooltip(contextWindow) } : {}),
+            ...(tooltip ? { tooltip } : {}),
           });
         }
         break;

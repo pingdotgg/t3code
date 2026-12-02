@@ -15,12 +15,12 @@ import {
   LOCAL_DEVICE_HOST_ID,
 } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
 it.effect("preserves binary frames and closes the live proxy when its session is invalidated", () =>
   Effect.gen(function* () {
-    const invalidated = yield* Deferred.make<void>();
     const hub = yield* Effect.acquireRelease(
       Effect.sync(() => new NodeWS.WebSocketServer({ port: 0 })),
       (server) =>
@@ -36,13 +36,24 @@ it.effect("preserves binary frames and closes the live proxy when its session is
       yield* Effect.promise(() => new Promise<void>((resolve) => hub.once("listening", resolve)));
     const address = hub.address();
     if (typeof address !== "object" || !address) throw new Error("Missing hub port");
+    const upstreamClosed = Promise.withResolvers<void>();
     hub.on("connection", (socket) => {
+      socket.once("close", upstreamClosed.resolve);
       socket.send(Uint8Array.of(0x83));
       socket.on("message", (data, binary) => socket.send(data, { binary }));
     });
+    const invalidated = yield* Deferred.make<void>();
     const services = yield* Layer.build(
       HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(
+          Layer.mock(SessionStore.SessionStore, {
+            cookieName: "test",
+            legacyCookieName: undefined,
+            twoFactor: {} as never,
+            awaitInvalidation: () => Deferred.await(invalidated),
+          }),
+        ),
         Layer.provide(
           Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
             awaitSessionInvalidation: () => Deferred.await(invalidated),
@@ -91,11 +102,12 @@ it.effect("preserves binary frames and closes the live proxy when its session is
     });
     yield* Effect.promise(() => received.promise);
     expect(frames).toEqual([[0x83], [0x03, 1], [0x03, 2]]);
-    const closed = Promise.withResolvers<void>();
-    client.addEventListener("close", () => closed.resolve(), { once: true });
+
+    const closed = new Promise<void>((resolve) =>
+      client.addEventListener("close", () => resolve(), { once: true }),
+    );
     yield* Deferred.succeed(invalidated, undefined);
-    yield* Effect.promise(() => closed.promise);
-    expect(client.readyState).toBe(WebSocket.CLOSED);
+    yield* Effect.promise(() => Promise.all([closed, upstreamClosed.promise]));
   }),
 );
 
@@ -125,6 +137,7 @@ it.live("closes an upstream socket that is still connecting without an unhandled
     );
     const connection = yield* Effect.promise(() => dialed.promise);
     const abandoned = new Promise<void>((resolve) => connection.once("close", () => resolve()));
+    connection.resume();
     yield* Fiber.interrupt(reading);
     yield* Effect.promise(() => abandoned);
   }),
