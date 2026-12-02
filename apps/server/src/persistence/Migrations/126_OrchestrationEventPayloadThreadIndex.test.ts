@@ -7,7 +7,7 @@ import { runMigrations } from "../Migrations.ts";
 
 const indexName = "idx_orchestration_events_payload_thread_sequence";
 const invalidIndexName = "idx_orchestration_events_invalid_payload_sequence";
-const expectedMigration = [124, "OrchestrationEventPayloadThreadIndex"] as const;
+const expectedMigration = [126, "OrchestrationEventPayloadThreadIndex"] as const;
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
 
 const insertEvent = Effect.fnUntraced(function* (
@@ -40,11 +40,11 @@ const page = Effect.fnUntraced(function* (cursor: number) {
   `;
 });
 
-describe("124_OrchestrationEventPayloadThreadIndex", () => {
+describe("126_OrchestrationEventPayloadThreadIndex", () => {
   it.effect("indexes the original payload predicate on an upgraded store", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 123 });
+      yield* runMigrations({ toMigrationInclusive: 125 });
       yield* insertEvent("legacy", "mismatched-stream", '{"threadId":"target"}');
       yield* insertEvent("other", "other", '{"threadId":"other"}');
       const before = yield* page(0);
@@ -78,7 +78,12 @@ describe("124_OrchestrationEventPayloadThreadIndex", () => {
       assert.isDefined(first);
       assert.equal(first.event_id, "valid");
 
-      assert.deepEqual(yield* runMigrations(), [[123, "WorkflowRunTagIndex"], expectedMigration]);
+      assert.deepEqual(yield* runMigrations(), [
+        [123, "WorkflowRunTagIndex"],
+        [124, "PullRequestThreadIndex"],
+        [125, "WorkflowRunReferenceLookup"],
+        expectedMigration,
+      ]);
       const coverage = (cursor: number) => sql<{ readonly invalid: number }>`
         SELECT EXISTS (
           SELECT 1 FROM orchestration_events
