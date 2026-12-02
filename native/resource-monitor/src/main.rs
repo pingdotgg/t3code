@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufWriter, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -15,6 +15,9 @@ const PROCESS_START_TIME_PRECISION_MS: u64 = 1_000;
 const HISTORY_RETENTION_MS: u64 = 60 * 60_000;
 const MAX_HISTORY_SNAPSHOTS: usize = 3_600;
 const INPUT_QUEUE_CAPACITY: usize = 64;
+const MAX_INPUT_LINE_BYTES: usize = 64 * 1_024;
+const MAX_REQUEST_ID_BYTES: usize = 256;
+const MAX_EXTERNAL_PROCESSES: usize = 1_024;
 const MAX_HISTORY_RETAINED_ENTRIES: usize = 20_000;
 const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
@@ -41,6 +44,86 @@ impl ExternalProcess {
     }
 }
 
+fn deserialize_request_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+
+    impl<'de> de::Visitor<'de> for Visitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                formatter,
+                "a request id of at most {MAX_REQUEST_ID_BYTES} bytes"
+            )
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<String, E>
+        where
+            E: de::Error,
+        {
+            if value.len() > MAX_REQUEST_ID_BYTES {
+                return Err(E::custom(format!(
+                    "request id exceeds {MAX_REQUEST_ID_BYTES} bytes"
+                )));
+            }
+            Ok(value.to_owned())
+        }
+
+        fn visit_string<E>(self, value: String) -> Result<String, E>
+        where
+            E: de::Error,
+        {
+            if value.len() > MAX_REQUEST_ID_BYTES {
+                return Err(E::custom(format!(
+                    "request id exceeds {MAX_REQUEST_ID_BYTES} bytes"
+                )));
+            }
+            Ok(value)
+        }
+    }
+
+    deserializer.deserialize_string(Visitor)
+}
+
+fn deserialize_external_processes<'de, D>(deserializer: D) -> Result<Vec<ExternalProcess>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+
+    impl<'de> de::Visitor<'de> for Visitor {
+        type Value = Vec<ExternalProcess>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                formatter,
+                "at most {MAX_EXTERNAL_PROCESSES} external processes"
+            )
+        }
+
+        fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+        where
+            A: de::SeqAccess<'de>,
+        {
+            let mut processes = Vec::new();
+            while let Some(process) = sequence.next_element()? {
+                if processes.len() == MAX_EXTERNAL_PROCESSES {
+                    return Err(de::Error::custom(format!(
+                        "external process list exceeds {MAX_EXTERNAL_PROCESSES} entries"
+                    )));
+                }
+                processes.push(process);
+            }
+            Ok(processes)
+        }
+    }
+
+    deserializer.deserialize_seq(Visitor)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "type",
@@ -52,11 +135,12 @@ enum Command {
         version: u32,
         root_pid: u32,
         sample_interval_ms: u64,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "deserialize_external_processes")]
         external_processes: Vec<ExternalProcess>,
     },
     SetExternalProcesses {
         version: u32,
+        #[serde(deserialize_with = "deserialize_external_processes")]
         processes: Vec<ExternalProcess>,
     },
     SetSampleInterval {
@@ -69,6 +153,7 @@ enum Command {
     },
     SampleNow {
         version: u32,
+        #[serde(deserialize_with = "deserialize_request_id")]
         request_id: String,
     },
     ProcessTable {
@@ -76,15 +161,18 @@ enum Command {
         #[serde(default)]
         identities: bool,
         version: u32,
+        #[serde(deserialize_with = "deserialize_request_id")]
         request_id: String,
     },
     ReadHistory {
         version: u32,
+        #[serde(deserialize_with = "deserialize_request_id")]
         request_id: String,
         window_ms: u64,
     },
     MemoryPressure {
         version: u32,
+        #[serde(deserialize_with = "deserialize_request_id")]
         request_id: String,
     },
     Shutdown {
@@ -111,6 +199,11 @@ impl Command {
 enum Input {
     Command(Command),
     Invalid(String),
+}
+
+enum InputLine {
+    Line(String),
+    TooLong,
 }
 
 #[derive(Debug, Serialize)]
@@ -1000,13 +1093,73 @@ fn clamp_sample_interval(sample_interval_ms: u64) -> Option<Duration> {
     })
 }
 
+fn read_limited_line(reader: &mut impl BufRead, max_bytes: usize) -> io::Result<Option<InputLine>> {
+    let mut bytes = Vec::new();
+    let mut too_long = false;
+    let mut saw_input = false;
+
+    loop {
+        let (consumed, found_newline) = {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                if saw_input {
+                    break;
+                }
+                return Ok(None);
+            }
+            saw_input = true;
+
+            let newline_index = available.iter().position(|byte| *byte == b'\n');
+            let consumed = newline_index.map_or(available.len(), |index| index + 1);
+            let content_end = newline_index.unwrap_or(consumed);
+            if !too_long {
+                let remaining = max_bytes.saturating_sub(bytes.len());
+                if content_end > remaining {
+                    bytes.extend_from_slice(&available[..remaining]);
+                    too_long = true;
+                } else {
+                    bytes.extend_from_slice(&available[..content_end]);
+                }
+            }
+            (consumed, newline_index.is_some())
+        };
+        reader.consume(consumed);
+        if found_newline {
+            break;
+        }
+    }
+
+    if too_long {
+        return Ok(Some(InputLine::TooLong));
+    }
+    if bytes.last() == Some(&b'\r') {
+        bytes.pop();
+    }
+    String::from_utf8(bytes)
+        .map(|line| Some(InputLine::Line(line)))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
 fn spawn_input_reader() -> Receiver<Input> {
     let (sender, receiver) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
     thread::spawn(move || {
         let stdin = io::stdin();
-        for line in stdin.lock().lines() {
-            let line = match line {
-                Ok(line) => line,
+        let mut stdin = stdin.lock();
+        loop {
+            let line = match read_limited_line(&mut stdin, MAX_INPUT_LINE_BYTES) {
+                Ok(Some(InputLine::Line(line))) => line,
+                Ok(Some(InputLine::TooLong)) => {
+                    if sender
+                        .send(Input::Invalid(format!(
+                            "invalid command: line exceeds {MAX_INPUT_LINE_BYTES} bytes"
+                        )))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(None) => break,
                 Err(error) => {
                     let _ = sender.send(Input::Invalid(format!(
                         "failed reading command stream: {error}"
@@ -1348,6 +1501,7 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn reads_the_memory_pressure_level_only_on_macos() {
@@ -1593,6 +1747,72 @@ mod tests {
             process_table,
             Command::ProcessTable { request_id, .. } if request_id == "processes-1"
         ));
+    }
+
+    #[test]
+    fn rejects_an_overlong_line_and_reads_the_next_line() {
+        let valid_command = r#"{"version":3,"type":"shutdown"}"#;
+        let mut input = vec![b'x'; MAX_INPUT_LINE_BYTES + 128];
+        input.extend_from_slice(b"\n");
+        input.extend_from_slice(valid_command.as_bytes());
+        input.extend_from_slice(b"\n");
+        let mut reader = Cursor::new(input);
+
+        assert!(matches!(
+            read_limited_line(&mut reader, MAX_INPUT_LINE_BYTES),
+            Ok(Some(InputLine::TooLong))
+        ));
+        assert!(matches!(
+            read_limited_line(&mut reader, MAX_INPUT_LINE_BYTES),
+            Ok(Some(InputLine::Line(ref line))) if line == valid_command
+        ));
+        assert!(matches!(
+            read_limited_line(&mut reader, MAX_INPUT_LINE_BYTES),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_request_ids() {
+        let oversized_request_id = "x".repeat(MAX_REQUEST_ID_BYTES + 1);
+        let commands = [
+            format!(r#"{{"version":3,"type":"sampleNow","requestId":"{oversized_request_id}"}}"#),
+            format!(
+                r#"{{"version":3,"type":"processTable","requestId":"{oversized_request_id}"}}"#
+            ),
+            format!(
+                r#"{{"version":3,"type":"readHistory","requestId":"{oversized_request_id}","windowMs":60000}}"#
+            ),
+            format!(
+                r#"{{"version":3,"type":"memoryPressure","requestId":"{oversized_request_id}"}}"#
+            ),
+        ];
+
+        for command in commands {
+            assert!(serde_json::from_str::<Command>(&command).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_external_process_lists_over_the_size_limit() {
+        let process_list = (1..=(MAX_EXTERNAL_PROCESSES + 1))
+            .map(|pid| format!(r#"{{"pid":{pid}}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let commands = [
+            format!(
+                r#"{{"version":3,"type":"configure","rootPid":42,"sampleIntervalMs":1000,"externalProcesses":[{process_list}]}}"#
+            ),
+            format!(
+                r#"{{"version":3,"type":"setExternalProcesses","processes":[{process_list}]}}"#
+            ),
+        ];
+
+        assert!(
+            commands
+                .iter()
+                .all(|command| serde_json::from_str::<Command>(command).is_err())
+        );
     }
 
     #[test]
