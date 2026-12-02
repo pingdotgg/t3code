@@ -7861,6 +7861,83 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
+    { headRef: "kept", sourceBranch: "advanced", opens: true },
+    { headRef: "expired", sourceBranch: "at the head", opens: true },
+    { headRef: "expired", sourceBranch: "advanced", opens: true },
+    { headRef: "expired", sourceBranch: "rewritten", opens: false },
+  ] as const)(
+    "starts a closed fork PR worktree at the recorded head (head ref $headRef, source branch $sourceBranch)",
+    ({ headRef, sourceBranch, opens }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const forkDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        // The author's clone, so this repository holds none of the pull request's commits.
+        const authorDir = yield* makeTempDir("t3code-git-author-");
+        yield* initRepo(authorDir);
+        yield* runGit(authorDir, ["checkout", "-b", "feature/pr-closed"]);
+        NodeFS.writeFileSync(NodePath.join(authorDir, "closed.txt"), "closed\n");
+        yield* runGit(authorDir, ["add", "closed.txt"]);
+        yield* runGit(authorDir, ["commit", "-m", "Head at closure"]);
+        const headSha = (yield* runGit(authorDir, ["rev-parse", "HEAD"])).stdout.trim();
+        if (headRef === "kept") {
+          yield* runGit(authorDir, ["push", originDir, "HEAD:refs/pull/82/head"]);
+        }
+        if (sourceBranch !== "at the head") {
+          NodeFS.writeFileSync(NodePath.join(authorDir, "closed.txt"), "later\n");
+          yield* runGit(authorDir, [
+            "commit",
+            "-a",
+            ...(sourceBranch === "rewritten" ? ["--amend"] : []),
+            "-m",
+            "Pushed after closure",
+          ]);
+        }
+        yield* runGit(authorDir, ["push", forkDir, "feature/pr-closed"]);
+
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 82,
+              title: "Closed fork PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/82",
+              baseRefName: "main",
+              headRefName: "feature/pr-closed",
+              state: "closed",
+              headSha,
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "octocat/codething-mvp",
+              headRepositoryOwnerLogin: "octocat",
+            },
+            repositoryCloneUrls: {
+              "octocat/codething-mvp": { url: forkDir, sshUrl: forkDir },
+            },
+          },
+        });
+
+        const preparing = preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "82",
+          mode: "worktree",
+        });
+
+        if (!opens) {
+          yield* Effect.flip(preparing);
+          expect((yield* runGit(repoDir, ["branch", "--list", "t3code/*"])).stdout).toBe("");
+          return;
+        }
+        const prepared = yield* preparing;
+        expect(prepared.isOnPullRequestHead).toBe(true);
+        expect(
+          (yield* runGit(prepared.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
+        ).toBe(headSha);
+      }),
+  );
+
+  it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
