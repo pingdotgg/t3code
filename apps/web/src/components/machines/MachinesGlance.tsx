@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { CpuIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { memo, useState } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
@@ -77,10 +77,7 @@ function BytesLine({
     <MeterLine
       label={label}
       fraction={meter.fraction}
-      detail={gt("{used} of {total}", {
-        used: formatBytes(meter.used),
-        total: formatBytes(meter.total),
-      })}
+      detail={gt`${{ used: formatBytes(meter.used) }} of ${{ total: formatBytes(meter.total) }}`}
       muted={muted}
     />
   );
@@ -92,14 +89,14 @@ function MachineStatusText({ row }: { row: MachineRow }) {
     case "live":
       return null;
     case "waiting":
-      return gt("Sampling");
+      return gt`Sampling`;
     case "offline":
-      return gt("Offline");
+      return gt`Offline`;
     case "stale": {
       const seconds = row.staleSeconds ?? 0;
       return seconds >= 60
-        ? gt("Updated {minutes}m ago", { minutes: Math.floor(seconds / 60) })
-        : gt("Updated {seconds}s ago", { seconds });
+        ? gt`Updated ${{ minutes: Math.floor(seconds / 60) }}m ago`
+        : gt`Updated ${{ seconds }}s ago`;
     }
   }
 }
@@ -111,7 +108,7 @@ function MachineRowView({ row, onNavigate }: { row: MachineRow; onNavigate: () =
     <div className="flex flex-col gap-1.5 px-1 py-2 first:pt-1 last:pb-1">
       <div className="flex min-w-0 items-baseline justify-between gap-2">
         <Link
-          aria-label={gt("Open diagnostics for {name}", { name: row.label })}
+          aria-label={gt`Open diagnostics for ${{ name: row.label }}`}
           className={cn(
             "min-w-0 truncate rounded-sm text-sm font-medium outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset",
             muted && "text-muted-foreground",
@@ -130,22 +127,23 @@ function MachineRowView({ row, onNavigate }: { row: MachineRow; onNavigate: () =
         {row.status === "offline" || row.status === "waiting" ? null : (
           <>
             <MeterLine
-              label={gt("CPU")}
+              label={gt`CPU`}
               fraction={row.cpu?.fraction ?? null}
               detail={
                 row.cpu === null
                   ? "..."
-                  : gt("{percent}% of {count, plural, one {{count} core} other {{count} cores}}", {
-                      percent: meterPercent(row.cpu.fraction),
-                      count: row.cpu.cores,
-                    })
+                  : gt`${{ percent: meterPercent(row.cpu.fraction) }}% of ${plural(
+                      { count: row.cpu.cores },
+                      {
+                        one: part`${{ count: row.cpu.cores }} core`,
+                        other: part`${{ count: row.cpu.cores }} cores`,
+                      },
+                    )}`
               }
               muted={muted}
             />
-            {row.memory ? (
-              <BytesLine label={gt("Memory")} meter={row.memory} muted={muted} />
-            ) : null}
-            {row.disk ? <BytesLine label={gt("Disk")} meter={row.disk} muted={muted} /> : null}
+            {row.memory ? <BytesLine label={gt`Memory`} meter={row.memory} muted={muted} /> : null}
+            {row.disk ? <BytesLine label={gt`Disk`} meter={row.disk} muted={muted} /> : null}
           </>
         )}
       </div>
@@ -169,7 +167,7 @@ export const MachinesMenuItem = memo(function MachinesMenuItem() {
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
-  const label = gt("Machines");
+  const label = gt`Machines`;
   const closeOnNavigate = () => {
     setOpen(false);
     if (isMobile) setOpenMobile(false);

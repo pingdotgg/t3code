@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2DispatchCommandResult,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -17,6 +16,7 @@ import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import type { AtomCommand } from "./runtime.ts";
+import type { ShellCommandReceipt } from "./shell.ts";
 import { environmentAllowsThreadSettlement } from "./threadSettlement.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -52,6 +52,11 @@ const OFFLINE_DISPATCH_SEQUENCE = 0;
 export const OFFLINE_THREAD_LIFECYCLE_DISPATCH_RESULT = {
   sequence: OFFLINE_DISPATCH_SEQUENCE,
   offline: true as const,
+};
+
+export const OFFLINE_THREAD_LIFECYCLE_RECEIPT: ShellCommandReceipt = {
+  value: OFFLINE_THREAD_LIFECYCLE_DISPATCH_RESULT,
+  dispatched: undefined,
 };
 
 export function isOfflineThreadLifecycleDispatchResult(
@@ -231,11 +236,13 @@ export function recoverOfflineThreadLifecycle<
     readonly environmentId: EnvironmentId;
     readonly input: { readonly threadId: ThreadId };
   },
+  A extends { readonly sequence: number } | ShellCommandReceipt,
   E,
 >(
   kind: ThreadLifecycleOverlayKind,
-  command: AtomCommand<W, OrchestrationV2DispatchCommandResult, E>,
-): AtomCommand<W, OrchestrationV2DispatchCommandResult, E> {
+  command: AtomCommand<W, A, E>,
+  offlineResult: NoInfer<A>,
+): AtomCommand<W, A, E> {
   return {
     label: command.label,
     run: (registry, target) =>
@@ -247,7 +254,7 @@ export function recoverOfflineThreadLifecycle<
               { environmentId: target.environmentId, threadId: target.input.threadId },
               kind,
             );
-            return OFFLINE_THREAD_LIFECYCLE_DISPATCH_RESULT;
+            return offlineResult;
           }),
         ),
       ),

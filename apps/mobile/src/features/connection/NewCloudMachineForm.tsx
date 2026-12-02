@@ -66,16 +66,13 @@ export function NewCloudMachineForm(props: {
   return (
     <>
       <Text className="px-5 pb-3 text-sm text-foreground-muted">
-        {gt(
-          "{managerLabel} starts the machine and this device joins it. It keeps running when this app is closed.",
-          { managerLabel: props.managerLabel },
-        )}
+        {gt`${{ managerLabel: props.managerLabel }} starts the machine and this device joins it. It keeps running when this app is closed.`}
       </Text>
 
       <ScrollView className="flex-1" contentContainerClassName="gap-5 px-5 pb-8">
-        <Section title={gt("Repository")}>
+        <Section title={gt`Repository`}>
           {repositories.length === 0 ? (
-            <Empty text={gt("No project on this manager has a git remote to clone.")} />
+            <Empty text={gt`No project on this manager has a git remote to clone.`} />
           ) : (
             repositories.map((option, index) => (
               <Choice
@@ -91,7 +88,7 @@ export function NewCloudMachineForm(props: {
           )}
         </Section>
 
-        <Section title={gt("Run on")}>
+        <Section title={gt`Run on`}>
           {providers.map((candidate, index) => (
             <Choice
               key={candidate}
@@ -106,12 +103,12 @@ export function NewCloudMachineForm(props: {
         </Section>
 
         <Section
-          title={gt("Account", {
-            $context: "section title, the provider account an agent signs in as",
-          })}
+          title={gt({
+            context: "section title, the provider account an agent signs in as",
+          })`Account`}
         >
           {accounts.length === 0 ? (
-            <Empty text={gt("No provider account on this manager is ready to run an agent.")} />
+            <Empty text={gt`No provider account on this manager is ready to run an agent.`} />
           ) : (
             accounts.map((option, index) => (
               <Choice
@@ -132,7 +129,7 @@ export function NewCloudMachineForm(props: {
         {state.kind === "failed" ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Dismiss error")}
+            accessibilityLabel={gt`Dismiss error`}
             onPress={dismissError}
             className="rounded-[20px] bg-card p-4"
           >
@@ -154,7 +151,7 @@ export function NewCloudMachineForm(props: {
         ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Create cloud machine")}
+          accessibilityLabel={gt`Create cloud machine`}
           disabled={working || blockReason !== null}
           onPress={() => {
             if (
@@ -172,7 +169,7 @@ export function NewCloudMachineForm(props: {
           className="min-h-12 items-center justify-center rounded-full bg-primary active:opacity-80 disabled:opacity-50"
         >
           <Text className="text-base font-t3-bold text-primary-foreground">
-            {working ? gt("Starting…") : gt("Create machine")}
+            {working ? gt`Starting…` : gt`Create machine`}
           </Text>
         </Pressable>
       </View>

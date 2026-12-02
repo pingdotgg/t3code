@@ -92,18 +92,18 @@ export function describeUpgradeResult(
     case "upgraded":
       return {
         type: "success",
-        title: resolve(msg("{serverLabel} updated", { serverLabel })),
-        description: resolve(msg("Now on {revision}", { revision: result.t3Revision.slice(0, 7) })),
+        title: resolve(msg`${{ serverLabel }} updated`),
+        description: resolve(msg`Now on ${{ revision: result.t3Revision.slice(0, 7) }}`),
       };
     case "current":
       return {
         type: "info",
-        title: resolve(msg("{serverLabel} is already on the manager's build", { serverLabel })),
+        title: resolve(msg`${{ serverLabel }} is already on the manager's build`),
       };
     case "refused":
       return {
         type: "error",
-        title: resolve(msg("{serverLabel} update refused", { serverLabel })),
+        title: resolve(msg`${{ serverLabel }} update refused`),
         description: result.message,
       };
   }

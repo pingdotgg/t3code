@@ -54,8 +54,8 @@ function RemovedMachineDescription(props: {
   const gt = useGT();
   const restorable = useRestorableBox(props.managerId, props.environmentId);
   return restorable
-    ? gt("This chat's cloud machine was removed. {text}.", { text: restorable.text })
-    : gt("This chat's cloud machine was removed. Its saved history stays readable here.");
+    ? gt`This chat's cloud machine was removed. ${{ text: restorable.text }}.`
+    : gt`This chat's cloud machine was removed. Its saved history stays readable here.`;
 }
 
 function RestoreMachineButton(props: {
@@ -76,11 +76,11 @@ function RestoreMachineButton(props: {
     if (result._tag === "Success" && result.value.kind === "restored") return;
     toastManager.add({
       type: "warning",
-      title: gt("Could not restore this chat's cloud machine"),
+      title: gt`Could not restore this chat's cloud machine`,
       description:
         result._tag === "Success" && result.value.kind === "refused"
           ? result.value.message
-          : gt("Retry when the cloud manager is reachable."),
+          : gt`Retry when the cloud manager is reachable.`,
     });
   };
   return (
@@ -128,14 +128,14 @@ export function cloudUnavailableBanner(
   if (state.connection.blockedReason === "workspace-missing") {
     return box === null
       ? {
-          title: resolve(msg("{name} is no longer available", { name })),
+          title: resolve(msg`${{ name }} is no longer available`),
           description: resolve(
             msg("This chat's cloud machine was removed. Its saved history stays readable here."),
           ),
           actions: <OpenConnectionsButton />,
         }
       : {
-          title: resolve(msg("{name} is no longer available", { name })),
+          title: resolve(msg`${{ name }} is no longer available`),
           description: (
             <RemovedMachineDescription
               managerId={box.managerId}
@@ -158,8 +158,8 @@ export function cloudUnavailableBanner(
   return isBox
     ? {
         title: reconnecting
-          ? resolve(msg("{name} is reconnecting", { name }))
-          : resolve(msg("{name} is offline", { name })),
+          ? resolve(msg`${{ name }} is reconnecting`)
+          : resolve(msg`${{ name }} is offline`),
       }
     : {};
 }

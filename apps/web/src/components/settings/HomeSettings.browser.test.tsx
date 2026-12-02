@@ -4,7 +4,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { initializeI18n } from "~/i18n/initializeI18n";
 
 const environmentId = EnvironmentId.make("hub");
 const model = { instanceId: "codex", model: "gpt-5" };
@@ -59,7 +58,6 @@ const home = (id: string, name: string, threadId: string | null): Home => ({
 });
 
 function setup(homes: Array<Home>) {
-  initializeI18n(() => {});
   state.homes = homes;
   state.providers = true;
   state.create.mockReset().mockResolvedValue({

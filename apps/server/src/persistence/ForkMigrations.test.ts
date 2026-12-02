@@ -155,6 +155,11 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [118, "WorkflowPools"],
   [119, "WorkflowRunSubject"],
   [120, "PeerLinkReachabilityErrors"],
+  [121, "AgentFeedbackErrorCode"],
+  [122, "WorkflowOpenedRunReceipts"],
+  [123, "WorkflowRunTagIndex"],
+  [124, "PullRequestThreadIndex"],
+  [125, "WorkflowRunReferenceLookup"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);

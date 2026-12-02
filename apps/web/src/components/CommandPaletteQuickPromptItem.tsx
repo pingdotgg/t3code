@@ -2,7 +2,7 @@ import { isHomeThreadId, isListedThreadLineage } from "@t3tools/contracts";
 import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 
 import { useClientSettings } from "../hooks/useSettings";
@@ -68,23 +68,23 @@ export function useCommandPaletteQuickPromptItem(): CommandPaletteActionItem | n
     kind: "action",
     value: "action:broadcast-quick-prompt",
     searchTerms: ["quick prompt", "send", "all", "broadcast", "working", "running", "status"],
-    title: gt("Send quick prompt to working chats"),
+    title: gt`Send quick prompt to working chats`,
     description: text,
     icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       const targets = quickPromptBroadcastTargets(threads, new Date().toISOString());
       if (targets.length === 0) {
-        toastManager.add({ type: "info", title: gt("No chats are working right now") });
+        toastManager.add({ type: "info", title: gt`No chats are working right now` });
         return;
       }
       const confirmed = await readLocalApi()?.dialogs.confirm(
-        gt(
-          'Send "{prompt}" to {count, plural, one {{count} working chat} other {{count} working chats}}?',
+        gt`Send "${{ prompt: text }}" to ${plural(
+          { count: targets.length },
           {
-            prompt: text,
-            count: targets.length,
+            one: part`${{ count: targets.length }} working chat`,
+            other: part`${{ count: targets.length }} working chats`,
           },
-        ),
+        )}?`,
       );
       if (!confirmed) return;
       const results = await Promise.all(
@@ -105,18 +105,19 @@ export function useCommandPaletteQuickPromptItem(): CommandPaletteActionItem | n
       if (failed.length === 0) {
         toastManager.add({
           type: "success",
-          title: gt("Sent to {count, plural, one {{count} chat} other {{count} chats}}", {
-            count: targets.length,
-          }),
+          title: gt`Sent to ${plural(
+            { count: targets.length },
+            {
+              one: part`${{ count: targets.length }} chat`,
+              other: part`${{ count: targets.length }} chats`,
+            },
+          )}`,
         });
         return;
       }
       toastManager.add({
         type: "error",
-        title: gt("Sent to {sent} of {total} chats", {
-          sent: targets.length - failed.length,
-          total: targets.length,
-        }),
+        title: gt`Sent to ${{ sent: targets.length - failed.length }} of ${{ total: targets.length }} chats`,
         description: failed.map((thread) => thread.title).join(", "),
       });
     },

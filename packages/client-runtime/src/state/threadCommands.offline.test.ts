@@ -27,7 +27,7 @@ import {
   setThreadLifecycleOverlay,
   threadLifecycleOverlayAtom,
 } from "./threadLifecycleOverlay.ts";
-import type { EnvironmentShellStatus } from "./shell.ts";
+import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 
 const TEST_CRYPTO_LAYER = Layer.succeed(
   SecureRandom.SecureRandom,
@@ -90,7 +90,10 @@ const makeOfflineHarness = Effect.fn("makeOfflineHarness")(function* (
   const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellStatus>("cached"),
   );
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom);
+  const historyAtom = Atom.family(() =>
+    Atom.make<EnvironmentShellState["commandHistory"]>(undefined),
+  );
+  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom, historyAtom);
   const registry = AtomRegistry.make();
   registry.mount(commands.snapshotAtom(OFFLINE_ENVIRONMENT_ID));
   return {

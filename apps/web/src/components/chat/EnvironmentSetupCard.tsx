@@ -70,9 +70,7 @@ export function environmentSetupDescription(
   }
   if (snapshot.phase === "creating" && snapshot.repository) {
     return resolve(
-      msg("Setting up the environment and cloning {repository}.", {
-        repository: snapshot.repository,
-      }),
+      msg`Setting up the environment and cloning ${{ repository: snapshot.repository }}.`,
     );
   }
   switch (snapshot.phase) {
@@ -102,7 +100,7 @@ function EnvironmentSetupCard({ snapshot, onCancel }: EnvironmentSetupCardProps)
 
   return (
     <section
-      aria-label={gt("Environment setup")}
+      aria-label={gt`Environment setup`}
       className="mt-3 rounded-lg border border-border bg-card/60 px-2.5 pt-1.5 pb-2"
       data-environment-setup-phase={snapshot.phase}
       data-environment-setup-provider={snapshot.provider}
@@ -138,7 +136,7 @@ function EnvironmentSetupCard({ snapshot, onCancel }: EnvironmentSetupCardProps)
           <span className="flex-1" />
           <Button type="button" size="xs" variant="outline" onClick={onCancel}>
             <XIcon aria-hidden />
-            {failed ? gt("Dismiss") : gt("Cancel")}
+            {failed ? gt`Dismiss` : gt`Cancel`}
           </Button>
         </div>
       ) : null}

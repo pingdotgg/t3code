@@ -97,7 +97,7 @@ function entryLabel(
 ): string {
   const label = cloudEnvironmentLabel(provider);
   return cloudRunOn.creating && cloudRunOn.pending === provider
-    ? gt("Preparing {label}…", { label })
+    ? gt`Preparing ${{ label }}…`
     : label;
 }
 
@@ -239,7 +239,7 @@ export function CloudBaseBranchSelector({
       hasNextPage={false}
       isFetchingNextPage={false}
       onLoadNext={() => undefined}
-      statusText={loading ? gt("Loading refs...") : null}
+      statusText={loading ? gt`Loading refs...` : null}
       renderItem={(name, index) => {
         const ref = refByName.get(name);
         // Every row is a remote branch named as the remote names it, so only the default badge
@@ -269,7 +269,7 @@ export function CloudBaseBranchSelector({
         >
           <GitBranchIcon className="size-3 shrink-0 opacity-70" />
           <ComposerContextLabel>
-            <MiddleTruncate value={value ?? gt("Default branch")} className="w-full" />
+            <MiddleTruncate value={value ?? gt`Default branch`} className="w-full" />
           </ComposerContextLabel>
           <ChevronDownIcon className="size-3 shrink-0 opacity-50" />
         </ComboboxTrigger>

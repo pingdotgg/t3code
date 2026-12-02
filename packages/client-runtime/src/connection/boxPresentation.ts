@@ -1,6 +1,6 @@
 import type { CloudMachineKind, CloudMachineState } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { cloudProviderVendor } from "../cloud/provisioning.ts";
 import { workspaceMissingError } from "./boxErrors.ts";
@@ -67,7 +67,7 @@ const PROVIDER_BY_MACHINE: Record<CloudMachineKind, string> = {
 export function cloudWakeNotice(
   state: Exclude<CloudMachineStatus, "asleep">,
   cloudMachine: CloudMachine | null | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly title: string; readonly description: string; readonly eta: string | null } {
   const machine = cloudMachine?.machine;
   if (state === "unavailable") {
@@ -81,25 +81,21 @@ export function cloudWakeNotice(
     const lastTried = failure && new Date(failure.at);
     const time = lastTried?.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const retrying = time
-      ? resolve(msg("Retrying on its own, last tried at {time}.", { time }))
+      ? resolve(msg`Retrying on its own, last tried at ${{ time }}.`)
       : resolve(msg("Retrying on its own."));
-    const eta = resolve(msg("retrying", { $context: "cloud machine start status" }));
+    const eta = resolve(msg({ context: "cloud machine start status" })`retrying`);
     // Only a failure the provider answered with is said to be on its side; a timeout may not be.
     return failure?.cause === "provider-unreachable"
       ? {
-          title: resolve(msg("Couldn't reach {provider} yet", { provider })),
+          title: resolve(msg`Couldn't reach ${{ provider }} yet`),
           description: resolve(
-            msg("It didn't answer when asked to start this chat's cloud machine. {retrying}", {
-              retrying,
-            }),
+            msg`It didn't answer when asked to start this chat's cloud machine. ${{ retrying }}`,
           ),
           eta,
         }
       : {
-          title: resolve(
-            msg("{provider} couldn't start this chat's cloud machine yet", { provider }),
-          ),
-          description: resolve(msg("The problem is on their side. {retrying}", { retrying })),
+          title: resolve(msg`${{ provider }} couldn't start this chat's cloud machine yet`),
+          description: resolve(msg`The problem is on their side. ${{ retrying }}`),
           eta,
         };
   }

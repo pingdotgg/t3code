@@ -1516,3 +1516,33 @@ it("matches usage windows of an aliased model to its alias", () => {
     ],
   );
 });
+
+it.effect("publishes a catalog whose only change is a field that decides legacy models", () =>
+  Effect.gen(function* () {
+    let listed: ReadonlyArray<OpenCode2Model> = [
+      { ...model("gpt-6.2-astra"), family: "gpt-astra" },
+    ];
+    const read = Effect.sync(() => listed);
+    const events = yield* Queue.unbounded<{ readonly type: string }>();
+    const watch = yield* makeOpenCode2CatalogWatch();
+    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
+    yield* Stream.runForEach(watch.changes, (catalog) =>
+      Effect.sync(() => seen.push(catalog)),
+    ).pipe(Effect.forkScoped);
+    yield* watch.follow("server", Effect.succeed(Stream.fromQueue(events)), read);
+    yield* TestClock.adjust("1 second");
+    NodeAssert.deepEqual(seen.at(-1), listed);
+
+    for (const change of [
+      { family: "gpt-astra-general" },
+      { released: 1_794_873_600_000 },
+      { deprecated: true },
+      { price: "8/40" },
+    ]) {
+      listed = [{ ...listed[0]!, ...change }];
+      yield* Queue.offer(events, { type: "model.updated" });
+      yield* TestClock.adjust("1 second");
+      NodeAssert.deepEqual(seen.at(-1), listed);
+    }
+  }),
+);

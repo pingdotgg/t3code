@@ -439,9 +439,9 @@ export function useCloudChat(input: {
     const label = cloudEnvironmentLabel(provider);
     toastManager.add({
       type: "info",
-      title: m(msg("{label} selected", { label })),
+      title: m(msg`${{ label }} selected`),
       description: m(
-        msg("Your {label} environment will start when you send the first message.", { label }),
+        msg`Your ${{ label }} environment will start when you send the first message.`,
       ),
     });
   };
@@ -830,7 +830,7 @@ export function useCloudChat(input: {
           id: `pending-send:${input.routeThreadKey}`,
           variant: "info",
           icon: <SendIcon />,
-          title: gt("Your message sends once this chat reconnects"),
+          title: gt`Your message sends once this chat reconnects`,
           actions: (
             <Button size="xs" variant="ghost" onClick={cancelReconnectSend}>
               <T>Cancel send</T>

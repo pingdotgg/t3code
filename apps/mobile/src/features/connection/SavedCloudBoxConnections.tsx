@@ -40,7 +40,7 @@ export function SavedCloudBoxConnections() {
   return (
     <View collapsable={false} className="mt-5 gap-3">
       <Text className="px-1 text-sm font-t3-bold uppercase text-foreground-muted">
-        {gt("Cloud machine connections")}
+        {gt`Cloud machine connections`}
       </Text>
       <View collapsable={false} className="overflow-hidden rounded-[24px] bg-card">
         {boxes.map(({ environmentId, label, managerId }, index) => (
@@ -53,15 +53,13 @@ export function SavedCloudBoxConnections() {
               {label}
             </Text>
             <Text className="text-xs text-foreground-muted">
-              {gt("Started by {manager} for one chat. It connects only while that chat needs it.", {
-                manager: catalog.entries.get(managerId)?.target.label ?? managerId,
-              })}
+              {gt`Started by ${{ manager: catalog.entries.get(managerId)?.target.label ?? managerId }} for one chat. It connects only while that chat needs it.`}
             </Text>
             <View className="flex-row gap-2">
               {[
-                { label: gt("Not a cloud machine"), action: () => unmark(environmentId) },
+                { label: gt`Not a cloud machine`, action: () => unmark(environmentId) },
                 {
-                  label: gt("Remove", { $context: "button, removes a saved connection" }),
+                  label: gt({ context: "button, removes a saved connection" })`Remove`,
                   action: () => remove(environmentId),
                 },
               ].map((button) => (

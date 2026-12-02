@@ -31,6 +31,7 @@ vi.mock(import("../state/queries"), async (original) => ({
       refs,
       error: null,
       isPending: !resolved,
+      isLoadingFirstPage: !resolved,
       isFetchingNextPage: false,
       refresh: () => {},
       loadNext: () => {},
@@ -110,5 +111,32 @@ describe("WorktreeBaseBranchPicker", () => {
       .toHaveAttribute("data-highlighted");
     await userEvent.keyboard("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
+  });
+
+  it("stays closed after being disabled while open", async () => {
+    setup();
+    const picker = (disabled: boolean) => (
+      <WorktreeBaseBranchPicker
+        environmentId={EnvironmentId.make("primary")}
+        cwd="/repo"
+        value=""
+        onValueChange={() => {}}
+        startFromOrigin={false}
+        onStartFromOriginChange={() => {}}
+        disabled={disabled}
+        id="base-ref"
+      />
+    );
+    await using screen = await render(picker(false));
+    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.type(page.getByPlaceholder("Search refs..."), "main");
+
+    await screen.rerender(picker(true));
+    await expect.element(page.getByPlaceholder("Search refs...")).not.toBeInTheDocument();
+    await screen.rerender(picker(false));
+
+    expect(document.getElementById("base-ref")?.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(screen.getByRole("combobox"));
+    await expect.element(page.getByPlaceholder("Search refs...")).toHaveValue("");
   });
 });

@@ -89,16 +89,14 @@ export function connectionFloatingStatus(
       onPress: input.onReconnect,
     };
   switch (input.connectionState) {
-    case "waking":
+    case "waking": {
+      const wakingEnvironment = `${environmentLabel.charAt(0).toUpperCase()}${environmentLabel.slice(1)}`;
       return {
         kind: "connection",
-        label: resolve(
-          msg("{environmentLabel} is waking up...", {
-            environmentLabel: `${environmentLabel.charAt(0).toUpperCase()}${environmentLabel.slice(1)}`,
-          }),
-        ),
+        label: resolve(msg`${{ environmentLabel: wakingEnvironment }} is waking up...`),
         onPress: input.onReconnect,
       };
+    }
     case "offline":
       return unavailable(resolve(msg("You are offline")));
     case "unsupported":
@@ -107,15 +105,12 @@ export function connectionFloatingStatus(
       return unavailable(
         input.connectionError
           ? resolve(
-              msg("Failed to connect to {environmentLabel}: {connectionError}", {
-                environmentLabel,
-                connectionError: input.connectionError,
-              }),
+              msg`Failed to connect to ${{ environmentLabel }}: ${{ connectionError: input.connectionError }}`,
             )
-          : resolve(msg("Failed to connect to {environmentLabel}", { environmentLabel })),
+          : resolve(msg`Failed to connect to ${{ environmentLabel }}`),
       );
     case "available":
-      return unavailable(resolve(msg("{environmentLabel} is not connected", { environmentLabel })));
+      return unavailable(resolve(msg`${{ environmentLabel }} is not connected`));
     case "connecting":
     case "reconnecting":
     case "connected":

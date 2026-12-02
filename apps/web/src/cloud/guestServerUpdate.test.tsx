@@ -30,12 +30,9 @@ vi.mock("~/hooks/useSettings", () => ({
 // The component runs as a plain function here, outside any GT provider.
 vi.mock("gt-react", async (importOriginal) => {
   const original = await importOriginal<typeof import("gt-react")>();
-  const english = (message: string, variables: Record<string, unknown> = {}) => {
-    const decoded = original.decodeOptions(message);
-    const source = typeof decoded?.$_source === "string" ? decoded.$_source : message;
-    return original.gtFallback(source, { ...(decoded ?? variables), $locale: "en" });
-  };
-  return { ...original, useGT: () => english, useMessages: () => english };
+  // GT's testing entry renders the English source with no provider and no React.
+  const sourceGT = await (await import("gt-react/testing")).getGT();
+  return { ...original, useGT: () => sourceGT, useMessages: () => original.mFallback };
 });
 vi.mock("~/state/server", () => ({
   serverEnvironment: testState.commands,
