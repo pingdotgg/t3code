@@ -68,13 +68,22 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const [filter, setFilter] = useState("");
   const gt = useGT();
   const messages = useMessages();
-  const refreshWhenNoChoice = useEffectEvent(() => {
-    if (choices?.length === 0) refresh();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered again, as a repository may have had its first commit since
+  const noChoice = choices?.length === 0;
+  const refreshFolders = useEffectEvent(refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered or the user returns, as a repository may have had its first commit since
   useEffect(() => {
-    refreshWhenNoChoice();
-  }, []);
+    if (!noChoice) return;
+    refreshFolders();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshFolders();
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [noChoice, props.project.environmentId, props.project.id]);
 
   if (choices === null || choices.length === 0) return null;
 
