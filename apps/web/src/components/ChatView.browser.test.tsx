@@ -583,6 +583,8 @@ it("imports Pi conversations through the environment RPC and can retry a changed
   await expect
     .element(page.getByRole("heading", { name: "Welcome to T3 Code" }))
     .not.toBeInTheDocument();
+});
+
 it("leaving for a new draft while a stashed file is checked keeps the stash entry", async () => {
   const thread = threadWithHistory("thread-stash-leave", 1);
   using _environment = installFakeEnvironment([thread]);
