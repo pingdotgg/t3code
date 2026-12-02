@@ -186,7 +186,10 @@ it("returns focus to Edit description when cancelling the description edit", asy
   await userEvent.keyboard("{Enter}");
   await expect.element(editor).not.toBeInTheDocument();
   await expect.element(editDescriptionButton).toHaveFocus();
-  await expect.element(editDescriptionButton).toBeInViewport();
+  // Hit-test so a button hidden under the sticky section heading fails too.
+  const rect = editDescriptionButton.element().getBoundingClientRect();
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  expect(editDescriptionButton.element().contains(hit)).toBe(true);
   expect(screen.container.textContent).not.toContain("An unsaved change.");
 });
 
