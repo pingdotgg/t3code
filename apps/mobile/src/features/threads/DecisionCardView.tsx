@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
-import * as Clipboard from "expo-clipboard";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import type { ResolvedDecisionCard } from "@t3tools/client-runtime/decision-cards";
 import { formatDecisionCardReply } from "@t3tools/client-runtime/decision-cards";
 
@@ -19,7 +19,9 @@ function DecisionCardOne({ resolved }: { readonly resolved: ResolvedDecisionCard
   const { card, resolution } = resolved;
 
   const copy = (optionId: string, replyText: string) => {
-    void Clipboard.setStringAsync(formatDecisionCardReply(card.id, replyText));
+    copyTextWithHaptic(formatDecisionCardReply(card.id, replyText), {
+      target: "decision card reply",
+    });
     setCopiedId(optionId);
   };
 
