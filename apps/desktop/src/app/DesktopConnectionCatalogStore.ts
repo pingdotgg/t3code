@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
@@ -388,6 +389,7 @@ export const make = Effect.gen(function* () {
         }),
     ),
   );
+  const catalogWriteSemaphore = yield* Semaphore.make(1);
 
   // An unreadable catalog may still hold another build's saved environments and credentials.
   const keepUnreadableCatalogFile = Effect.gen(function* () {
@@ -407,42 +409,47 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const writeCatalog = Effect.fn("desktop.connectionCatalogStore.writeCatalog")(function* (
-    catalog: string,
-  ) {
-    const encryptedCatalog = Base64.encode(
-      yield* safeStorage.encryptString(catalog).pipe(
+  const writeCatalogUnlocked = Effect.fn("desktop.connectionCatalogStore.writeCatalogUnlocked")(
+    function* (catalog: string) {
+      const encryptedCatalog = Base64.encode(
+        yield* safeStorage.encryptString(catalog).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DesktopConnectionCatalogStoreProtectionError({
+                operation: "encrypt-catalog",
+                catalogPath,
+                cause,
+              }),
+          ),
+        ),
+      );
+      const encoded = yield* encodeEncryptedConnectionCatalogDocumentJson({
+        version: 1,
+        encryptedCatalog,
+      }).pipe(
         Effect.mapError(
           (cause) =>
-            new DesktopConnectionCatalogStoreProtectionError({
-              operation: "encrypt-catalog",
-              catalogPath,
+            new DesktopConnectionCatalogStoreWriteError({
+              operation: "encode-document",
+              path: catalogPath,
               cause,
             }),
         ),
-      ),
-    );
-    const encoded = yield* encodeEncryptedConnectionCatalogDocumentJson({
-      version: 1,
-      encryptedCatalog,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DesktopConnectionCatalogStoreWriteError({
-            operation: "encode-document",
-            path: catalogPath,
-            cause,
-          }),
-      ),
-    );
-    const suffix = (yield* random.uuidV4()).replace(/-/g, "");
-    yield* writeDocument({
-      fileSystem,
-      path,
-      catalogPath,
-      contents: `${encoded}\n`,
-      suffix,
-    });
+      );
+      const suffix = (yield* random.uuidV4()).replace(/-/g, "");
+      yield* writeDocument({
+        fileSystem,
+        path,
+        catalogPath,
+        contents: `${encoded}\n`,
+        suffix,
+      });
+    },
+  );
+  const writeCatalog = Effect.fn("desktop.connectionCatalogStore.writeCatalog")(function* (
+    catalog: string,
+  ) {
+    yield* catalogWriteSemaphore.withPermit(writeCatalogUnlocked(catalog));
   });
 
   // Electron regenerates its key when the OS keyring entry is lost, orphaning the catalog for

@@ -123,6 +123,56 @@ describe("DesktopConnectionCatalogStore", () => {
     ),
   );
 
+  it.effect("keeps the newer catalog when saves overlap", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-connection-catalog-test-",
+      });
+      const firstWriteStarted = yield* Deferred.make<void>();
+      const secondWriteStarted = yield* Deferred.make<void>();
+      const releaseFirstWrite = yield* Deferred.make<void>();
+      let delayedFirstWrite = false;
+      const controlledFileSystem = Layer.succeed(FileSystem.FileSystem, {
+        ...fileSystem,
+        writeFileString: (entryPath, contents) => {
+          if (!delayedFirstWrite && entryPath.endsWith(".tmp")) {
+            delayedFirstWrite = true;
+            return Deferred.succeed(firstWriteStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFirstWrite)),
+              Effect.andThen(fileSystem.writeFileString(entryPath, contents)),
+            );
+          }
+          if (entryPath.endsWith(".tmp")) {
+            return Deferred.succeed(secondWriteStarted, undefined).pipe(
+              Effect.andThen(fileSystem.writeFileString(entryPath, contents)),
+            );
+          }
+          return fileSystem.writeFileString(entryPath, contents);
+        },
+        rename: (source, target) =>
+          fileSystem
+            .remove(target, { force: true })
+            .pipe(Effect.andThen(fileSystem.rename(source, target))),
+      });
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(layerFor(baseDir, true, null, controlledFileSystem)),
+      );
+      const olderCatalog = '{"schemaVersion":1,"targets":[{"id":"older"}]}';
+      const newerCatalog = '{"schemaVersion":1,"targets":[{"id":"newer"}]}';
+      const olderSave = yield* Effect.forkChild(store.set(olderCatalog));
+      yield* Deferred.await(firstWriteStarted);
+      const newerSave = yield* Effect.forkChild(store.set(newerCatalog));
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isTrue(Option.isNone(yield* Deferred.poll(secondWriteStarted)));
+      yield* Deferred.succeed(releaseFirstWrite, undefined);
+      assert.isTrue(yield* Fiber.join(olderSave));
+      assert.isTrue(yield* Fiber.join(newerSave));
+      assert.deepStrictEqual(yield* store.get, Option.some(newerCatalog));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("does not persist when secure storage is unavailable", () =>
     withStore(
       Effect.gen(function* () {
