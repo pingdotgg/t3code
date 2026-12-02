@@ -960,7 +960,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     title:
                       title.trim() ||
                       surface.target?.name ||
-                      m(msg("Device", { $context: "a simulator or emulator" })),
+                      m(msg({ context: "a simulator or emulator" })`Device`),
                   }
                 : surface,
             ),
@@ -1532,6 +1532,19 @@ useRightPanelStore.subscribe((next, previous) => {
     }
   }
 });
+
+export function closeWorkflowRunTab() {
+  const panels = useRightPanelStore.getState();
+  const panel = selectThreadRightPanelState(panels.byThreadKey, WORKFLOWS_PANEL_REF);
+  const surface = panel.surfaces[0];
+  if (!panel.isOpen || surface?.kind !== "workflow-run") return;
+  useClosedViewStore.getState().remember({
+    kind: "panel-tab",
+    threadRef: WORKFLOWS_PANEL_REF,
+    surface,
+  });
+  panels.close(WORKFLOWS_PANEL_REF);
+}
 
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,
