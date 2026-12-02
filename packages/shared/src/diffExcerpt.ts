@@ -91,8 +91,8 @@ export function diffExcerptSurrounding(
 
 /**
  * The row index where the rows quoted by `excerpt` (a `formatDiffExcerpt` result) start in
- * `lines` now. A copy counts only with a recorded neighbour still next to it, since without one
- * it may be another occurrence of the same text; the most neighbours win, then the nearest.
+ * `lines` now, or null when that cannot be told. Only a copy with every recorded neighbour still
+ * around it counts, and only when it is the one such copy: anything less may be another occurrence.
  */
 export function locateDiffExcerpt(
   lines: ReadonlyArray<DiffExcerptRow>,
@@ -121,38 +121,24 @@ export function locateDiffExcerpt(
         row.endsWith(line.content)
       );
     });
-  const score = (index: number) => {
-    let matched = 0;
-    for (let offset = 1; offset <= before.length; offset += 1) {
-      const line = lines[index - offset];
-      if (!line || surroundingRow(line) !== before[before.length - offset]) break;
-      matched += 1;
-    }
-    for (let offset = 0; offset < after.length; offset += 1) {
+  const hasNeighboursAt = (index: number) =>
+    before.every((row, offset) => {
+      const line = lines[index - before.length + offset];
+      return line !== undefined && surroundingRow(line) === row;
+    }) &&
+    after.every((row, offset) => {
       const line = lines[index + quoted.length + offset];
-      if (!line || surroundingRow(line) !== after[offset]) break;
-      matched += 1;
-    }
-    return matched;
-  };
+      return line !== undefined && surroundingRow(line) === row;
+    });
+  const isAt = (index: number) => isQuotedAt(index) && hasNeighboursAt(index);
 
-  if (isQuotedAt(anchor.startIndex) && score(anchor.startIndex) === before.length + after.length) {
-    return anchor.startIndex;
-  }
-  let best: number | null = null;
-  let bestScore = 0;
+  if (before.length + after.length === 0) return null;
+  if (isAt(anchor.startIndex)) return anchor.startIndex;
+  let found: number | null = null;
   for (let index = 0; index + quoted.length <= lines.length; index += 1) {
-    if (!isQuotedAt(index)) continue;
-    const candidateScore = score(index);
-    if (
-      candidateScore > bestScore ||
-      (best !== null &&
-        candidateScore === bestScore &&
-        Math.abs(index - anchor.startIndex) < Math.abs(best - anchor.startIndex))
-    ) {
-      best = index;
-      bestScore = candidateScore;
-    }
+    if (!isAt(index)) continue;
+    if (found !== null) return null;
+    found = index;
   }
-  return best;
+  return found;
 }

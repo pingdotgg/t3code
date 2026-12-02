@@ -388,6 +388,16 @@ describe("getCachedNativeReviewDiffData", () => {
     expect(rowsAfter(onSecondCopy, ["one", "THREE", "two", "THREE;"]).at(-1)).toBe(
       "comment: On THREE",
     );
+    // The remaining copy shares only its nearest neighbour with the edited one.
+    expect(
+      rowsAfter(commentOn(["one", "THREE", "two", "one", "THREE"], 4), [
+        "one",
+        "THREE",
+        "two",
+        "one",
+        "THREE;",
+      ]).at(-1),
+    ).toBe("comment: On THREE");
   });
 });
 
