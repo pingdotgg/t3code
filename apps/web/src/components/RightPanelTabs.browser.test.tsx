@@ -213,7 +213,7 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
       revealRequestId: 0,
     }),
   );
-  // Layer 6 caps an inline panel by the window, so the window has room for the wider container.
+  // Layer 6 caps an inline panel at 70% of the window, so the window has room for the wider row.
   const viewportSize = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1400, 900);
   await using _viewport = {
@@ -226,8 +226,9 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
       mode="inline"
-      // Maximized, the inline panel fills its container instead of keeping a resizable width.
-      maximized
+      // The inline panel takes the row less the chat column's 360 px, up to this width.
+      widthStorageKey="t3code:test-panel-tab-arrows"
+      defaultWidth={4000}
       surfaces={[DIFF_SURFACE, ...files]}
     >
       {null}
@@ -243,7 +244,10 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
 
   // Layer 6's inline strip has the add button and arrows outside the viewport: growing by the
   // overflow alone is enough once the arrows' own room counts back.
-  const fitWidth = container.clientWidth + viewport.scrollWidth - viewport.clientWidth;
+  const panelHost = screen.container.querySelector<HTMLElement>(
+    '[data-preview-panel-mode="inline"]',
+  )!;
+  const fitWidth = panelHost.offsetWidth + viewport.scrollWidth - viewport.clientWidth + 360;
   container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
