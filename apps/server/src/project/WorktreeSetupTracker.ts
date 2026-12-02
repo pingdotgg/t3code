@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import type {
   ThreadId,
   WorktreeSetupSnapshot,
@@ -186,6 +188,7 @@ export const make = Effect.gen(function* () {
         stages: ordered.map(emptyStage),
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
+        attemptId: NodeCrypto.randomUUID(),
       };
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
       yield* Ref.update(setups, (current) => {
