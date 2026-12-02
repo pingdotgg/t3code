@@ -8,6 +8,7 @@ import {
   legacyReviewCommentSpans,
   parseLegacyReviewCommentBody,
 } from "@t3tools/shared/composerContextLegacy";
+import { diffChangeMarker, formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -195,12 +196,6 @@ export function getReviewUnifiedLineNumber(line: ReviewRenderableLineRow): numbe
   return line.newLineNumber ?? line.oldLineNumber;
 }
 
-function getReviewChangeMarker(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
-
 export function buildReviewCommentTarget(
   target: Pick<ReviewCommentTarget, "sectionId" | "sectionTitle" | "filePath" | "lines">,
   anchorIndex: number,
@@ -227,10 +222,10 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
     return lines.length === 1 ? "line" : `${lines.length} lines`;
   }
 
-  const firstMarker = getReviewChangeMarker(firstLine.change).trim();
+  const firstMarker = diffChangeMarker(firstLine.change).trim();
   const consistentMarker =
     lines.every((line) => line.change === firstLine.change) && firstMarker.length > 0
-      ? getReviewChangeMarker(firstLine.change)
+      ? diffChangeMarker(firstLine.change)
       : "";
 
   if (firstNumber === lastNumber) {
@@ -238,38 +233,6 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
   }
 
   return `${consistentMarker}${firstNumber} to ${consistentMarker}${lastNumber}`;
-}
-
-function getDiffHunkRange(
-  selectedLines: ReadonlyArray<ReviewRenderableLineRow>,
-  key: "oldLineNumber" | "newLineNumber",
-): {
-  readonly start: number;
-  readonly count: number;
-} {
-  const numberedLines = selectedLines.filter((line) => line[key] !== null);
-  if (numberedLines.length === 0) {
-    return { start: 0, count: 0 };
-  }
-
-  return {
-    start: numberedLines[0]![key] ?? 0,
-    count: numberedLines.length,
-  };
-}
-
-function formatReviewSelectedDiff(target: ReviewCommentTarget): string {
-  const selectedLines = getSelectedReviewCommentLines(target);
-  const oldRange = getDiffHunkRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffHunkRange(selectedLines, "newLineNumber");
-  const diffBody = selectedLines
-    .map((line) => `${getReviewChangeMarker(line.change)}${line.content}`)
-    .join("\n");
-
-  return [
-    `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-    diffBody.length > 0 ? diffBody : " ",
-  ].join("\n");
 }
 
 function escapeReviewCommentAttribute(value: string): string {
@@ -382,7 +345,7 @@ function parseReviewCommentBlocks(
 
 export function formatReviewCommentContext(target: ReviewCommentTarget, comment: string): string {
   const rangeLabel = formatReviewSelectedRangeLabel(target);
-  const diff = formatReviewSelectedDiff(target);
+  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
   const longestBacktickRun = Math.max(
     0,
     ...Array.from(diff.matchAll(/`+/g), (match) => match[0].length),
@@ -481,7 +444,7 @@ export function relocateDraftReviewComments(
       lines,
       ...found,
     };
-    const diff = formatReviewSelectedDiff(target);
+    const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
     if (diff === record.diff && found.startIndex === record.startIndex) return record;
     // Longer line numbers can push a full-size quote over the limit, and such a record is dropped.
     if (diff.length > COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS) return record;

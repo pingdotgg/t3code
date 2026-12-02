@@ -1,3 +1,5 @@
+import { diffChangeMarker, type DiffExcerptLine } from "./diffExcerpt.ts";
+
 // A withheld file's diff line the server cut short ends in this note, which clients style apart.
 const CUT_LINE_NOTE = / …\[[\d,]+ more characters\]$/;
 
@@ -17,23 +19,14 @@ export function hasCutLines(patch: string): boolean {
   return new RegExp(CUT_LINE_NOTE.source, "m").test(patch);
 }
 
-interface DiffExcerptLine {
-  readonly change: "context" | "add" | "delete";
-  readonly content: string;
-}
-
-function diffChangeMarker(change: DiffExcerptLine["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
+type DiffExcerptRow = Pick<DiffExcerptLine, "change" | "content">;
 
 /**
  * Finds the rows a formatted excerpt quotes, preferring `nearIndex` and then the copy nearest it,
  * so a comment can follow its code after a refresh. Null when the quoted rows are gone.
  */
 export function findDiffExcerpt(
-  lines: ReadonlyArray<DiffExcerptLine>,
+  lines: ReadonlyArray<DiffExcerptRow>,
   excerpt: string,
   nearIndex: number,
 ): { startIndex: number; endIndex: number } | null {
@@ -66,7 +59,7 @@ const rowsExcerptCache = new WeakMap<
  * `findDiffExcerpt` over a rendered file's line rows. Rendering and draft relocation hold the same
  * rows after a refresh, so each quote, a miss included, is searched once per rows array.
  */
-export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly kind: "line" }>(
+export function findDiffExcerptInRows<Line extends DiffExcerptRow & { readonly kind: "line" }>(
   rows: ReadonlyArray<Line | { readonly kind: "hunk" }>,
   excerpt: string,
   nearIndex: number,
