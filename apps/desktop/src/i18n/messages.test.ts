@@ -2,12 +2,12 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
 
-const fileMenuLabel = msg("File", { $context: "menu bar title" });
+const fileMenuLabel = msg({ context: "menu bar title" })`File`;
 
 const setup = (preferredSystemLanguages: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -35,14 +35,11 @@ it.effect("loads the Turkish catalog for an explicit selection and interpolates 
 
     expect(m(fileMenuLabel)).toBe("Dosya");
     expect(
-      m(msg("Downloading {version} ({percent}%). T3 Code restarts when the download is done."), {
-        version: "1.2.3",
-        percent: "42",
-      }),
+      m(
+        msg`Downloading ${{ version: "1.2.3" }} (${{ percent: "42" }}%). T3 Code restarts when the download is done.`,
+      ),
     ).toBe("1.2.3 indiriliyor (%42). İndirme tamamlandığında T3 Code yeniden başlatılacak.");
-    expect(m(msg("Untranslated path: {path}"), { path: "/example" })).toBe(
-      "Untranslated path: /example",
-    );
+    expect(m(msg`Untranslated path: ${{ path: "/example" }}`)).toBe("Untranslated path: /example");
   }),
 );
 
@@ -53,13 +50,16 @@ it.effect("follows system language order and notifies listeners only on locale c
     const labels: string[] = [];
     const unsubscribe = onLocaleChange(() => labels.push(m(fileMenuLabel)));
 
-    yield* applyLanguage("system");
-    yield* applyLanguage("tr");
-    yield* applyLanguage("en");
-    yield* applyLanguage("system");
+    try {
+      yield* applyLanguage("system");
+      yield* applyLanguage("tr");
+      yield* applyLanguage("en");
+      yield* applyLanguage("system");
 
-    expect(labels).toEqual(["Dosya", "File", "Dosya"]);
-    unsubscribe();
+      expect(labels).toEqual(["Dosya", "File", "Dosya"]);
+    } finally {
+      unsubscribe();
+    }
     yield* applyLanguage("en");
     expect(m(fileMenuLabel)).toBe("File");
     expect(labels).toHaveLength(3);
@@ -106,7 +106,10 @@ it.effect("uses English plural rules when the active catalog lacks a message", (
     const { applyLanguage, m } = yield* setup(["fr-FR"]);
     yield* applyLanguage("system");
     expect(m(fileMenuLabel)).toBe("Fichier");
-    expect(m("{count, plural, one {One item} other {# items}}", { count: "0" })).toBe("0 items");
+    const count = 0;
+    expect(m(msg`${plural({ count }, { one: "One item", other: part`${{ count }} items` })}`)).toBe(
+      "0 items",
+    );
   }),
 );
 

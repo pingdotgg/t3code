@@ -1,27 +1,20 @@
 import * as NodeModule from "node:module";
 import { RegistryContext } from "@effect/atom-react";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
-import { getReactI18nCache, GTProvider, initializeGT, msg, useLocale } from "gt-react-native";
+import { getNativeLocales, GTProvider, initializeGT, msg, useLocale } from "gt-react-native";
+import { initializeGT as initializeTestGT } from "gt-react-native/testing";
 import { act, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 import { useFormattingLocale } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
-import { keepMarked, m, setActiveLocale } from "./messages";
+import { m } from "./messages";
 
 const preference = Atom.make<AsyncResult.AsyncResult<{ language?: string }>>(AsyncResult.initial());
-const native = vi.hoisted(() => ({
-  platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios" },
-  get: vi.fn<() => { getNativeLocales: () => string[] } | null>(),
-}));
 vi.mock("../state/preferences", () => ({ mobilePreferencesAtom: preference }));
 vi.mock("gt-react-native", { spy: true });
-vi.mock("react-native", () => ({
-  Platform: native.platform,
-  TurboModuleRegistry: { get: native.get },
-  View: "View",
-}));
+vi.mock("react-native", () => ({ View: "View" }));
 
 function FormattingLocale() {
   return `${useLocale()}/${useFormattingLocale()}`;
@@ -48,80 +41,84 @@ it("loads the bundled catalog for each registered language and uses source text 
   }
 });
 
-it("starts in English, follows native locales, and applies a saved language change", async () => {
+it("uses the device locale once the Turkish catalog is displayed", async () => {
   const localeContext = createContext(DEFAULT_LOCALE);
+  let displayedTurkish = false;
   vi.mocked(GTProvider).mockImplementation(({ locale, children }) => {
     if (typeof locale !== "string") throw new Error("Expected a resolved mobile catalog locale.");
-    return <localeContext.Provider value={locale}>{children}</localeContext.Provider>;
+    const displayed = locale === "tr" && !displayedTurkish ? DEFAULT_LOCALE : locale;
+    return <localeContext.Provider value={displayed}>{children}</localeContext.Provider>;
   });
   vi.mocked(useLocale).mockImplementation(() => useContext(localeContext));
-  native.get.mockReturnValue({
-    getNativeLocales: () =>
-      native.platform.OS === "ios" ? ["en-US", "tr-TR"] : ["tr-TR", "en-US"],
-  });
+  vi.mocked(getNativeLocales).mockReturnValue(["tr-TR", "en-US"]);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  // Provide the file-relative require Metro uses to load the bundled JSON.
-  vi.stubGlobal("require", requireCatalog);
   const registry = AtomRegistry.make();
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
-    const translations = await loadTranslations("tr");
-    const cache = getReactI18nCache();
-    type Catalog = Parameters<typeof cache.updateTranslations>[0][string];
-    cache.updateTranslations({ tr: translations as Catalog });
-
-    const settings = msg("Settings");
-    const render = (mount: string) =>
+    const render = () =>
       act(async () =>
         root.render(
           <RegistryContext value={registry}>
-            <I18nProvider key={mount}>
+            <I18nProvider>
               <FormattingLocale />
             </I18nProvider>
           </RegistryContext>,
         ),
       );
-    await render("native-locales-available");
+    await render();
     expect(container.textContent).toBe("en/en");
-    expect(m(settings)).toBe("Settings");
 
     await act(async () => registry.set(preference, AsyncResult.success({ language: "system" })));
+    expect(container.textContent).toBe("en/en");
+
+    displayedTurkish = true;
+    await render();
     expect(container.textContent).toBe("tr/tr-TR");
-    expect(m(settings)).toBe("Ayarlar");
-    expect(m("Untranslated {name}", { name: "T3 Code" })).toBe("Untranslated T3 Code");
-
-    await act(async () => registry.set(preference, AsyncResult.success({})));
-    expect(container.textContent).toBe("en/en");
-    expect(m(settings)).toBe("Settings");
-
-    native.get.mockReturnValue(null);
-    await act(async () => registry.set(preference, AsyncResult.success({ language: "system" })));
-    expect(container.textContent).toBe("en/en");
-
-    native.get.mockImplementation(() => {
-      throw new Error("Native locale module unavailable");
-    });
-    await render("native-read-failed");
-    expect(container.textContent).toBe("en/en");
 
     await act(async () => registry.set(preference, AsyncResult.success({ language: "tr" })));
     expect(container.textContent).toBe("tr/tr");
-    expect(m(settings)).toBe("Ayarlar");
+
+    await act(async () => registry.set(preference, AsyncResult.success({})));
+    expect(container.textContent).toBe("en/en");
+
+    vi.mocked(getNativeLocales).mockReturnValue([]);
+    await act(async () => registry.set(preference, AsyncResult.success({ language: "system" })));
+    expect(container.textContent).toBe("en/en");
   } finally {
     act(() => root.unmount());
     registry.dispose();
-    setActiveLocale(DEFAULT_LOCALE);
-    native.get.mockReset();
+    vi.mocked(getNativeLocales).mockRestore();
+    vi.mocked(GTProvider).mockRestore();
+    vi.mocked(useLocale).mockRestore();
     vi.unstubAllGlobals();
   }
 });
 
-it("preserves encoded message options until resolution and passes absent values through", () => {
-  const marked = msg("Hello, {name}!", { name: "Ada" });
-  const deferred = keepMarked(marked);
-  expect(deferred).toBe(marked);
-  expect(m(deferred, { name: "Grace" })).toBe("Hello, Ada!");
-  expect(m(null)).toBeNull();
-  expect(m(undefined)).toBeUndefined();
+it("resolves call-time messages with the Turkish catalog or the English source", async () => {
+  vi.stubGlobal("require", requireCatalog);
+  try {
+    const settings = msg("Settings");
+    expect(m(settings)).toBe("Settings");
+
+    const translations = await loadTranslations("tr");
+    type Catalog = NonNullable<Parameters<typeof initializeTestGT>[0]>["translations"];
+    initializeTestGT({
+      defaultLocale: DEFAULT_LOCALE,
+      locale: "tr",
+      translations: { tr: translations } as Catalog,
+    });
+    expect(m(settings)).toBe("Ayarlar");
+
+    const name = "T3 Code";
+    expect(m(msg`Untranslated ${{ name }}`)).toBe("Untranslated T3 Code");
+    expect(m(null)).toBeNull();
+    expect(m(undefined)).toBeUndefined();
+
+    initializeTestGT();
+    expect(m(settings)).toBe("Settings");
+  } finally {
+    initializeTestGT();
+    vi.unstubAllGlobals();
+  }
 });
