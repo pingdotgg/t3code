@@ -540,21 +540,34 @@ describe("threadSearchPullRequests", () => {
     }
   });
 
-  it("finds a pasted PR link while a comment link to that PR stays linked", () => {
-    const pullRequests = threadSearchPullRequests({
-      branchPullRequest,
-      pullRequests: [
-        link(42, { url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42" }),
-      ],
-    });
-    expect(
-      scoreThreadSearch(
-        foldSearchQuery("https://github.com/pingdotgg/t3code/pull/42/files"),
-        { title: "Unrelated", activityAt: null, pullRequests },
-        0,
-      ),
-    ).not.toBeNull();
-  });
+  it.each(["#issuecomment-42", "/files#r123"])(
+    "keeps the branch PR search title and references when linked through %s",
+    (suffix) => {
+      const url = `${branchPullRequest.url}${suffix}`;
+      const pullRequests = threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { url, snapshot: snapshot({ title: "Fix auth" }) })],
+      });
+      const subject = { title: "Unrelated", activityAt: null, pullRequests };
+      expect(scoreThreadSearch(foldSearchQuery("#42"), subject, 0)?.explain?.()?.text).toBe(
+        "#42 Fix auth",
+      );
+      expect(pullRequests).toEqual([
+        {
+          number: 42,
+          title: "Fix auth",
+          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+        },
+      ]);
+      expect(
+        scoreThreadSearch(
+          foldSearchQuery(`${branchPullRequest.url}/files`),
+          subject,
+          0,
+        )?.explain?.()?.field,
+      ).toBe("reference");
+    },
+  );
 });
 
 describe("threadPullRequestSearchTerms", () => {

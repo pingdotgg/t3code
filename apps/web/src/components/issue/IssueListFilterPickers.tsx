@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -96,7 +96,7 @@ export function IssueFiltersMenu(props: {
           onChange={props.onInvolvement}
         />
         {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
-          <MenuSub>
+          <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
               <span className="flex-1">{gt`Projects`}</span>
@@ -113,7 +113,7 @@ export function IssueFiltersMenu(props: {
                 onChange={props.onHiddenProjects}
               />
             </MenuSubPopup>
-          </MenuSub>
+          </ProjectsSubmenu>
         ) : null}
         <MenuSeparator />
         <MenuPrimitive.FilterProvider filter={null}>
@@ -163,6 +163,18 @@ export function IssueFiltersMenu(props: {
   );
 }
 
+const PROJECT_SEARCH_THRESHOLD = 8;
+
+/** A searchable submenu needs its own filter scope, as Labels and Assignee have. */
+function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
+  const submenu = <MenuSub>{props.children}</MenuSub>;
+  return props.searchable ? (
+    <MenuPrimitive.FilterProvider filter={null}>{submenu}</MenuPrimitive.FilterProvider>
+  ) : (
+    submenu
+  );
+}
+
 function ProjectChoices(props: {
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hidden: ReadonlySet<string>;
@@ -177,17 +189,8 @@ function ProjectChoices(props: {
   const pairsOf = (keys: Iterable<string>) =>
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
   const allShown = props.hidden.size === 0;
-  return (
+  const choices = (
     <>
-      {props.projects.length > 8 ? (
-        <MenuSearchInput
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt`Search projects`}
-          aria-label={gt`Search projects`}
-        />
-      ) : null}
       <MenuCheckboxItem
         checked={allShown}
         onCheckedChange={(shown) =>
@@ -223,6 +226,20 @@ function ProjectChoices(props: {
           </MenuCheckboxItem>
         );
       })}
+    </>
+  );
+  if (props.projects.length <= PROJECT_SEARCH_THRESHOLD) return choices;
+  return (
+    <>
+      <MenuSearchInput
+        autoFocus
+        render={<MenuPrimitive.Input />}
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        placeholder={gt`Search projects`}
+        aria-label={gt`Search projects`}
+      />
+      <MenuPrimitive.List>{choices}</MenuPrimitive.List>
     </>
   );
 }
