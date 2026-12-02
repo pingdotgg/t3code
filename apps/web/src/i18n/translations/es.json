@@ -2138,6 +2138,8 @@
   "a5bfe044d751bffe": "Portátil",
   "d91537cb9c815d62": "Mini PC",
   "102025507f853a25": "Estación de trabajo",
+  "e7758e6de51b003b": "va con retraso",
+  "4091d605459763cc": "listo ~{time}",
   "3826acf499042b3b": "Obteniendo los últimos cambios...",
   "4d104843b652df2c": "Iniciando la acción de control de versiones...",
   "a5c3147accb79692": "Crear {term, select, mr {MR} cr {solicitud de cambios} other {PR}}",

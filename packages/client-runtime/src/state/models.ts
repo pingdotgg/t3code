@@ -6,6 +6,7 @@ import type {
   MessageId,
   OrchestrationProjectShell,
   OrchestrationV2ProviderGoal,
+  OrchestrationV2RunFinishEstimate,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
   OrchestrationV2ThreadProjection,
@@ -115,6 +116,8 @@ export interface ThreadRuntimeSummary {
   readonly status: OrchestrationV2RunStatus | "idle";
   readonly activeRunId: RunId | null;
   readonly activityStartedAt?: string | null | undefined;
+  /** When the agent of the activity run expects to finish; absent from older servers. */
+  readonly activityFinishEstimate?: OrchestrationV2RunFinishEstimate | null | undefined;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerName: string | null;
   readonly lastError: string | null;
@@ -262,6 +265,7 @@ function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary 
       thread.activityRunStartedAt === undefined
         ? undefined
         : nullableIso(thread.activityRunStartedAt),
+    activityFinishEstimate: thread.activityRunFinishEstimate,
     providerInstanceId: thread.providerInstanceId,
     providerName: null,
     lastError: thread.lastError ?? null,
@@ -420,6 +424,21 @@ export function resolveThreadWorkingStartedAt(input: {
     return valid(run.startedAt) ?? valid(run.requestedAt);
   }
   return null;
+}
+
+/**
+ * What a working thread shows of its agent's finish estimate: the expected time until it passes,
+ * then that the turn runs late. `nowMs` is on the server's clock.
+ */
+export function resolveFinishEstimateDisplay(
+  runtime: Pick<ThreadRuntimeSummary, "activityFinishEstimate"> | null | undefined,
+  nowMs: number,
+): { readonly expectedAt: string; readonly overdue: boolean } | null {
+  const expectedAt = runtime?.activityFinishEstimate?.expectedAt;
+  if (expectedAt === undefined) return null;
+  const expectedAtMs = Date.parse(expectedAt);
+  if (!Number.isFinite(expectedAtMs)) return null;
+  return { expectedAt, overdue: nowMs > expectedAtMs };
 }
 
 export function formatWorkingDurationLabel(

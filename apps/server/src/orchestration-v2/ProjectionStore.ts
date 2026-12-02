@@ -71,6 +71,7 @@ import {
   OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
   OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema,
   OrchestrationV2RunJson as OrchestrationV2RunJsonSchema,
+  OrchestrationV2RunFinishEstimate,
   OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
@@ -97,6 +98,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
@@ -286,6 +288,23 @@ const ProjectionCheckpointContext = Schema.Struct({
 });
 export type ProjectionCheckpointContext = typeof ProjectionCheckpointContext.Type;
 const decodeCheckpointContext = Schema.decodeUnknownEffect(ProjectionCheckpointContext);
+const decodeActivityRunTimingOption = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ startedAt: Schema.NullOr(Schema.String), finishEstimate: Schema.Unknown }),
+  ),
+);
+const decodeFinishEstimateOption = Schema.decodeUnknownOption(OrchestrationV2RunFinishEstimate);
+// A shell row is never refused for a malformed estimate; it just shows none.
+const decodeActivityRunTiming = (json: string | null) => {
+  const timing = json === null ? null : Option.getOrNull(decodeActivityRunTimingOption(json));
+  return {
+    startedAt: timing?.startedAt ?? null,
+    finishEstimate:
+      timing === null || timing.finishEstimate === null
+        ? null
+        : Option.getOrNull(decodeFinishEstimateOption(timing.finishEstimate)),
+  };
+};
 
 export interface ProjectionCheckpointCaptureContext {
   readonly run: OrchestrationV2Run | undefined;
@@ -644,6 +663,10 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** The most recently completed runs on this host, newest first, for finish estimates. */
+  readonly listRecentRunTimings: (
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<RecentRunTiming>, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -911,6 +934,12 @@ type ProjectionWindow = Omit<
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
 };
 
+export interface RecentRunTiming {
+  readonly startedAtMs: number;
+  readonly completedAtMs: number;
+  readonly estimate: { readonly agentMinutes: number; readonly setAtMs: number } | null;
+}
+
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
   "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
@@ -1008,6 +1037,7 @@ function preserveRunRecordedFields(
       : {}),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     ...(current.output !== undefined ? { output: current.output } : {}),
+    ...(current.finishEstimate !== undefined ? { finishEstimate: current.finishEstimate } : {}),
   };
 }
 
@@ -1137,6 +1167,15 @@ export function applyToProjection(
         ...base,
         runs: base.runs.map((run) =>
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
+        ),
+      };
+    case "run.finish-estimated":
+      return {
+        ...base,
+        runs: base.runs.map((run) =>
+          run.id === event.payload.runId
+            ? { ...run, finishEstimate: event.payload.finishEstimate }
+            : run,
         ),
       };
     case "run-attempt.created":
@@ -1285,7 +1324,7 @@ type ShellThreadRow = {
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
-  readonly activity_run_started_at: string | null;
+  readonly activity_run_timing: string | null;
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
@@ -1384,6 +1423,9 @@ const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
 );
 const encodeRunOutput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.output),
+);
+const encodeRunFinishEstimate = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.finishEstimate),
 );
 const encodeRunAttemptPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
@@ -2022,6 +2064,7 @@ export function threadShellFromProjection(
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
+    activityRunFinishEstimate: activityRun?.finishEstimate ?? null,
     status: latestRun?.status ?? "idle",
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
@@ -2165,6 +2208,7 @@ type ShellThreadState = {
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
+  readonly activityRunFinishEstimate: OrchestrationV2RunFinishEstimate | null;
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
@@ -2345,6 +2389,7 @@ function shellFromState(input: {
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
+    activityRunFinishEstimate: input.state.activityRunFinishEstimate,
     status: input.state.latestRunStatus,
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
@@ -2701,10 +2746,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 payload_json = ${keepRecordedRunOutput(
                   keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                      "$.restartCancelledBackgroundWork",
+                      keepRecordedRunField(
+                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                        "$.restartCancelledBackgroundWork",
+                      ),
+                      "$.explicitQueue",
                     ),
-                    "$.explicitQueue",
+                    "$.finishEstimate",
                   ),
                 )}
             `;
@@ -2732,6 +2780,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               yield* sql`
               UPDATE orchestration_v2_projection_runs
               SET payload_json = json_set(payload_json, '$.output', json(${outputJson}))
+              WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
+            `;
+              break;
+            }
+            case "run.finish-estimated": {
+              const estimateJson = yield* encodeRunFinishEstimate(event.payload.finishEstimate);
+              yield* sql`
+              UPDATE orchestration_v2_projection_runs
+              SET payload_json = json_set(payload_json, '$.finishEstimate', json(${estimateJson}))
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `;
               break;
@@ -8554,11 +8611,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 LIMIT 1
               ) AS activity_run_status,
               (
-                -- Mirrors orchestrationV2RunWorkStartedAt.
-                SELECT COALESCE(
-                  json_extract(r.payload_json, '$.workStartedAt'),
-                  json_extract(r.payload_json, '$.startedAt'),
-                  r.requested_at
+                -- One lookup for both fields of the activity run.
+                SELECT json_object(
+                  -- Mirrors orchestrationV2RunWorkStartedAt.
+                  'startedAt', COALESCE(
+                    json_extract(r.payload_json, '$.workStartedAt'),
+                    json_extract(r.payload_json, '$.startedAt'),
+                    r.requested_at
+                  ),
+                  'finishEstimate', json_extract(r.payload_json, '$.finishEstimate')
                 )
                 FROM orchestration_v2_projection_runs r
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
@@ -8567,7 +8628,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND NOT ${isSilentShellRun("r")}
                 ORDER BY r.ordinal DESC, r.run_id DESC
                 LIMIT 1
-              ) AS activity_run_started_at,
+              ) AS activity_run_timing,
               (
                 SELECT json_extract(session.payload_json, '$.lastError')
                 -- Keep bindings outermost: one provider instance can hold every session.
@@ -9357,6 +9418,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : DateTime.makeUnsafe(row.blocking_run_completed_at);
           }
         }
+        const activityRunTiming = decodeActivityRunTiming(row.activity_run_timing);
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun:
@@ -9392,9 +9454,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
           }),
           activityRunStartedAt:
-            row.activity_run_started_at === null
+            activityRunTiming.startedAt === null
               ? null
-              : DateTime.makeUnsafe(row.activity_run_started_at),
+              : DateTime.makeUnsafe(activityRunTiming.startedAt),
+          activityRunFinishEstimate: activityRunTiming.finishEstimate,
           activityRunStatus:
             row.activity_run_status === "preparing" ||
             row.activity_run_status === "starting" ||
@@ -9713,6 +9776,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
       `;
       return rows[0]?.count ?? 0;
+    }, Effect.mapError(shellSnapshotReadError));
+
+    const listRecentRunTimings = Effect.fn("ProjectionStore.listRecentRunTimings")(function* (
+      limit: number,
+    ) {
+      const rows = yield* sql<{
+        readonly started_at: string | null;
+        readonly completed_at: string;
+        readonly agent_minutes: number | null;
+        readonly estimate_set_at: string | null;
+      }>`
+        SELECT
+          COALESCE(
+            json_extract(payload_json, '$.workStartedAt'),
+            json_extract(payload_json, '$.startedAt'),
+            requested_at
+          ) AS started_at,
+          completed_at,
+          json_extract(payload_json, '$.finishEstimate.agentMinutes') AS agent_minutes,
+          json_extract(payload_json, '$.finishEstimate.setAt') AS estimate_set_at
+        FROM orchestration_v2_projection_runs
+        WHERE status = 'completed' AND completed_at IS NOT NULL
+        ORDER BY completed_at DESC
+        LIMIT ${limit}
+      `;
+      return rows.flatMap((row): Array<RecentRunTiming> => {
+        const startedAtMs = row.started_at === null ? Number.NaN : Date.parse(row.started_at);
+        const completedAtMs = Date.parse(row.completed_at);
+        if (!Number.isFinite(startedAtMs) || !Number.isFinite(completedAtMs)) return [];
+        const estimateSetAtMs =
+          row.estimate_set_at === null ? Number.NaN : Date.parse(row.estimate_set_at);
+        return [
+          {
+            startedAtMs,
+            completedAtMs,
+            estimate:
+              typeof row.agent_minutes === "number" && Number.isFinite(estimateSetAtMs)
+                ? { agentMinutes: row.agent_minutes, setAtMs: estimateSetAtMs }
+                : null,
+          },
+        ];
+      });
     }, Effect.mapError(shellSnapshotReadError));
 
     // Migration 98 indexes these exact expressions, so the read takes them from the index instead
@@ -10079,6 +10184,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      listRecentRunTimings: readOnReader(listRecentRunTimings),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),

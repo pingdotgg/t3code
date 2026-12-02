@@ -348,6 +348,7 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
+import { useFinishEstimateLabel } from "./useFinishEstimateLabel";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
@@ -1943,13 +1944,16 @@ function compactionLabel(
 
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const clockMs = useVisibleSecondClock(true);
+  const nowMs = toServerClock(props.environmentId, clockMs);
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const finishLabel = useFinishEstimateLabel(props.environmentId, props.threadId, clockMs);
   return (
     <View
       className="min-h-11 min-w-0 flex-1 flex-row items-center"
@@ -1966,6 +1970,7 @@ function RunFoldWorking(props: {
               ? formatDuration(seconds * 1_000, messages)
               : gt("{seconds}s", { seconds: 0 }),
         })}
+        {finishLabel === null ? null : ` · ${finishLabel}`}
       </Text>
     </View>
   );
@@ -2164,6 +2169,7 @@ function renderFeedEntry(
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={props.environmentId}
+            threadId={props.threadId}
             startedAt={entry.workingSince}
             rowSizing={props.workRowSizing}
           />

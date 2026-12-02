@@ -5097,6 +5097,8 @@
   "08aa54cb113f64b1": "以全新上下文重新开始",
   "2a6969164260cdee": "此项目无法使用 pull request。",
   "465865d71fef3f2a": "Together",
+  "e7758e6de51b003b": "比预计晚",
+  "4091d605459763cc": "预计 ~{time} 完成",
   "a0ce478324829283": "{term, select, mr {无法关联此 MR} cr {无法关联此 change request} other {无法关联此 PR}}",
   "962d13f9565f189b": "{term, select, mr {无法取消关联此 MR} cr {无法取消关联此 change request} other {无法取消关联此 PR}}",
   "0f9053e44ef763ec": "{term, select, mr {粘贴 merge request URL，或输入此会话仓库的 123 / #123。} cr {粘贴 change request URL，或输入此会话仓库的 123 / #123。} other {粘贴 pull request URL，或输入此会话仓库的 123 / #123。}}",

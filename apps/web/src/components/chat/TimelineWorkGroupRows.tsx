@@ -63,6 +63,7 @@ import {
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { FinishEstimate } from "../FinishEstimate";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -352,6 +353,7 @@ const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
+  const { threadRef } = use(TimelineRowCtx);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
@@ -373,6 +375,9 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           className="relative shrink-0 overflow-hidden whitespace-nowrap"
         >
           {label}
+          {shimmer || !row.createdAt || threadRef === null ? null : (
+            <FinishEstimate environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
+          )}
           {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
         </span>
         {backgroundWorktreeSetup ? (

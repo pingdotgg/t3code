@@ -2138,6 +2138,8 @@
   "a5bfe044d751bffe": "Notebook",
   "d91537cb9c815d62": "Mini PC",
   "102025507f853a25": "Estação de trabalho",
+  "e7758e6de51b003b": "atrasado",
+  "4091d605459763cc": "pronto ~{time}",
   "3826acf499042b3b": "Fazendo pull das alterações mais recentes...",
   "4d104843b652df2c": "Iniciando ação de controle de versão...",
   "a5c3147accb79692": "Criar {term, select, mr {MR} cr {solicitação de alteração} other {PR}}",

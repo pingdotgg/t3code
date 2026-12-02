@@ -10,6 +10,11 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  FINISH_ESTIMATE_HISTORY_LIMIT,
+  planFinishEstimate,
+  type RunDurationAnchors,
+} from "./finishEstimate.ts";
+import {
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -494,6 +499,20 @@ export interface ThreadManagementServiceShape {
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /** Stores what the thread's running turn returns, once it fits the schema that turn declared. */
+  /** Sets the finish estimate of the thread's running run from its agent's minutes. */
+  readonly setFinishEstimate: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly agentMinutes: number;
+  }) => Effect.Effect<
+    {
+      readonly runId: RunId;
+      readonly expectedAt: string;
+      readonly calibrationFactor: number | null;
+      readonly recentRuns: RunDurationAnchors | null;
+    },
+    ThreadManagementFailure
+  >;
   readonly submitRunOutput: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
@@ -1038,6 +1057,47 @@ const make = Effect.gen(function* () {
             ? "restarted"
             : "steered";
     return { dispatch: dispatched, projection, message, run, turnItem, delivery };
+  });
+
+  const setFinishEstimate: ThreadManagementServiceShape["setFinishEstimate"] = Effect.fn(
+    "ThreadManagementService.setFinishEstimate",
+  )(function* (input) {
+    const records = yield* orchestrator.getThreadRecords(input.threadId, ["runs"]);
+    const run = latestActiveRun(records);
+    if (run === undefined) {
+      return yield* new ThreadManagementRunOutputRejectedError({
+        threadId: input.threadId,
+        problem: "No turn of this thread is running, so there is nothing to estimate.",
+      });
+    }
+    const plan = planFinishEstimate(
+      input.agentMinutes,
+      yield* orchestrator.listRecentRunTimings(input.threadId, FINISH_ESTIMATE_HISTORY_LIMIT),
+    );
+    const dispatched = yield* dispatch({
+      type: "run.finish-estimate.set",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      runId: run.id,
+      agentMinutes: input.agentMinutes,
+      expectedMinutes: plan.expectedMinutes,
+    });
+    const estimated = dispatched.storedEvents.find(
+      ({ event }) => event.type === "run.finish-estimated",
+    )?.event;
+    return {
+      runId: run.id,
+      expectedAt:
+        estimated?.type === "run.finish-estimated"
+          ? estimated.payload.finishEstimate.expectedAt
+          : DateTime.formatIso(
+              DateTime.add(yield* DateTime.now, {
+                seconds: Math.round(plan.expectedMinutes * 60),
+              }),
+            ),
+      calibrationFactor: plan.factor,
+      recentRuns: plan.anchors,
+    };
   });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
@@ -2005,6 +2065,7 @@ const make = Effect.gen(function* () {
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,
+    setFinishEstimate,
     submitRunOutput,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,

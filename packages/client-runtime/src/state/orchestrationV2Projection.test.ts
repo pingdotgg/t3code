@@ -189,6 +189,29 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(archivedAt);
   });
 
+  it("keeps a run's finish estimate through later lifecycle updates", () => {
+    const finishEstimate = {
+      agentMinutes: 12,
+      setAt: now,
+      expectedAt: DateTime.add(now, { minutes: 12 }),
+    };
+    const running = { ...run, status: "running", completedAt: null } satisfies OrchestrationV2Run;
+    const event = (id: string, type: string, payload: unknown) =>
+      ({ id, type, threadId, runId, occurredAt: now, payload }) as OrchestrationV2DomainEvent;
+
+    const estimated = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [running] },
+      event("event-estimate", "run.finish-estimated", { runId, finishEstimate }),
+    );
+    expect(estimated?.runs[0]?.finishEstimate).toEqual(finishEstimate);
+
+    const updated = applyOrchestrationV2ProjectionEvent(
+      estimated!,
+      event("event-run-update", "run.updated", { ...running, activeAttemptId: null }),
+    );
+    expect(updated?.runs[0]?.finishEstimate).toEqual(finishEstimate);
+  });
+
   it("preserves visible row identity when run updates do not change membership", () => {
     const item = commandItem("item-stable");
     const visibleTurnItems = [

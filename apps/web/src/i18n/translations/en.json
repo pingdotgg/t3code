@@ -2138,6 +2138,8 @@
   "a5bfe044d751bffe": "Laptop",
   "d91537cb9c815d62": "Mini PC",
   "102025507f853a25": "Workstation",
+  "e7758e6de51b003b": "running late",
+  "4091d605459763cc": "done ~{time}",
   "3826acf499042b3b": "Pulling latest changes...",
   "4d104843b652df2c": "Starting source control action...",
   "a5c3147accb79692": "Create {term, select, mr {MR} cr {change request} other {PR}}",
