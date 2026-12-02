@@ -354,6 +354,69 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it.each([
+    [
+      "a ZIP",
+      () =>
+        new JSZip()
+          .file("stalled.txt", "stalls")
+          .file("readable.txt", "next opens")
+          .generateAsync({ type: "arraybuffer" }),
+      null,
+    ],
+    [
+      "a password-protected ZIP",
+      // ZipCrypto members stalled.txt ("stalls") and readable.txt ("next opens"), password "open me".
+      async () =>
+        Uint8Array.from(
+          atob(
+            "UEsDBBQACQAIAAAIIVoAAAAAAAAAAAAAAAALAAAAc3RhbGxlZC50eHQqkUCj/AyxGQPxjvOkmhrXW1QpU1BLBwjMPjXyFAAAAAYAAABQSwMEFAAJAAgAAAghWgAAAAAAAAAAAAAAAAwAAAByZWFkYWJsZS50eHRl52+A3fIBF35gqedXu7wLVC/yRPobAo9QSwcIEcxdVhgAAAAKAAAAUEsBAgADFAAJAAgAAAghWsw+NfIUAAAABgAAAAsAAAAAAAAAAAAAAKSBAAAAAHN0YWxsZWQudHh0UEsBAgADFAAJAAgAAAghWhHMXVYYAAAACgAAAAwAAAAAAAAAAAAAAKSBTQAAAHJlYWRhYmxlLnR4dFBLBQYAAAAAAgACAHMAAACfAAAAAAA=",
+          ),
+          (character) => character.charCodeAt(0),
+        ),
+      "open me",
+    ],
+  ] as const)(
+    "opens another member of %s after a member preview timed out",
+    async (_, bytes, password) => {
+      const src = URL.createObjectURL(new Blob([await bytes()]));
+      try {
+        await using screen = await render(<BinaryViewer src={src} name="m.zip" kind="archive" />);
+        if (password) {
+          await screen.getByLabelText("File password").fill(password);
+          await screen.getByRole("button", { name: "Unlock" }).click();
+        }
+        const stalled = screen.getByRole("button", { name: "stalled.txt" });
+        await expect.element(stalled).toBeVisible();
+        const postMessage = Worker.prototype.postMessage;
+        const reopens: (() => void)[] = [];
+        using _drop = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+          this: Worker,
+          message: { type: string; path?: string },
+          options?: Transferable[] | StructuredSerializeOptions,
+        ) {
+          const forward = () => Reflect.apply(postMessage, this, [message, options]);
+          if (message.type === "open") reopens.push(forward);
+          else if (message.path !== "stalled.txt") forward();
+        });
+        using _timers = fakeTimers();
+        await stalled.click();
+        await act(() => vi.advanceTimersByTime(15_000));
+        await expect
+          .element(screen.getByRole("alert"))
+          .toHaveTextContent("This file took too long to preview. Close it and try again.");
+        await screen.getByRole("button", { name: "Back to archive" }).click();
+        await screen.getByRole("button", { name: "readable.txt" }).click();
+        await vi.waitFor(() => {
+          reopens.shift()?.();
+          expect(screen.container.textContent).toContain("next opens");
+        }, 10_000);
+      } finally {
+        URL.revokeObjectURL(src);
+      }
+    },
+  );
+
   it("lists the payload of a gzip file named ..gz", async () => {
     const gzip = new Blob(["sample\n"]).stream().pipeThrough(new CompressionStream("gzip"));
     const src = URL.createObjectURL(await new Response(gzip).blob());
