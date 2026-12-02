@@ -1486,6 +1486,21 @@ it.effect(
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
       const missing = yield* callWait(["missing"]);
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
+      // The failure names what does run, so the next call can pass it.
+      expect(declaredFailure(missing)?.message).toContain("Running here: tests (vp test run)");
+      // An ID made up beside the start waits on the command the turn started, and says so.
+      const madeUp = yield* callWait(["b-made-up"]);
+      expect(madeUp.structuredContent).toMatchObject({ matched: [], adopted: ["tests"] });
+      expect((madeUp.structuredContent as { next?: string }).next).toContain("waits on tests");
+      // An ID that already ended is no failure: there is nothing left to wait on.
+      const done = yield* callWait(["done"]);
+      expect(done.isError).not.toBe(true);
+      expect(done.structuredContent).toMatchObject({
+        finished: [{ taskId: "done", outcome: "completed" }],
+      });
+      expect((done.structuredContent as { next?: string }).next).toContain(
+        "done already completed",
+      );
     }).pipe(
       Effect.provide(
         layerOrchestratorToolkit.pipe(
@@ -1499,12 +1514,21 @@ it.effect(
               awaitBackgroundTasks: ({ threadId, taskIds }) =>
                 taskIds.includes("checks")
                   ? Effect.succeed({ matched: taskIds, unmatched: [] })
-                  : Effect.fail(
-                      new ThreadManagement.ThreadManagementBackgroundWaitError({
-                        threadId,
-                        reason: "unmatched",
-                      }),
-                    ),
+                  : taskIds.includes("b-made-up")
+                    ? Effect.succeed({ matched: [], unmatched: taskIds, adopted: ["tests"] })
+                    : taskIds.includes("done")
+                      ? Effect.succeed({
+                          matched: [],
+                          unmatched: [],
+                          finished: [{ taskId: "done", outcome: "completed" as const }],
+                        })
+                      : Effect.fail(
+                          new ThreadManagement.ThreadManagementBackgroundWaitError({
+                            threadId,
+                            reason: "unmatched",
+                            running: [{ taskId: "tests", description: "vp test run" }],
+                          }),
+                        ),
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),

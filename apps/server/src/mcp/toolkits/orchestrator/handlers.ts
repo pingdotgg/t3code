@@ -87,13 +87,28 @@ const handlers = {
           awaited: input.waiting ?? true,
         })
         .pipe(
+          Effect.map((result) => {
+            const next = [
+              ...(result.adopted === undefined
+                ? []
+                : [
+                    `No named ID ran here, so this waits on ${result.adopted.join(", ")}: the one command started beside this wait. If you meant other work, clear it with \`waiting: false\`.`,
+                  ]),
+              ...(result.finished === undefined
+                ? []
+                : [
+                    `${result.finished.map(({ taskId, outcome }) => `${taskId} already ${outcome}`).join("; ")}: nothing to wait on. Read its output now.`,
+                  ]),
+            ];
+            return next.length === 0 ? result : { ...result, next: next.join(" ") };
+          }),
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({
                 code:
                   cause.reason === "unmatched"
                     ? "task_not_found"
-                    : cause.reason === "unsupported"
+                    : cause.reason === "unsupported" || cause.reason === "delegated"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,

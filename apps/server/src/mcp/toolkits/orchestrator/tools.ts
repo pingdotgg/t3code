@@ -154,7 +154,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for a background shell/Monitor: pass `taskIds` once started (not subagents, delegates, dev servers). `waiting=false` clears.",
+    "Keep thread Working for a background shell: pass `taskIds` from its start's result (not Monitors, subagents, delegates, dev servers). `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -165,6 +165,16 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   success: Schema.Struct({
     matched: Schema.Array(Schema.String),
     unmatched: Schema.Array(Schema.String),
+    finished: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          taskId: Schema.String,
+          outcome: Schema.Literals(["completed", "failed", "cancelled"]),
+        }),
+      ),
+    ),
+    adopted: Schema.optional(Schema.Array(Schema.String)),
+    next: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",

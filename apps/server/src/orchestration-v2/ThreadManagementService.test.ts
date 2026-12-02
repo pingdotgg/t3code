@@ -1259,6 +1259,7 @@ it.effect.each([
   "no-match-clear",
   "no-session",
   "unsupported-runtime",
+  "delegate",
 ] as const)(
   "marks background work awaited on the thread's active provider thread with state %s",
   (state) =>
@@ -1321,6 +1322,10 @@ it.effect.each([
                     activeProviderThreadId: providerThreadId,
                   },
                   providerThreads: [providerThread],
+                  // A delegate_task's ID is its subagent node; its end wakes the thread itself.
+                  subagents: [
+                    { id: "delegate-node", childThreadId: "thread:child", nativeTaskRef: null },
+                  ],
                 } as unknown as OrchestrationV2ThreadProjection),
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
@@ -1337,7 +1342,11 @@ it.effect.each([
         return yield* service
           .awaitBackgroundTasks({
             threadId,
-            taskIds: state.startsWith("no-match") ? ["finished"] : ["tests", "finished"],
+            taskIds: state.startsWith("no-match")
+              ? ["finished"]
+              : state === "delegate"
+                ? ["delegate-node"]
+                : ["tests", "finished"],
             awaited: state !== "no-match-clear",
           })
           .pipe(Effect.result);
@@ -1356,6 +1365,15 @@ it.effect.each([
       } else if (state === "no-match-clear") {
         expect(result).toMatchObject({ success: { matched: [], unmatched: ["finished"] } });
         expect(calls).toEqual([{ providerThreadId, awaited: false }]);
+      } else if (state === "delegate") {
+        expect(result).toMatchObject({
+          failure: {
+            _tag: "ThreadManagementBackgroundWaitError",
+            reason: "delegated",
+            delegated: ["delegate-node"],
+          },
+        });
+        expect(calls).toEqual([]);
       } else {
         expect(result).toMatchObject({
           failure: {
@@ -1374,6 +1392,21 @@ it("an unmatched background wait says Workflow IDs already keep the thread worki
     reason: "unmatched",
   });
   expect(error.message).toContain("Workflow");
+});
+
+it("an unmatched background wait beside two started commands names both for the agent to pick", () => {
+  const error = new ThreadManagementService.ThreadManagementBackgroundWaitError({
+    threadId: ThreadId.make("thread:thread-management:background-wait"),
+    reason: "unmatched",
+    candidates: ["tests", "dev-server"],
+    running: [
+      { taskId: "tests", description: "vp test run" },
+      { taskId: "dev-server", description: "vp run dev" },
+    ],
+  });
+  expect(error.message).toContain(
+    "These started beside this wait: tests (vp test run), dev-server (vp run dev). Pass the one you mean.",
+  );
 });
 
 it.effect.each([
