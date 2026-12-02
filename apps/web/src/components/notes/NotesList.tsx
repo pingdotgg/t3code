@@ -47,6 +47,7 @@ import {
   toggleNoteSelection,
   type NoteSelection,
 } from "~/components/issue/noteSelection.logic";
+import { NoteTitleText, useNoteTitleText } from "~/components/issue/NoteTitleText";
 import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
 import { Button } from "~/components/ui/button";
@@ -303,13 +304,20 @@ const NotesListRow = memo(function NotesListRow({
   ) => void;
 }) {
   const gt = useGT();
+  const noteTitleText = useNoteTitleText();
   const canWrite = useAtomValue(issueEnvironment.setState.permissionAtom(note.environmentId));
   const chip = noteChipRefFromEntry(note);
   const images = note.attachmentCount ?? 0;
   const done = note.state.category === "closed";
   const markable = !changing && canWrite;
+  const rowRef = useRef<HTMLLIElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the row the address bar names into view
+  useEffect(() => {
+    if (selected) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
   return (
     <li
+      ref={rowRef}
       data-note-row={noteRowKey(note)}
       className={cn(
         "group/note flex min-w-0 items-start rounded-md",
@@ -326,7 +334,7 @@ const NotesListRow = memo(function NotesListRow({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Mark done: {title}", { title: note.title })}
+                  aria-label={gt("Mark done: {title}", { title: noteTitleText(note.title) })}
                   disabled={!markable}
                   onClick={(event) =>
                     onStateChange(note, NOTE_DONE_STATE, event.currentTarget.closest("li"))
@@ -370,7 +378,7 @@ const NotesListRow = memo(function NotesListRow({
             done && "text-muted-foreground line-through",
           )}
         >
-          {note.title}
+          <NoteTitleText title={note.title} />
         </span>
         {images > 0 || threadTitle !== undefined ? (
           <span
@@ -417,7 +425,7 @@ const NotesListRow = memo(function NotesListRow({
         >
           <Checkbox
             variant="contrast"
-            aria-label={gt("Select {title}", { title: note.title })}
+            aria-label={gt("Select {title}", { title: noteTitleText(note.title) })}
             checked={checked}
             disabled={changing || selectionBusy}
             onCheckedChange={() => onToggle(chip)}

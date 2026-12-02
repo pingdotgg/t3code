@@ -385,6 +385,19 @@ describe("NotesPage list", () => {
     expect(screen.container.textContent).not.toContain("Archived attempt");
   });
 
+  it("lists a note titled by its generated id as Untitled note, never the id", async () => {
+    const generated = "2026-12-01-ab12cd34";
+    await using notes = await setup();
+    notes.show(notesPage([note(generated, generated, at(1, 11, 9))]));
+    await using screen = await notes.render();
+
+    await expect.element(rowFor("Untitled note")).toBeVisible();
+    expect(screen.container.textContent).not.toContain(generated);
+    await expect
+      .element(page.getByRole("checkbox", { name: "Select Untitled note" }))
+      .toBeInTheDocument();
+  });
+
   it("puts a clicked note in the URL and marks its row selected", async () => {
     await using notes = await setup({ q: "the" });
     notes.show(notesPage([callBank, shipRelease]));
@@ -661,5 +674,33 @@ describe("Open notes in the command palette", () => {
     await vi.waitFor(() =>
       expect(state.navigate).toHaveBeenCalledWith({ to: "/notes", search: NO_SEARCH }),
     );
+  });
+});
+
+describe("NotesPage selection from the address bar", () => {
+  it("marks the row of a note named by a link from another project, and scrolls it into view", async () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      note(
+        `2026-12-01-note${String(index).padStart(4, "0")}`,
+        `Filler note ${index}`,
+        new Date(NOW.getTime() - index * 60_000),
+      ),
+    );
+    const target = many[0]!;
+    await using notes = await setup({
+      environmentId,
+      projectId: ProjectId.make("another-project"),
+      key: target.key,
+    });
+    notes.show(notesPage(many));
+    await using _screen = await notes.render();
+
+    const row = rowFor("Filler note 0");
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    await vi.waitFor(() => {
+      const rect = row.element().getBoundingClientRect();
+      expect(Math.floor(rect.bottom)).toBeLessThanOrEqual(window.innerHeight);
+      expect(rect.top).toBeGreaterThanOrEqual(0);
+    });
   });
 });

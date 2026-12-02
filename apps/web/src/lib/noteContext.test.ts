@@ -15,6 +15,7 @@ import { formatInlineContextReference } from "./composerContextReferences";
 import {
   decodeSentNote,
   isNoteIssueLink,
+  isUntitledNote,
   type NoteChipRef,
   noteChecklistDraft,
   noteChipFromRecord,
@@ -218,6 +219,19 @@ describe("noteContextReference", () => {
     expect(noteContextReference(note("2026-12-01-zzz99999", "Chip title")).contextId).not.toBe(
       noteContextReference(ref).contextId,
     );
+  });
+});
+
+describe("isUntitledNote", () => {
+  it.each([
+    { title: "", expected: true },
+    { title: "   ", expected: true },
+    { title: "2026-12-01-ab12cd34", expected: true },
+    { title: "Plan the onboarding rework", expected: false },
+    { title: "release-checklist", expected: false },
+    { title: "2026-12-01 standup", expected: false },
+  ])("returns $expected for $title", ({ title, expected }) => {
+    expect(isUntitledNote(title)).toBe(expected);
   });
 });
 

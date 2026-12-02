@@ -35,10 +35,11 @@ export function noteLinkOptions({ environmentId, projectId, key }: NoteLinkTarge
   return { to: "/notes", search: { q: undefined, environmentId, projectId, key } };
 }
 
+/** A note's key names it within its environment; the project in the URL is only where a link came from. */
 export function isSelectedNote(search: NotesSearch, note: NoteLinkTarget): boolean {
   return (
     search.environmentId === note.environmentId &&
-    search.projectId === note.projectId &&
+    search.projectId !== undefined &&
     search.key === note.key
   );
 }

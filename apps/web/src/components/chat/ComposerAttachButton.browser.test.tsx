@@ -145,7 +145,12 @@ function installStylesheet() {
   return { [Symbol.dispose]: () => style.remove() };
 }
 
-function setupThread(name: string, supportsNotes: boolean, projectMissing = false) {
+function setupThread(
+  name: string,
+  supportsNotes: boolean,
+  projectMissing = false,
+  newThread = false,
+) {
   appAtomRegistry.reset();
   const styles = installStylesheet();
   const thread = threadWithHistory(name, 1);
@@ -167,7 +172,15 @@ function setupThread(name: string, supportsNotes: boolean, projectMissing = fals
         draftId,
       );
   }
-  const location = projectMissing ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`;
+  if (newThread) {
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+        threadId: thread.id,
+      });
+  }
+  const location =
+    projectMissing || newThread ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [location] }));
   return {
     router,
@@ -246,6 +259,36 @@ it.each(["paperclip", "shortcut"] as const)(
     );
   },
 );
+
+it("keeps the picker below the top bar in a new-thread draft on a short window", async () => {
+  await page.viewport(1280, 360);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using setup = setupThread("paperclip-short-window", true, false, true);
+  using _notes = answerRpc(WS_METHODS.issuesList, () =>
+    Effect.succeed({
+      entries: [checklist, onboarding],
+      errors: [],
+      viewers: {},
+      trackers: [],
+      nextCursors: {},
+    }),
+  );
+  await setup.router.load();
+  await using _screen = await render(<AppRoot router={setup.router} />, {
+    // AppRoot supplies the chat route and its connection.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(page.getByPlaceholder("Search notes")).toHaveFocus();
+  const header = document.querySelector("[data-chat-header]");
+  const layer = document.querySelector("[data-composer-drawer-layer]");
+  expect(header?.getBoundingClientRect().bottom).toBeGreaterThan(0);
+  expect(layer?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    header?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY,
+  );
+});
 
 it("replaces the @ menu, returns focus on Escape, and gives quick capture its own focus", async () => {
   await page.viewport(1280, 800);
@@ -347,3 +390,98 @@ it.each(["no issues capability", "no project"] as const)(
     await expect.element(page.getByPlaceholder("Search notes")).not.toBeInTheDocument();
   },
 );
+
+async function renderThreadWithNotes(name: string, entries: ReadonlyArray<IssueListEntry>) {
+  await page.viewport(1280, 800);
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const setup = setupThread(name, true);
+  const notes = answerRpc(WS_METHODS.issuesList, () =>
+    Effect.succeed({
+      entries: [...entries],
+      errors: [],
+      viewers: {},
+      trackers: [],
+      nextCursors: {},
+    }),
+  );
+  await setup.router.load();
+  const screen = await render(<AppRoot router={setup.router} />, {
+    // AppRoot supplies the chat route and its connection.
+    router: false,
+  });
+  return {
+    editor: page.getByTestId("composer-editor"),
+    search: page.getByPlaceholder("Search notes"),
+    async [Symbol.asyncDispose]() {
+      await screen[Symbol.asyncDispose]();
+      notes[Symbol.dispose]();
+      setup[Symbol.dispose]();
+      platform.mockRestore();
+    },
+  };
+}
+
+const drawerLayers = () => document.querySelectorAll("[data-composer-drawer-layer]");
+
+it("closes the picker when the editor is clicked, and typing @ then offers the menu again", async () => {
+  await using view = await renderThreadWithNotes("picker-click-away", [checklist]);
+  const { editor, search } = view;
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(search).toHaveFocus();
+
+  await userEvent.click(editor);
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
+
+  await cdp().send("Input.insertText", { text: "@" });
+  await expect.poll(() => drawerLayers().length).toBe(1);
+  await expect.element(page.getByText("Notes", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(checklist.title, { exact: true })).toBeVisible();
+});
+
+it("closes the picker and returns focus to the editor when Shift+Tab leaves its search box", async () => {
+  await using view = await renderThreadWithNotes("picker-shift-tab", [checklist]);
+  const { editor, search } = view;
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(search).toHaveFocus();
+
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
+  expect(drawerLayers()).toHaveLength(0);
+});
+
+it("closes the picker on Escape pressed in the editor", async () => {
+  await using view = await renderThreadWithNotes("picker-escape-editor", [checklist]);
+  const { editor, search } = view;
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(search).toBeVisible();
+
+  await act(() => {
+    editor
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+  });
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
+});
+
+it("lets Alt+Shift+N through when the key is pressed inside the quick-note dialog", async () => {
+  await using view = await renderThreadWithNotes("picker-behind-dialog", []);
+  await userEvent.click(view.editor);
+  await act(() => expect(dispatchAttachNote(view.editor.element())).toBe(false));
+  await userEvent.click(page.getByRole("button", { name: "New note", exact: true }));
+  const title = page
+    .getByRole("dialog", { name: "New note" })
+    .getByRole("textbox", { name: "Title", exact: true });
+  await expect.element(title).toHaveFocus();
+
+  await act(() => expect(dispatchAttachNote(title.element())).toBe(true));
+  await expect.element(view.search).not.toBeInTheDocument();
+  expect(drawerLayers()).toHaveLength(0);
+});

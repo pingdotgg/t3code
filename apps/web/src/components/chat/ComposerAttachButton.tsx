@@ -54,7 +54,15 @@ export function ComposerAttachButton({
       <SharedTooltipTrigger
         render={
           <MenuTrigger
-            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} />}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={label}
+                data-composer-attach-trigger="true"
+              />
+            }
           />
         }
         label={onPickNote === undefined ? <T>Attach files or a folder</T> : label}

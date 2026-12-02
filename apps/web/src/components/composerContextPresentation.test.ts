@@ -30,20 +30,21 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
   useMessages: () => (text: string) => text,
+  useGT: () => (text: string) => text,
 }));
 
 describe("ComposerContextReferenceChip", () => {
-  it("renders an attached note with the notebook-pen icon, note tint, and title", () => {
+  const renderNoteChip = (title: string, key = "NOTE-1") => {
     const note: NoteChipRef = {
       environmentId: EnvironmentId.make("env-1"),
       projectId: ProjectId.make("project-1"),
       tracker: "notes",
       host: TrimmedNonEmptyString.make("local"),
       scope: TrimmedNonEmptyString.make("workspace"),
-      key: TrimmedNonEmptyString.make("NOTE-1"),
-      title: TrimmedNonEmptyString.make("Release checklist"),
+      key: TrimmedNonEmptyString.make(key),
+      title: TrimmedNonEmptyString.make(title),
     };
-    const html = renderToStaticMarkup(
+    return renderToStaticMarkup(
       createElement(
         SharedTooltipProvider,
         null,
@@ -57,10 +58,19 @@ describe("ComposerContextReferenceChip", () => {
         ),
       ),
     );
+  };
 
+  it("renders an attached note with the notebook-pen icon, note tint, and title", () => {
+    const html = renderNoteChip("Release checklist");
     expect(html).toContain("lucide-notebook-pen");
     expect(html).toContain("[--context-chip-accent:var(--context-chip-note)]");
     expect(html).toContain('data-slot="context-chip-label">Release checklist</span>');
+  });
+
+  it("labels a note titled by its generated id as Untitled note, never the id", () => {
+    const html = renderNoteChip("2026-06-12-a1b2c3d4", "2026-06-12-a1b2c3d4");
+    expect(html).toContain('data-slot="context-chip-label">Untitled note</span>');
+    expect(html).not.toContain("2026-06-12-a1b2c3d4");
   });
 });
 

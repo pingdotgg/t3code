@@ -232,7 +232,7 @@ const search = page.getByPlaceholder("Search notes", { exact: true });
 const row = (title: string) => page.getByRole("option", { name: new RegExp(title) });
 const attach = (count: number) =>
   page.getByRole("button", {
-    name: `Attach ${count} ${count === 1 ? "note" : "notes"}`,
+    name: count === 0 ? "Attach" : `Attach ${count} ${count === 1 ? "note" : "notes"}`,
     exact: true,
   });
 
@@ -533,4 +533,30 @@ it("retries a folder error returned with an empty list", async () => {
   await screen.getByRole("button", { name: "Retry", exact: true }).click();
   await expect.element(row(checklist.title)).toBeVisible();
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("shows the keyboard hints and a plain Attach while nothing can be attached", async () => {
+  using picker = setup();
+  using _rpc = answerRpc(WS_METHODS.issuesList, () => Effect.succeed(issueAnswer([])));
+  await using screen = await render(picker.ui);
+
+  await expect.element(screen.getByText("No open notes", { exact: true })).toBeVisible();
+  const footer = screen.getByRole("button", { name: "Attach", exact: true });
+  await expect.element(footer).toBeDisabled();
+  const hints = footer.element().closest('[data-slot="command-footer"]')?.textContent ?? "";
+  expect(hints).toContain("TabSelect");
+  expect(hints).toContain("↑↓Move");
+  expect(hints).toContain("EscClose");
+});
+
+it("shows Untitled note, not the id, for a note without a title", async () => {
+  using picker = setup();
+  const id = "2026-12-01-ab12cd34";
+  using _rpc = answerRpc(WS_METHODS.issuesList, () =>
+    Effect.succeed(issueAnswer([openNote(id, id, "2026-06-12T18:08:00.000Z", {})])),
+  );
+  await using screen = await render(picker.ui);
+
+  await expect.element(row("Untitled note")).toBeVisible();
+  expect(screen.getByText(id).query()).toBeNull();
 });

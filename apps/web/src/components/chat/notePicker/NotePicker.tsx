@@ -9,6 +9,7 @@ import { useIssueList } from "~/state/issues";
 import { openNoteCapture } from "../../issue/NoteCaptureDialog";
 import { NOTES_TRACKER } from "../../issue/noteCapture.logic";
 import { noteChipRefFromEntry } from "../../issue/noteSelection.logic";
+import { NoteTitleText } from "../../issue/NoteTitleText";
 import { CheckboxMark } from "../../ui/checkbox";
 import {
   Command,
@@ -158,7 +159,9 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
                   >
                     <CheckboxMark checked={checked} variant="contrast" />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-sans text-xs font-medium">{row.title}</span>
+                      <span className="truncate font-sans text-xs font-medium">
+                        <NoteTitleText title={row.title} />
+                      </span>
                       <span className="truncate text-secondary-label text-xs">
                         {imageCount > 0 ? (
                           <>
@@ -216,6 +219,20 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
           </div>
         )}
         <CommandFooter>
+          <span className="flex items-center gap-3 text-secondary-label text-xs">
+            <span className="inline-flex items-center gap-1.5">
+              <Kbd aria-hidden>Tab</Kbd>
+              {gt("Select")}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Kbd aria-hidden>↑↓</Kbd>
+              {gt("Move")}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Kbd aria-hidden>Esc</Kbd>
+              {gt("Close")}
+            </span>
+          </span>
           <CommandFooterAction
             type="button"
             aria-keyshortcuts="Enter"
@@ -223,7 +240,9 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
             disabled={count === 0}
             onClick={attach}
           >
-            {gt("Attach {count, plural, one {# note} other {# notes}}", { count })}
+            {count === 0
+              ? gt("Attach")
+              : gt("Attach {count, plural, one {# note} other {# notes}}", { count })}
             <Kbd aria-hidden>↵</Kbd>
           </CommandFooterAction>
         </CommandFooter>

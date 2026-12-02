@@ -25,6 +25,7 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
+  dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -213,7 +214,7 @@ it("omits the Notes label when there are only file suggestions", async () => {
   await expect.element(screen.getByText("Notes", { exact: true })).not.toBeInTheDocument();
 });
 
-function installMentionEnvironment(name: string, supportsIssues = true) {
+function installMentionEnvironment(name: string, supportsIssues = true, acceptCommands = false) {
   appAtomRegistry.reset();
   const thread = threadWithHistory(name, 1);
   const capabilityFixture = {
@@ -232,6 +233,7 @@ function installMentionEnvironment(name: string, supportsIssues = true) {
   });
   const environment = installFakeEnvironment(
     supportsIssues ? [thread, capabilityFixture] : [thread],
+    { acceptCommands },
   );
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -491,4 +493,103 @@ it("keeps file suggestions when the composer has no project in an issue-enabled 
   await expect.element(screen.getByRole("option", { name: "release.ts" })).toBeVisible();
   await expect.element(drawer.getByText("Notes", { exact: true })).not.toBeInTheDocument();
   expect(requested).not.toHaveBeenCalled();
+});
+
+it("highlights the note that leads the @ list, even when file rows arrived first", async () => {
+  using environment = installMentionEnvironment("note-leads-highlight");
+  const onboardingNote: IssueListEntry = {
+    ...releaseNote,
+    key: "onboarding-rework",
+    displayKey: "onboarding-rework",
+    title: "Plan the onboarding rework",
+    url: "file:///notes/onboarding-rework.md",
+  };
+  using _notes = answerRpc(WS_METHODS.issuesList, (input: IssueListInput) =>
+    Effect.succeed(issueAnswer(input.query === "onb" ? [onboardingNote] : [])),
+  );
+  using _files = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({ entries: [{ kind: "file", path: "notes.ts" }], truncated: false }),
+  );
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText("@onb");
+  await expect.element(noteOption("notes.ts")).toBeVisible();
+  await expect.element(noteOption(onboardingNote.title)).toBeVisible();
+
+  const options = drawer.getByRole("option").elements();
+  expect(options[0]).toBe(noteOption(onboardingNote.title).element());
+  expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+  expect(noteOption("notes.ts").element().getAttribute("aria-selected")).toBe("false");
+
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(environment.editor.getByText(onboardingNote.title, { exact: true }))
+    .toHaveAttribute("data-slot", "context-chip-label");
+  expect(environment.editor.element().textContent?.trimEnd()).toBe(onboardingNote.title);
+});
+
+it("labels the file rows under the notes, with the notebook icon on note rows", async () => {
+  using environment = installMentionEnvironment("files-heading");
+  using _notes = answerRpc(WS_METHODS.issuesList, () => Effect.succeed(issueAnswer([releaseNote])));
+  using _files = keepFiles();
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText("@");
+  await expect.element(noteOption(releaseNote.title)).toBeVisible();
+  await expect.element(drawer.getByText("Files", { exact: true })).toBeVisible();
+  expect(
+    noteOption(releaseNote.title).element().querySelector(".lucide-notebook-pen"),
+  ).not.toBeNull();
+  expect(noteOption(releaseNote.title).element().querySelector(".lucide-sticky-note")).toBeNull();
+});
+
+it("lists a note titled by its generated id as Untitled note in the @ menu", async () => {
+  using environment = installMentionEnvironment("untitled-in-menu");
+  const generated: IssueListEntry = {
+    ...releaseNote,
+    key: "2026-06-12-a1b2c3d4",
+    displayKey: "2026-06-12-a1b2c3d4",
+    title: "2026-06-12-a1b2c3d4",
+    url: "file:///notes/2026-06-12-a1b2c3d4.md",
+  };
+  using _notes = answerRpc(WS_METHODS.issuesList, () => Effect.succeed(issueAnswer([generated])));
+  using _files = keepFiles();
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText("@");
+  await expect.element(noteOption("Untitled note")).toBeVisible();
+  expect(drawer.element().textContent).not.toContain(generated.title);
+});
+
+it("closes the @ menu on a space after a query no note matched, so Enter sends", async () => {
+  using environment = installMentionEnvironment("anchor-released", true, true);
+  using _notes = answerRpc(WS_METHODS.issuesList, (input: IssueListInput) =>
+    Effect.succeed(issueAnswer(input.query === undefined ? [releaseNote] : [])),
+  );
+  using _files = keepFiles();
+  await environment.load();
+  // AppRoot owns the application router.
+  await using _screen = await render(<AppRoot router={environment.router} />, { router: false });
+  await userEvent.click(environment.editor);
+  await insertText("@");
+  await expect.element(noteOption(releaseNote.title)).toBeVisible();
+  await insertText("alice");
+  await expect.element(noteOption(releaseNote.title)).not.toBeInTheDocument();
+  await insertText(" ");
+  await vi.waitFor(() => expect(commandDrawer()).toBeNull());
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([
+      expect.objectContaining({ text: "@alice" }),
+    ]),
+  );
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain(
+    "thread.model-selection.set",
+  );
 });

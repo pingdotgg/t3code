@@ -132,6 +132,8 @@ import { ComposerNoteImages } from "./notePicker/ComposerNoteImages";
 import { continueNoteMentionTrigger, isMultiWordNoteQuery } from "./notePicker/noteMentionTrigger";
 import { type NoteChipRef, noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
 import { NotePicker } from "./notePicker/NotePicker";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { useNotePickerDismiss } from "./notePicker/useNotePickerDismiss";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -247,7 +249,10 @@ import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerP
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPluginDecisionPanel } from "./ComposerPluginDecisionPanel";
-import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import {
+  composerMenuSearchKey as composerMenuSearchKeyOf,
+  resolveComposerMenuActiveItemId,
+} from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
@@ -1376,7 +1381,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerMenuItems.some((item) => item.type === "note");
   const composerMenuOpen = composerTrigger !== null && !unmatchedNoteQuery;
   const composerMenuSearchKey = composerTrigger
-    ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
+    ? composerMenuSearchKeyOf({
+        listId: composerSuggestionListId,
+        trigger: composerTrigger,
+        items: composerMenuItems,
+      })
     : null;
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
@@ -1868,6 +1877,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerMenuItemsRef.current.some((item) => item.type === "note")
     ) {
       noteMentionAnchor.current = composerTrigger.rangeStart;
+    } else {
+      noteMentionAnchor.current = null;
     }
     const trigger = cursorAdjacentToMention
       ? null
@@ -2911,8 +2922,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     });
   });
+  const dismissNotePicker = useStableCallback((focusEditor: boolean) => {
+    closeNotePicker();
+    if (focusEditor) composerEditorRef.current?.focus();
+  });
+  useNotePickerDismiss({
+    open: notePickerOpen,
+    composerFormRef,
+    dismiss: dismissNotePicker,
+  });
   const handleAttachNoteShortcut = useStableCallback((event: KeyboardEvent) => {
     if (!notesOffered) return false;
+    const target = event.target;
+    if (
+      isCommandPaletteOpen() ||
+      (target instanceof Element &&
+        target.closest('[role="dialog"], [role="alertdialog"]') !== null &&
+        !composerFormRef.current?.contains(target))
+    ) {
+      return false;
+    }
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat && !notePickerOpen) openNotePicker();
@@ -4275,6 +4304,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <DeferredComposerCommandMenuLayer
                 open={notePickerOpen || composerSuggestionsVisible}
                 anchor={composerMenuAnchor}
+                inSideChatPane={backgroundThread}
+                clearTopBar={notePickerOpen}
               >
                 {notePickerOpen && activeProjectId !== null ? (
                   <NotePicker

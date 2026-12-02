@@ -18,6 +18,16 @@ function composerCommandMenuPositionsEqual(
   );
 }
 
+// The variable can hold max(...env(...)), which only a laid-out element resolves to pixels.
+function workspaceTopBarHeightPx(): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;height:var(--workspace-topbar-height)";
+  document.body.append(probe);
+  const height = probe.getBoundingClientRect().height;
+  probe.remove();
+  return height;
+}
+
 /** Mounts the layer one deferred render after `open` turns true, so the keystroke that opened it paints first. */
 export function DeferredComposerCommandMenuLayer({
   open,
@@ -32,8 +42,12 @@ export function ComposerCommandMenuLayer(props: {
   children: ReactNode;
   /** Keeps the 96px floor past the window top: the stash then loses its header, not its entries. */
   canOverflowTop?: boolean;
+  /** Stops the layer under the workspace top bar instead of 24px from the window top. */
+  clearTopBar?: boolean;
+  /** A side chat's layer is tagged so its keys stay in its pane. */
+  inSideChatPane?: boolean;
 }) {
-  const { anchor, canOverflowTop = false } = props;
+  const { anchor, canOverflowTop = false, clearTopBar = false } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
@@ -60,7 +74,8 @@ export function ComposerCommandMenuLayer(props: {
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
       const bottom = window.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24);
+      const topInset = clearTopBar ? workspaceTopBarHeightPx() : 24;
+      const floorHeight = Math.max(96, spaceAbove - topInset);
       const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
       const next = {
         // With too little room above, the menu slides down over the composer instead of past the window top.
@@ -89,7 +104,7 @@ export function ComposerCommandMenuLayer(props: {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [anchor, canOverflowTop]);
+  }, [anchor, canOverflowTop, clearTopBar]);
 
   if (!anchor || !position) return null;
 
@@ -97,6 +112,7 @@ export function ComposerCommandMenuLayer(props: {
     <div
       className="pointer-events-auto fixed z-40 flex flex-col"
       data-composer-drawer-layer="true"
+      data-side-chat-pane-layer={props.inSideChatPane ? "true" : undefined}
       style={{
         bottom: position.bottom,
         left: position.left,

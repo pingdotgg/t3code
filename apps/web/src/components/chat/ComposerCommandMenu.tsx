@@ -21,7 +21,7 @@ import {
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
-  StickyNoteIcon,
+  NotebookPenIcon,
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -31,6 +31,7 @@ import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { cn } from "~/lib/utils";
 import type { NoteChipRef } from "../../lib/noteContext";
+import { NoteTitleText } from "../issue/NoteTitleText";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -214,7 +215,12 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   {props.items.slice(firstNoteIndex, noteGroupEnd).map(renderItem)}
                 </CommandGroup>
                 {noteGroupEnd < props.items.length && (
-                  <CommandGroup>{props.items.slice(noteGroupEnd).map(renderItem)}</CommandGroup>
+                  <CommandGroup>
+                    {props.items[noteGroupEnd]?.type === "path" && (
+                      <CommandGroupLabel>{gt("Files")}</CommandGroupLabel>
+                    )}
+                    {props.items.slice(noteGroupEnd).map(renderItem)}
+                  </CommandGroup>
                 )}
               </>
             )}
@@ -297,7 +303,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "note" ? (
-        <StickyNoteIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        <NotebookPenIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
@@ -330,6 +336,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               <span className="text-secondary-label">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
+          ) : props.item.type === "note" ? (
+            <NoteTitleText title={props.item.label} />
           ) : (
             props.item.label
           )}

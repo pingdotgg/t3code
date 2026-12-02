@@ -81,6 +81,7 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useNoteTitleText } from "../issue/NoteTitleText";
 import { OpenSentNoteAction } from "./notePicker/OpenNoteAction";
 import { NotePreviewHoverCard } from "./notePreview/NotePreviewCard";
 import type { NotePreviewData } from "./notePreview/notePreviewData";
@@ -341,7 +342,8 @@ function UserMessageNoteChip(props: {
   copyMarkdown: string;
 }) {
   const m = useMessages();
-  const label = props.notePreview?.title ?? props.label;
+  const noteTitleText = useNoteTitleText();
+  const label = noteTitleText(props.notePreview?.title ?? props.label);
   const kindLabel = m(msg("Note"));
   const chip = (
     <ContextChip
