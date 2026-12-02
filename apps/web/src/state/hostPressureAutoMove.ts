@@ -25,18 +25,22 @@ import { environmentThreadShells } from "./threads";
 const severe = (pressure: HostPressure | undefined) =>
   pressure?.memory === "severe" || pressure?.cpu === "severe";
 
+// The server stamps each overload with when it began, so a new time is a new overload.
+const overloadKey = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
+  `${environmentId}:${severeSince?.memory ?? ""}:${severeSince?.cpu ?? ""}`;
+
 const MOVED_KEY = "t3code:host-pressure-auto-moved";
 // Storage can throw where the browser blocks it; a lost entry only allows one more move.
-const readMoved = (): Set<string> => {
+const readMoved = (): string[] => {
   try {
-    return new Set(JSON.parse(localStorage.getItem(MOVED_KEY) ?? "[]") as string[]);
+    return JSON.parse(localStorage.getItem(MOVED_KEY) ?? "[]") as string[];
   } catch {
-    return new Set();
+    return [];
   }
 };
 const writeMoved = (moved: ReadonlySet<string>) => {
   try {
-    localStorage.setItem(MOVED_KEY, JSON.stringify([...moved]));
+    localStorage.setItem(MOVED_KEY, JSON.stringify([...moved].slice(-20)));
   } catch {}
 };
 
@@ -51,29 +55,21 @@ const allowed = (environmentId: EnvironmentId) => {
 
 /** With auto move on, each overload moves one thread to the linked machine with the most room. */
 export function startHostPressureAutoMove(): void {
-  // One move per machine until its overload clears, also across reloads, so a slow recovery
-  // does not empty it.
-  const handled = readMoved();
-  const seenSevere = new Set<EnvironmentId>();
+  // One move per overload, also across reloads, so a slow recovery does not empty the machine.
+  const handled = new Set(readMoved());
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
     for (const [environmentId, config] of appAtomRegistry.get(
       environmentPresentations.serverConfigsAtom,
     )) {
-      if (!severe(config.hostPressure)) {
-        // A calm reading and one not yet received look the same, so an overload ends only
-        // once this session has seen it.
-        if (seenSevere.delete(environmentId) && handled.delete(environmentId)) {
-          writeMoved(handled);
-        }
-        continue;
-      }
-      seenSevere.add(environmentId);
+      const pressure = config.hostPressure;
+      if (pressure === undefined || !severe(pressure)) continue;
+      const overload = overloadKey(environmentId, pressure);
       if (
         !settings.loadBalancingEnabled ||
         !settings.loadBalancingAutoMove ||
-        handled.has(environmentId) ||
+        handled.has(overload) ||
         presentations.get(environmentId)?.connection.phase !== "connected" ||
         !appAtomRegistry.get(canMoveThreadsAtom(environmentId))
       ) {
@@ -83,21 +79,21 @@ export function startHostPressureAutoMove(): void {
         appAtomRegistry.get(
           environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, threadId)),
         );
-      const threadId = autoMoveCandidate(config.hostPressure, shellOf);
+      const threadId = autoMoveCandidate(pressure, shellOf);
       if (threadId === null) continue;
-      handled.add(environmentId);
+      handled.add(overload);
       writeMoved(handled);
       void moveThread(environmentId, threadId, {
         source: config.environment.label,
         thread: shellOf(threadId)?.title ?? "",
         weights: settings.loadBalancingWeights,
         // The overload can clear, or auto move turn off, while the machines are asked.
-        current: () =>
-          handled.has(environmentId) &&
-          severe(
-            appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
-              ?.hostPressure,
-          ),
+        current: () => {
+          const now = appAtomRegistry
+            .get(environmentPresentations.serverConfigsAtom)
+            .get(environmentId)?.hostPressure;
+          return now !== undefined && severe(now) && overloadKey(environmentId, now) === overload;
+        },
       });
     }
   };
@@ -134,7 +130,15 @@ async function moveThread(
     { refresh: true, reportFailure: false },
   );
   if (listed._tag !== "Success") {
-    if (!isAtomCommandInterrupted(listed)) noRoom(context);
+    if (isAtomCommandInterrupted(listed)) return;
+    const error = squashAtomCommandFailure(listed);
+    toastManager.add({
+      type: "error",
+      title: m(
+        msg`Could not move ${{ thread: context.thread }} off ${{ machine: context.source }}`,
+      ),
+      ...(error instanceof Error ? { description: error.message } : {}),
+    });
     return;
   }
   const weightOf = (id: string) => context.weights[id] ?? 50;
