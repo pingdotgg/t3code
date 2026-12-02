@@ -83,6 +83,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
   useQuietVisibleTurnItemsValue,
   useSelectedThreadOutline,
+  useThreadStructureValue,
   useSelectedThreadDetailCacheRead,
   useSelectedThreadDetailError,
   useSelectedThreadDetailHistory,
@@ -112,13 +113,17 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
+import type {
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { SYNCING_SHOW_DELAY_MS } from "@t3tools/client-runtime/state/shell";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import {
   projectThreadContentPresentation,
@@ -159,6 +164,10 @@ import {
 
 const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some((row) => row.item.deferredWork?.deferredTurn === true);
+
+const selectRetryablePreparation = (structure: ThreadStructure | null) =>
+  structure !== null &&
+  workspacePreparationRetryRunIds(structure.runs, structure.turnItems).size > 0;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -501,6 +510,10 @@ function ThreadRouteContent(
     AuthTerminalOperateScope,
   );
   const selectedThreadDetail = useSelectedThreadOutline()?.projection ?? null;
+  const retryablePreparation = useThreadStructureValue(
+    selectedThreadDetailRef,
+    selectRetryablePreparation,
+  );
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
@@ -1017,6 +1030,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
+    retryablePreparation,
     runs: selectedThreadDetail?.runs ?? [],
     followUpSent:
       (selectedThreadDetail?.messages.filter((message) => message.role === "user").length ?? 0) +

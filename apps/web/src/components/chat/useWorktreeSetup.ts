@@ -19,7 +19,12 @@ import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
-import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
+import {
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
+  resolveWorktreeSetupProgress,
+  type HeldWorktreeSetup,
+} from "../ChatView.logic";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
@@ -64,16 +69,24 @@ export function useWorktreeSetup(input: {
     readonly projectCheck: WorktreeSetupSnapshot | null;
   } | null>(null);
   // Retain the dropped snapshot until settled activity reaches the projection.
-  const [heldSnapshot, setHeldSnapshot] = useState<WorktreeSetupSnapshot | null>(null);
+  const [held, setHeld] = useState<HeldWorktreeSetup | null>(null);
+  const heldSnapshot = held?.snapshot ?? null;
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
+  const retryableRunIdsKey = useThreadStructureValue(
+    threadDetailRef,
+    selectRetryableWorkspacePreparationRunIds,
+  );
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
     started ||
       (heldSnapshot?.threadId === target.threadId && heldSnapshot.phase === "running") ||
       (activeThread?.id === routeThreadRef.threadId &&
-        (localPreparing || runPreparing || activeThread.worktreePath !== null))
+        (localPreparing ||
+          runPreparing ||
+          activeThread.worktreePath !== null ||
+          retryableRunIdsKey !== ""))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -89,15 +102,7 @@ export function useWorktreeSetup(input: {
     const routeChanged = heldFor.routeThreadRef !== routeThreadRef;
     setHeldFor({ routeThreadRef, latestSnapshot });
     // A cached subscription can answer for the new thread on the switch render itself.
-    if (routeChanged) {
-      setHeldSnapshot(latestSnapshot ?? null);
-    } else if (latestSnapshot) {
-      setHeldSnapshot((current) =>
-        current?.threadId === latestSnapshot.threadId && current.sequence > latestSnapshot.sequence
-          ? current
-          : latestSnapshot,
-      );
-    }
+    setHeld((current) => holdWorktreeSetupSnapshot(routeChanged ? null : current, latestSnapshot));
   }
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: target.threadId,
@@ -122,10 +127,6 @@ export function useWorktreeSetup(input: {
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
 
-  const retryableRunIdsKey = useThreadStructureValue(
-    threadDetailRef,
-    selectRetryableWorkspacePreparationRunIds,
-  );
   const [retryableRunIds, setRetryableRunIds] = useState({
     key: retryableRunIdsKey,
     ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),

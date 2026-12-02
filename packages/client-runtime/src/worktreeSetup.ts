@@ -21,3 +21,23 @@ export function resolveVisibleWorktreeSetup(input: {
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }
+
+export interface HeldWorktreeSetup {
+  readonly snapshot: WorktreeSetupSnapshot;
+  readonly released: boolean;
+}
+
+// The tracker restarts sequences once it drops a finished setup, so the next attempt wins.
+export function holdWorktreeSetupSnapshot(
+  held: HeldWorktreeSetup | null,
+  latest: WorktreeSetupSnapshot | null,
+): HeldWorktreeSetup | null {
+  if (latest === null) return held && (held.released ? held : { ...held, released: true });
+  if (held?.snapshot === latest && !held.released) return held;
+  return held &&
+    !held.released &&
+    held.snapshot.threadId === latest.threadId &&
+    held.snapshot.sequence > latest.sequence
+    ? held
+    : { snapshot: latest, released: false };
+}
