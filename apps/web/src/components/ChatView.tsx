@@ -649,6 +649,8 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadId: serverThread !== null || draftThread !== null ? threadId : null,
     serverProjection,
     composerRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
   });
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
