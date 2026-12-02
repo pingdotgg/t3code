@@ -116,7 +116,7 @@ export function threadLinkContextReferences(
   const rewritten = replaceThreadLinks(text, (link, label) => {
     if (link.environmentId === null) return undefined;
     const candidates = threadLinkCandidates(link, link.environmentId);
-    const record =
+    const found =
       copied.find(
         (candidate): candidate is ThreadContextRecord =>
           candidate.kind === "thread" &&
@@ -131,6 +131,15 @@ export function threadLinkContextReferences(
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
       threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+    // Threads on two machines can share an id, as an imported provider session does.
+    const owner = `${found.environmentId}/${found.threadId}`;
+    let chipId = found.contextId;
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = records.get(chipId);
+      if (taken === undefined || `${taken.environmentId}/${taken.threadId}` === owner) break;
+      chipId = toKindScopedComposerContextId("thread", `${owner}/${attempt}`);
+    }
+    const record = chipId === found.contextId ? found : { ...found, contextId: chipId };
     const contextId = accept(record);
     if (contextId === undefined) return undefined;
     records.set(record.contextId, record);

@@ -95,6 +95,11 @@ export function readKdlNodes(source: string): KdlNode[] {
   let cursor = 0;
   const is = (token: Token | undefined, value: string) =>
     token && !token.quoted && token.value === value;
+  const skipValue = () => {
+    if (is(tokens[cursor], "(")) while (cursor < tokens.length && !is(tokens[cursor++], ")"));
+    const value = tokens[cursor++];
+    if (!value || ["{", "}", ";", "\n", "=", "("].some((stop) => is(value, stop))) throw invalid();
+  };
   const nodes = (nested: boolean): KdlNode[] => {
     const result: KdlNode[] = [];
     while (cursor < tokens.length) {
@@ -125,6 +130,15 @@ export function readKdlNodes(source: string): KdlNode[] {
         !is(tokens[cursor], "}")
       ) {
         const token = tokens[cursor++]!;
+        if (is(token, "/-") && !is(tokens[cursor], "{")) {
+          skipValue();
+          if (is(tokens[cursor], "=")) {
+            cursor++;
+            skipValue();
+          }
+          node.end = tokens[cursor - 1]!.end;
+          continue;
+        }
         if (is(token, "{")) {
           node.children = nodes(true);
           const close = tokens[cursor++];
