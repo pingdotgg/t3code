@@ -384,9 +384,7 @@ effectIt.effect("keeps a restored checkout's setup pending across restarts until
       branch: "feature/restore",
     };
     // Each provide builds a fresh service, as a server restart does.
-    const withService = <A>(
-      use: (service: ThreadWorktreeRestore["Service"]) => Effect.Effect<A>,
-    ) =>
+    const withService = <A>(use: (service: ThreadWorktreeRestore["Service"]) => Effect.Effect<A>) =>
       Effect.gen(function* () {
         return yield* use(yield* ThreadWorktreeRestore);
       }).pipe(
