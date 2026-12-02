@@ -13,7 +13,11 @@ import {
   getCachedNativeReviewDiffData,
   reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
-import type { ReviewInlineComment } from "./reviewCommentSelection";
+import {
+  parseReviewInlineComments,
+  reviewCommentComposerDraft,
+  type ReviewInlineComment,
+} from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
@@ -328,32 +332,58 @@ describe("getCachedNativeReviewDiffData", () => {
         `@@ -0,0 +1,${lines.length} @@`,
         ...lines.map((line) => `+${line}`),
       ].join("\n");
-    const comment: ReviewInlineComment = {
-      ...makeComment("On THREE"),
-      filePath: "a",
-      startIndex: 2,
-      endIndex: 2,
-      rangeLabel: "+3",
+    const parse = (lines: ReadonlyArray<string>) =>
+      buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree");
+    // A comment made through the composer on the 0-based `lineIndex` row of `lines`.
+    const commentOn = (lines: ReadonlyArray<string>, lineIndex: number) => {
+      const draft = reviewCommentComposerDraft(
+        {
+          sectionId: "git:working-tree",
+          sectionTitle: "Dirty worktree",
+          filePath: "a",
+          lines: [...buildNativeReviewDiffData(parse(lines)).commentTargetsByRowId.values()][0]!
+            .lines,
+          startIndex: lineIndex,
+          endIndex: lineIndex,
+        },
+        "On THREE",
+      );
+      return parseReviewInlineComments(draft.text, { version: 1, records: draft.records })[0]!;
     };
-    const rowsAfter = (lines: ReadonlyArray<string>) =>
-      getCachedNativeReviewDiffData({
-        parsedDiff: buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree"),
-        comments: [comment],
-      }).rows.flatMap((row) =>
-        row.kind === "line"
-          ? [`line ${row.newLineNumber}: ${row.content}`]
-          : row.kind === "comment"
-            ? [`comment: ${row.commentText}`]
-            : [],
+    const rowsAfter = (comment: ReviewInlineComment, lines: ReadonlyArray<string>) =>
+      getCachedNativeReviewDiffData({ parsedDiff: parse(lines), comments: [comment] }).rows.flatMap(
+        (row) =>
+          row.kind === "line"
+            ? [`line ${row.newLineNumber}: ${row.content}`]
+            : row.kind === "comment"
+              ? [`comment: ${row.commentText}`]
+              : [],
       );
 
-    expect(rowsAfter(["one", "two", "THREE"])).toEqual([
+    const comment = commentOn(["one", "two", "THREE"], 2);
+    expect(rowsAfter(comment, ["one", "two", "THREE"])).toEqual([
       "line 1: one",
       "line 2: two",
       "line 3: THREE",
       "comment: On THREE",
     ]);
-    expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
+    expect(rowsAfter(comment, ["zero", "one", "two", "THREE"]).at(-1)).toBe("comment: On THREE");
+    // The quoted line was edited: the comment keeps its stored row.
+    expect(rowsAfter(comment, ["one", "two", "THREE;"]).at(-1)).toBe("comment: On THREE");
+    expect(rowsAfter(comment, ["one"])).toEqual(["line 1: one"]);
+
+    // Identical lines in one insertion block share their old-side position; neighbours decide.
+    const repeated = ["one", "THREE", "two", "THREE"];
+    const onSecondCopy = commentOn(repeated, 3);
+    expect(rowsAfter(onSecondCopy, repeated).at(-1)).toBe("comment: On THREE");
+    expect(rowsAfter(onSecondCopy, ["zero", ...repeated])).toEqual([
+      "line 1: zero",
+      "line 2: one",
+      "line 3: THREE",
+      "line 4: two",
+      "line 5: THREE",
+      "comment: On THREE",
+    ]);
   });
 });
 

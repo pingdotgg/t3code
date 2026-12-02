@@ -451,6 +451,7 @@ export function reviewCommentContextRecord(
     text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
     diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
     ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
+    ...(comment.surrounding !== undefined ? { surrounding: comment.surrounding } : {}),
     ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
   };
 }
@@ -710,6 +711,7 @@ export function reviewCommentFromRecord(record: ReviewCommentContextRecord): Rev
     text: record.text,
     diff: record.diff,
     ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
+    ...(record.surrounding !== undefined ? { surrounding: record.surrounding } : {}),
     ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
   };
 }

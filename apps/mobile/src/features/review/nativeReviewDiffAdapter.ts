@@ -1,4 +1,5 @@
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
+import { locateDiffExcerpt } from "@t3tools/shared/diffExcerpt";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
@@ -172,7 +173,7 @@ interface CachedNativeReviewDiffData {
 interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
-  readonly lineCount: number;
+  readonly lineRows: ReadonlyArray<ReviewRenderableLineRow>;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -204,6 +205,8 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.endIndex,
       comment.rangeLabel,
       comment.text,
+      comment.diff,
+      comment.surrounding,
     ]),
   );
 }
@@ -492,7 +495,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
-    lineCount: lineRows.length,
+    lineRows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -518,8 +521,22 @@ function insertFileComments(
 
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (comment.startIndex >= file.lineCount) continue;
-    const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
+    // A stored index goes stale when a refreshed diff shifts its rows, so the quoted rows decide
+    // while they are still there.
+    const located =
+      (comment.fenceLanguage ?? "diff") === "diff"
+        ? locateDiffExcerpt(file.lineRows, {
+            excerpt: comment.diff,
+            startIndex: comment.startIndex,
+            surrounding: comment.surrounding,
+          })
+        : null;
+    const startIndex = located ?? comment.startIndex;
+    if (startIndex >= file.lineRows.length) continue;
+    const endIndex = Math.min(
+      startIndex + comment.endIndex - comment.startIndex,
+      file.lineRows.length - 1,
+    );
     if (endIndex < 0) continue;
     const existing = commentsByEndIndex.get(endIndex);
     if (existing) {

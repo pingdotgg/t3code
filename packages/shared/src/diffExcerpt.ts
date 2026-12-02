@@ -60,3 +60,99 @@ export function formatDiffExcerpt(lines: ReadonlyArray<DiffExcerptLine>): string
     })
     .join("\n");
 }
+
+const SURROUNDING_ROW_COUNT = 3;
+const SURROUNDING_ROW_MAX_CHARS = 256;
+
+/** Diff rows next to an excerpt, as clipped `<marker><content>` strings, nearest last in `before`. */
+export interface DiffExcerptSurrounding {
+  readonly before: ReadonlyArray<string>;
+  readonly after: ReadonlyArray<string>;
+}
+
+type DiffExcerptRow = Pick<DiffExcerptLine, "change" | "content">;
+
+function surroundingRow(line: DiffExcerptRow): string {
+  return `${diffChangeMarker(line.change)}${line.content}`.slice(0, SURROUNDING_ROW_MAX_CHARS);
+}
+
+export function diffExcerptSurrounding(
+  lines: ReadonlyArray<DiffExcerptRow>,
+  startIndex: number,
+  endIndex: number,
+): DiffExcerptSurrounding {
+  return {
+    before: lines
+      .slice(Math.max(0, startIndex - SURROUNDING_ROW_COUNT), startIndex)
+      .map(surroundingRow),
+    after: lines.slice(endIndex + 1, endIndex + 1 + SURROUNDING_ROW_COUNT).map(surroundingRow),
+  };
+}
+
+/**
+ * The row index where the rows quoted by `excerpt` (a `formatDiffExcerpt` result) start in
+ * `lines` now, or null when they are no longer there. A stored index goes stale when a refreshed
+ * diff shifts its rows. Among repeated copies the one with the most recorded neighbours still
+ * around it wins, then the one nearest `startIndex`.
+ */
+export function locateDiffExcerpt(
+  lines: ReadonlyArray<DiffExcerptRow>,
+  anchor: {
+    readonly excerpt: string;
+    readonly startIndex: number;
+    readonly surrounding?: DiffExcerptSurrounding | undefined;
+  },
+): number | null {
+  const quoted = anchor.excerpt
+    .replace(/\n+$/, "")
+    .split("\n")
+    .filter((row) => !row.startsWith("@@"));
+  if (quoted.length === 0) return null;
+  const before = anchor.surrounding?.before ?? [];
+  const after = anchor.surrounding?.after ?? [];
+
+  const isQuotedAt = (index: number) =>
+    index >= 0 &&
+    index + quoted.length <= lines.length &&
+    quoted.every((row, offset) => {
+      const line = lines[index + offset]!;
+      return (
+        row.length === line.content.length + 1 &&
+        row.startsWith(diffChangeMarker(line.change)) &&
+        row.endsWith(line.content)
+      );
+    });
+  const score = (index: number) => {
+    let matched = 0;
+    for (let offset = 1; offset <= before.length; offset += 1) {
+      const line = lines[index - offset];
+      if (!line || surroundingRow(line) !== before[before.length - offset]) break;
+      matched += 1;
+    }
+    for (let offset = 0; offset < after.length; offset += 1) {
+      const line = lines[index + quoted.length + offset];
+      if (!line || surroundingRow(line) !== after[offset]) break;
+      matched += 1;
+    }
+    return matched;
+  };
+
+  if (isQuotedAt(anchor.startIndex) && score(anchor.startIndex) === before.length + after.length) {
+    return anchor.startIndex;
+  }
+  let best: number | null = null;
+  let bestScore = -1;
+  for (let index = 0; index + quoted.length <= lines.length; index += 1) {
+    if (!isQuotedAt(index)) continue;
+    const candidateScore = score(index);
+    if (
+      candidateScore > bestScore ||
+      (candidateScore === bestScore &&
+        Math.abs(index - anchor.startIndex) < Math.abs(best! - anchor.startIndex))
+    ) {
+      best = index;
+      bestScore = candidateScore;
+    }
+  }
+  return best;
+}

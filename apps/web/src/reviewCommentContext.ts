@@ -1,10 +1,16 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import {
+  PullRequestContextMetadata,
+  type PullRequestReviewPosition,
+  ReviewCommentSurrounding,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
+  diffExcerptSurrounding,
   formatDiffExcerpt,
+  locateDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
@@ -29,6 +35,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   diff: Schema.String,
   fenceLanguage: Schema.optional(Schema.String),
   selection: Schema.optional(ReviewCommentSelectionSchema),
+  surrounding: Schema.optional(ReviewCommentSurrounding),
   pullRequest: Schema.optional(PullRequestContextMetadata),
 });
 
@@ -44,6 +51,7 @@ export interface ReviewCommentContext {
   readonly diff: string;
   readonly fenceLanguage?: string | undefined;
   readonly selection?: ReviewCommentSelection | undefined;
+  readonly surrounding?: ReviewCommentSurrounding | undefined;
   readonly pullRequest?: PullRequestContextMetadata | undefined;
 }
 
@@ -228,7 +236,51 @@ function getDiffReviewSelectionPoint(
   return null;
 }
 
+const diffReviewLinesCache = new WeakMap<FileDiffMetadata, ReadonlyArray<DiffExcerptLine>>();
+
+function allDiffReviewLines(fileDiff: FileDiffMetadata): ReadonlyArray<DiffExcerptLine> {
+  let lines = diffReviewLinesCache.get(fileDiff);
+  if (!lines) {
+    lines = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+    diffReviewLinesCache.set(fileDiff, lines);
+  }
+  return lines;
+}
+
+function getDiffReviewPointOnSide(line: DiffExcerptLine, side: SelectionSide) {
+  const lineNumber = side === "deletions" ? line.oldLineNumber : line.newLineNumber;
+  return lineNumber === null ? getDiffReviewSelectionPoint(line) : { lineNumber, side };
+}
+
+/**
+ * Where a comment's lines are in `fileDiff` now. The stored position goes stale when a refreshed
+ * diff shifts the file, so the rows the comment quotes decide while they are still there.
+ */
 export function restoreDiffReviewCommentRange(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): SelectedLineRange | null {
+  const stored = restoreStoredDiffReviewCommentRange(fileDiff, comment);
+  const storedIndex = comment.selection
+    ? findDiffReviewLineIndex(fileDiff, comment.selection.start, comment.selection.side)
+    : comment.startIndex;
+  const lines = allDiffReviewLines(fileDiff);
+  const startIndex = locateDiffExcerpt(lines, {
+    excerpt: comment.diff,
+    startIndex: storedIndex >= 0 ? storedIndex : comment.startIndex,
+    surrounding: comment.surrounding,
+  });
+  if (startIndex === null || startIndex === storedIndex) return stored;
+
+  const startSide = comment.selection?.side ?? "additions";
+  const endLine = lines[startIndex + comment.endIndex - comment.startIndex];
+  const start = getDiffReviewPointOnSide(lines[startIndex]!, startSide);
+  const end = endLine && getDiffReviewPointOnSide(endLine, comment.selection?.endSide ?? startSide);
+  if (!start || !end) return stored;
+  return { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side };
+}
+
+function restoreStoredDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
@@ -496,6 +548,11 @@ export function buildDiffReviewComment(input: {
     diff: formatDiffExcerpt(selectedLines),
     fenceLanguage: "diff",
     selection,
+    surrounding: diffExcerptSurrounding(
+      allDiffReviewLines(input.fileDiff),
+      normalizedStartIndex,
+      normalizedEndIndex,
+    ),
   };
 }
 

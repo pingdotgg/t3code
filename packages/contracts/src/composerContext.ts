@@ -183,6 +183,18 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
 });
 export type PreviewAnnotationContextRecord = typeof PreviewAnnotationContextRecord.Type;
 
+const SurroundingDiffRows = Schema.Array(BoundedString(256)).check(Schema.isMaxLength(3));
+
+/**
+ * Diff rows next to the ones a review comment quotes. Clients use them to put an unsent comment
+ * back on its lines after the diff refreshes; the agent never reads them.
+ */
+export const ReviewCommentSurrounding = Schema.Struct({
+  before: SurroundingDiffRows,
+  after: SurroundingDiffRows,
+});
+export type ReviewCommentSurrounding = typeof ReviewCommentSurrounding.Type;
+
 export const ReviewCommentContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("review-comment"),
@@ -195,6 +207,7 @@ export const ReviewCommentContextRecord = Schema.Struct({
   text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
   diff: BoundedString(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
   fenceLanguage: Schema.optionalKey(BoundedString(64)),
+  surrounding: Schema.optionalKey(ReviewCommentSurrounding),
   pullRequest: Schema.optionalKey(PullRequestContextMetadata),
 }).check(Schema.makeFilter((record) => record.endIndex >= record.startIndex));
 export type ReviewCommentContextRecord = typeof ReviewCommentContextRecord.Type;

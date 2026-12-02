@@ -308,6 +308,44 @@ describe("review comment context parsing", () => {
     });
   });
 
+  it("keeps a comment on the lines it quotes when a refreshed diff shifts them", () => {
+    const parse = (hunk: ReadonlyArray<string>, cacheKey: string) =>
+      parsePatchFiles(
+        ["diff --git a/notes.txt b/notes.txt", "--- a/notes.txt", "+++ b/notes.txt", ...hunk].join(
+          "\n",
+        ),
+        { cacheKeyPrefix: cacheKey },
+      )[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-refresh",
+      sectionId: "git:working-tree",
+      sectionTitle: "Changes",
+      filePath: "notes.txt",
+      fileDiff: parse(
+        ["@@ -1,3 +1,3 @@", " First line", "-Old text", "+Revised text", " Last line"],
+        "refresh-before",
+      ),
+      range: { start: 2, side: "additions", end: 2, endSide: "additions" },
+      text: "Reword this.",
+    })!;
+    const restore = (hunk: ReadonlyArray<string>, cacheKey: string) =>
+      restoreDiffReviewCommentRange(parse(hunk, cacheKey), comment);
+
+    expect(
+      restore(
+        ["@@ -1,3 +1,4 @@", "+Inserted", " First line", "-Old text", "+Revised text", " Last line"],
+        "refresh-shifted",
+      ),
+    ).toEqual({ start: 3, side: "additions", end: 3, endSide: "additions" });
+    // The quoted line itself was edited: the comment stays where it was instead of vanishing.
+    expect(
+      restore(
+        ["@@ -1,3 +1,3 @@", " First line", "-Old text", "+Revised text!", " Last line"],
+        "refresh-edited",
+      ),
+    ).toEqual({ start: 2, side: "additions", end: 2, endSide: "additions" });
+  });
+
   it("anchors review comments only on lines inside the host's hunks", () => {
     const oldLines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}\n`);
     const newLines = [

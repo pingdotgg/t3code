@@ -1,8 +1,16 @@
 import { useSyncExternalStore } from "react";
-import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import {
+  type OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+  type ReviewCommentSurrounding,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
-import { diffChangeMarker, formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
+import {
+  diffChangeMarker,
+  diffExcerptSurrounding,
+  formatDiffExcerpt,
+} from "@t3tools/shared/diffExcerpt";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -32,6 +40,7 @@ export interface ReviewInlineComment {
   readonly text: string;
   readonly diff: string;
   readonly fenceLanguage?: string;
+  readonly surrounding?: ReviewCommentSurrounding;
 }
 
 export type ReviewCommentMessageSegment =
@@ -361,7 +370,11 @@ const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
 /** Parses only the generated block, so markup in the note cannot end it or open its fence. */
 export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
   const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
-  const record = { ...draft.records[0], text: comment.trim() };
+  const record = {
+    ...draft.records[0],
+    text: comment.trim(),
+    surrounding: diffExcerptSurrounding(target.lines, target.startIndex, target.endIndex),
+  };
   return isReviewCommentContextRecord(record)
     ? { text: draft.text, records: [record] }
     : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
@@ -421,6 +434,7 @@ export function parseReviewInlineComments(
       text: record.text,
       diff: record.diff,
       ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
+      ...(record.surrounding !== undefined ? { surrounding: record.surrounding } : {}),
     });
   }
   return comments;
