@@ -1382,6 +1382,21 @@ export const make = Effect.gen(function* () {
         return;
       }
 
+      // A closed PR's head branch may have moved past the head recorded at closure.
+      if (pullRequest.state !== "open") {
+        const fetchedRecordedHead = yield* fetchChangeRequestHeadIntoBranch(
+          cwd,
+          pullRequest.number,
+          localBranch,
+        ).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (fetchedRecordedHead) {
+          return;
+        }
+      }
+
       const cloneUrls = yield* (yield* sourceControlProvider(cwd)).getRepositoryCloneUrls({
         cwd,
         repository: repositoryNameWithOwner,
