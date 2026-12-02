@@ -1601,7 +1601,8 @@ export const make = Effect.gen(function* () {
                   },
                 ],
                 truncated: false,
-                nextCursor: null,
+                // A continuation keeps its cursor so the next load retries the slice that failed.
+                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
               }),
             ),
           );
