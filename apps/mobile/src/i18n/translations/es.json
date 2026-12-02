@@ -5528,5 +5528,6 @@
   "f691cb8ce43d69b8": "Tiempo de trabajo",
   "da143293b2d69fad": "Tiempo de agentes",
   "5b2b9f7296cddea8": "Bloques",
-  "980ced59ef134a1a": "Sin trabajo de agentes este día."
+  "980ced59ef134a1a": "Sin trabajo de agentes este día.",
+  "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}"
 }

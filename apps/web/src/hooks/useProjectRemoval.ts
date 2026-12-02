@@ -8,8 +8,8 @@ import { m as resolveMessage } from "../i18n/messages";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { readLocalApi } from "../localApi";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
-import { useThreadShells, waitForProjectRemoval } from "../state/entities";
-import { readUnloadedThreadCount } from "../state/olderSettledShelf";
+import { readThreadShells, waitForProjectRemoval } from "../state/entities";
+import { readProjectThreadCount } from "../state/olderSettledShelf";
 import { projectEnvironment } from "../state/projects";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { checkProjectAccess, reportProjectFailure } from "./useProjectGroupUpdate";
@@ -31,7 +31,6 @@ export type ProjectRemovalOutcome =
 /** Confirms and removes project checkouts. Files on disk are never touched. */
 export function useProjectRemoval() {
   const gt = useGT();
-  const threads = useThreadShells();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -45,6 +44,7 @@ export function useProjectRemoval() {
     const api = readLocalApi();
     if (!api) return notRemoved;
 
+    const threads = readThreadShells();
     const hasOtherMembers = members.length < allMembers.length;
     const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
       {
@@ -53,7 +53,7 @@ export function useProjectRemoval() {
         hasOtherMembers,
         displayName: target.displayName,
         threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        threadCount: readProjectThreadCount(members, threads),
       },
       resolveMessage,
     );

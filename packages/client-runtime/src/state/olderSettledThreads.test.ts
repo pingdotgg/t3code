@@ -172,6 +172,7 @@ it("counts a project's threads with its unloaded older ones, and says when it ca
     // Side chats and subagents go with their parent and are not counted.
     { source: row("subagent", { subagent: true }), environmentId },
     { source: { ...row("elsewhere", {}), projectId: ProjectId.make("other") }, environmentId },
+    { source: row("other-environment", {}), environmentId: EnvironmentId.make("other") },
   ];
   // Two listed, plus three older settled of which one is already loaded.
   expect(projectThreadCount({ olderSettled: () => older, projects, threads })).toEqual({
