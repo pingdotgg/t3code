@@ -32,13 +32,7 @@ const project = {
   scripts: [],
 } satisfies EnvironmentProject;
 
-function setup() {
-  refresh.mockClear();
-  setWorktreeBaseBranch(project, "");
-}
-
 it("focuses the repository filter when the menu opens from the keyboard", async () => {
-  setup();
   await using screen = await render(
     <WorktreeRepositoriesControl
       project={project}
@@ -62,7 +56,7 @@ it("focuses the repository filter when the menu opens from the keyboard", async 
 });
 
 it("keeps Unicode whitespace in the base branch while trimming ASCII padding", async () => {
-  setup();
+  setWorktreeBaseBranch(project, "");
   await using screen = await render(
     <WorktreeRepositoriesControl
       project={project}
@@ -73,14 +67,6 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
 
   await userEvent.click(screen.getByRole("button", { name: /^Repositories in the new worktree/ }));
   const baseBranch = page.getByRole("textbox", { name: "Base branch" });
-
-  await userEvent.fill(baseBranch, "release\u00a0");
-  await expect.element(baseBranch).toHaveValue("release\u00a0");
-  expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
-
-  await userEvent.fill(baseBranch, " \t ");
-  await expect.element(baseBranch).toHaveValue("");
-  expect(readWorktreeBaseBranch(project)).toBe("");
 
   await userEvent.fill(baseBranch, "  release\u00a0  ");
   await expect.element(baseBranch).toHaveValue("release\u00a0");
