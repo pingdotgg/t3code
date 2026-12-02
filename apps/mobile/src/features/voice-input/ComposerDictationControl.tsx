@@ -333,7 +333,7 @@ export function ComposerDictationError(props: {
         {props.error}
       </Text>
       <Pressable
-        accessibilityLabel={gt("Dismiss voice input error")}
+        accessibilityLabel={gt`Dismiss voice input error`}
         accessibilityRole="button"
         className="size-7 items-center justify-center active:opacity-70"
         hitSlop={8}
@@ -407,7 +407,7 @@ export function ComposerDictationCancelAction(props: {
   return (
     <VoiceActionButton
       size={props.size}
-      accessibilityLabel={gt("Cancel dictation")}
+      accessibilityLabel={gt`Cancel dictation`}
       icon="xmark"
       onPress={props.onCancel}
     />
@@ -431,8 +431,8 @@ export function ComposerDictationPrimaryAction(props: {
         size={props.size}
         accessibilityLabel={
           props.presentation.confirmationEnabled
-            ? gt("Finish dictation")
-            : (props.presentation.statusLabel ?? gt("Preparing voice input"))
+            ? gt`Finish dictation`
+            : (props.presentation.statusLabel ?? gt`Preparing voice input`)
         }
         disabled={!props.presentation.confirmationEnabled}
         icon="checkmark"
@@ -460,7 +460,7 @@ export function ComposerDictationStartAction(props: {
   return (
     <VoiceActionButton
       size={props.size}
-      accessibilityLabel={openSettings ? gt("Open microphone settings") : gt("Start dictation")}
+      accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
       disabled={props.disabled}
       icon="mic"
       onPress={

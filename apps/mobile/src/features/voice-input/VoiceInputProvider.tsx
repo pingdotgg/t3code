@@ -163,7 +163,7 @@ export const voiceInputAtom = Atom.make((get) => {
     // Expo's current-input lookup can select a fallback when the active route is missing.
     getPreferredMicrophoneName: () =>
       preferredRecordingInput?.type === "MicrophoneBuiltIn"
-        ? m(msg("Built-in", { $context: "microphone connection type" }))
+        ? m(msg({ context: "microphone connection type" })`Built-in`)
         : preferredRecordingInput?.name.trim() || null,
     sampleRecording: () => {
       const status = recorder.getStatus();

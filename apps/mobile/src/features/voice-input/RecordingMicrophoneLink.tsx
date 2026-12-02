@@ -15,13 +15,13 @@ export function RecordingMicrophoneLink(props: {
   const gt = useGT();
   const label =
     props.preferredMicrophoneName === null
-      ? gt("Microphone order")
-      : gt("Preferred: {name}", { name: props.preferredMicrophoneName });
+      ? gt`Microphone order`
+      : gt`Preferred: ${{ name: props.preferredMicrophoneName }}`;
 
   return (
     <Pressable
       accessibilityLabel={label}
-      accessibilityHint={gt("Opens Voice settings")}
+      accessibilityHint={gt`Opens Voice settings`}
       accessibilityRole="button"
       className={cn("min-w-0 flex-row items-center gap-1 active:opacity-70", props.className)}
       onPress={() => {

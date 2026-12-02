@@ -670,11 +670,11 @@ describe("composer rich text document model", () => {
   it.each([
     ["text\n---\nmore", "text\n---\nm".length, "text\n\n---\nm".length],
     ["before\n> quoted\nafter", "before\n> quoted\na".length, "before\n> quoted\n\na".length],
-    ["__x__\n---\nmore", "__x__\n---\nm".length, "**x**\n\n---\nm".length],
+    ["__x__\n---\nmore", "__x__\n---\nm".length, "__x__\n\n---\nm".length],
     [
-      "*a*_b_\n> q\nx\n> q\nabcde",
-      "*a*_b_\n> q\nx\n> q\na".length,
-      "*a*_b_\n> q\nx\n> q\na".length,
+      "~~a~~~~b~~\n> q\nx\n> q\nabcde",
+      "~~a~~~~b~~\n> q\nx\n> q\na".length,
+      "~~a~~~~b~~\n> q\nx\n> q\na".length,
     ],
     ["a\n---\n", "a".length, "a".length],
   ])("restores a caret in the glued draft %j on the same character", (value, caret, settled) => {
@@ -1466,6 +1466,16 @@ describe("inline code entry", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`${open}foo${open}`);
     expect(marked(editor, mark)).toEqual(["foo"]);
   });
+
+  it.each(["use __dirname and __filename", "open __init__.py now"])(
+    "keeps typed double underscores literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+      expect(marked(editor, "bold")).toEqual([]);
+    },
+  );
 });
 
 describe("surroundSelectionWithMark", () => {
@@ -1491,7 +1501,7 @@ describe("surroundSelectionWithMark", () => {
     const formatted = state.apply(tr!);
     const typed = ProseMirrorNode.fromJSON(
       schema,
-      buildDocJson(`say ${marker}${selected}${marker} now`, (name) => ({
+      buildDocJson(expected, (name) => ({
         label: name,
         description: null,
       })),
