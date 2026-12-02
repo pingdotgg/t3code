@@ -306,17 +306,16 @@ describe("VcsStatusBroadcaster", () => {
           assert.equal(state.remoteStatusCalls, remoteCalls);
         }
 
+        // These sources cache totals without branch changes, which a status read replaces.
+        const reread = source === "passive subscriptions" || source === "local refreshes" ? 1 : 0;
         const localCalls = state.localStatusCalls;
-        yield* Stream.runHead(
-          broadcaster.streamStatus({ cwd: "/visited-repo-999", includeRemote: false }),
-        );
-        // Totals no subscriber kept current are read again.
-        const reread = source === "passive subscriptions" ? 1 : 0;
+        const invalidations = state.localInvalidationCalls;
+        yield* broadcaster.getStatus({ cwd: "/visited-repo-999" });
         assert.equal(state.localStatusCalls, localCalls + reread);
-        yield* Stream.runHead(
-          broadcaster.streamStatus({ cwd: "/visited-repo-0", includeRemote: false }),
-        );
+        assert.equal(state.localInvalidationCalls, invalidations + reread);
+        yield* broadcaster.getStatus({ cwd: "/visited-repo-0" });
         assert.equal(state.localStatusCalls, localCalls + reread + 1);
+        assert.equal(state.localInvalidationCalls, invalidations + reread);
       }).pipe(Effect.provide(layerTestFor(state)));
     },
   );
@@ -388,6 +387,9 @@ describe("VcsStatusBroadcaster", () => {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const open = Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }));
       yield* open;
+      // An unwatched read refills both caches before the change below.
+      yield* broadcaster.refreshLocalStatus("/repo");
+      const invalidations = state.localInvalidationCalls;
       state.currentLocalStatus = {
         ...baseLocalStatus,
         hasWorkingTreeChanges: true,
@@ -398,6 +400,7 @@ describe("VcsStatusBroadcaster", () => {
         local: state.currentLocalStatus,
         remote: null,
       });
+      assert.equal(state.localInvalidationCalls, invalidations + 1);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
@@ -749,10 +752,11 @@ describe("VcsStatusBroadcaster", () => {
 
       state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
       state.currentRemoteStatus = baseRemoteStatus;
+      const invalidations = state.localInvalidationCalls;
       const refreshed = yield* broadcaster.refreshStatus("/repo", { localOnly: true });
       assert.equal(refreshed.refName, "main");
       assert.isNull(refreshed.pr);
-      assert.equal(state.localInvalidationCalls, 1);
+      assert.equal(state.localInvalidationCalls, invalidations + 1);
       assert.equal(state.remoteStatusCalls, 1);
       assert.equal(state.remoteInvalidationCalls, 1);
       assert.deepStrictEqual((yield* Fiber.join(events)).slice(1), [
@@ -1618,7 +1622,8 @@ describe("VcsStatusBroadcaster", () => {
       }
 
       assert.deepStrictEqual((yield* Fiber.join(turnEnd)).branchChanges, branchChanges);
-      assert.deepStrictEqual(state.localStatusBranchChanges?.slice(-2), [false, true]);
+      // The header then reads its own snapshot, since its subscription starts after the refresh.
+      assert.deepStrictEqual(state.localStatusBranchChanges?.slice(-3), [false, true, true]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
@@ -3145,7 +3150,8 @@ it.effect("serializes branch reads with detailed refresh publication", () => {
       .streamStatus({ cwd: "/repo", includeRemote: false })
       .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
     assert.equal(result._tag === "snapshot" && result.local.refName, "new");
-    assert.equal(state.localStatusCalls, 1);
+    // The refresh and the first subscriber's own read.
+    assert.equal(state.localStatusCalls, 2);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 

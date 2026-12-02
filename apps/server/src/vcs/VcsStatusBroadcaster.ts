@@ -499,7 +499,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getOrLoadLocalStatusUnlocked = Effect.fn("VcsStatusBroadcaster.getOrLoadLocalStatus")(
-    function* (cwd: string) {
+    function* (cwd: string, options?: { readonly reload?: boolean }) {
       const watch = yield* readyHeadWatch(cwd);
       const generation = headGenerations.get(cwd);
       const confirm = <A>(value: A) => {
@@ -509,7 +509,7 @@ export const make = Effect.gen(function* () {
         return value;
       };
       const cached = yield* getCachedStatus(cwd);
-      if (cached?.local) {
+      if (cached?.local && !options?.reload) {
         if (cached.local.includesBranchChanges || !wantsBranchChanges(cwd)) {
           if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
             return cached.local.value;
@@ -520,6 +520,8 @@ export const make = Effect.gen(function* () {
         yield* workflow.invalidateLocalStatus(cwd);
         return confirm(yield* loadLocalStatus(cwd, { publish: true }));
       }
+      // GitManager can still hold totals read before this caller asked for fresh ones.
+      if (options?.reload) yield* workflow.invalidateLocalStatus(cwd);
       return confirm(yield* loadLocalStatus(cwd));
     },
   );
@@ -1309,30 +1311,29 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        yield* Effect.acquireRelease(
+        const firstSubscriber = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const previous = detailedSubscribers.get(cwd) ?? 0;
             detailedSubscribers.set(cwd, previous + 1);
+            return previous === 0;
           }),
           () =>
-            Ref.update(cacheRef, (cache) => {
+            Effect.sync(() => {
               const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining > 0) {
-                detailedSubscribers.set(cwd, remaining);
-                return cache;
-              }
-              detailedSubscribers.delete(cwd);
-              // Without a subscriber nothing reconciles index or worktree edits into these totals.
-              localRefreshResults.delete(cwd);
-              const previous = cache.get(cwd);
-              return previous ? new Map(cache).set(cwd, { ...previous, local: null }) : cache;
+              if (remaining === 0) detailedSubscribers.delete(cwd);
+              else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
-        const initialLocal = yield* getOrLoadLocalStatus(cwd);
+        // Nothing reconciled index or worktree edits while no subscriber was open, so totals
+        // cached here or in GitManager may predate them.
+        const initialLocal = yield* localRefreshLocks.withLock(
+          cwd,
+          getOrLoadLocalStatusUnlocked(cwd, { reload: firstSubscriber }),
+        );
         const cachedStatus = yield* getCachedStatus(cwd);
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
