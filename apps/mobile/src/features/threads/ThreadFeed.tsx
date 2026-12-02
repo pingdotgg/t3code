@@ -2469,7 +2469,7 @@ function renderFeedEntry(
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
               className={hasBubble ? "mb-2" : undefined}
-              style={{ width: props.duoColumns ? "85%" : userMediaWidth }}
+              style={{ width: userMediaWidth, maxWidth: props.duoColumns ? "85%" : undefined }}
             >
               <UserMessageMedia
                 messageId={message.id}
