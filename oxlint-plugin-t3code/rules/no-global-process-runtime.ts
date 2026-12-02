@@ -117,6 +117,7 @@ export default defineRule({
 
         for (const property of node.properties) {
           if (property.type !== "Property") continue;
+          if (property.computed && property.key.type !== "Literal") continue;
           const name = getPropertyName(property.key);
           if (Option.isNone(name) || !RUNTIME_PROPERTIES.has(name.value)) continue;
 

@@ -32,6 +32,14 @@ describe("t3code/no-global-process-runtime", () => {
     `,
   );
 
+  rule.valid(
+    "allows destructuring with a computed identifier key",
+    `
+      const platform = "version";
+      const { [platform]: version } = process;
+    `,
+  );
+
   rule.invalid(
     "reports direct platform reads",
     `
