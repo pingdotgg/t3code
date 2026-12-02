@@ -36,7 +36,7 @@ export function useThreadTasksAction(target: ScopedThreadRef | null) {
   return tasks === null || target === null
     ? null
     : {
-        accessibilityLabel: gt("Tasks"),
+        accessibilityLabel: gt`Tasks`,
         icon: "list.number" as const,
         overflowOnly: true,
         onPress: () => navigation.navigate("ThreadTasks", target),
@@ -80,7 +80,7 @@ export function ThreadTasksSheet({
   const progress = taskListProgress(plan?.steps ?? []);
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Tasks")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Tasks`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
@@ -124,10 +124,10 @@ export function ThreadTasksSheet({
                     <Text className="text-sm">{step.text}</Text>
                     <Text className="text-xs text-foreground-muted">
                       {step.status === "completed"
-                        ? gt("Completed")
+                        ? gt`Completed`
                         : step.status === "running"
-                          ? gt("Running")
-                          : gt("Pending")}
+                          ? gt`Running`
+                          : gt`Pending`}
                     </Text>
                   </View>
                 </View>
