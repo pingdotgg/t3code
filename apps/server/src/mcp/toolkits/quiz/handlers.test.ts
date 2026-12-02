@@ -77,6 +77,10 @@ describe("quiz card reply visibility", () => {
       count: 0,
       visibleSinceAnswer: false,
     });
+    expect(
+      shownTutorText([at(20, "assistant", "taught"), thinking, outline, at(50, "user", "answer")])
+        .earlierText,
+    ).toBe("taught");
   });
 
   it("does not count a verdict paragraph after a card answer", () => {

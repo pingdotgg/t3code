@@ -97,6 +97,11 @@ export const shownTutorText = (
   }
   return {
     text: texts.join("\n"),
+    earlierText: ordered
+      .slice(0, Math.max(lastUser, 0))
+      .filter(isShown)
+      .map((message) => message.text)
+      .join("\n"),
     count,
     answeredCard,
     visibleSinceAnswer,
@@ -213,7 +218,9 @@ const shownReply = (
     readonly verdict?: string | undefined;
     readonly terms: ReadonlyArray<CardTerm>;
   },
-  shown: { readonly visibleSinceAnswer: boolean; readonly text: string } | undefined,
+  shown:
+    | { readonly visibleSinceAnswer: boolean; readonly text: string; readonly earlierText: string }
+    | undefined,
   card: LessonCard,
 ) => {
   const fold = (reply: string) =>
@@ -224,6 +231,7 @@ const shownReply = (
       reply,
       terms: input.terms,
       around: [shown?.text ?? "", input.verdict ?? "", card.question].join("\n"),
+      earlier: shown?.earlierText ?? "",
       answers: lessonCardAnswers(card),
     }),
   );
