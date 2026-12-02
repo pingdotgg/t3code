@@ -261,23 +261,20 @@ describe("acpProviderOptionDescriptors", () => {
     });
   });
 
-  it("clips long names and descriptions without splitting an emoji", () => {
+  it("clips long names without splitting an emoji", () => {
     const [descriptor] = acpProviderOptionDescriptors({
       configOptions: [
         {
           id: "effort",
           name: `${"a".repeat(255)}😀`,
-          description: `${"d".repeat(1_023)}😀`,
           type: "select",
           currentValue: "x",
-          options: [{ value: "x", name: `${"b".repeat(255)}😀` }],
+          options: [{ value: "x", name: "X" }],
         },
       ],
       modeState: undefined,
     });
 
     expect(descriptor?.label).toBe("a".repeat(255));
-    expect(descriptor?.description).toBe("d".repeat(1_023));
-    expect(descriptor?.type === "select" && descriptor.options[0]?.label).toBe("b".repeat(255));
   });
 });

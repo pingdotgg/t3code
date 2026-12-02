@@ -13,10 +13,11 @@ const MAX_OPTION_CHOICES = 64;
 const MAX_TEXT_LENGTH = 256;
 const MAX_DESCRIPTION_LENGTH = 1_024;
 
-const boundedText = (value: string | null | undefined, maximumLength: number): string => {
-  const clipped = (value ?? "").trim().slice(0, maximumLength);
-  return /[\uD800-\uDBFF]$/.test(clipped) ? clipped.slice(0, -1) : clipped;
-};
+const boundedText = (value: string | null | undefined, maximumLength: number): string =>
+  (value ?? "")
+    .trim()
+    .slice(0, maximumLength)
+    .replace(/[\uD800-\uDBFF]$/, "");
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
