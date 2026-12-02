@@ -3117,6 +3117,94 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("reports a shell Cursor moves to the background to the agent's listener", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-adopted-shell-" });
+      const hostEnv = yield* HostProcess.Environment;
+      const hostPlatform = yield* HostProcess.Platform;
+      const backend = yield* fakeCursorBackend;
+      const nodeBinDir = path.dirname(process.execPath);
+      const pathKey = "Path" in hostEnv && !("PATH" in hostEnv) ? "Path" : "PATH";
+      const existingPath = hostEnv[pathKey];
+      const pathDelimiter = hostPlatform === "win32" ? ";" : ":";
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+        [pathKey]: existingPath ? `${nodeBinDir}${pathDelimiter}${existingPath}` : nodeBinDir,
+      });
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: makeCursorAgentOptions({
+            apiKey: "synthetic-cursor-api-key",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("cursor"),
+              model: "composer-2",
+            },
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: home,
+            },
+            threadId: ThreadId.make("cursor-adopted-shell-thread"),
+            platform: "linux",
+          }),
+          threadId: ThreadId.make("cursor-adopted-shell-thread"),
+          providerSessionId: ProviderSessionId.make("cursor-adopted-shell-session"),
+        }),
+        (opened) => Effect.ignore(opened.close),
+      );
+      const command = `node -e "console.log('READY');setTimeout(()=>{},60000)"`;
+      backend.adoptShell.current = {
+        conversationId: session.agentId,
+        cwd: home,
+        command,
+      };
+      const events: Array<CursorAgentSdk.CursorBackgroundShellEvent> = [];
+      const ended = yield* Deferred.make<void>();
+      let stopShell: (() => void) | undefined;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stopShell?.();
+        }),
+      );
+      yield* session.send({
+        message: "Run a long command.",
+        onBackgroundShell: (event) =>
+          Effect.gen(function* () {
+            events.push(event);
+            if (event.type === "started") {
+              stopShell = event.stop;
+            } else {
+              yield* Deferred.succeed(ended, undefined);
+            }
+          }),
+      });
+
+      const backgrounded = yield* Deferred.await(backend.shellBackgrounded);
+
+      assert.strictEqual(backgrounded.reason, 2);
+      assert.deepEqual(
+        events.map(({ type, id, command: shellCommand }) => ({
+          type,
+          id,
+          command: shellCommand,
+        })),
+        [{ type: "started", id: String(backgrounded.shellId), command }],
+      );
+      assert.isDefined(stopShell);
+      stopShell!();
+      yield* Deferred.await(ended);
+      assert.isTrue(events.some((event) => event.type === "ended" && event.stopped));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = {
       interactionMode: "default" as const,
@@ -4199,14 +4287,29 @@ const fakeCursorBackend = Effect.gen(function* () {
     readonly commitAttributionMessage: string | undefined;
     readonly prAttributionMessage: string | undefined;
   }>();
+  const shellBackgrounded = yield* Deferred.make<{
+    readonly shellId: number;
+    readonly reason: number | undefined;
+  }>();
+  const adoptShell: {
+    current:
+      | { readonly conversationId: string; readonly cwd: string; readonly command: string }
+      | undefined;
+  } = { current: undefined };
   const requestContextExec = protoField(
     2,
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
-  const runFrame = Buffer.alloc(5 + requestContextExec.length);
-  runFrame.writeUInt32BE(requestContextExec.length, 1);
-  requestContextExec.copy(runFrame, 5);
+  const connectFrame = (payload: Buffer) => {
+    const frame = Buffer.alloc(5 + payload.length);
+    frame.writeUInt32BE(payload.length, 1);
+    payload.copy(frame, 5);
+    return frame;
+  };
+  const runFrame = connectFrame(requestContextExec);
+  let activeRunResponse: NodeHttp.ServerResponse | undefined;
+  let forceBackgroundSent = false;
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -4220,9 +4323,37 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
           return;
+        case "/aiserver.v1.DashboardService/GetTeamReposOrEmptyIfNotInTeam":
+        case "/aiserver.v1.DashboardService/GetTeamAdminSettingsOrEmptyIfNotInTeam":
+          response.setHeader("content-type", "application/proto");
+          response.end();
+          return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
-          response.write(runFrame);
+          activeRunResponse = response;
+          if (adoptShell.current !== undefined) {
+            const shellArgs = Buffer.concat([
+              protoField(1, Buffer.from(adoptShell.current.command)),
+              protoField(2, Buffer.from(adoptShell.current.cwd)),
+              protoVarintField(3, 30_000),
+              protoField(4, Buffer.from("tc-adopt")),
+              protoVarintField(12, 1),
+              protoVarintField(13, 2),
+              protoVarintField(14, 15_000),
+              protoField(21, Buffer.from(adoptShell.current.conversationId)),
+            ]);
+            const shellExec = protoField(
+              2,
+              Buffer.concat([
+                protoVarintField(1, 1),
+                protoField(15, Buffer.from("shell-adopt")),
+                protoField(14, shellArgs),
+              ]),
+            );
+            response.write(connectFrame(shellExec));
+          } else {
+            response.write(runFrame);
+          }
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
@@ -4238,6 +4369,34 @@ const fakeCursorBackend = Effect.gen(function* () {
                     commitAttributionMessage: protoGet(context, 26)?.toString(),
                     prAttributionMessage: protoGet(context, 27)?.toString(),
                   }),
+            );
+          }
+          if (
+            !forceBackgroundSent &&
+            adoptShell.current !== undefined &&
+            protoPath(clientMessage, [2, 14, 1]) !== undefined &&
+            activeRunResponse !== undefined
+          ) {
+            forceBackgroundSent = true;
+            const forceBgExec = protoField(
+              2,
+              Buffer.concat([
+                protoVarintField(1, 2),
+                protoField(15, Buffer.from("force-bg")),
+                protoField(30, protoField(1, Buffer.from("tc-adopt"))),
+              ]),
+            );
+            activeRunResponse.write(connectFrame(forceBgExec));
+          }
+          const backgrounded = protoPath(clientMessage, [2, 14, 7]);
+          if (backgrounded !== undefined) {
+            const shellId = protoGetVarint(backgrounded, 1);
+            const reason = protoGetVarint(backgrounded, 6);
+            Deferred.doneUnsafe(
+              shellBackgrounded,
+              shellId === undefined
+                ? Effect.die(new Error("ShellStreamBackgrounded carried no shell_id"))
+                : Effect.succeed({ shellId, reason }),
             );
           }
           response.setHeader("content-type", "application/proto");
@@ -4260,7 +4419,7 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
-  return { requestContext, models };
+  return { requestContext, shellBackgrounded, adoptShell, models };
 });
 
 function protoVarint(value: number): Buffer {
@@ -4271,6 +4430,10 @@ function protoVarint(value: number): Buffer {
   }
   bytes.push(value);
   return Buffer.from(bytes);
+}
+
+function protoVarintField(fieldNumber: number, value: number): Buffer {
+  return Buffer.concat([protoVarint((fieldNumber << 3) | 0), protoVarint(value)]);
 }
 
 function protoField(fieldNumber: number, value: Buffer = Buffer.alloc(0)): Buffer {
@@ -4302,6 +4465,37 @@ function protoGet(message: Buffer, fieldNumber: number): Buffer | undefined {
     } else {
       const length = readVarint();
       if (Math.floor(key / 8) === fieldNumber) return message.subarray(offset, offset + length);
+      offset += length;
+    }
+  }
+  return undefined;
+}
+
+function protoGetVarint(message: Buffer, fieldNumber: number): number | undefined {
+  let offset = 0;
+  const readVarint = () => {
+    let value = 0;
+    let shift = 0;
+    let byte: number;
+    do {
+      byte = message[offset++] ?? 0;
+      value += (byte & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (byte & 0x80);
+    return value;
+  };
+  while (offset < message.length) {
+    const key = readVarint();
+    const wireType = key & 7;
+    if (wireType === 0) {
+      const value = readVarint();
+      if (Math.floor(key / 8) === fieldNumber) return value;
+    } else if (wireType === 1) {
+      offset += 8;
+    } else if (wireType === 5) {
+      offset += 4;
+    } else {
+      const length = readVarint();
       offset += length;
     }
   }
