@@ -129,6 +129,8 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
   const tooltip = page.getByText("Project path");
   await expect.element(tooltip).toBeVisible();
   const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  // toBeVisible passes during the fade-in; a scroll then would fade out from near zero opacity.
+  await vi.waitFor(() => expect(getComputedStyle(popup).opacity).toBe("1"));
   const opened = popup.getBoundingClientRect().top;
 
   // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.

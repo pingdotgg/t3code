@@ -1064,6 +1064,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         <PullRequestResolvedThreadRow
           key={`${detail.url}:thread:${item.id}:${itemMatchesLink(item) ? linked?.count : 0}`}
           defaultOpen={itemMatchesLink(item)}
+          openKey={`${commentEditing.viewKey}:${item.kind}:${item.id}`}
           path={item.thread.path}
           line={item.thread.line}
           outdated={item.thread.isOutdated}

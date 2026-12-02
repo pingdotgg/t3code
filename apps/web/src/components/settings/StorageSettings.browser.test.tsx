@@ -210,6 +210,7 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await userEvent.fill(daysInput(screen), "30");
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+  await expect.element(daysInput(screen)).toHaveFocus();
   await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
 });
 

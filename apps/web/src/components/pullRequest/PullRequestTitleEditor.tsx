@@ -39,7 +39,7 @@ export function PullRequestTitleEditor({
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
-  const cancelTitle = () => {
+  const closeTitleEditor = () => {
     flushSync(() => onValueChange(null));
     editButtonRef.current?.focus({ preventScroll: true });
   };
@@ -48,12 +48,12 @@ export function PullRequestTitleEditor({
     const title = next.trim();
     if (!canWriteSourceControl || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
-      onValueChange(null);
+      closeTitleEditor();
       return;
     }
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
-    onValueChange(null);
+    closeTitleEditor();
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
@@ -91,7 +91,17 @@ export function PullRequestTitleEditor({
     );
   }
   return (
-    <div className="space-y-2">
+    <div
+      className="space-y-2"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        closeTitleEditor();
+      }}
+    >
       <Input
         autoFocus
         size="sm"
@@ -111,15 +121,11 @@ export function PullRequestTitleEditor({
           if (event.key === "Enter") {
             event.preventDefault();
             void saveTitle(titleDraft);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            cancelTitle();
           }
         }}
       />
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={titleSaving} onClick={cancelTitle}>
+        <Button size="xs" variant="ghost" disabled={titleSaving} onClick={closeTitleEditor}>
           <T>Cancel</T>
         </Button>
         <Button
