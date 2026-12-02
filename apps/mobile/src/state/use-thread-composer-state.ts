@@ -91,6 +91,7 @@ import {
 } from "./composer-attachment-uploads";
 import {
   appendComposerDraftAttachments,
+  beginPendingBeforeDispatch,
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
@@ -835,15 +836,29 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    const releasePendingBeforeDispatch =
+      beforeDispatch === undefined ? null : beginPendingBeforeDispatch();
     if (beforeDispatch !== undefined) {
-      const response = await beforeDispatch(
-        text,
-        attachments.length > 0 || draft.context !== undefined,
-      );
-      if (!response) return null;
+      let response: boolean | "responded";
+      try {
+        response = await beforeDispatch(
+          text,
+          attachments.length > 0 || draft.context !== undefined,
+        );
+      } catch (error) {
+        releasePendingBeforeDispatch?.();
+        throw error;
+      }
+      if (!response) {
+        releasePendingBeforeDispatch?.();
+        return null;
+      }
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
-      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
+      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) {
+        releasePendingBeforeDispatch?.();
+        return null;
+      }
       const current = getComposerDraftSnapshot(threadKey);
       if (
         current.text !== draft.text ||
@@ -853,10 +868,13 @@ export function useThreadComposerState(input: {
         current.interactionMode !== draft.interactionMode ||
         current.attachments.length !== attachments.length ||
         current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
+      ) {
+        releasePendingBeforeDispatch?.();
         return null;
+      }
       if (response === "responded") {
         clearComposerDraftContent(threadKey);
+        releasePendingBeforeDispatch?.();
         return null;
       }
     }
@@ -911,6 +929,7 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
+    releasePendingBeforeDispatch?.();
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(

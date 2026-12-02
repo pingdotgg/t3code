@@ -616,6 +616,21 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
+const pendingBeforeDispatchSends = new Set<Promise<void>>();
+
+export function beginPendingBeforeDispatch(): () => void {
+  const pending = Promise.withResolvers<void>();
+  pendingBeforeDispatchSends.add(pending.promise);
+  return () => {
+    if (pendingBeforeDispatchSends.delete(pending.promise)) pending.resolve();
+  };
+}
+
+export async function waitForPendingBeforeDispatch(): Promise<void> {
+  while (pendingBeforeDispatchSends.size > 0) {
+    await Promise.all([...pendingBeforeDispatchSends]);
+  }
+}
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
@@ -1208,6 +1223,7 @@ export async function archiveCloudComposerDrafts(
   environmentIds: ReadonlySet<EnvironmentId>,
   knownEnvironmentIds: Iterable<EnvironmentId>,
 ): Promise<void> {
+  await waitForPendingBeforeDispatch();
   await waitForComposerDraftsLoaded();
   if (!(await threadOutboxManager.load()))
     throw new Error(m(msg("Could not preserve queued messages.")));

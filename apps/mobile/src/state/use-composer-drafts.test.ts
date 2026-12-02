@@ -194,6 +194,7 @@ import {
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
+  beginPendingBeforeDispatch,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
@@ -1667,6 +1668,40 @@ describe("mobile composer drafts", () => {
       decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).cloudDrafts
         .signedOut["account-a"]?.drafts["environment-1:thread-1"],
     ).toEqual(DRAFT);
+  });
+
+  it("waits for a pending beforeDispatch send before archiving the outbox", async () => {
+    const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => load.mockRestore());
+    await waitForComposerDraftsLoaded();
+    const environmentId = EnvironmentId.make("environment-pending-send");
+    const queued = {
+      environmentId,
+      threadId: ThreadId.make("thread-pending-send"),
+      messageId: MessageId.make("message-pending-send"),
+      commandId: CommandId.make("command-pending-send"),
+      text: "Pending send",
+      attachments: [],
+      createdAt: "2026-08-31T12:00:00.000Z",
+    };
+    const release = beginPendingBeforeDispatch();
+    onTestFinished(release);
+    const archive = archiveCloudComposerDrafts("account-pending-send", new Set([environmentId]), [
+      environmentId,
+    ]);
+    let settled = false;
+    void archive.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { queued: [queued] });
+    release();
+    await archive;
+    expect(
+      appAtomRegistry.get(composerCloudDraftsAtom).signedOut["account-pending-send"]
+        ?.queuedMessages,
+    ).toEqual([queued]);
   });
 
   it.each(["file", "image"] as const)(
