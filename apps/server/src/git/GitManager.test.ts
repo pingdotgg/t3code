@@ -4771,6 +4771,48 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("opens no request for another branch when the checkout moves during the push", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["switch", "-c", "feature/other"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Other work"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/other"]);
+      yield* runGit(repoDir, ["switch", "-c", "feature/started", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/started"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Started work"]);
+      const startedTip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const gate = {
+        // The push's own status read, after it learned which branch is checked out.
+        matches: (args: ReadonlyArray<string>) =>
+          args.join(" ") === "rev-list --left-right --count HEAD...@{upstream}",
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const { manager, providerCalls } = yield* makeManager({ gitSpawnGate: gate });
+
+      const action = yield* Effect.forkChild(
+        runStackedAction(manager, { cwd: repoDir, action: "create_pr" }).pipe(Effect.flip),
+      );
+      yield* Deferred.await(gate.reached);
+      yield* runGit(repoDir, ["switch", "feature/other"]);
+      yield* Deferred.succeed(gate.release, undefined);
+      const error = yield* Fiber.join(action);
+
+      expect(error.message).toContain(`feature/started is no longer checked out at ${repoDir}.`);
+      expect(
+        (yield* runGit(remoteDir, ["--git-dir=.", "rev-parse", "feature/started"])).stdout.trim(),
+      ).toBe(startedTip);
+      expect(providerCalls.map((call) => call.operation)).not.toContain("createChangeRequest");
+      expect(providerCalls).not.toContainEqual(
+        expect.objectContaining({ headSelector: "feature/other" }),
+      );
+    }),
+  );
+
   it.effect("finishes a pushed commit when the final status read fails", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

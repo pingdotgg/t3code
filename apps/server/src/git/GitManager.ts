@@ -4576,7 +4576,14 @@ export const make = Effect.gen(function* () {
               })
               .pipe(
                 Effect.tap(() => Ref.set(currentPhase, Option.some("push"))),
-                Effect.flatMap(() => pushCurrentBranch(input.cwd, currentBranch, stepBranch)),
+                Effect.flatMap(() =>
+                  pushCurrentBranch(
+                    input.cwd,
+                    currentBranch,
+                    // The request is opened for the pushed branch, so push it by name.
+                    stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
+                  ),
+                ),
               )
           : { status: "skipped_not_requested" as const };
 
