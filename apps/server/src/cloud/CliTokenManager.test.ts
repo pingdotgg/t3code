@@ -215,6 +215,54 @@ it.effect(
     }),
 );
 
+it.effect("a clear during a refresh is not undone by the refreshed credential", () =>
+  Effect.gen(function* () {
+    const requestStarted = yield* Deferred.make<void>();
+    const releaseRequest = yield* Deferred.make<void>();
+    let stored = Option.some(expiredStoredToken);
+    const httpClient = HttpClient.make((request) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(requestStarted, undefined);
+        yield* Deferred.await(releaseRequest);
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            access_token: "rotated-access",
+            refresh_token: "rotated-refresh",
+            expires_in: 3600,
+            token_type: "bearer",
+          }),
+        );
+      }),
+    );
+    const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+      get: () => Effect.sync(() => stored),
+      set: (_name, value) =>
+        Effect.sync(() => {
+          stored = Option.some(new Uint8Array(value));
+        }),
+      remove: () =>
+        Effect.sync(() => {
+          stored = Option.none();
+        }),
+    });
+
+    yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
+      yield* Deferred.await(requestStarted);
+      const clear = yield* manager.clear.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(releaseRequest, undefined);
+      yield* Fiber.join(refresh);
+      yield* Fiber.join(clear);
+      assert.isTrue(Option.isNone(stored), "refresh resurrected a cleared credential");
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
+      provideRefreshManager(httpClient, secrets),
+    );
+  }),
+);
+
 it.effect.each([
   { status: 400, code: "invalid_grant", requiresLogin: true, diagnostic: true },
   { status: 403, code: "private-provider-secret", requiresLogin: true, diagnostic: false },
