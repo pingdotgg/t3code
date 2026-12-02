@@ -110,5 +110,7 @@ it("closes when its trigger scrolls out of the scroll container", async () => {
   await vi.waitFor(() => expect(page.getByRole("listbox").elements()).toHaveLength(1));
   page.getByTestId("scroller").element().scrollTop = 400;
 
-  await vi.waitFor(() => expect(page.getByRole("listbox").elements()).toHaveLength(0));
+  await vi.waitFor(() =>
+    expect(page.getByRole("listbox", { includeHidden: true }).elements()).toHaveLength(0),
+  );
 });
