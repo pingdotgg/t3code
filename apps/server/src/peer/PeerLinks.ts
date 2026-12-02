@@ -12,6 +12,7 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -251,6 +252,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const linkLocks = yield* KeyedLock.make<EnvironmentId>();
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -517,7 +519,7 @@ const make = Effect.gen(function* () {
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
-    const { primary, peer, origins } =
+    const discovered =
       input.expectedEnvironmentId === undefined
         ? yield* answeringAt(urls)
         : yield* answeringAs(
@@ -525,6 +527,17 @@ const make = Effect.gen(function* () {
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
+    return yield* linkLocks.withLock(
+      discovered.peer.environmentId,
+      Effect.gen(() => linkDiscovered(input, keepLinked, discovered)),
+    );
+  });
+
+  function* linkDiscovered(
+    input: PeerLinkCreateInput,
+    keepLinked: boolean,
+    { primary, peer, origins }: Effect.Success<ReturnType<typeof answeringAt>>,
+  ) {
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
     const current =
@@ -607,7 +620,7 @@ const make = Effect.gen(function* () {
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
     }
     return { link: linked, alreadyLinked: false };
-  });
+  }
 
   const link: PeerLinks["Service"]["link"] = (input) =>
     linkWith(input, false).pipe(Effect.map((result) => result.link));
