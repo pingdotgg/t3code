@@ -267,7 +267,11 @@ export function AssistantCitationChip({
     const onBox = commentPopupRef.current?.contains(event.target) ?? false;
     const composer = chipRef.current ? closestThreadContextDropTarget(chipRef.current) : null;
     const drag = event instanceof DragEvent ? event : null;
-    if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) return;
+    if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) {
+      // Text dragged into the box stays there, so the press that started the drag closes nothing.
+      closeOnReleaseRef.current = false;
+      return;
+    }
     if (!closeComment()) {
       if (onBox || composer?.contains(event.target)) {
         event.preventDefault();

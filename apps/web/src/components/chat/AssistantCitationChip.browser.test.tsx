@@ -99,6 +99,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { ignoresComposerDrag } from "./composerEventScope";
+import { COMPOSER_MENTION_DRAG_TYPE } from "./composerMentionDrag";
 import {
   dropThreadContext,
   threadContextDropTargetProps,
@@ -447,8 +448,7 @@ describe("citation comment drops", () => {
     expect(textarea()).not.toBeNull();
   });
 
-  it("saves the comment before handing a dropped file to its composer", async () => {
-    using _source = setup();
+  async function mountDropComposer() {
     const events: Array<string> = [];
     const onSave = vi.fn((comment: string) => {
       events.push(`save ${comment}`);
@@ -460,8 +460,12 @@ describe("citation comment drops", () => {
         <div
           {...threadContextDropTargetProps()}
           onDrop={(event) => {
+            const dropped =
+              event.dataTransfer.files[0]?.name ??
+              event.dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE);
+            if (!dropped) return;
             event.preventDefault();
-            events.push(`drop ${event.dataTransfer.files[0]?.name}`);
+            events.push(`drop ${dropped}`);
           }}
         >
           <AssistantCitationChip
@@ -471,19 +475,98 @@ describe("citation comment drops", () => {
         </div>
       );
     }
-    await using _screen = await render(<Composer />);
+    const screen = await render(
+      <>
+        <Composer />
+        <button type="button">Outside</button>
+      </>,
+    );
+    return { screen, events };
+  }
+
+  function dropOnBox(fill: (dataTransfer: DataTransfer) => void) {
+    const dataTransfer = new DataTransfer();
+    fill(dataTransfer);
+    const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer });
+    textarea()!.dispatchEvent(drop);
+    return drop;
+  }
+
+  // A native drag cancels the press's pointer stream and ends with dragend instead of pointerup.
+  async function startNativeDrag() {
+    await pressOutside();
+    await act(async () => {
+      window.dispatchEvent(new PointerEvent("pointercancel", { isPrimary: true }));
+    });
+  }
+
+  async function endNativeDrag() {
+    await act(async () => {
+      window.dispatchEvent(new DragEvent("dragend"));
+    });
+  }
+
+  it("saves the comment before handing a dropped file to its composer", async () => {
+    using _source = setup();
+    const { screen, events } = await mountDropComposer();
+    await using _screen = screen;
     await typeComment("compare with");
 
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
     await act(async () => {
-      textarea()!.dispatchEvent(
-        new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
-      );
+      dropOnBox((data) => data.items.add(new File(["notes"], "notes.txt", { type: "text/plain" })));
     });
 
     expect(events).toEqual(["save compare with", "drop notes.txt"]);
     await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("hands a file-tree drag dropped on the box to its composer once", async () => {
+    using _source = setup();
+    const { screen, events } = await mountDropComposer();
+    await using _screen = screen;
+    await typeComment("compare with");
+
+    await startNativeDrag();
+    expect(textarea(), "comment box during the drag").not.toBeNull();
+    await act(async () => {
+      dropOnBox((data) => data.setData(COMPOSER_MENTION_DRAG_TYPE, "README.md"));
+    });
+    await endNativeDrag();
+
+    expect(events).toEqual(["save compare with", "drop README.md"]);
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("saves and closes when a held drag ends without a drop", async () => {
+    using _source = setup();
+    const { screen, events } = await mountDropComposer();
+    await using _screen = screen;
+    await typeComment("compare with");
+
+    await startNativeDrag();
+    expect(textarea(), "comment box during the drag").not.toBeNull();
+    await endNativeDrag();
+
+    expect(events).toEqual(["save compare with"]);
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("keeps the box open for text dragged into it from the page", async () => {
+    using _source = setup();
+    const { screen, events } = await mountDropComposer();
+    await using _screen = screen;
+    await typeComment("compare with");
+
+    await startNativeDrag();
+    let drop: DragEvent | undefined;
+    await act(async () => {
+      drop = dropOnBox((data) => data.setData("text/plain", "quoted words"));
+    });
+    await endNativeDrag();
+
+    expect(drop?.defaultPrevented).toBe(false);
+    expect(events).toEqual([]);
+    expect(textarea()).not.toBeNull();
   });
 
   it("saves on release when Escape cancels a held drag", async () => {

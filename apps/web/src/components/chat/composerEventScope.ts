@@ -47,11 +47,14 @@ export const composerDropLayerProps = {
   "data-chat-composer-drop-layer": "true",
 } as const;
 
-export function ignoresComposerDrag(target: EventTarget | null): boolean {
+export function isInsideComposerDropLayer(target: EventTarget | null): boolean {
   return (
-    isInsideRestingComposerControlScope(target) &&
-    !(target instanceof Element && target.closest('[data-chat-composer-drop-layer="true"]'))
+    target instanceof Element && target.closest('[data-chat-composer-drop-layer="true"]') !== null
   );
+}
+
+export function ignoresComposerDrag(target: EventTarget | null): boolean {
+  return isInsideRestingComposerControlScope(target) && !isInsideComposerDropLayer(target);
 }
 
 export function isInsideRestingComposerControlScope(target: EventTarget | null): boolean {
