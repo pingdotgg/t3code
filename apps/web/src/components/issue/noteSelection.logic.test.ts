@@ -7,7 +7,11 @@ import {
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { DraftId } from "~/composerDraftStore";
+import {
+  addComposerDraftNoteContexts,
+  type DraftId,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import type { NoteChipRef } from "~/lib/noteContext";
 
 import {
@@ -162,6 +166,38 @@ describe("startThreadWithNotes", () => {
       lines.map((line) => collectComposerContextReferences(line).map(({ label }) => label)),
     ).toEqual([["Alpha"], ["Beta"], ["Gamma"]]);
     expect(addNotes).toHaveBeenCalledWith(draftId, [a, b, c]);
+  });
+
+  it("leaves a draft with one chip and one checklist line per note, each chip placed once", async () => {
+    const target = "draft-chips" as DraftId;
+    const store = useComposerDraftStore.getState();
+    const placed: string[] = [];
+    store.setContextInsertionHandler(target, (references) => {
+      placed.push(...references.map(({ label }) => label));
+      return true;
+    });
+
+    const outcome = await startThreadWithNotes({
+      notes: [a, b],
+      projectRef,
+      newThread: async (_ref, { prompt }) => {
+        useComposerDraftStore.getState().setPrompt(target, prompt);
+        return { draftId: target };
+      },
+      addNotes: (draftId, notes) => addComposerDraftNoteContexts(draftId, notes),
+    });
+    store.setContextInsertionHandler(target, null);
+
+    expect(outcome).toEqual({ status: "started" });
+    expect(placed).toEqual([]);
+    const draft = useComposerDraftStore.getState().draftsByThreadKey[target];
+    expect(draft?.noteContexts.map(({ key }) => key)).toEqual([a.key, b.key]);
+    const lines = draft?.prompt.split("\n") ?? [];
+    expect(lines).toHaveLength(2);
+    expect(lines.map((line) => line.startsWith("- [ ] "))).toEqual([true, true]);
+    expect(
+      lines.map((line) => collectComposerContextReferences(line).map(({ label }) => label)),
+    ).toEqual([["Alpha"], ["Beta"]]);
   });
 
   it("attaches nothing and reports a failure when the draft cannot be opened", async () => {

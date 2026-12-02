@@ -79,6 +79,7 @@ import {
 } from "./lib/terminalContext";
 import {
   appendInlineContextReference,
+  collectInlineContextIds,
   type ComposerContextReference,
   ensureInlineContextReferences,
   formatInlineContextReference,
@@ -4550,10 +4551,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
           if (incoming.length === 0) return;
           const references = incoming.map(noteContextReference);
+          const referenced = new Set(
+            collectInlineContextIds(get().draftsByThreadKey[threadKey]?.prompt ?? ""),
+          );
+          const unreferenced = references.filter(({ contextId }) => !referenced.has(contextId));
           const placedAtCaret =
+            unreferenced.length > 0 &&
             options?.appendReference !== false &&
             options?.insertAtCaret !== false &&
-            (contextInsertionHandlers.get(threadKey)?.(references) ?? false);
+            (contextInsertionHandlers.get(threadKey)?.(unreferenced) ?? false);
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const known = new Set(existing.noteContexts.map(noteContextId));
