@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -1065,7 +1066,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       environmentId: thread.environmentId,
       input: { threadId: thread.id },
     });
-    if (result._tag === "Failure") {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         resolveMessage(msg("Could not mark thread unread")),
         resolveMessage(msg("The thread could not be marked unread. Try again.")),
