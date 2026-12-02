@@ -1,5 +1,6 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { dispatchMenuAction, registerCommands, registerMenuAction } from "./dispatcher";
 
@@ -128,6 +129,39 @@ describe("command dispatcher", () => {
 
     expect(command).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("lets unmodified Enter and Space activate a focused confirmation button without running app shortcuts", async () => {
+    const command = vi.fn();
+    const onClick = vi.fn();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.addEventListener("click", onClick);
+    dialog.append(cancel);
+    document.body.append(dialog);
+    using stack = new DisposableStack();
+    stack.defer(() => dialog.remove());
+    stack.defer(
+      registerCommands(
+        { "commandPalette.toggle": command },
+        {
+          keybindings: () =>
+            bindings([
+              ["enter", "commandPalette.toggle"],
+              [" ", "commandPalette.toggle"],
+            ]),
+        },
+      ),
+    );
+    cancel.focus();
+
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(" ");
+
+    expect(command).not.toHaveBeenCalled();
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it("skips capture scopes for keydowns inside a keybinding recorder", () => {

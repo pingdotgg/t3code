@@ -42,7 +42,12 @@ describe("splitMarkdownBlocks", () => {
     "- one\n- two\n\n- loose three\n\n  continued\n\nAfter the list.",
     "1. first\n\n2. second\n\nText\n\n3) restarted",
     "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nafter\n\n~~~\nx\n\n~~~~\n\ny\n~~~\n\nend",
+    "```\nbody\n```\u00a0\n\nafter\n```",
+    "alpha\n\u00a0\nbeta",
     "> quote\n\n> another quote\n\n> [!NOTE]\n> alert",
+    "See [ref].\n\n> [ref]: https://example.com",
+    "See [multi line].\n\n[multi\nline]: https://example.com",
+    "See [a\\]b].\n\n[a\\]b]: https://example.com",
     "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter the table.",
     "para\n\n    indented code\n\nnext",
     "Setext\n===\n\nnext\n---\n\n- [ ] task\n- [x] done",
@@ -51,6 +56,7 @@ describe("splitMarkdownBlocks", () => {
     "```a``` is inline.\n\nprose\n\n```\none\n\ntwo\n```\n\nafter",
     "Intro\n\n\ufeff★ Insight ───\nThe note\n───",
     "intro\n\n★ Insight ─────\nfirst\n\n```\n─────\n```\n\n- point\n─────\n\nafter\n\n`★ Insight ─────`\nsecond\n`─────`\n\nend",
+    "\\[\nx\n\ny\n\\]",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -85,6 +91,7 @@ describe("splitMarkdownBlocks", () => {
     "<details>\n\nbody\n\n</details>",
     ":::note\n\ncontent\n\n:::",
     "$$\na\n\nb\n$$",
+    "\\[\na\n\nb\n\\]",
     "a\r\n\r\nb",
   ])("keeps text with document-wide syntax whole: %j", (text) => {
     expect(splitMarkdownBlocks(text)).toBeNull();
