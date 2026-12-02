@@ -1,5 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointScopeId, CommandId, GitCommandError, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  GitCommandError,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -96,7 +104,9 @@ const makeWorker = (
         finalization,
         Layer.mock(ProviderSessions.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderTurnControl.ProviderTurnControlServiceV2)({}),
-        Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({}),
+        Layer.mock(CheckpointRollback.CheckpointRollbackServiceV2)({
+          execute: () => Effect.sync(() => calls.push("rollback")).pipe(Effect.asVoid),
+        }),
         Layer.mock(RuntimeRequests.RuntimeRequestServiceV2)({}),
         Layer.mock(ThreadTitles.ThreadTitleRegenerationService)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -167,6 +177,44 @@ it.effect("keeps a next turn started during capture behind that capture", () => 
       yield* Deferred.succeed(releaseCapture, undefined);
       assert.equal(yield* Fiber.join(draining), 2);
       assert.deepEqual(calls, ["capture", "refresh", "start"]);
+    }).pipe(Effect.provide(makeWorker(calls, capture)));
+  });
+});
+
+// "Edit from here" with "Revert and keep changes" waits for a slow capture to finish.
+it.effect("runs a conversation-only rollback without waiting for a running capture", () => {
+  const calls: string[] = [];
+  const rollbackEffect = {
+    id: "effect:finalization-queue:rollback",
+    commandId: CommandId.make("command:finalization-queue:rollback"),
+    threadId,
+    request: {
+      type: "provider-thread.rollback" as const,
+      restoreFiles: false,
+      providerThreadId: ProviderThreadId.make("provider-thread:finalization-queue"),
+      checkpointId: CheckpointId.make("checkpoint:finalization-queue"),
+      scopeId,
+    },
+  };
+  return Effect.gen(function* () {
+    const captureStarted = yield* Deferred.make<void>();
+    const releaseCapture = yield* Deferred.make<void>();
+    const capture = Deferred.succeed(captureStarted, undefined).pipe(
+      Effect.andThen(Deferred.await(releaseCapture)),
+    );
+    return yield* Effect.gen(function* () {
+      const queue = yield* EffectOutbox.EffectOutboxV2;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* queue.enqueue([captureEffect]);
+      const draining = yield* Effect.forkChild(effectWorker.drain(2));
+      yield* Deferred.await(captureStarted);
+
+      yield* queue.enqueue([rollbackEffect]);
+      const claimed = yield* queue.claimNext({ workerId: "second-slot" });
+      assert.isTrue(Option.isSome(claimed), "the rollback waited behind the running capture");
+
+      yield* Deferred.succeed(releaseCapture, undefined);
+      yield* Fiber.interrupt(draining);
     }).pipe(Effect.provide(makeWorker(calls, capture)));
   });
 });
