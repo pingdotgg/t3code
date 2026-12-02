@@ -12993,6 +12993,135 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  // After a server restart the adapter has not seen the child's spawn; the parent's next
+  // followup_task only says it "interacted" with the child.
+  it.effect("answers an MCP approval from a native child resumed after a restart", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-child-mcp-approval-after-restart",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId: RESUME_NATIVE_THREAD,
+              nativeTurnId: RESUME_NATIVE_TURN,
+              prompt: RESUME_PROMPT,
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: RESUME_NATIVE_THREAD,
+                  turnId: RESUME_NATIVE_TURN,
+                  completedAtMs: 1782622441000,
+                  item: {
+                    type: "subAgentActivity",
+                    id: "call-followup",
+                    kind: "interacted",
+                    agentThreadId: RESUME_CHILD_THREAD,
+                    agentPath: "/root/journey_search",
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/started",
+                params: {
+                  threadId: RESUME_CHILD_THREAD,
+                  turn: makeCodexReplayTurn({ id: RESUME_CHILD_TURN_2, status: "inProgress" }),
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: RESUME_NATIVE_THREAD,
+                  turnId: RESUME_NATIVE_TURN,
+                  item: {
+                    type: "agentMessage",
+                    id: "marker",
+                    text: "CHILD_STARTED_MARKER",
+                    phase: "commentary",
+                    memoryCitation: null,
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 0,
+                method: "mcpServer/elicitation/request",
+                params: {
+                  threadId: RESUME_CHILD_THREAD,
+                  turnId: RESUME_CHILD_TURN_2,
+                  serverName: "journey",
+                  mode: "form",
+                  message: 'Allow the journey MCP server to run tool "search_assets"?',
+                  requestedSchema: { type: "object", properties: {} },
+                  _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "search_assets" },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { id: 0, result: { action: "accept", content: {} } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: RESUME_NATIVE_THREAD,
+                  turn: makeCodexReplayTurn({ id: RESUME_NATIVE_TURN, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-child-mcp-after-restart"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" && event.message.text === "CHILD_STARTED_MARKER",
+        ),
+      );
+      // Without a registered child turn, the child's MCP approval is cancelled
+      // ("user cancelled MCP tool call") instead of being answered.
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === RESUME_CHILD_TURN_2,
+        ),
+        "the resumed child's turn is registered",
+      );
+      yield* harness.firstTerminal;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("preserves a subagent result across a trailing empty final and resume", () =>
     Effect.gen(function* () {
       const harness = yield* makeCodexReplayHarness(resumeSubagentTranscript);
