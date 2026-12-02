@@ -194,7 +194,7 @@ describe("IssueDetailPanel", () => {
     expect(state.openLink).toHaveBeenCalledWith(commentUrl, { event: expect.anything() });
   });
 
-  it("cancelling the title edit returns focus to Edit title without closing the right panel sheet", async () => {
+  it("Escape cancels the title edit without closing the right panel sheet", async () => {
     setComments([]);
     const onCloseSheet = vi.fn();
     await using _screen = await render(
