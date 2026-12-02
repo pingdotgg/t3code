@@ -118,6 +118,8 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
     ]),
     stdin: "without-script-file",
   },
@@ -154,6 +156,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-e"),
     valueOptions: new Set(["-l", "-s"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   pwsh: {
     language: "powershell",

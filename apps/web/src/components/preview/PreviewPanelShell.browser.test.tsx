@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render, type Screen } from "../../../test/render";
+import stylesheet from "~/index.css?inline";
+import { act, render, type Screen, stubGlobal } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
 
 function Workspace(props: { open: boolean; present?: boolean; children?: ReactNode }) {
@@ -218,5 +219,57 @@ describe("PreviewPanelShell focus", () => {
     await screen.rerender(<Workspace open={false} />);
 
     await expect.element(screen.getByRole("button", { name: "Toggle right panel" })).toHaveFocus();
+  });
+});
+
+describe("PreviewPanelShell resize", () => {
+  it("resizes the clipped content without changing the width property on its descendants", async () => {
+    const storageKey = "test:preview-panel-live-width";
+    const styles = document.createElement("style");
+    styles.textContent = stylesheet;
+    document.head.append(styles);
+    const panel = (open: boolean) => (
+      <div style={{ width: 1000 }}>
+        <PreviewPanelShell
+          mode="inline"
+          defaultWidth={400}
+          widthStorageKey={storageKey}
+          open={open}
+        >
+          <div role="region" aria-label="Panel content" />
+        </PreviewPanelShell>
+      </div>
+    );
+    try {
+      using _width = stubGlobal("innerWidth", 1000);
+      await using screen = await render(panel(true));
+      const handle = screen.getByRole("separator").element();
+      const host = handle.parentElement!;
+      const content = screen.getByRole("region", { name: "Panel content" }).element();
+      const inheritedWidth = () => getComputedStyle(content).getPropertyValue("--resizable-width");
+      const before = inheritedWidth();
+      const pointer = { bubbles: true, pointerId: 1, button: 0 };
+      // Synthetic events have no active browser pointer to capture.
+      using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+      await act(() => {
+        handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 500 }));
+        handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: 460 }));
+      });
+
+      await vi.waitFor(() => {
+        expect(host.getBoundingClientRect().width).toBe(440);
+        expect(content.getBoundingClientRect().width).toBe(439);
+      });
+      expect(inheritedWidth()).toBe(before);
+
+      await act(() => {
+        handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 460 }));
+      });
+      await screen.rerender(panel(false));
+      expect(content.getBoundingClientRect().width).toBe(439);
+    } finally {
+      styles.remove();
+      localStorage.removeItem(storageKey);
+    }
   });
 });
