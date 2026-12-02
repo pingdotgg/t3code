@@ -5875,5 +5875,21 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "5965b96c7e7ec5f9": "Mover para projeto…",
+  "ed0f68363d6a650e": "Caminho da pasta",
+  "33210107fb348111": "Alterar pasta do projeto",
+  "9de38077fe1024bc": "Escolher uma pasta de trabalho",
+  "f7739980ddc64032": "Usar pasta",
+  "0a0d49b37a1127f8": "Pasta de trabalho ausente",
+  "7a74461ddd09dff0": "Escolher pasta",
+  "f5aa29a99a170d33": "Continuar sem projeto",
+  "805fe7f0b74a8bb7": "Verificar novamente",
+  "ceec5143069d7e60": "Mover conversa para projeto",
+  "e947446ecadc4354": "Não foi possível alterar o espaço de trabalho.",
+  "24b1927fc2e8a7a9": "Mover conversa",
+  "0ee67c40e79362f8": "Pasta de trabalho ausente",
+  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
+  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
+  "6837963e9a802a65": "Pasta atual"
 }

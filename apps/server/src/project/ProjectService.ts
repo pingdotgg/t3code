@@ -60,6 +60,7 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly expectedMissingWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   /** Added to, and removed by path from, the list the project has when the update commits. */
@@ -667,6 +668,18 @@ export const make = Effect.gen(function* () {
         command,
         Effect.fnUntraced(function* (current) {
           if (current === undefined || current.deletedAt !== null) return command;
+          if (input.expectedMissingWorkspaceRoot !== undefined) {
+            const rootIsDirectory = yield* fileSystem.stat(current.workspaceRoot).pipe(
+              Effect.map((stat) => stat.type === "Directory"),
+              Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+            );
+            if (current.workspaceRoot !== input.expectedMissingWorkspaceRoot || rootIsDirectory) {
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: "The project directory is available. Reopen the thread and try again.",
+              });
+            }
+          }
           const root = command.workspaceRoot ?? current.workspaceRoot;
           // Moving the project's folder re-checks the folders it keeps tracking.
           const untracked = new Set(

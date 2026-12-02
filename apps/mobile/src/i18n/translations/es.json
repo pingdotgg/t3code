@@ -5875,5 +5875,21 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "5965b96c7e7ec5f9": "Mover a un proyecto…",
+  "ed0f68363d6a650e": "Ruta de la carpeta",
+  "33210107fb348111": "Cambiar la carpeta del proyecto",
+  "9de38077fe1024bc": "Elegir una carpeta de trabajo",
+  "f7739980ddc64032": "Usar esta carpeta",
+  "0a0d49b37a1127f8": "Falta la carpeta de trabajo",
+  "7a74461ddd09dff0": "Elegir carpeta",
+  "f5aa29a99a170d33": "Continuar sin proyecto",
+  "805fe7f0b74a8bb7": "Volver a comprobar",
+  "ceec5143069d7e60": "Mover el hilo a un proyecto",
+  "e947446ecadc4354": "No se pudo cambiar el espacio de trabajo.",
+  "24b1927fc2e8a7a9": "Mover hilo",
+  "0ee67c40e79362f8": "Falta la carpeta de trabajo",
+  "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
+  "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
+  "6837963e9a802a65": "Carpeta actual"
 }

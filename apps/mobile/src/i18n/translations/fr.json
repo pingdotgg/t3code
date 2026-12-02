@@ -5875,5 +5875,21 @@
   "f8cfb0a4af931a49": "Favoris",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "5965b96c7e7ec5f9": "Déplacer vers un projet…",
+  "ed0f68363d6a650e": "Chemin du dossier",
+  "33210107fb348111": "Changer le dossier du projet",
+  "9de38077fe1024bc": "Choisir un dossier de travail",
+  "f7739980ddc64032": "Utiliser ce dossier",
+  "0a0d49b37a1127f8": "Dossier de travail introuvable",
+  "7a74461ddd09dff0": "Choisir un dossier",
+  "f5aa29a99a170d33": "Continuer sans projet",
+  "805fe7f0b74a8bb7": "Vérifier à nouveau",
+  "ceec5143069d7e60": "Déplacer la conversation vers un projet",
+  "e947446ecadc4354": "Impossible de changer l’espace de travail.",
+  "24b1927fc2e8a7a9": "Déplacer la conversation",
+  "0ee67c40e79362f8": "Dossier de travail introuvable",
+  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
+  "6837963e9a802a65": "Dossier actuel"
 }

@@ -5883,5 +5883,21 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "5965b96c7e7ec5f9": "Move to project…",
+  "ed0f68363d6a650e": "Folder path",
+  "33210107fb348111": "Change project folder",
+  "9de38077fe1024bc": "Choose a workspace folder",
+  "f7739980ddc64032": "Use folder",
+  "0a0d49b37a1127f8": "Workspace folder missing",
+  "7a74461ddd09dff0": "Choose folder",
+  "f5aa29a99a170d33": "Continue without project",
+  "805fe7f0b74a8bb7": "Check again",
+  "ceec5143069d7e60": "Move thread to project",
+  "e947446ecadc4354": "Could not change the workspace.",
+  "24b1927fc2e8a7a9": "Move thread",
+  "0ee67c40e79362f8": "Workspace folder missing",
+  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
+  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
+  "6837963e9a802a65": "Current folder"
 }

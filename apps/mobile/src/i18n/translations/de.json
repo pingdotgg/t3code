@@ -5881,5 +5881,21 @@
   "f8cfb0a4af931a49": "Favoriten",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "5965b96c7e7ec5f9": "In ein Projekt verschieben…",
+  "ed0f68363d6a650e": "Ordnerpfad",
+  "33210107fb348111": "Projektordner ändern",
+  "9de38077fe1024bc": "Arbeitsordner auswählen",
+  "f7739980ddc64032": "Ordner verwenden",
+  "0a0d49b37a1127f8": "Arbeitsordner fehlt",
+  "7a74461ddd09dff0": "Ordner auswählen",
+  "f5aa29a99a170d33": "Ohne Projekt fortfahren",
+  "805fe7f0b74a8bb7": "Erneut prüfen",
+  "ceec5143069d7e60": "Thread in ein Projekt verschieben",
+  "e947446ecadc4354": "Der Arbeitsordner konnte nicht geändert werden.",
+  "24b1927fc2e8a7a9": "Thread verschieben",
+  "0ee67c40e79362f8": "Arbeitsordner fehlt",
+  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
+  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
+  "6837963e9a802a65": "Aktueller Ordner"
 }

@@ -5883,5 +5883,21 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "5965b96c7e7ec5f9": "Przenieś do projektu…",
+  "ed0f68363d6a650e": "Ścieżka folderu",
+  "33210107fb348111": "Zmień folder projektu",
+  "9de38077fe1024bc": "Wybierz folder roboczy",
+  "f7739980ddc64032": "Użyj folderu",
+  "0a0d49b37a1127f8": "Brak folderu roboczego",
+  "7a74461ddd09dff0": "Wybierz folder",
+  "f5aa29a99a170d33": "Kontynuuj bez projektu",
+  "805fe7f0b74a8bb7": "Sprawdź ponownie",
+  "ceec5143069d7e60": "Przenieś wątek do projektu",
+  "e947446ecadc4354": "Nie udało się zmienić obszaru roboczego.",
+  "24b1927fc2e8a7a9": "Przenieś wątek",
+  "0ee67c40e79362f8": "Brak folderu roboczego",
+  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
+  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
+  "6837963e9a802a65": "Bieżący folder"
 }
