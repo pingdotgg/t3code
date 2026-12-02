@@ -4,6 +4,8 @@ import { copySorted } from "@t3tools/shared/Array";
 
 import { isActiveSubagentStatus, isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
@@ -92,6 +94,7 @@ export function deriveThreadTurnSubagents(
 
 export function resolveSubagentPillSegment(
   turn: ThreadTurnSubagents | null,
+  resolve: M = mFallback,
 ): SubagentPillSegment | null {
   if (turn === null) return null;
   // Finished agents stay reachable until a later turn replaces them; workflows always stay reachable.
@@ -107,11 +110,27 @@ export function resolveSubagentPillSegment(
   if (turn.liveCount > 0) {
     return {
       label: `${turn.liveCount}/${total}`,
-      accessibilityLabel: `${turn.liveCount} of ${total} agents working`,
+      accessibilityLabel: resolve(
+        msg`${plural(
+          { total },
+          {
+            one: part`${{ live: turn.liveCount }} of ${{ total }} agent working`,
+            other: part`${{ live: turn.liveCount }} of ${{ total }} agents working`,
+          },
+        )}`,
+      ),
     };
   }
   return {
-    label: `${turn.settledCount} done`,
-    accessibilityLabel: `${turn.settledCount} ${turn.settledCount === 1 ? "agent" : "agents"} done`,
+    label: resolve(msg`${{ count: turn.settledCount }} done`),
+    accessibilityLabel: resolve(
+      msg`${plural(
+        { count: turn.settledCount },
+        {
+          one: part`${{ count: turn.settledCount }} agent done`,
+          other: part`${{ count: turn.settledCount }} agents done`,
+        },
+      )}`,
+    ),
   };
 }
