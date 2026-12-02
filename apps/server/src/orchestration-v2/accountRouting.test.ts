@@ -218,6 +218,19 @@ describe("routeSelection", () => {
     ).toBe("claudeAgent");
   });
 
+  it("moves a low thread only to an account with clearly more room, so it does not flap", () => {
+    expect(
+      route("claudeAgent", [weekly("claudeAgent", 96), weekly("claude_work", 93)], {
+        current: "claudeAgent",
+      }),
+    ).toBe("claudeAgent");
+    expect(
+      route("claudeAgent", [weekly("claudeAgent", 96), weekly("claude_work", 89)], {
+        current: "claudeAgent",
+      }),
+    ).toBe("claude_work");
+  });
+
   it("moves a spent thread to a low account rather than leave it on the spent one", () => {
     expect(
       route("claudeAgent", [provider("claudeAgent", 100), weekly("claude_work", 98)], {

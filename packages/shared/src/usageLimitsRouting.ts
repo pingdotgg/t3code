@@ -237,6 +237,22 @@ export function isAccountLow(
   );
 }
 
+/**
+ * A chat leaves a low account only for one with at least this much room, so the account it moves to
+ * is not low again after a turn or two and the chat does not move every turn.
+ */
+const MOVE_TARGET_ROOM_PERCENT = 2 * LOW_ROOM_PERCENT;
+
+/** Whether an account is known to have clearly more room than a low one, enough to move a chat to. */
+export function hasRoomToMoveTo(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): boolean {
+  const headroom = accountHeadroom(driver, limits, now);
+  return headroom !== null && headroom.remainingPercent >= MOVE_TARGET_ROOM_PERCENT;
+}
+
 /** Known room first, then unknown, then known to be spent: a spent account fails its first turn. */
 const headroomTier = (headroom: AccountHeadroom | null) =>
   headroom === null ? 1 : headroom.remainingPercent > 0 ? 0 : 2;

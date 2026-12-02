@@ -5,6 +5,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
@@ -142,6 +143,27 @@ export function resolveMessageDispatchIntent(
   return turns !== undefined && !turns.supportsActiveSteering && providerSwitchWaitsForTurn(turns)
     ? { type: "queue_after_active" }
     : mode;
+}
+
+/**
+ * Whether a steer or restart reaches its run after the turn it meant to join ended, so it starts a
+ * new turn instead. The client may still show the turn running while its completion is projected.
+ * `turn` is the target's latest provider turn for its active attempt.
+ */
+export function steerArrivesTooLate(
+  mode: "steer_active" | "restart_active",
+  target: OrchestrationV2Run | undefined,
+  turn: Pick<OrchestrationV2ProviderTurn, "status"> | undefined,
+): boolean {
+  return (
+    target !== undefined &&
+    (target.status === "completed" ||
+      (mode === "restart_active" && !isActiveRun(target)) ||
+      ((target.status === "running" || target.status === "waiting") &&
+        turn !== undefined &&
+        (turn.status === "completed" ||
+          (mode === "restart_active" && turn.status !== "pending" && turn.status !== "running"))))
+  );
 }
 
 /** A run that still owns the thread's provider turn. */

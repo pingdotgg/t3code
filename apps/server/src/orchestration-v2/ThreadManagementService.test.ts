@@ -380,6 +380,15 @@ it.effect("moves a wake that names no account off the thread's spent account", (
                     model: "m",
                   },
                 },
+                runs: [
+                  { id: "run:active", status: "running", activeAttemptId: "a1", rootNodeId: "n1" },
+                  { id: "run:failed", status: "failed", activeAttemptId: "a2", rootNodeId: "n2" },
+                  { id: "run:ending", status: "running", activeAttemptId: "a3", rootNodeId: "n3" },
+                ],
+                providerTurns: [
+                  { nodeId: "n1", runAttemptId: "a1", ordinal: 1, status: "running" },
+                  { nodeId: "n3", runAttemptId: "a3", ordinal: 1, status: "completed" },
+                ],
               }) as unknown as OrchestrationV2ThreadProjection,
           ),
         dispatch: (command) =>
@@ -433,6 +442,13 @@ it.effect("moves a wake that names no account off the thread's spent account", (
     yield* threads.dispatch(
       wake("spent-steer", { type: "steer_active", targetRunId: RunId.make("run:active") }),
     );
+    // The orchestrator starts these as new turns: the run failed, or its turn already ended.
+    yield* threads.dispatch(
+      wake("spent-restart", { type: "restart_active", targetRunId: RunId.make("run:failed") }),
+    );
+    yield* threads.dispatch(
+      wake("late-steer", { type: "steer_active", targetRunId: RunId.make("run:ending") }),
+    );
     threadAccount = "claude_busy";
     yield* threads.dispatch(wake("room-queued", { type: "queue_after_active" }));
 
@@ -440,7 +456,7 @@ it.effect("moves a wake that names no account off the thread's spent account", (
       dispatched.map((command) =>
         "modelSelection" in command ? (command.modelSelection?.instanceId ?? null) : null,
       ),
-    ).toEqual(["claude_room", "claude_room", null, null]);
+    ).toEqual(["claude_room", "claude_room", null, "claude_room", "claude_room", null]);
   }).pipe(Effect.provide(layerTest));
 });
 

@@ -11,6 +11,7 @@ import {
   type AccountLoad,
   accountKey,
   hasKnownRoom,
+  hasRoomToMoveTo,
   isAccountLow,
   isAccountSpent,
   rankAccounts,
@@ -50,7 +51,8 @@ type RoutingInput = AccountRequest & {
 /**
  * The selection a chat runs with when this host picks the account, ranked by `rankAccounts`. A
  * thread keeps its account until it is spent (readings or `spentUntil`), then moves to one with room;
- * or until it is low (`isAccountLow`), then moves only to one that is not, before a turn fails on it.
+ * or until it is low (`isAccountLow`), then moves only to one with clearly more room
+ * (`hasRoomToMoveTo`), before a turn fails on it.
  */
 export function routeSelection(input: RoutingInput): ModelSelection {
   if (!input.settings.autoPickProviderAccounts) return input.selection;
@@ -120,14 +122,14 @@ function routeWithinDriver(
   // An API key reports no usage but has room unless a usage-limit failure marked it spent.
   const canTake = (limits: ServerProvider["usageLimits"]) =>
     hasKnownRoom(driver, limits, input.now) || limits?.unavailable?.reason === "unsupported";
-  // A spent account moves to any account with room; a low one only to one that is not low too.
+  // A spent account moves to any account with room; a low one only to one with clearly more room.
   if (current !== undefined)
     return pick(
       (
-        ranked.find(
-          (account) =>
-            canTake(account.usageLimits) &&
-            (currentSpent || !isAccountLow(driver, account.usageLimits, input.now)),
+        ranked.find((account) =>
+          currentSpent
+            ? canTake(account.usageLimits)
+            : hasRoomToMoveTo(driver, account.usageLimits, input.now),
         ) ?? current
       ).instanceId,
     );
