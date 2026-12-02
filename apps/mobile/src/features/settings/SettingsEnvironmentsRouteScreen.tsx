@@ -93,11 +93,11 @@ export function SettingsEnvironmentsRouteScreen() {
 
   return (
     <SettingsScreen
-      title={gt("Environments")}
+      title={gt`Environments`}
       refresh={
         relaySession
           ? {
-              accessibilityLabel: gt("Refresh cloud environments"),
+              accessibilityLabel: gt`Refresh cloud environments`,
               disabled: isRefreshingCloud,
               onPress: () => void refreshCloudEnvironments(),
             }
@@ -105,7 +105,7 @@ export function SettingsEnvironmentsRouteScreen() {
       }
       actions={[
         {
-          accessibilityLabel: gt("Add environment"),
+          accessibilityLabel: gt`Add environment`,
           icon: "plus",
           tintColor: headerIconColor,
           onPress: () => navigation.navigate("SettingsEnvironmentNew"),
