@@ -338,6 +338,15 @@ describe("mobile task permissions", () => {
     expect(state.draft.text).toBe("Edited locally");
   });
 
+  it("keeps the draft and blocks messages and commands while the workspace is missing", async () => {
+    state.grantedEnvironments.add("secondary");
+    const composer = useThreadComposerState({ ...NO_SIDE_CHATS, workspaceMissing: true });
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(await composer.onSendCommand("/goal clear")).toBeNull();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
   it("keeps an armed fresh session for the message after an approval redirect", async () => {
     state.grantedEnvironments.add("secondary");
     state.freshPending = true;
