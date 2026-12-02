@@ -7341,105 +7341,121 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("fails a stalled 429 provider retry as a usage limit and stops the Codex turn", () =>
-    Effect.gen(function* () {
-      const scenario = "codex-provider-retry-stall";
-      const nativeThreadId = `native-${scenario}-thread`;
-      const nativeTurnId = `native-${scenario}-turn`;
-      const retryNotice = (attempt: number) => ({
-        type: "emit_inbound" as const,
-        label: `error/retry-${attempt}`,
-        frame: {
-          method: "error",
-          params: {
-            threadId: nativeThreadId,
-            turnId: nativeTurnId,
-            willRetry: true,
-            error: {
-              message: `Reconnecting... ${attempt}/5`,
-              additionalDetails: "exceeded retry limit, last status: 429 Too Many Requests",
-              codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
-            },
-          },
-        },
-      });
-      const transcript = makeCodexReplayTranscript({
-        scenario,
-        entries: [
-          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
-          retryNotice(1),
-          // A later notice in the same retry window must not push the deadline back.
-          { ...retryNotice(2), afterMs: 5 * 60 * 1000 },
-          {
-            type: "expect_outbound",
-            label: "turn/interrupt",
-            frame: {
-              id: 4,
-              method: "turn/interrupt",
-              params: { threadId: nativeThreadId, turnId: nativeTurnId },
-            },
-          },
-          { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
-          {
-            type: "emit_inbound",
-            label: "turn/completed",
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "interrupted" }),
+  it.effect.each(["429", "misalignment"] as const)(
+    "fails a stalled provider retry and stops the Codex turn (%s)",
+    (source) =>
+      Effect.gen(function* () {
+        const scenario = `codex-provider-retry-stall-${source}`;
+        const detailedExplanation = "Synthetic public explanation.";
+        const nativeThreadId = `native-${scenario}-thread`;
+        const nativeTurnId = `native-${scenario}-turn`;
+        const retryNotice = (attempt: number) => ({
+          type: "emit_inbound" as const,
+          label: `error/retry-${attempt}`,
+          frame: {
+            method: "error",
+            params: {
+              threadId: nativeThreadId,
+              turnId: nativeTurnId,
+              willRetry: true,
+              error: {
+                message: `Reconnecting... ${attempt}/5`,
+                additionalDetails:
+                  source === "429"
+                    ? "exceeded retry limit, last status: 429 Too Many Requests"
+                    : "Synthetic generic safety-stop reason.",
+                codexErrorInfo:
+                  source === "429"
+                    ? { responseStreamDisconnected: { httpStatusCode: 429 } }
+                    : "misalignmentPolicyViolation",
+                ...(source === "429" ? {} : { misalignment: { detailedExplanation } }),
               },
             },
           },
-        ],
-      });
-      const retryShown = yield* Deferred.make<void>();
-      const interruptSent = yield* Deferred.make<void>();
-      const harness = yield* makeCodexReplayHarness(
-        transcript,
-        (event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "error"
-            ? Deferred.succeed(retryShown, undefined)
-            : Effect.void,
-        (method) =>
-          method === "turn/interrupt" ? Deferred.succeed(interruptSent, undefined) : Effect.void,
-      );
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          text: "Continue.",
-          attemptId: RunAttemptId.make(`attempt-${scenario}`),
-        }),
-      );
-      yield* Deferred.await(retryShown);
-      yield* TestClock.adjust("9 minutes");
-      assert.isEmpty(harness.terminalEvents());
-      yield* TestClock.adjust("1 minute");
-      yield* harness.firstTerminal;
-      yield* Deferred.await(interruptSent);
-      const terminal = harness.terminalEvents()[0];
-      assert.equal(terminal?.status, "failed");
-      if (terminal?.status !== "failed") return;
-      assert.equal(terminal.failure.class, "usage_limit");
-      assert.equal(terminal.failure.code, "responseStreamDisconnected");
-      assert.equal(
-        terminal.failure.message,
-        "exceeded retry limit, last status: 429 Too Many Requests",
-      );
-      assert.equal(terminal.retry?.attempt, 2);
-      assert.equal(terminal.threadDisposition, "reusable");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        });
+        const transcript = makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
+            retryNotice(1),
+            // A later notice in the same retry window must not push the deadline back.
+            { ...retryNotice(2), afterMs: 5 * 60 * 1000 },
+            {
+              type: "expect_outbound",
+              label: "turn/interrupt",
+              frame: {
+                id: 4,
+                method: "turn/interrupt",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId },
+              },
+            },
+            { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "interrupted" }),
+                },
+              },
+            },
+          ],
+        });
+        const retryShown = yield* Deferred.make<void>();
+        const interruptSent = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "error"
+              ? Deferred.succeed(retryShown, undefined)
+              : Effect.void,
+          (method) =>
+            method === "turn/interrupt" ? Deferred.succeed(interruptSent, undefined) : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            text: "Continue.",
+            attemptId: RunAttemptId.make(`attempt-${scenario}`),
+          }),
+        );
+        yield* Deferred.await(retryShown);
+        yield* TestClock.adjust("9 minutes");
+        assert.isEmpty(harness.terminalEvents());
+        yield* TestClock.adjust("1 minute");
+        yield* harness.firstTerminal;
+        yield* Deferred.await(interruptSent);
+        const terminal = harness.terminalEvents()[0];
+        assert.equal(terminal?.status, "failed");
+        if (terminal?.status !== "failed") return;
+        assert.equal(terminal.failure.class, source === "429" ? "usage_limit" : "provider_error");
+        assert.equal(
+          terminal.failure.code,
+          source === "429" ? "responseStreamDisconnected" : "misalignmentPolicyViolation",
+        );
+        assert.equal(terminal.failure.retryable, false);
+        assert.equal(
+          terminal.failure.message,
+          source === "429"
+            ? "exceeded retry limit, last status: 429 Too Many Requests"
+            : detailedExplanation,
+        );
+        assert.equal(terminal.retry?.attempt, 2);
+        assert.equal(terminal.threadDisposition, "reusable");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each(["completed", "interrupted"] as const)(
@@ -11346,6 +11362,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "completion clears retryability",
     "different completion code",
     "missing completion code",
+    "missing completion error",
     "long explanation",
   ] as const)(
     "shows the misalignment explanation when Codex stops a turn for safety (%s)",
@@ -11425,29 +11442,31 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     turn: {
                       ...makeCodexReplayTurn({ id: nativeTurnId, status: "failed" }),
                       error:
-                        source === "notification followed by different completion message" ||
-                        source === "completion changes retryability" ||
-                        source === "completion clears retryability"
-                          ? {
-                              ...error,
-                              message:
-                                source === "completion changes retryability"
-                                  ? "Content Too Large"
-                                  : "The safety review stopped this turn.",
-                              misalignment: null,
-                            }
-                          : source === "new completion explanation"
+                        source === "missing completion error"
+                          ? null
+                          : source === "notification followed by different completion message" ||
+                              source === "completion changes retryability" ||
+                              source === "completion clears retryability"
                             ? {
                                 ...error,
-                                misalignment: {
-                                  detailedExplanation: "Updated completion explanation.",
-                                },
+                                message:
+                                  source === "completion changes retryability"
+                                    ? "Content Too Large"
+                                    : "The safety review stopped this turn.",
+                                misalignment: null,
                               }
-                            : source === "different completion code"
-                              ? { ...error, codexErrorInfo: "other", misalignment: null }
-                              : source === "missing completion code"
-                                ? { ...error, codexErrorInfo: null, misalignment: null }
-                                : error,
+                            : source === "new completion explanation"
+                              ? {
+                                  ...error,
+                                  misalignment: {
+                                    detailedExplanation: "Updated completion explanation.",
+                                  },
+                                }
+                              : source === "different completion code"
+                                ? { ...error, codexErrorInfo: "other", misalignment: null }
+                                : source === "missing completion code"
+                                  ? { ...error, codexErrorInfo: null, misalignment: null }
+                                  : error,
                     },
                   },
                 },
@@ -11471,8 +11490,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           const expectedMessage =
             source === "empty explanation" ||
             source === "missing explanation" ||
-            source === "different completion code" ||
-            source === "missing completion code"
+            source === "different completion code"
               ? message
               : source === "new completion explanation"
                 ? "Updated completion explanation."

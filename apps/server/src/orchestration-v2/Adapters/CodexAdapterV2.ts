@@ -7142,21 +7142,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              let failure =
+              const previousFailureMatches =
                 previousFailure !== undefined &&
                 (input.failureMessage === undefined ||
                   input.failureMessage === previousFailure.nativeMessage) &&
                 (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
-                (!completionHasClass || previousFailure.failure.class === failureClass)
-                  ? previousFailure.failure
-                  : withCodexManagedFailure(
-                      makeProviderFailure({
-                        message: input.failureMessage,
-                        code: failureCode,
-                        class: failureClass,
-                      }),
-                      input.failureMessage,
-                    );
+                (!completionHasClass || previousFailure.failure.class === failureClass);
+              let failure = previousFailureMatches
+                ? previousFailure.failure
+                : withCodexManagedFailure(
+                    makeProviderFailure({
+                      message: input.failureMessage,
+                      code: failureCode,
+                      class: failureClass,
+                    }),
+                    input.failureMessage,
+                  );
               const retry = input.providerRetry;
               const notification = input.context.latestProviderFailure;
               // Codex 0.164 reports an exhausted stream error as `other` with the same details.
@@ -7203,9 +7204,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       }
                     : failure,
                   input.failureExplanation?.trim() ||
+                    (previousFailureMatches ||
                     (failureCode === "misalignmentPolicyViolation" &&
-                    failureCode === previousFailure?.nativeCode
-                      ? previousFailure.misalignmentExplanation
+                      failureCode === previousFailure?.nativeCode)
+                      ? previousFailure?.misalignmentExplanation
                       : undefined),
                 ),
                 ...(input.providerRetry === undefined
@@ -7939,6 +7941,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 failure: {
                   nativeMessage: state.nativeMessage,
                   nativeCode: state.nativeCode,
+                  ...(state.misalignmentExplanation === undefined
+                    ? {}
+                    : { misalignmentExplanation: state.misalignmentExplanation }),
                   failure: {
                     ...state.failure,
                     retryable: false,
