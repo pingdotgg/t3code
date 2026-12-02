@@ -11,9 +11,9 @@ const script = NodePath.resolve(import.meta.dirname, "t3-install.sh");
 const roots: Array<string> = [];
 
 /**
- * A home with a running release, a staged one, the server's database holding `running` runs in
- * flight, and fake systemctl, systemd-run, curl and sleep that log what they are asked. The clock is
- * a file that each sleep advances; a sleep also ends one run while `drains` is set.
+ * A home with a running and a staged release, a database with `running` runs in flight, and logging
+ * fakes of systemctl, systemd-run, curl and sleep; each sleep advances the clock file. Marker files
+ * in the home steer the fakes, as each test names them.
  */
 function host(input: { running: number; startedMinutesAgo: number; drains: boolean }) {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-host-install-"));
@@ -48,15 +48,32 @@ function host(input: { running: number; startedMinutesAgo: number; drains: boole
       `#!/bin/sh\necho "${name} $*" >> '${calls}'\n${body}\n`,
       { mode: 0o755 },
     );
+  const started = NodePath.join(home, "started");
+  NodeFS.writeFileSync(started, `${now - input.startedMinutesAgo * 60}\n`);
   fake(
     "systemctl",
     `case "$*" in
-  *"show t3code -p ActiveEnterTimestamp --value"*) echo "@${now - input.startedMinutesAgo * 60}" ;;
+  *"show t3code -p ActiveEnterTimestamp --value"*) echo "@$(cat '${started}')" ;;
+  *"start t3code"*) cp '${clock}' '${started}' ;;
   *"is-active --quiet t3-apply-release"*) [ -e '${home}/applier-waiting' ] ;;
 esac`,
   );
-  fake("systemd-run", "");
-  fake("curl", "printf 200");
+  fake(
+    "systemd-run",
+    `[ -e '${home}/systemd-run-refuses' ] || exit 0
+touch '${home}/applier-waiting'
+echo "Failed to start transient service unit: Unit t3-apply-release.service was already loaded" >&2
+exit 1`,
+  );
+  fake(
+    "curl",
+    `if [ -e '${home}/swap-v3-in-probe' ]; then
+  rm '${home}/swap-v3-in-probe'
+  mkdir '${home}/.t3-server.new' && echo runtime-v3 > '${home}/.t3-server.new/RELEASE'
+  sh '${script}' swap runtime-v3 || exit 1
+fi
+printf 200`,
+  );
   const drain = NodePath.join(home, "drain.cjs");
   NodeFS.writeFileSync(
     drain,
@@ -69,7 +86,9 @@ new DatabaseSync(process.argv[2]).exec(
   fake(
     "sleep",
     `echo $(( $(cat '${clock}') + $1 )) > '${clock}'
-${input.drains ? `'${process.execPath}' '${drain}' '${db}' 2>/dev/null` : ""}`,
+${input.drains ? `'${process.execPath}' '${drain}' '${db}' 2>/dev/null` : ""}
+[ -e '${home}/unit-exiting' ] && rm -f '${home}/unit-exiting' '${home}/applier-waiting'
+exit 0`,
   );
 
   const run = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
@@ -77,6 +96,7 @@ ${input.drains ? `'${process.execPath}' '${drain}' '${db}' 2>/dev/null` : ""}`,
       env: {
         ...process.env,
         HOME: home,
+        T3CODE_HOME: NodePath.join(home, ".t3"),
         PATH: `${bin}:${process.env.PATH}`,
         T3_NODE: process.execPath,
         T3_INSTALL_SLEEP: NodePath.join(bin, "sleep"),
@@ -120,11 +140,75 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("t3-install.sh"
   it("a release swapped while a restart waits rides along with it", () => {
     const box = host({ running: 30, startedMinutesAgo: 5, drains: false });
     NodeFS.writeFileSync(NodePath.join(box.home, "applier-waiting"), "");
+    NodeFS.mkdirSync(NodePath.join(box.home, "t3-maint"));
+    NodeFS.writeFileSync(NodePath.join(box.home, "t3-maint/restart-armed"), "");
     const swapped = box.run(["swap", "runtime-v2"]);
 
     expect(swapped.status, swapped.stderr).toBe(0);
     expect(box.callLines().some((line) => line.startsWith("systemd-run"))).toBe(false);
     expect(box.read("t3-maint/deploy.log")).toContain("the waiting restart takes it");
+  });
+
+  it("a release swapped while the restart waits for readiness is applied next", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    NodeFS.writeFileSync(NodePath.join(box.home, "applier-waiting"), "");
+    NodeFS.writeFileSync(NodePath.join(box.home, "swap-v3-in-probe"), "");
+    const applied = box.run(["apply"], { T3_RESTART_SPACING_MIN: "2" });
+
+    expect(applied.status, applied.stderr).toBe(0);
+    const log = box.read("t3-maint/deploy.log");
+    expect(log).toContain("runtime-v3 queued: the waiting restart takes it");
+    expect(log).toContain("runtime-v2 ready");
+    expect(log).toContain("runtime-v3 ready");
+    expect(box.read(".t3-server/RELEASE")).toBe("runtime-v3\n");
+    expect(box.read(".t3-server.prev/RELEASE")).toBe("runtime-v2\n");
+    // The second restart still keeps its spacing from the first.
+    const calls = box.callLines();
+    const stops = calls.flatMap((line, index) =>
+      line === "systemctl --user stop t3code" ? [index] : [],
+    );
+    expect(stops).toHaveLength(2);
+    expect(calls.slice(stops[0], stops[1]).filter((line) => line === "sleep 60")).toHaveLength(2);
+    expect(NodeFS.existsSync(NodePath.join(box.home, "t3-maint/restart-armed"))).toBe(false);
+  });
+
+  it("swap starts a new restart once one that already disarmed has exited", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    NodeFS.writeFileSync(NodePath.join(box.home, "applier-waiting"), "");
+    NodeFS.writeFileSync(NodePath.join(box.home, "unit-exiting"), "");
+    const swapped = box.run(["swap", "runtime-v2"]);
+
+    expect(swapped.status, swapped.stderr).toBe(0);
+    const calls = box.callLines();
+    expect(calls).toContain("sleep 1");
+    expect(calls).toContainEqual(expect.stringMatching(/^systemd-run .*--unit=t3-apply-release/));
+    expect(box.read("t3-maint/deploy.log")).toContain(
+      "runtime-v2 queued for the next quiet restart",
+    );
+  });
+
+  it("a swap that races another to start the restart reports it queued", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    NodeFS.writeFileSync(NodePath.join(box.home, "systemd-run-refuses"), "");
+    const swapped = box.run(["swap", "runtime-v2"]);
+
+    expect(swapped.status, swapped.stderr).toBe(0);
+    expect(box.read("t3-maint/deploy.log")).toContain(
+      "runtime-v2 queued: a restart is already pending",
+    );
+  });
+
+  it("a waiting restart that finds the release already taken exits without a readiness claim", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    NodeFS.rmSync(NodePath.join(box.home, ".t3-server.new"), { recursive: true });
+    const applied = box.run(["apply"]);
+
+    expect(applied.status, applied.stderr).toBe(0);
+    const log = box.read("t3-maint/deploy.log");
+    expect(log).toContain("nothing staged to restart onto");
+    expect(log).not.toContain("ready");
+    expect(box.callLines().some((line) => line.startsWith("curl"))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(box.home, "t3-maint/restart-armed"))).toBe(false);
   });
 
   it("swap refuses a release that was not staged", () => {
@@ -178,5 +262,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("t3-install.sh"
     expect(applied.status, applied.stderr).toBe(0);
     expect(box.callLines().some((line) => line.includes("stop t3code"))).toBe(false);
     expect(box.read("t3-maint/deploy.log")).toContain("nothing staged to restart onto");
+    expect(box.read("t3-maint/deploy.log")).not.toContain("ready");
   });
 });
