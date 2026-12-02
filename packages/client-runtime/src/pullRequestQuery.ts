@@ -158,20 +158,45 @@ export function parsePullRequestQuery(raw: string): {
   };
 }
 
-/** Typed qualifiers outrank the menu's values, but label groups from both apply together. */
+function uniqueBy<T>(values: ReadonlyArray<T>, key: (value: T) => string): T[] {
+  const byKey = new Map<string, T>();
+  for (const value of values) if (!byKey.has(key(value))) byKey.set(key(value), value);
+  return [...byKey.values()];
+}
+
+const labelKey = (name: string) => name.trim().toLowerCase();
+
+/**
+ * Typed qualifiers outrank the menu's values, but label groups from both apply together. Not
+ * capped, so local filtering keeps every group; `boundPullRequestFilters` fits it to a request.
+ */
 export function combinePullRequestFilters(
   menuFilters: PullRequestListFilters,
   typed: PullRequestListFilters,
 ): PullRequestListFilters {
-  const labels = [...(menuFilters.labels ?? []), ...(typed.labels ?? [])];
-  const excludedLabels = [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])];
+  const labels = uniqueBy([...(menuFilters.labels ?? []), ...(typed.labels ?? [])], (group) =>
+    JSON.stringify([...new Set(group.map(labelKey))].sort()),
+  );
+  const excludedLabels = uniqueBy(
+    [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
+    labelKey,
+  );
   return {
     ...menuFilters,
     ...typed,
-    ...(labels.length === 0 ? {} : { labels: labels.slice(0, MAX_QUALIFIER_VALUES) }),
-    ...(excludedLabels.length === 0
-      ? {}
-      : { excludedLabels: excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }),
+    ...(labels.length === 0 ? {} : { labels }),
+    ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
+  };
+}
+
+/** Cuts combined filters to what a list request carries; the client still applies the rest. */
+export function boundPullRequestFilters(filters: PullRequestListFilters): PullRequestListFilters {
+  return {
+    ...filters,
+    ...(filters.labels ? { labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) } : {}),
+    ...(filters.excludedLabels
+      ? { excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
+      : {}),
   };
 }
 
