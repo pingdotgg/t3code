@@ -703,6 +703,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     composerDraftTargetKeyRef.current = composerDraftTargetKey;
   });
+  // An unmounted composer owns no target, so async work it started stops writing to one.
+  useLayoutEffect(
+    () => () => {
+      composerDraftTargetKeyRef.current = "";
+    },
+    [],
+  );
   const questionAttachmentTarget =
     pendingUserInputs[0] && activePendingProgress?.activeQuestion
       ? questionAttachmentDraftId(
