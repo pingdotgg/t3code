@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   buildTraitsTriggerDisplay,

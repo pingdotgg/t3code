@@ -1,5 +1,5 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import antigravityLogo from "./antigravity.png";
 

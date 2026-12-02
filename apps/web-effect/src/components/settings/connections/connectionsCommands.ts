@@ -1,4 +1,4 @@
-import { Command, Component } from "@effect/ui";
+import { Command, Component } from "effect/ui";
 import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
 import {
   EnvironmentId,

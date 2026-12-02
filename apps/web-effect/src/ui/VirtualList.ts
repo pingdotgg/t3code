@@ -1,9 +1,9 @@
-import type { Component } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { Component } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   VirtualList as KitVirtualList,
   VirtualListScrollTarget as KitVirtualListScrollTarget,
-} from "@effect/ui-kit";
+} from "effect/ui/kit";
 
 import { withBaseClass } from "./internal.ts";
 

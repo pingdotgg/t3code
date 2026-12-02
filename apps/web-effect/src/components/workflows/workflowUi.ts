@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { mFallback, msg, ordinal, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {

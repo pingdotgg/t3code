@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Router, Subscription } from "@effect/ui";
-import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Mount, Router, Subscription } from "effect/ui";
+import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   DEFAULT_CLIENT_SETTINGS,

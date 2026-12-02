@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
-import { Progress as KitProgress } from "@effect/ui-kit";
+import type { Html } from "effect/ui/html";
+import { Progress as KitProgress } from "effect/ui/kit";
 
 import { withBaseClass } from "./internal.ts";
 

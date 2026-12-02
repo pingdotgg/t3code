@@ -1,5 +1,5 @@
-import { Component, Query, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, Query, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";

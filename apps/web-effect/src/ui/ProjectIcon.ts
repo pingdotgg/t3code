@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 
 import { FolderCode } from "lucide";

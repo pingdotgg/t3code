@@ -1,5 +1,5 @@
-import { Command, Component, Mount, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";

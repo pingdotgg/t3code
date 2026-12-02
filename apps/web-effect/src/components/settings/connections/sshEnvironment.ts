@@ -1,4 +1,4 @@
-import { Command } from "@effect/ui";
+import { Command } from "effect/ui";
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import {

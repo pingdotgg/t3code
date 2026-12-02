@@ -1,5 +1,5 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

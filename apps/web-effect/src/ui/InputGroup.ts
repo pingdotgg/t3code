@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
-import { Input as KitInput } from "@effect/ui-kit";
+import type { Html } from "effect/ui/html";
+import { Input as KitInput } from "effect/ui/kit";
 
 import { Button as UiButton } from "./Button.ts";
 import type { InputSize } from "./Input.ts";

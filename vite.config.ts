@@ -450,7 +450,7 @@ export default defineConfig({
                 ...RESTRICTED_IMPORT_PATHS,
                 RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
                 {
-                  name: "@effect/ui-kit",
+                  name: "effect/ui/kit",
                   message: "Use the styled primitive from src/ui; only src/ui imports the kit.",
                 },
               ],

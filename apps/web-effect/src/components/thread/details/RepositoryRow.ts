@@ -1,5 +1,5 @@
-import { Subscription } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Subscription } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
 import { VcsStatusResult } from "@t3tools/contracts";

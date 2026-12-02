@@ -1,5 +1,5 @@
-import { Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   workflowReferenceIssue,
   workflowReferenceLabel,

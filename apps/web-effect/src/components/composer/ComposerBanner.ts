@@ -5,8 +5,8 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CircleAlert, Download, Eraser, Gauge, Info, PenLine, RefreshCw, WifiOff, X } from "lucide";

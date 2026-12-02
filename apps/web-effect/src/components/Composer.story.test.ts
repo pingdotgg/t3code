@@ -1,5 +1,5 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Story } from "@effect/ui/testing";
+import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

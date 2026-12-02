@@ -1,4 +1,4 @@
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg, plural, part, part as gtPart } from "gt-i18n";

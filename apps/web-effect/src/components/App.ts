@@ -1,5 +1,5 @@
-import { Command, Component, Router, Subscription } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Router, Subscription } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -253,8 +253,7 @@ export const App = Html.component({
         olderSettled: null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
-        keptThreadViews:
-          $.props.route._tag === "EnvironmentThread" ? [threadKey($.props.route.params)] : [],
+        keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
         notification: null,
         modelOptions: [],
         serverSummary: null,
@@ -321,7 +320,6 @@ export const App = Html.component({
           return $.evolve({ route }).run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
         }
         const active = activeThreadOf($.model, route);
-        const viewKey = active === null ? null : threadKey(active);
         const workspaceDialog = $.model.threadWorkspaceDialog;
         const step = $.evolve({
           route,
@@ -330,12 +328,12 @@ export const App = Html.component({
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
             ? { threadWorkspaceDialog: null }
             : {}),
-          ...(active !== null && viewKey !== null
+          ...(active !== null
             ? {
                 lastActiveThread: active,
                 keptThreadViews: [
-                  viewKey,
-                  ...$.model.keptThreadViews.filter((key) => key !== viewKey),
+                  active,
+                  ...$.model.keptThreadViews.filter((kept) => !sameThreadRef(kept, active)),
                 ].slice(0, KEPT_THREAD_VIEWS),
               }
             : {}),
@@ -382,7 +380,7 @@ export const App = Html.component({
             : {
                 lastActiveThread: aliased,
                 keptThreadViews: (kept) =>
-                  kept.includes(threadKey(aliased)) ? kept : [threadKey(aliased), ...kept],
+                  kept.some((ref) => sameThreadRef(ref, aliased)) ? kept : [aliased, ...kept],
               }),
         });
         // A linked thread opens directly once this client reaches its environment itself.

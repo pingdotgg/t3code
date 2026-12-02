@@ -1,7 +1,7 @@
-import { Query, Router } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Query, Router } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";

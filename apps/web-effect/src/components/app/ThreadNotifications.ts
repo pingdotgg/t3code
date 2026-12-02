@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { ScopedThreadRef } from "@t3tools/contracts";
 import { NotificationMode } from "@t3tools/contracts/settings";

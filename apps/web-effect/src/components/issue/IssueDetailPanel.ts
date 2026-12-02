@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Query, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
+import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import {
   IssueCandidates,
@@ -27,7 +27,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import type { View } from "@effect/ui";
+import type { View } from "effect/ui";
 import {
   ArrowUp,
   Check,

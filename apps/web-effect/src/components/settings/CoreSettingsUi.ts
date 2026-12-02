@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import type { M, Msg as GtMsg } from "gt-i18n";
 

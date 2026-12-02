@@ -1,4 +1,4 @@
-import { Command, Query } from "@effect/ui";
+import { Command, Query } from "effect/ui";
 import { SshDeviceHostConfig, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

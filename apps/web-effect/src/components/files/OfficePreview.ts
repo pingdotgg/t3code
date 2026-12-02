@@ -1,5 +1,5 @@
-import { Mount, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

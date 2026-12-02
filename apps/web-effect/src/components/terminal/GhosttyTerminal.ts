@@ -1,5 +1,5 @@
 import { ContextMenuSource, ThreadId } from "@t3tools/contracts";
-import { Mount, UiSchema } from "@effect/ui";
+import { Mount, UiSchema } from "effect/ui";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";

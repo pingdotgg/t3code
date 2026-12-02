@@ -1,4 +1,4 @@
-import { Command } from "@effect/ui";
+import { Command } from "effect/ui";
 import { EnvironmentId, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { msg } from "gt-i18n";

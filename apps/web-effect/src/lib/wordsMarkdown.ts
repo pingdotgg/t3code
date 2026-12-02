@@ -1,5 +1,5 @@
-import { Command, Component, Mount, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import {
   sourceControlClients,

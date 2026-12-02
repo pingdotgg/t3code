@@ -1,13 +1,13 @@
-import { Router } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { SettingsEvents, SettingsProps, SettingsView } from "./components/SettingsView.ts";
@@ -87,9 +87,9 @@ it.effect("ignores / and Mod+F while a context menu is open", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("archived"));
 
-    yield* play.keydown("document", "/", { modal: true });
+    yield* play.press("/", { modal: true });
     yield* play.expectIgnored();
-    yield* play.keydown("document", "f", { ctrl: true, modal: true });
+    yield* play.press("f", { ctrl: true, modal: true });
     yield* play.expectIgnored();
   }).pipe(Effect.provide(testLayer)),
 );

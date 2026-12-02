@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { feedbackRequestFailureMessage } from "@t3tools/client-runtime/feedback-request";
 import {
   linkRequestAnswerInput,

@@ -1,5 +1,5 @@
-import { Command, Component, Subscription } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Subscription } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { unansweredUsageAccessRequests } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";

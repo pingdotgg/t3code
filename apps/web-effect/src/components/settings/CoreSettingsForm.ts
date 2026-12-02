@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

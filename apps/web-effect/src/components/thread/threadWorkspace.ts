@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {

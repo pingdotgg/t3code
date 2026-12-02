@@ -1,5 +1,5 @@
-import { Command, Component, Router, Subscription, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   EnvironmentId,
   ProviderInstanceId,

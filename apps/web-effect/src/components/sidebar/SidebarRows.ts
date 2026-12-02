@@ -1,6 +1,6 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

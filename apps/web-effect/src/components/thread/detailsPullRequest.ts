@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   EnvironmentId,

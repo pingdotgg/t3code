@@ -1,5 +1,5 @@
-import { Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

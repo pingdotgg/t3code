@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Renderer, Router, Subscription } from "@effect/ui";
-import { Html, HtmlFiles, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Mount, Renderer, Router, Subscription } from "effect/ui";
+import { Html, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";

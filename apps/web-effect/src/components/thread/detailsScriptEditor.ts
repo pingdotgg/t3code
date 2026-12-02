@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { ProjectId, ProjectScript, ProjectScriptIcon, ServerSettings } from "@t3tools/contracts";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Effect from "effect/Effect";

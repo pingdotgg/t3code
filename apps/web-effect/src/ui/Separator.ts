@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
-import { Separator as KitSeparator } from "@effect/ui-kit";
+import type { Html } from "effect/ui/html";
+import { Separator as KitSeparator } from "effect/ui/kit";
 
 import { withBaseClass } from "./internal.ts";
 

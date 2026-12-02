@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 // Draws `lucide` icon nodes (`import { Folder } from "lucide"`), the framework-free package that
 // shares apps/web's lucide-react data. Import icons by name so only the used ones are bundled.

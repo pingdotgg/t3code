@@ -1,7 +1,7 @@
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

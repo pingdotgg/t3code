@@ -1,4 +1,4 @@
-import { Component, Mount } from "@effect/ui";
+import { Component, Mount } from "effect/ui";
 import {
   ClientSettingsSchema,
   type ClientSettings,

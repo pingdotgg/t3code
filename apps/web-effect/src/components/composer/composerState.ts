@@ -11,7 +11,7 @@ import {
   ThreadId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
-import { UiAtom, UiSchema } from "@effect/ui";
+import { UiAtom, UiSchema } from "effect/ui";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 

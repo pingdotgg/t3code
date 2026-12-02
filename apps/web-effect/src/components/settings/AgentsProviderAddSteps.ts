@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { ExternalLink, Plus } from "lucide";
 import { msg, plural, part } from "gt-i18n";

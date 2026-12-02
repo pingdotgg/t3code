@@ -1,6 +1,6 @@
-import { Component, UiSchema } from "@effect/ui";
-import type { View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, UiSchema } from "effect/ui";
+import type { View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";

@@ -1,5 +1,5 @@
-import { Component, Query, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, Query, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { VcsRef } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";

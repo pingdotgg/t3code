@@ -1,4 +1,4 @@
-import { Command, Query } from "@effect/ui";
+import { Command, Query } from "effect/ui";
 import {
   ClientServerSettingsPatch,
   EnvironmentId,

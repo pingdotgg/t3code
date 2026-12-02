@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { Check, ChevronDown, Info } from "lucide";
 import { AsyncResult } from "effect/reactivity";

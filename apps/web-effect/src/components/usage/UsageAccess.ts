@@ -1,5 +1,5 @@
-import { Command } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Command } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";

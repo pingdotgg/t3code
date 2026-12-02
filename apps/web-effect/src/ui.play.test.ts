@@ -1,7 +1,7 @@
-import { Command, UiSchema } from "@effect/ui";
-import { Html, HtmlServer } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Command, UiSchema } from "effect/ui";
+import { Html, HtmlServer } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

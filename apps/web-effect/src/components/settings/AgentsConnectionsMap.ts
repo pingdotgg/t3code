@@ -1,10 +1,10 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { msg, plural, part as gtPart, n } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { AppWindow, CircleQuestionMark, Cloud, Globe, Maximize, Minus, Plus, Search } from "lucide";
 
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
-import { Mount, type View } from "@effect/ui";
+import { Mount, type View } from "effect/ui";
 
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";

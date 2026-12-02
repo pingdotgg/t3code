@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { UiSchema } from "@effect/ui";
+import { UiSchema } from "effect/ui";
 
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 

@@ -1,6 +1,6 @@
 import type { CustomPage } from "@clerk/shared/types";
-import { Command } from "@effect/ui";
-import { BrowserHost } from "@effect/ui/html";
+import { Command } from "effect/ui";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";

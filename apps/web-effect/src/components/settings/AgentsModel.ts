@@ -7,7 +7,7 @@ import {
   ServerSettings,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { Query } from "@effect/ui";
+import { Query } from "effect/ui";
 import * as Schema from "effect/Schema";
 import { mFallback } from "gt-i18n";
 

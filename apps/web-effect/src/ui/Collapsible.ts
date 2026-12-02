@@ -1,6 +1,6 @@
-import type { Component, View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
-import { Collapsible as KitCollapsible, type CollapsibleEvents } from "@effect/ui-kit";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Collapsible as KitCollapsible, type CollapsibleEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
 

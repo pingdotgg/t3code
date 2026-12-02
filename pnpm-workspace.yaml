@@ -52,6 +52,7 @@ catalog:
   "@effect/platform-node-shared": 4.2.0
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
+  "@effect/ui-devtools": 4.2.0
   "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.3.1
   "@legendapp/list": 3.9.0
@@ -359,6 +360,7 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
+  - "@effect/ui-devtools@4.2.0"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
   - "@effect/tsgo-darwin-x64@0.67.1"

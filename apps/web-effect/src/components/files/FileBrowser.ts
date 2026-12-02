@@ -1,5 +1,5 @@
-import { Command, Component, Query, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
+import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Effect from "effect/Effect";

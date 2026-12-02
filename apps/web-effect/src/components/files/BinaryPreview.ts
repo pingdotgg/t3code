@@ -1,5 +1,5 @@
-import { Component, Mount, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 import {

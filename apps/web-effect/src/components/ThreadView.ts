@@ -15,8 +15,8 @@ import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as Clock from "effect/Clock";
@@ -182,6 +182,8 @@ export const ThreadViewProps = Schema.Struct({
   ),
   /** The app's reopen-closed-tab shortcut, handed to the right panel until it says it acted. */
   panelReopenRequest: Schema.optional(Schema.Boolean),
+  /** False while App keeps this view bound but shows another thread. */
+  onScreen: Schema.optional(Schema.Boolean),
 });
 export type ThreadViewProps = typeof ThreadViewProps.Type;
 
@@ -671,25 +673,6 @@ class GuestShareAction extends Command.Service<GuestShareAction>()("t3/GuestShar
     }),
   );
 }
-
-const isShownThread = (threadId: ThreadId) => {
-  const timeline = document.querySelector(`[data-thread-timeline="${CSS.escape(threadId)}"]`);
-  return timeline instanceof HTMLElement && timeline.offsetParent !== null;
-};
-
-/** apps/web OpenInPickerShortcut: the shortcut presses the card's primary Open-in button. */
-const PressOpenFavorite = Command.make(
-  "t3/thread/PressOpenFavorite",
-  { args: { threadId: ThreadId } },
-  ({ threadId }) =>
-    Effect.sync(() => {
-      const view = document
-        .querySelector(`[data-thread-timeline="${CSS.escape(threadId)}"]`)
-        ?.closest("[data-thread-view]");
-      (view ?? document).querySelector<HTMLButtonElement>("[data-open-in-favorite]")?.click();
-      return Component.noop;
-    }),
-);
 
 class SearchThreadFind extends Command.Service<SearchThreadFind>()("t3/thread/SearchThreadFind", {
   args: {
@@ -1261,8 +1244,6 @@ const ThreadViewBase = Html.component({
       OpenedDeferredFold: ($, { anchorIds }) =>
         $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
       ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
-      PressedOpenFavoriteEditor: ($) =>
-        $.run(PressOpenFavorite.make({ threadId: $.props.threadId })),
       HoveredMinimapTurn: ($, { rowId }) =>
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
       SelectedMinimapTurn: ($, { rowId }) =>
@@ -1485,38 +1466,36 @@ const ThreadViewBase = Html.component({
           ),
         ),
       ),
-      // Kept-alive thread views stay mounted off-screen; only the one on screen takes the keys.
-      HtmlSubscription.onDocument("keydown", (press) => {
-        if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-        if (!isShownThread(props.threadId)) return undefined;
-        const command = resolveShortcutCommand(
-          press,
-          model.keybindings === null ? undefined : { keybindings: model.keybindings },
-        );
-        switch (command) {
-          case "threadPanel.toggle":
-            return ThreadViewMessage.ToggledDetailsCard();
-          case "editor.openFavorite":
-            return ThreadViewMessage.PressedOpenFavoriteEditor();
-          // Bindable through the user's keymap, as in apps/web; neither has a default key.
-          case "thread.stop": {
-            // apps/web: an Escape binding first closes an open dialog or menu.
-            if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
-              return undefined;
+      // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
+      props.onScreen !== false &&
+        HtmlSubscription.onDocument("keydown", (press) => {
+          if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+          const command = resolveShortcutCommand(
+            press,
+            model.keybindings === null ? undefined : { keybindings: model.keybindings },
+          );
+          switch (command) {
+            case "threadPanel.toggle":
+              return ThreadViewMessage.ToggledDetailsCard();
+            // Bindable through the user's keymap, as in apps/web; neither has a default key.
+            case "thread.stop": {
+              // apps/web: an Escape binding first closes an open dialog or menu.
+              if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
+                return undefined;
+              }
+              const detail = model.snapshot?.detail ?? null;
+              return detail !== null && isThreadActiveStatus(detail.status)
+                ? ThreadViewMessage.RequestedStopComposer()
+                : undefined;
             }
-            const detail = model.snapshot?.detail ?? null;
-            return detail !== null && isThreadActiveStatus(detail.status)
-              ? ThreadViewMessage.RequestedStopComposer()
-              : undefined;
+            case "thread.regenerateTitle":
+              return document.querySelector(FLOATING_LAYER) !== null
+                ? undefined
+                : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
+            default:
+              return undefined;
           }
-          case "thread.regenerateTitle":
-            return document.querySelector(FLOATING_LAYER) !== null
-              ? undefined
-              : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
-          default:
-            return undefined;
-        }
-      }),
+        }),
       model.snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
         Subscription.make("idle-clock", props.threadId, () =>
           Stream.tick("1 minute").pipe(
@@ -1694,6 +1673,7 @@ const ThreadViewBase = Html.component({
                   belowFind: model.findOpen,
                   branch: h.props.fallbackThread?.branch ?? null,
                   worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+                  keybindings: model.keybindings,
                 },
                 onEmit: (event) => {
                   switch (event._tag) {

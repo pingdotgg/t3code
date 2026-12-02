@@ -1,8 +1,8 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { ToastProvider as KitToastProvider, type ToastItem } from "@effect/ui-kit";
+import { ToastProvider as KitToastProvider, type ToastItem } from "effect/ui/kit";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
 
 import { Button } from "./Button.ts";

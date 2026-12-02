@@ -1,4 +1,4 @@
-import { Mount } from "@effect/ui";
+import { Mount } from "effect/ui";
 import DOMPurify from "dompurify";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

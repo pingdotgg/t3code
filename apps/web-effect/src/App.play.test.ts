@@ -8,9 +8,9 @@ import {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { Router } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -184,7 +184,7 @@ it.effect("switching the language translates the sidebar and command palette", (
 
     yield* play.expect(HtmlLocator.role("button", { name: "Einstellungen" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Settings" })).toBeAbsent();
-    yield* play.keydown("document", "k", { meta: true });
+    yield* play.press("k", { meta: true });
     yield* play.expect(Locator.text("Einstellungen öffnen")).toExist();
 
     yield* settings.updateClientSettings({ language: "en" });
@@ -200,7 +200,7 @@ it.effect("lists installed themes in Change theme and picks a one-appearance the
       customThemes: [{ id: "paper-mint", label: "Paper Mint", appearance: "light", colors: {} }],
     });
 
-    yield* play.keydown("document", "k", { meta: true });
+    yield* play.press("k", { meta: true });
     const search = HtmlLocator.label("Command palette search");
     // Typing past the submenu's name lists its rows inline, as apps/web does.
     yield* play.type(search, "Change theme Paper");
@@ -215,7 +215,7 @@ it.effect("navigates to Settings via Command Palette and toggles theme", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
 
-    yield* play.keydown("document", "k", { meta: true });
+    yield* play.press("k", { meta: true });
     const search = HtmlLocator.label("Command palette search");
     yield* play.expect(search).toExist();
     yield* play.type(search, "Settings");
@@ -248,7 +248,7 @@ it.effect(
       yield* play.expect(Locator.text("Looks super clean!")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
       yield* play.expect(HtmlLocator.role("menuitem", { name: "Review in thread" })).toExist();
-      yield* play.keydown("document", "Escape");
+      yield* play.press("Escape");
 
       // Issues route (master-detail: body + comments + launch issue thread)
       yield* play.click(HtmlLocator.role("button", { name: "Issues" }));
@@ -257,7 +257,7 @@ it.effect(
       yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
 
       // Workflows route (master-detail: steps + click-through to thread)
-      yield* play.keydown("document", "k", { meta: true });
+      yield* play.press("k", { meta: true });
       const search = HtmlLocator.label("Command palette search");
       yield* play.type(search, "Open workflows");
       yield* play.keydown(search, "Enter");
@@ -511,7 +511,7 @@ it.effect("Mod+Shift+O starts a thread in the only project without asking which"
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("button", { name: /Try Effect UI/ })).toExist();
-    yield* play.keydown("document", "o", { meta: true, shift: true });
+    yield* play.press("o", { meta: true, shift: true });
     yield* play.expect(Locator.text("What should we build in")).toExist();
     yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
@@ -537,7 +537,7 @@ it.effect(
       assert.isFalse(panelOpen());
 
       // On the thread both act, and the app forgets each once the view reports it handled.
-      yield* play.keydown("document", "f", { meta: true });
+      yield* play.press("f", { meta: true });
       yield* play.expect(findBox).toExist();
       play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
       yield* play.expect(findBox).toExist();

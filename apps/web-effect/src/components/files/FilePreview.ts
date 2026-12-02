@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Query, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
+import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { DEFAULT_CLIENT_SETTINGS, EDITORS, EditorId, ThreadId } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { binaryPreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";

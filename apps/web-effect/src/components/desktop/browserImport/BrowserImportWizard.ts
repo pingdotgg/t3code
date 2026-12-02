@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import { BrowserImportSource, EnvironmentId } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";

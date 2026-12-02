@@ -1,6 +1,6 @@
-import { Mount, type Component, type View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
-import { Menu as KitMenu, type MenuEvents } from "@effect/ui-kit";
+import { Mount, type Component, type View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Menu as KitMenu, type MenuEvents } from "effect/ui/kit";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

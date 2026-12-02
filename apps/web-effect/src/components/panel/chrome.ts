@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { Button, Toggle, Tooltip, type ButtonSize, type ToggleSize } from "../../ui/index.ts";

@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { Plus, X } from "lucide";
 
 import { Alert, Button, Input, LucideIcon, PlainButton } from "../../ui/index.ts";

@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Query, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

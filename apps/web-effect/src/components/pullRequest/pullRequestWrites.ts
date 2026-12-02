@@ -1,4 +1,4 @@
-import { Command, Component, Query, UiSchema } from "@effect/ui";
+import { Command, Component, Query, UiSchema } from "effect/ui";
 import {
   EnvironmentId,
   ProjectId,

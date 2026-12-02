@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts";
 import {
   formatCount,

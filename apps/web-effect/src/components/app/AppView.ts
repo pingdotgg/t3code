@@ -1,5 +1,5 @@
-import { Component } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Component } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
@@ -28,15 +28,15 @@ import { KeybindingListener, Sidebar } from "../Sidebar.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import { SidebarToggle, sidebarToggleTitle, Tip } from "../sidebar/sidebarVisuals.ts";
 import { AppRoute } from "../../routes.ts";
-import { ThreadView } from "../ThreadView.ts";
+import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
-import { AppMessage, type AppModel, AppProps } from "./appSchema.ts";
+import { AppMessage, type AppModel } from "./appSchema.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
+import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
   activeThreadOf,
   expectedPullRequestHosts,
-  rightPanelKey,
   rightPanelOpen,
   terminalOpenOf,
   threadContextOf,
@@ -182,11 +182,7 @@ export const preloadPages = Effect.promise(() =>
   ),
 );
 
-/** App's `h`, with `keepAlive` for the recent thread views. */
-type AppH = Html.H<AppMessage> &
-  Component.KeepAliveHelpers<AppModel, typeof AppProps.Type, AppMessage, {}, Html.H<AppMessage>>;
-
-export function AppView(h: AppH, model: AppModel) {
+export function AppView(h: Html.H<AppMessage>, model: AppModel) {
   const m = messagesFor(model.locale);
   if (model.authState === "checking") {
     return h.div
@@ -261,19 +257,8 @@ export function AppView(h: AppH, model: AppModel) {
     (overlaid
       ? (model.lastActiveThread ?? (firstThread === undefined ? null : threadRefOf(firstThread)))
       : null);
-  const shownContext = shownThread === null ? null : threadContextOf(model, shownThread);
-  const shownItem = shownContext?.item ?? null;
-  const shownProject = shownContext?.project ?? null;
-  // Until a paged-out thread's own load names its project, nothing borrows another's checkout.
-  const shownResolved = shownItem !== null || shownContext?.unlisted?.status === "ready";
-  const shownTerminalOpen =
-    shownThread !== null && model.terminalOpenByThread[scopedThreadKey(shownThread)] === true;
   const unreachable =
     activeThread !== null && environmentUnreachable(model.environments, activeThread);
-  const shownEnvironment =
-    shownThread === null || shownThread.environmentId === primaryId
-      ? undefined
-      : model.environments.find((env) => env.environmentId === shownThread.environmentId);
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
@@ -286,6 +271,145 @@ export function AppView(h: AppH, model: AppModel) {
           linkedEnvironmentId: hereOr(model.route.params.linkedEnvironmentId, primaryId),
         }
       : null;
+
+  // The shown thread first, then the recent ones App keeps bound.
+  const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
+    ...(shownThread === null || unreachable ? [] : [shownThread]),
+    ...model.keptThreadViews.filter(
+      (ref) => shownThread === null || !sameThreadRef(ref, shownThread),
+    ),
+  ];
+  const threadViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
+    const key = scopedThreadKey(ref);
+    const active = activeThread !== null && sameThreadRef(ref, activeThread);
+    const context = threadContextOf(model, ref);
+    const project = context.project;
+    // Until a paged-out thread's own load names its project, nothing borrows another's checkout.
+    const resolved = context.item !== null || context.unlisted?.status === "ready";
+    const environment =
+      ref.environmentId === primaryId
+        ? undefined
+        : model.environments.find((env) => env.environmentId === ref.environmentId);
+    return {
+      threadId: ref.threadId,
+      environmentId: ref.environmentId,
+      fallbackThread: context.item,
+      projectTitle: project?.title ?? (resolved ? m(msg("No project")) : ""),
+      environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
+      cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
+      ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
+      scripts: project?.scripts,
+      modelOptions: modelOptionsFor(ref.environmentId),
+      diffPanelOpen: activeThread !== null && model.rightPanelOpenByThread[key] === true,
+      ...(active && model.panelReopenRequests[key] === true ? { panelReopenRequest: true } : {}),
+      terminalOpen: model.terminalOpenByThread[key] === true,
+      theme: model.theme,
+      ...(model.threadFindRequest !== null && model.threadFindRequest === key
+        ? { findRequested: true }
+        : {}),
+      ...(model.openFileRequest !== null && model.openFileRequest.threadKey === key
+        ? {
+            openFileRequest: {
+              path: model.openFileRequest.path,
+              line: model.openFileRequest.line,
+              requestId: model.openFileRequest.requestId,
+            },
+          }
+        : {}),
+      ...(model.previewToggleRequest?.threadKey === key
+        ? {
+            previewToggleRequest: {
+              requestId: model.previewToggleRequest.requestId,
+              show: model.previewToggleRequest.show,
+            },
+          }
+        : {}),
+      ...(model.surfaceRequest?.threadKey === key
+        ? {
+            openSurfaceRequest: {
+              kind: model.surfaceRequest.kind,
+              requestId: model.surfaceRequest.requestId,
+            },
+          }
+        : {}),
+    };
+  };
+  const threadViewMessageOf = (ref: ScopedThreadRef, event: ThreadViewEvents) => {
+    const refProject = threadContextOf(model, ref).project;
+    switch (event._tag) {
+      case "RequestedOpenThreadRef":
+        return AppMessage.SelectedThread({ thread: event.thread });
+      case "RequestedCheckoutThread":
+        return AppMessage.RequestedCheckoutThread({
+          project: event.project,
+          branch: event.branch,
+          worktreePath: event.worktreePath,
+          prompt: event.prompt,
+        });
+      case "RequestedLaunchThread": {
+        const proj = projectOf(event.project);
+        const fallbackOpt = model.modelOptions[0];
+        return AppMessage.RequestedLaunchThread({
+          project: event.project,
+          provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
+          model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
+          prompt: event.prompt,
+        });
+      }
+      case "HandledPanelReopen":
+        return AppMessage.HandledPanelReopen();
+      case "HandledFindRequest":
+        return AppMessage.HandledFindRequest();
+      case "HandledOpenFileRequest":
+        return AppMessage.HandledOpenFileRequest();
+      case "RequestedToggleDiffPanel":
+        return AppMessage.RequestedToggleDiffPanel();
+      case "RequestedToggleTerminal":
+        return AppMessage.RequestedToggleTerminal();
+      case "RequestedOpenTerminal":
+        return AppMessage.RequestedOpenTerminal();
+      case "RequestedNewThreadInProject":
+        return AppMessage.RequestedNavigateWorkspace({ target: "new" });
+      case "RequestedNewThreadOnBranch":
+        return AppMessage.RequestedNewThreadOnBranch({
+          project:
+            refProject === null
+              ? null
+              : {
+                  environmentId: refProject.environmentId,
+                  projectId: refProject.id,
+                },
+          branch: event.branch,
+        });
+      case "RequestedDeleteThread":
+        return AppMessage.RequestedDeleteThread({ thread: ref });
+      case "RequestedMoveThreadWorkspace":
+        return AppMessage.RequestedThreadWorkspace({
+          thread: ref,
+          mode: event.mode,
+        });
+      case "RequestedOpenProjectSettings":
+        return AppMessage.RequestedSettingsSection({
+          section: "projects",
+        });
+      // Forks and side chats open in the thread's own environment.
+      case "RequestedOpenThread":
+        return AppMessage.SelectedThread({
+          thread: {
+            environmentId: ref.environmentId,
+            threadId: event.threadId,
+          },
+        });
+      case "CreatedFork":
+        return AppMessage.CreatedFork({
+          source: ref,
+          thread: {
+            environmentId: ref.environmentId,
+            threadId: event.threadId,
+          },
+        });
+    }
+  };
 
   return h.div
     .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
@@ -444,144 +568,18 @@ export function AppView(h: AppH, model: AppModel) {
                   onPress: AppMessage.RequestedSettingsSection({ section: "connections" }),
                 }).children(m(msg("Open Environments"))),
               ),
-          shownThread !== null &&
-            !unreachable &&
-            h.keepAlive(
-              ({ key, model: current }) => current.keptThreadViews.includes(key),
-              (s) =>
-                ThreadView(s, {
-                  key: threadKey(shownThread),
-                  props: {
-                    threadId: shownThread.threadId,
-                    environmentId: shownThread.environmentId,
-                    fallbackThread: shownItem,
-                    projectTitle:
-                      shownProject?.title ?? (shownResolved ? m(msg("No project")) : ""),
-                    environmentLabel:
-                      shownEnvironment?.label ?? model.serverSummary?.environmentLabel,
-                    cwd:
-                      shownProject?.workspaceRoot ??
-                      (shownResolved ? (model.serverSummary?.cwd ?? "") : ""),
-                    ...(shownProject?.faviconPath
-                      ? { projectFaviconPath: shownProject.faviconPath }
-                      : {}),
-                    scripts: shownProject?.scripts,
-                    modelOptions: modelOptionsFor(shownThread.environmentId),
-                    diffPanelOpen: rightPanelOpen(model),
-                    ...(model.panelReopenRequests[rightPanelKey(model) ?? ""] === true
-                      ? { panelReopenRequest: true }
-                      : {}),
-                    terminalOpen: shownTerminalOpen,
-                    theme: model.theme,
-                    ...(model.threadFindRequest !== null &&
-                    model.threadFindRequest === rightPanelKey(model)
-                      ? { findRequested: true }
-                      : {}),
-                    ...(model.openFileRequest !== null &&
-                    model.openFileRequest.threadKey === rightPanelKey(model)
-                      ? {
-                          openFileRequest: {
-                            path: model.openFileRequest.path,
-                            line: model.openFileRequest.line,
-                            requestId: model.openFileRequest.requestId,
-                          },
-                        }
-                      : {}),
-                    ...(model.previewToggleRequest?.threadKey === rightPanelKey(model)
-                      ? {
-                          previewToggleRequest: {
-                            requestId: model.previewToggleRequest.requestId,
-                            show: model.previewToggleRequest.show,
-                          },
-                        }
-                      : {}),
-                    ...(model.surfaceRequest?.threadKey === scopedThreadKey(shownThread)
-                      ? {
-                          openSurfaceRequest: {
-                            kind: model.surfaceRequest.kind,
-                            requestId: model.surfaceRequest.requestId,
-                          },
-                        }
-                      : {}),
-                  },
-                  onEmit: (event) => {
-                    switch (event._tag) {
-                      case "RequestedOpenThreadRef":
-                        return AppMessage.SelectedThread({ thread: event.thread });
-                      case "RequestedCheckoutThread":
-                        return AppMessage.RequestedCheckoutThread({
-                          project: event.project,
-                          branch: event.branch,
-                          worktreePath: event.worktreePath,
-                          prompt: event.prompt,
-                        });
-                      case "RequestedLaunchThread": {
-                        const proj = projectOf(event.project);
-                        const fallbackOpt = model.modelOptions[0];
-                        return AppMessage.RequestedLaunchThread({
-                          project: event.project,
-                          provider:
-                            proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-                          model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-                          prompt: event.prompt,
-                        });
-                      }
-                      case "HandledPanelReopen":
-                        return AppMessage.HandledPanelReopen();
-                      case "HandledFindRequest":
-                        return AppMessage.HandledFindRequest();
-                      case "HandledOpenFileRequest":
-                        return AppMessage.HandledOpenFileRequest();
-                      case "RequestedToggleDiffPanel":
-                        return AppMessage.RequestedToggleDiffPanel();
-                      case "RequestedToggleTerminal":
-                        return AppMessage.RequestedToggleTerminal();
-                      case "RequestedOpenTerminal":
-                        return AppMessage.RequestedOpenTerminal();
-                      case "RequestedNewThreadInProject":
-                        return AppMessage.RequestedNavigateWorkspace({ target: "new" });
-                      case "RequestedNewThreadOnBranch":
-                        return AppMessage.RequestedNewThreadOnBranch({
-                          project:
-                            shownProject === null
-                              ? null
-                              : {
-                                  environmentId: shownProject.environmentId,
-                                  projectId: shownProject.id,
-                                },
-                          branch: event.branch,
-                        });
-                      case "RequestedDeleteThread":
-                        return AppMessage.RequestedDeleteThread({ thread: shownThread });
-                      case "RequestedMoveThreadWorkspace":
-                        return AppMessage.RequestedThreadWorkspace({
-                          thread: shownThread,
-                          mode: event.mode,
-                        });
-                      case "RequestedOpenProjectSettings":
-                        return AppMessage.RequestedSettingsSection({
-                          section: "projects",
-                        });
-                      // Forks and side chats open in the thread's own environment.
-                      case "RequestedOpenThread":
-                        return AppMessage.SelectedThread({
-                          thread: {
-                            environmentId: shownThread.environmentId,
-                            threadId: event.threadId,
-                          },
-                        });
-                      case "CreatedFork":
-                        return AppMessage.CreatedFork({
-                          source: shownThread,
-                          thread: {
-                            environmentId: shownThread.environmentId,
-                            threadId: event.threadId,
-                          },
-                        });
-                    }
-                  },
-                }),
-            ),
+          ThreadViews(h, {
+            props: {
+              views: Object.fromEntries(
+                threadViewRefs.map((ref) => [threadKey(ref), threadViewPropsOf(ref)]),
+              ),
+              shown: shownThread !== null && !unreachable ? threadKey(shownThread) : null,
+            },
+            onEmit: ({ key, event }) => {
+              const ref = threadViewRefs.find((candidate) => threadKey(candidate) === key);
+              return ref === undefined ? undefined : threadViewMessageOf(ref, event);
+            },
+          }),
           model.route._tag === "Settings" || model.route._tag === "SettingsSection"
             ? [
                 SettingsView(h, {

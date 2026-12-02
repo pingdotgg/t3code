@@ -1,4 +1,4 @@
-import { UiSchema } from "@effect/ui";
+import { UiSchema } from "effect/ui";
 import {
   DesktopAppActivationRequest,
   EnvironmentId,
@@ -66,7 +66,7 @@ export const AppModel = Schema.Struct({
   olderSettled: Schema.NullOr(OlderSettledCut),
   lastActiveThread: Schema.NullOr(ScopedThreadRef),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
-  keptThreadViews: Schema.Array(Schema.String),
+  keptThreadViews: Schema.Array(ScopedThreadRef),
   /** The latest thread event worth a toast; ThreadNotifications posts it. */
   notification: Schema.NullOr(ThreadNotification),
   modelOptions: Schema.Array(ProviderModelOption),

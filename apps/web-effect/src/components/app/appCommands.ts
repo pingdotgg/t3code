@@ -1,4 +1,4 @@
-import { Command, Component, Router } from "@effect/ui";
+import { Command, Component, Router } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -339,8 +339,8 @@ export const storedSidebarOpen = storedJson("chat_thread_sidebar_open", Schema.B
 const sessionIndex = () => {
   if (typeof window === "undefined") return 0;
   const state: unknown = window.history.state;
-  if (typeof state !== "object" || state === null || !("@effect/ui" in state)) return 0;
-  const saved: unknown = state["@effect/ui"];
+  if (typeof state !== "object" || state === null || !("effect/ui" in state)) return 0;
+  const saved: unknown = state["effect/ui"];
   return typeof saved === "object" && saved !== null && "index" in saved
     ? Number(saved.index) || 0
     : 0;

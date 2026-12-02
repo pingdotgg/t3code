@@ -1,4 +1,4 @@
-import { Command, Component, Query, Router } from "@effect/ui";
+import { Command, Component, Query, Router } from "effect/ui";
 import {
   IssueInvolvement,
   IssueListSort,

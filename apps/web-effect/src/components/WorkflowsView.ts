@@ -1,6 +1,6 @@
-import { Component, Subscription, UiSchema, type View } from "@effect/ui";
+import { Component, Subscription, UiSchema, type View } from "effect/ui";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   allWorkflowRunNodes,
   defaultWorkflowListTab,

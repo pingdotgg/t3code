@@ -1,4 +1,4 @@
-import { Mount, UiSchema } from "@effect/ui";
+import { Mount, UiSchema } from "effect/ui";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,

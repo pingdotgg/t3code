@@ -1,6 +1,6 @@
-import { Mount } from "@effect/ui";
+import { Mount } from "effect/ui";
 import * as Redacted from "effect/Redacted";
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

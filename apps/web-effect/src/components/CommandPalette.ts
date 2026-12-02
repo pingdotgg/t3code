@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlCommand } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

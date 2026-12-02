@@ -1,6 +1,6 @@
-import type { Component } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
-import { ScrollArea as KitScrollArea } from "@effect/ui-kit";
+import type { Component } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { ScrollArea as KitScrollArea } from "effect/ui/kit";
 
 import { withBaseClass } from "./internal.ts";
 

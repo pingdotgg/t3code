@@ -1,6 +1,6 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import {
   ANOTHER_ADDRESS,
   linkDestination,

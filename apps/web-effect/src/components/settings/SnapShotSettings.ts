@@ -1,5 +1,5 @@
-import { Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

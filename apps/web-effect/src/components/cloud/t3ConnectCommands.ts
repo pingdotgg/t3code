@@ -1,4 +1,4 @@
-import { Command, Query, Subscription } from "@effect/ui";
+import { Command, Query, Subscription } from "effect/ui";
 import {
   EnvironmentCloudLinkStateResult,
   EnvironmentConnectReachability,

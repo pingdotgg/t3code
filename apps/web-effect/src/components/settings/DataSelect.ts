@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
 

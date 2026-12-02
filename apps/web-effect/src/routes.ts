@@ -1,4 +1,4 @@
-import { Route } from "@effect/ui";
+import { Route } from "effect/ui";
 import { EnvironmentId, ProjectId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 

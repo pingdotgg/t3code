@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {

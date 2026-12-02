@@ -1,6 +1,6 @@
-import { Command, Component, Mount } from "@effect/ui";
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Command, Component, Mount } from "effect/ui";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

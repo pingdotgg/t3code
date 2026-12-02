@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Info, Trash2 } from "lucide";

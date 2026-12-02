@@ -1,8 +1,8 @@
 import { mFallback, msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { EditorId, KeybindingCommand, type KeybindingWhenNode } from "@t3tools/contracts";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";

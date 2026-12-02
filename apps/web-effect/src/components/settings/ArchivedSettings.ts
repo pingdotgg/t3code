@@ -1,6 +1,6 @@
 import { ScopedThreadRef } from "@t3tools/contracts";
-import { Command, Component, Query, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

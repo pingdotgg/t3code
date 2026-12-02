@@ -7,7 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { UiSchema } from "@effect/ui";
+import { UiSchema } from "effect/ui";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AssistantCitation,
@@ -162,7 +162,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedAction: { message: Schema.String },
   ReceivedKeybindings: { keybindings: ResolvedKeybindingsConfig },
   /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
-  PressedOpenFavoriteEditor: {},
   /** The details card opened a server's preview: the right panel shows it. */
   RequestedShowPreview: { tabId: Schema.String },
   /** The server's find over the whole thread: its count and selected match. */

@@ -1,5 +1,5 @@
-import { Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { applyAuthAccessStreamEvent } from "@t3tools/client-runtime/state/auth";
 import {
   type AuthAccessSnapshot,

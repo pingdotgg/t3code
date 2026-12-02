@@ -1,4 +1,4 @@
-import { UiSchema } from "@effect/ui";
+import { UiSchema } from "effect/ui";
 import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 

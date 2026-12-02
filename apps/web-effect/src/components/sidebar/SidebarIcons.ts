@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { LUCIDE_STROKE_WIDTH } from "../../ui/index.ts";
 
 // Lucide paths for the sidebar glyphs Icons.ts does not carry, drawn the same way.

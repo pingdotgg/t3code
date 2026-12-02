@@ -1,4 +1,4 @@
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { DEFAULT_LOCALE } from "./messages.ts";

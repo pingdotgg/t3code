@@ -4,7 +4,7 @@ import {
   type PreviewAnnotationContextRecord,
   type TerminalContextRecord,
 } from "@t3tools/contracts";
-import { Command, Component } from "@effect/ui";
+import { Command, Component } from "effect/ui";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

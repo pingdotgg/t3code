@@ -1,4 +1,4 @@
-import { Command, Subscription } from "@effect/ui";
+import { Command, Subscription } from "effect/ui";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DesktopUpdateStateSchema } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

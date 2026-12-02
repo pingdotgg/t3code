@@ -1,5 +1,5 @@
-import { Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";

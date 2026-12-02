@@ -1,4 +1,4 @@
-import type { View } from "@effect/ui";
+import type { View } from "effect/ui";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import {

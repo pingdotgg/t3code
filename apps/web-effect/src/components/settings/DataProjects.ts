@@ -6,7 +6,7 @@ import {
   type ProjectScript,
 } from "@t3tools/contracts";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { Bug, FlaskConical, Hammer, ListChecks, Play, Wrench } from "lucide";

@@ -1,4 +1,4 @@
-import { Query } from "@effect/ui";
+import { Query } from "effect/ui";
 import { ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";

@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   type ContextMenuItem,
   DEFAULT_TERMINAL_ID,
@@ -1657,272 +1657,267 @@ export const DiffViewNoDeps = Html.component({
         ),
       );
 
-    const content = h.keepAlive(
-      ({ key, model: current }) => current.surfaces.some((surface) => surface.id === key),
-      (s) => {
-        const body = (surface: Surface) => {
-          switch (surface.kind) {
-            case "diff":
-              if (!model.gitRepository) {
-                return Empty(h, {
-                  size: "compact",
-                  title: m(msg("Diff")),
-                  description: m(
-                    msg("Diff is only available for server threads in Git repositories."),
-                  ),
-                });
-              }
-              return DiffPanel(s, {
-                key: surface.id,
-                props: {
-                  cwd: props.cwd,
-                  threadId,
-                  turnCount: props.turnCount ?? 0,
-                  environmentId: props.environmentId,
-                  timelineFiles: props.files,
-                  theme: props.theme,
-                  revealRequest: props.diffRevealRequest ?? null,
-                },
-                onEmit: (event) =>
-                  event._tag === "RequestedOpenFile"
-                    ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
-                    : DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text }),
-              });
-            case "files":
-              return FileBrowser(s, {
-                key: surface.id,
-                props: { cwd: props.cwd, projectName, selectedPath: model.filesReveal, editor },
-                onEmit: (event) =>
-                  event._tag === "RequestedOpenFile"
-                    ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
-                    : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
-              });
-            case "file":
-              return FilePreview(s, {
-                key: surface.id,
-                props: {
-                  cwd: props.cwd,
-                  projectName,
-                  relativePath: surface.path,
-                  theme: props.theme,
-                  editor,
-                  revealLine: surface.revealLine,
-                  // Only the shown tab draws the explorer, so hidden tabs keep no tree.
-                  explorerOpen: model.explorerOpen && surface.id === active?.id,
-                  commentable: threadId.length > 0,
-                  threadId,
-                },
-                onEmit: (event) => {
-                  switch (event._tag) {
-                    case "RequestedToggleExplorer":
-                      return DiffViewMessage.RequestedToggleExplorerFilePreview();
-                    case "RequestedOpenFile":
-                      return DiffViewMessage.RequestedOpenFileFromPanel({
-                        path: event.path,
-                        line: 0,
-                      });
-                    case "RequestedMention":
-                      return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
-                    case "SubmittedReviewComment":
-                      return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
-                  }
-                },
-              });
-            case "terminal":
-              return LazyTerminalDrawer(s, {
-                key: surface.id,
-                fallback: () => Spinner(h, { size: 14 }),
-                props: {
-                  threadId,
-                  cwd: props.cwd || ".",
-                  theme: props.theme,
-                  placement: "panel",
-                },
-                onEmit: (event) =>
-                  event._tag === "RequestedClose"
-                    ? DiffViewMessage.PressedCloseTab({ id: surface.id })
-                    : DiffViewMessage.RequestedOpenFileFromPanel({
-                        path: event.path,
-                        line: event.line,
-                      }),
-              });
-            case "browser-new":
-              return PreviewStart(s, {
-                key: surface.id,
-                props: { threadId, profileId: surface.path },
-                onEmit: (event) =>
-                  DiffViewMessage.OpenedPreviewStart({
-                    surfaceId: surface.id,
-                    snapshot: event.snapshot,
-                  }),
-              });
-            case "preview": {
-              const session = model.sessions[surface.path];
-              return session
-                ? PreviewSurface(s, {
-                    key: surface.id,
-                    props: { threadId, snapshot: session },
-                    onEmit: (event) =>
-                      event._tag === "RequestedShowTab"
-                        ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })
-                        : DiffViewMessage.RequestedFloatPreviewTab({ tabId: event.tabId }),
-                  })
-                : Empty(h, {
-                    size: "compact",
-                    title: m(msg("Browser")),
-                    description: m(msg("Connecting...")),
+    const body = (surface: Surface) => {
+      switch (surface.kind) {
+        case "diff":
+          if (!model.gitRepository) {
+            return Empty(h, {
+              size: "compact",
+              title: m(msg("Diff")),
+              description: m(msg("Diff is only available for server threads in Git repositories.")),
+            });
+          }
+          return DiffPanel(h, {
+            key: surface.id,
+            props: {
+              cwd: props.cwd,
+              threadId,
+              turnCount: props.turnCount ?? 0,
+              environmentId: props.environmentId,
+              timelineFiles: props.files,
+              theme: props.theme,
+              revealRequest: props.diffRevealRequest ?? null,
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedOpenFile"
+                ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                : DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text }),
+          });
+        case "files":
+          return FileBrowser(h, {
+            key: surface.id,
+            props: { cwd: props.cwd, projectName, selectedPath: model.filesReveal, editor },
+            onEmit: (event) =>
+              event._tag === "RequestedOpenFile"
+                ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
+          });
+        case "file":
+          return FilePreview(h, {
+            key: surface.id,
+            props: {
+              cwd: props.cwd,
+              projectName,
+              relativePath: surface.path,
+              theme: props.theme,
+              editor,
+              revealLine: surface.revealLine,
+              // Only the shown tab draws the explorer, so hidden tabs keep no tree.
+              explorerOpen: model.explorerOpen && surface.id === active?.id,
+              commentable: threadId.length > 0,
+              threadId,
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedToggleExplorer":
+                  return DiffViewMessage.RequestedToggleExplorerFilePreview();
+                case "RequestedOpenFile":
+                  return DiffViewMessage.RequestedOpenFileFromPanel({
+                    path: event.path,
+                    line: 0,
                   });
-            }
-            case "thread":
-              return SideChatPane(s, {
+                case "RequestedMention":
+                  return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
+                case "SubmittedReviewComment":
+                  return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
+              }
+            },
+          });
+        case "terminal":
+          return LazyTerminalDrawer(h, {
+            key: surface.id,
+            fallback: () => Spinner(h, { size: 14 }),
+            props: {
+              threadId,
+              cwd: props.cwd || ".",
+              theme: props.theme,
+              placement: "panel",
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedClose"
+                ? DiffViewMessage.PressedCloseTab({ id: surface.id })
+                : DiffViewMessage.RequestedOpenFileFromPanel({
+                    path: event.path,
+                    line: event.line,
+                  }),
+          });
+        case "browser-new":
+          return PreviewStart(h, {
+            key: surface.id,
+            props: { threadId, profileId: surface.path },
+            onEmit: (event) =>
+              DiffViewMessage.OpenedPreviewStart({
+                surfaceId: surface.id,
+                snapshot: event.snapshot,
+              }),
+          });
+        case "preview": {
+          const session = model.sessions[surface.path];
+          return session
+            ? PreviewSurface(h, {
                 key: surface.id,
-                props: {
-                  threadId: surface.path,
-                  environmentId: props.environmentId,
-                  cwd: props.cwd,
-                  theme: props.theme,
-                },
-                onEmit: (event) => {
-                  switch (event._tag) {
-                    case "ChangedTab":
-                      return DiffViewMessage.ChangedSideChatTab({
-                        id: surface.id,
-                        title: event.title,
-                        state: event.state,
-                        used: event.used,
-                      });
-                    case "RequestedClose":
-                      return DiffViewMessage.PressedCloseTab({ id: surface.id });
-                    case "Deleted":
-                      return DiffViewMessage.DeletedSideChat({ id: surface.id });
-                    case "RequestedAddToChat":
-                      return DiffViewMessage.RequestedAddSideChatToChat({
-                        threadId: event.threadId,
-                        title: event.title,
-                      });
-                  }
-                },
+                props: { threadId, snapshot: session },
+                onEmit: (event) =>
+                  event._tag === "RequestedShowTab"
+                    ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })
+                    : DiffViewMessage.RequestedFloatPreviewTab({ tabId: event.tabId }),
+              })
+            : Empty(h, {
+                size: "compact",
+                title: m(msg("Browser")),
+                description: m(msg("Connecting...")),
               });
-            case "device":
-              return deviceAvailable
-                ? LazyDevicePanel(h, {
-                    key: surface.id,
-                    props: { threadId, theme: props.theme },
-                    onEmit: () => DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
-                    fallback: () =>
-                      Empty(h, {
-                        size: "compact",
-                        title: m(msg("Device")),
-                      }),
-                  })
-                : Empty(h, {
+        }
+        case "thread":
+          return SideChatPane(h, {
+            key: surface.id,
+            props: {
+              threadId: surface.path,
+              environmentId: props.environmentId,
+              cwd: props.cwd,
+              theme: props.theme,
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "ChangedTab":
+                  return DiffViewMessage.ChangedSideChatTab({
+                    id: surface.id,
+                    title: event.title,
+                    state: event.state,
+                    used: event.used,
+                  });
+                case "RequestedClose":
+                  return DiffViewMessage.PressedCloseTab({ id: surface.id });
+                case "Deleted":
+                  return DiffViewMessage.DeletedSideChat({ id: surface.id });
+                case "RequestedAddToChat":
+                  return DiffViewMessage.RequestedAddSideChatToChat({
+                    threadId: event.threadId,
+                    title: event.title,
+                  });
+              }
+            },
+          });
+        case "device":
+          return deviceAvailable
+            ? LazyDevicePanel(h, {
+                key: surface.id,
+                props: { threadId, theme: props.theme },
+                onEmit: () => DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
+                fallback: () =>
+                  Empty(h, {
                     size: "compact",
                     title: m(msg("Device")),
-                    description: m(msg("Devices are only available from a thread.")),
-                  });
-            case "linked-items":
-              return LinkedItemsPanel(s, {
-                key: surface.id,
-                props: {
-                  environmentId: props.environmentId,
-                  threadId,
-                  links: linkedPullRequests(model.relations),
-                  issues: model.relations?.issues ?? [],
-                },
-                onEmit: (event) =>
-                  event._tag === "RequestedOpenPullRequest"
-                    ? DiffViewMessage.RequestedOpenPullRequest({
-                        host: event.host,
-                        repository: event.repository,
-                        number: event.number,
-                      })
-                    : DiffViewMessage.RequestedLinkPullRequest(),
+                  }),
+              })
+            : Empty(h, {
+                size: "compact",
+                title: m(msg("Device")),
+                description: m(msg("Devices are only available from a thread.")),
               });
-            case "pull-request": {
-              const pullRequest = pullRequestOf(surface, model.relations);
-              const projectId = model.relations?.projectId ?? null;
-              if (pullRequest === null || projectId === null) {
-                return Empty(h, {
-                  size: "compact",
-                  title: m(msg("Pull request")),
-                  description: m(msg("This thread's branch has no pull request yet.")),
-                });
-              }
-              const reference = {
-                environmentId: props.environmentId,
-                projectId,
-                host: pullRequest.host,
-                repository: pullRequest.repository,
-                number: pullRequest.number,
-              };
-              // Mounted with `h`: a component nested under an element of the keep-alive
-              // helper `s` never renders.
-              return h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
-                surface.path.length > 0 &&
-                  h.div.class("flex shrink-0 items-center px-2 pt-1").children(
-                    Button(h, {
-                      variant: "ghost",
-                      size: "xs",
-                      onPress: DiffViewMessage.PressedBackToLinkedItems({ id: surface.id }),
-                    })
-                      .attr("aria-label", m(msg("Back to this thread's pull requests")))
-                      .children(
-                        LucideIcon(h, ArrowLeft, { size: 14 }).attr("class", "size-3.5"),
-                        m(msg("Linked items")),
-                      ),
-                  ),
-                LazyPullRequestDetailPanel(h, {
-                  key: `${surface.id}:${pullRequestPath(pullRequest)}`,
-                  props: { reference, theme: props.theme },
-                  onEmit: (event) => {
-                    switch (event._tag) {
-                      case "RequestedLaunchThread":
-                        return DiffViewMessage.RequestedLaunchThreadFromPullRequest({
-                          project: event.project,
-                          prompt: event.prompt,
-                        });
-                      case "RequestedOpenThread":
-                        return DiffViewMessage.RequestedOpenThreadFromPullRequest({
-                          thread: event.thread,
-                        });
-                      case "RequestedCheckoutThread":
-                        return DiffViewMessage.RequestedCheckoutThreadFromPullRequest({
-                          project: event.project,
-                          branch: event.branch,
-                          worktreePath: event.worktreePath,
-                          prompt: event.prompt,
-                        });
-                      case "RequestedSelectPullRequest":
-                        return DiffViewMessage.RequestedOpenPullRequest({
-                          host: pullRequest.host,
-                          repository: pullRequest.repository,
-                          number: event.number,
-                        });
-                      default:
-                        return undefined;
-                    }
-                  },
-                  fallback: () =>
-                    h.div
-                      .class("flex flex-1 items-center justify-center")
-                      .children(Spinner(h, { size: 14 })),
-                }),
-              );
-            }
+        case "linked-items":
+          return LinkedItemsPanel(h, {
+            key: surface.id,
+            props: {
+              environmentId: props.environmentId,
+              threadId,
+              links: linkedPullRequests(model.relations),
+              issues: model.relations?.issues ?? [],
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedOpenPullRequest"
+                ? DiffViewMessage.RequestedOpenPullRequest({
+                    host: event.host,
+                    repository: event.repository,
+                    number: event.number,
+                  })
+                : DiffViewMessage.RequestedLinkPullRequest(),
+          });
+        case "pull-request": {
+          const pullRequest = pullRequestOf(surface, model.relations);
+          const projectId = model.relations?.projectId ?? null;
+          if (pullRequest === null || projectId === null) {
+            return Empty(h, {
+              size: "compact",
+              title: m(msg("Pull request")),
+              description: m(msg("This thread's branch has no pull request yet.")),
+            });
           }
-        };
-        return shown.map((surface) => {
-          const visible = surface.id === active?.id;
-          return h.div
-            .key(surface.id)
-            .attr("role", "tabpanel")
-            .attr("aria-label", tabTitle(surface))
-            .attr("hidden", visible ? undefined : "")
-            .class("min-h-0 min-w-0 flex-1", visible ? "flex" : "")
-            .children(body(surface));
-        });
-      },
-    );
+          const reference = {
+            environmentId: props.environmentId,
+            projectId,
+            host: pullRequest.host,
+            repository: pullRequest.repository,
+            number: pullRequest.number,
+          };
+          // Mounted with `h`: a component nested under an element of the keep-alive
+          // helper `s` never renders.
+          return h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
+            surface.path.length > 0 &&
+              h.div.class("flex shrink-0 items-center px-2 pt-1").children(
+                Button(h, {
+                  variant: "ghost",
+                  size: "xs",
+                  onPress: DiffViewMessage.PressedBackToLinkedItems({ id: surface.id }),
+                })
+                  .attr("aria-label", m(msg("Back to this thread's pull requests")))
+                  .children(
+                    LucideIcon(h, ArrowLeft, { size: 14 }).attr("class", "size-3.5"),
+                    m(msg("Linked items")),
+                  ),
+              ),
+            LazyPullRequestDetailPanel(h, {
+              key: `${surface.id}:${pullRequestPath(pullRequest)}`,
+              props: { reference, theme: props.theme },
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "RequestedLaunchThread":
+                    return DiffViewMessage.RequestedLaunchThreadFromPullRequest({
+                      project: event.project,
+                      prompt: event.prompt,
+                    });
+                  case "RequestedOpenThread":
+                    return DiffViewMessage.RequestedOpenThreadFromPullRequest({
+                      thread: event.thread,
+                    });
+                  case "RequestedCheckoutThread":
+                    return DiffViewMessage.RequestedCheckoutThreadFromPullRequest({
+                      project: event.project,
+                      branch: event.branch,
+                      worktreePath: event.worktreePath,
+                      prompt: event.prompt,
+                    });
+                  case "RequestedSelectPullRequest":
+                    return DiffViewMessage.RequestedOpenPullRequest({
+                      host: pullRequest.host,
+                      repository: pullRequest.repository,
+                      number: event.number,
+                    });
+                  default:
+                    return undefined;
+                }
+              },
+              fallback: () =>
+                h.div
+                  .class("flex flex-1 items-center justify-center")
+                  .children(Spinner(h, { size: 14 })),
+            }),
+          );
+        }
+      }
+    };
+    // Every open tab stays placed, hidden unless it is in front, so its state and nodes outlive
+    // a switch, and a browser tab outlives the server browser dropping out for a moment.
+    const content = model.surfaces.map((surface) => {
+      const visible = surface.id === active?.id;
+      return h.div
+        .key(surface.id)
+        .attr("role", "tabpanel")
+        .attr("aria-label", tabTitle(surface))
+        .attr("hidden", visible ? undefined : "")
+        .class("min-h-0 min-w-0 flex-1", visible ? "flex" : "")
+        .children(body(surface));
+    });
 
     return (
       h.aside
@@ -1966,29 +1961,28 @@ export const DiffViewNoDeps = Html.component({
               })
             : null,
           h.div.class("flex min-h-0 flex-1").children(
-            shown.length === 0
-              ? SurfaceLauncher(h, {
-                  label: m(msg("Open a surface")),
-                  actions,
-                  highlight: model.launcherHighlight,
-                  onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
-                  onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
-                  onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
-                  tips,
-                  profileMenu:
-                    model.browserProfiles.length > 1
-                      ? {
-                          profiles: model.browserProfiles,
-                          open: model.profileMenuOpen,
-                          label: m(msg("Open browser in a profile")),
-                          onOpen: () => DiffViewMessage.OpenedProfileMenu(),
-                          onClose: () => DiffViewMessage.DismissedProfileMenu(),
-                          onPick: (profileId) =>
-                            DiffViewMessage.PickedBrowserProfile({ profileId }),
-                        }
-                      : null,
-                })
-              : content,
+            content,
+            shown.length === 0 &&
+              SurfaceLauncher(h, {
+                label: m(msg("Open a surface")),
+                actions,
+                highlight: model.launcherHighlight,
+                onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
+                onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
+                onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
+                tips,
+                profileMenu:
+                  model.browserProfiles.length > 1
+                    ? {
+                        profiles: model.browserProfiles,
+                        open: model.profileMenuOpen,
+                        label: m(msg("Open browser in a profile")),
+                        onOpen: () => DiffViewMessage.OpenedProfileMenu(),
+                        onClose: () => DiffViewMessage.DismissedProfileMenu(),
+                        onPick: (profileId) => DiffViewMessage.PickedBrowserProfile({ profileId }),
+                      }
+                    : null,
+              }),
           ),
         )
     );

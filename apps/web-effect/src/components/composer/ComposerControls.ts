@@ -1,5 +1,5 @@
-import { Mount, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Mount, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
 import type { ProviderInstanceId, ProviderOptionDescriptor } from "@t3tools/contracts";

@@ -1,4 +1,4 @@
-import { Command, Component, Query } from "@effect/ui";
+import { Command, Component, Query } from "effect/ui";
 import {
   boundPullRequestFilters,
   combinePullRequestFilters,

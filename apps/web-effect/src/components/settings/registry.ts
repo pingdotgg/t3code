@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import { ChatSettings } from "./ChatSettings.ts";
 import { DiffsSettings } from "./DiffsSettings.ts";

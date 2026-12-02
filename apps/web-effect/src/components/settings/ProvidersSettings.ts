@@ -1,5 +1,5 @@
-import { Command, Component, Subscription } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   isSecretReference,
   ProviderDriverKind,

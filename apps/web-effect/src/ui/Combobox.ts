@@ -1,8 +1,8 @@
-import type { Component, View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { Combobox as KitCombobox, type ComboboxEvents } from "@effect/ui-kit";
+import { Combobox as KitCombobox, type ComboboxEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
 import { inputClass, type InputSize } from "./Input.ts";

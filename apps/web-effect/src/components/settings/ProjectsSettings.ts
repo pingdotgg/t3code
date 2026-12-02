@@ -1,5 +1,5 @@
-import { Command, Component, Query, Router, Subscription } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Query, Router, Subscription } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { SidebarProjectGroupingMode, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { ThreadId } from "@t3tools/contracts";
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
 import * as Effect from "effect/Effect";

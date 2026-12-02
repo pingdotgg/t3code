@@ -1,6 +1,6 @@
 // Ported from apps/web/src/components/device/{deviceStreamSession,DeviceStreamView,mountDeviceViewer,
 // DevicePhoneViewport,DeviceDuoViewport}: one mount owns the video, input and 3D viewer.
-import { Mount } from "@effect/ui";
+import { Mount } from "effect/ui";
 import { createDuoPinch, type DuoCommand } from "@t3tools/client-runtime/device/duo-control";
 import { createCanvasFrameSink } from "@t3tools/client-runtime/device/frame";
 import { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";

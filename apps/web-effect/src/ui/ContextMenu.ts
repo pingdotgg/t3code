@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
-import { ContextMenu as KitContextMenu } from "@effect/ui-kit";
+import type { Html } from "effect/ui/html";
+import { ContextMenu as KitContextMenu } from "effect/ui/kit";
 
 import * as Menu from "./Menu.ts";
 

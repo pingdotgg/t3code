@@ -1,8 +1,8 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Router } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -120,7 +120,7 @@ it.effect("filters threads by search and project, and moves between threads by k
 
     // The default keymap's thread.previous: Mod+Shift+[ (Ctrl off macOS).
     const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
-    yield* play.keydown("document", "{", { ...mod, shift: true });
+    yield* play.press("{", { ...mod, shift: true });
     assert.strictEqual(router.location().url, "/local/thread-2");
 
     yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
@@ -142,13 +142,13 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
     const option = (name: string) =>
       Locator.inside(Locator.attr("id", "command-palette-results"), HtmlLocator.label(name));
 
-    yield* play.keydown("document", "k", mod);
+    yield* play.press("k", mod);
     yield* play.expect(Locator.text("Recent Threads")).toExist();
     yield* play.click(option("Settle thread"));
     yield* play.expect(row("Try Effect UI")).toBeAbsent();
 
     // A submenu replaces the list; Escape goes back to the root before closing.
-    yield* play.keydown("document", "k", mod);
+    yield* play.press("k", mod);
     yield* play.type(search, ">appearance");
     yield* play.click(option("Change appearance"));
     yield* play.expect(option("Light")).toExist();
@@ -161,7 +161,7 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
     assert.strictEqual(router.location().url, "/local/thread-3");
 
     // "Go to file" switches the palette into file search over the open thread's checkout.
-    yield* play.keydown("document", "k", mod);
+    yield* play.press("k", mod);
     yield* play.type(search, "go to file");
     yield* play.keydown(search, "Enter");
     yield* play.expect(Locator.text("No files found.")).toExist();

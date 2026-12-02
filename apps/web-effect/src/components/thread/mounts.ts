@@ -1,5 +1,5 @@
-import { Component, Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Component, Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";

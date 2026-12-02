@@ -1,5 +1,5 @@
-import { Component } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

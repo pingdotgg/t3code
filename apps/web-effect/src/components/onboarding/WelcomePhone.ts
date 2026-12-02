@@ -1,5 +1,5 @@
-import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Router, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { EnvironmentId, managedCapabilityDenial } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Check, ChevronDown, Smartphone } from "lucide";

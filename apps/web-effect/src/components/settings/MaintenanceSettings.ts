@@ -1,5 +1,5 @@
-import { Command, Component, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { BackgroundActivityProfile, type BackgroundActivityOverrides } from "@t3tools/contracts";
 import { resolveBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";

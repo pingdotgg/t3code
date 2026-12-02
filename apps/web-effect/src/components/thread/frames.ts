@@ -1,5 +1,5 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Component, Mount } from "@effect/ui";
+import { Component, Mount } from "effect/ui";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,

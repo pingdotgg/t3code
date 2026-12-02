@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

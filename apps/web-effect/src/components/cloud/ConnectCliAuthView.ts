@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { readConnectAuthorizeRequest } from "@t3tools/shared/connectAuth";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

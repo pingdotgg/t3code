@@ -1,5 +1,5 @@
-import { Command, Component, Subscription } from "@effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
+import { Command, Component, Subscription } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg, plural, part, select } from "gt-i18n";

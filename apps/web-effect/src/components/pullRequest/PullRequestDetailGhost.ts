@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import type { PullRequestListEntry } from "@t3tools/contracts";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

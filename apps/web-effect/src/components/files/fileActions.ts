@@ -1,4 +1,4 @@
-import { Command } from "@effect/ui";
+import { Command } from "effect/ui";
 import { EditorId } from "@t3tools/contracts";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";

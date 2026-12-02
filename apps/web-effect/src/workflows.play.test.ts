@@ -1,6 +1,6 @@
-import { Router } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ServerProvider, type ProviderUsageAccess } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

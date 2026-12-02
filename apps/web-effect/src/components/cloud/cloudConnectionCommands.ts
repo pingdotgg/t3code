@@ -1,4 +1,4 @@
-import { Command, Subscription } from "@effect/ui";
+import { Command, Subscription } from "effect/ui";
 import { orchestrationProtocolCompatibilityError } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import {

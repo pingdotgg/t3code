@@ -1,4 +1,4 @@
-import { Router } from "@effect/ui";
+import { Router } from "effect/ui";
 import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
 import {
   PullRequestInvolvement as Involvement,

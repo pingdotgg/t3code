@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DiffLayout,

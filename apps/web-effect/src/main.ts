@@ -1,9 +1,9 @@
 import "@fontsource-variable/inter";
 import "./index.css";
 
-import { Router } from "@effect/ui";
+import { Router } from "effect/ui";
 import { DevTools } from "@effect/ui-devtools";
-import { BrowserHost, BrowserRouter } from "@effect/ui/html";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

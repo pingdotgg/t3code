@@ -1,5 +1,5 @@
-import { Component, Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Component, Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import type { EnvironmentIdentificationMode } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

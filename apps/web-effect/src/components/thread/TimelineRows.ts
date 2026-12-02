@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { ChevronDown, ChevronUp } from "lucide";
 
 import { msg } from "gt-i18n";

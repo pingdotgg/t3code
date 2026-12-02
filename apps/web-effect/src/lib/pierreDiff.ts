@@ -1,4 +1,4 @@
-import { Component, Mount } from "@effect/ui";
+import { Component, Mount } from "effect/ui";
 import type { DiffsTheme, File, FileDiff, FileDiffMetadata } from "@pierre/diffs";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";

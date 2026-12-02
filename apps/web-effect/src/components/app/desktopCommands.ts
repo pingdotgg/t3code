@@ -1,4 +1,4 @@
-import { Command, Component } from "@effect/ui";
+import { Command, Component } from "effect/ui";
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import {
   DesktopAppActivationRequest,

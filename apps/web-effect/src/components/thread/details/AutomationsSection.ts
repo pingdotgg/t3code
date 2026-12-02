@@ -1,5 +1,5 @@
-import { Command, Component, Router, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { ScheduledTaskId, ThreadId, TimestampFormat } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

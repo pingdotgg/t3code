@@ -1,5 +1,5 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import type { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
 import {
   ENVIRONMENT_MACHINE_KINDS,

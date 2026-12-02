@@ -1,10 +1,10 @@
-import type { Component, View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import type { Component, View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   PreviewCard as KitPreviewCard,
   PreviewCardTrigger as KitPreviewCardTrigger,
   type PreviewCardEvents,
-} from "@effect/ui-kit";
+} from "effect/ui/kit";
 
 import { POSITIONER_SLOT, withBaseClass } from "./internal.ts";
 

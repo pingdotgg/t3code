@@ -1,5 +1,5 @@
-import { UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";

@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 
 import { FIELD_CORE, type FieldWidth, type InputSize } from "./Input.ts";
 

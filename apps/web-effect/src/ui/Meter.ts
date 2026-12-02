@@ -1,5 +1,5 @@
-import type { Html } from "@effect/ui/html";
-import { Meter as KitMeter } from "@effect/ui-kit";
+import type { Html } from "effect/ui/html";
+import { Meter as KitMeter } from "effect/ui/kit";
 
 import { INDICATOR, TRACK } from "./Progress.ts";
 

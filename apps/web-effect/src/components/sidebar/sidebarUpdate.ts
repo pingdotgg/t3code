@@ -1,4 +1,4 @@
-import type { UiStruct } from "@effect/ui";
+import type { UiStruct } from "effect/ui";
 import {
   pickSnoozePreset,
   resolveCustomSnooze,

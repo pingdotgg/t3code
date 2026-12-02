@@ -1,4 +1,4 @@
-import { Command, Component } from "@effect/ui";
+import { Command, Component } from "effect/ui";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import {
   BROWSER_PROFILE_MAX_COUNT,

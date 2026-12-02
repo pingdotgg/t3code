@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
   BROWSER_RECORDING_FRAME_RATES,

@@ -1,4 +1,4 @@
-import { Command, Subscription } from "@effect/ui";
+import { Command, Subscription } from "effect/ui";
 import {
   DesktopUpdateChannelSchema,
   DesktopUpdateStateSchema,

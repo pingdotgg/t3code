@@ -1,4 +1,4 @@
-import type { View } from "@effect/ui";
+import type { View } from "effect/ui";
 import { msg } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";

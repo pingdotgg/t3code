@@ -1,6 +1,6 @@
 import { ThreadId, EnvironmentId } from "@t3tools/contracts";
-import { Command, Component } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Command, Component } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import {
   pickSnoozePreset,
   resolveCustomSnooze,

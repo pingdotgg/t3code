@@ -1,5 +1,5 @@
-import { Mount } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { isWorkspaceFontPreviewPath } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";

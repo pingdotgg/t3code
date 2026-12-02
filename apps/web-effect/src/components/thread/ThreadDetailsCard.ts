@@ -1,5 +1,5 @@
-import { Command, Component, Query, Subscription, UiSchema, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Query, Subscription, UiSchema, type View } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   NodeId,
   ProjectScript,
+  ResolvedKeybindingsConfig,
   RunId,
   ThreadIssueLink,
   VcsStatusResult,
@@ -52,7 +53,7 @@ import {
 
 import { I18n } from "../../i18n/I18n.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -149,6 +150,8 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   /** The thread's own worktree, which names the run context as apps/web does. */
   worktreePath: Schema.NullOr(Schema.String),
+  /** The user's keymap; the card takes `editor.openFavorite` itself. Defaults apply without it. */
+  keybindings: Schema.optional(Schema.NullOr(ResolvedKeybindingsConfig)),
 });
 
 const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
@@ -677,6 +680,17 @@ export const ThreadDetailsCard = Html.component({
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
     subscriptions: ({ props }) => [
+      // apps/web OpenInPickerShortcut: the shortcut presses this card's primary Open-in button.
+      HtmlSubscription.onDocument("keydown", (press) => {
+        if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+        const command = resolveShortcutCommand(
+          press,
+          props.keybindings == null ? undefined : { keybindings: props.keybindings },
+        );
+        return command === "editor.openFavorite"
+          ? ThreadDetailsCardMessage.PressedOpenInEditor()
+          : undefined;
+      }),
       Subscription.make("status", props.cwd, (cwd) =>
         Stream.unwrap(
           Effect.map(ThreadApi.ThreadApi, (api) =>
@@ -1197,7 +1211,6 @@ function editorRow(h: H, m: M, model: Model) {
                 onPress: ThreadDetailsCardMessage.PressedOpenInEditor(),
               })
                 .attr("aria-label", label)
-                .attr("data-open-in-favorite", "")
                 .class(SPLIT_PRIMARY)
                 .children(
                   LucideIcon(h, Box, { size: 16 }).attr("class", "size-4 shrink-0 text-foreground"),

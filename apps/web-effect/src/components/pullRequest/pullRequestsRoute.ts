@@ -1,4 +1,4 @@
-import { Route } from "@effect/ui";
+import { Route } from "effect/ui";
 import {
   PullRequestInvolvement,
   PullRequestListState,

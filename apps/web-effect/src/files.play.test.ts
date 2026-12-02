@@ -1,8 +1,8 @@
 import { ThreadId } from "@t3tools/contracts";
-import { Router } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -393,7 +393,9 @@ it.effect("starts a side chat after the first message and closes it", () =>
     Effect.provide(
       Layer.merge(
         testLayer,
+        // FileBrowser reads `availableEditors`, which every server config carries.
         ServerConfig.makeMemory({
+          availableEditors: [],
           environment: { capabilities: { sideChats: true } },
         } as unknown as ServerConfigValue),
       ),

@@ -1,6 +1,6 @@
-import type { View } from "@effect/ui";
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import type { View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import {
   EditorId,
   ResourceTelemetryHistory,

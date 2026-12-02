@@ -7,10 +7,10 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Router } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
@@ -562,10 +562,10 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
 
-    yield* play.keydown("document", "s", { meta: true, modal: true });
+    yield* play.press("s", { meta: true, modal: true });
     yield* expectDraft(play, "Draft in composer");
 
-    yield* play.keydown("document", "s", { meta: true });
+    yield* play.press("s", { meta: true });
     yield* expectDraft(play, "");
   }).pipe(Effect.provide(composerLayers({}))),
 );
@@ -575,7 +575,7 @@ it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
 
-    yield* play.keydown("document", "s", { meta: true, editable: true });
+    yield* play.press("s", { meta: true, editable: true });
     yield* play.expectIgnored();
     yield* expectDraft(play, "Draft in composer");
   }).pipe(Effect.provide(composerLayers({}))),

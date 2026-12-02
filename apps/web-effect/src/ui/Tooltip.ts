@@ -1,6 +1,6 @@
-import { Command, UiSchema, type Component, type View } from "@effect/ui";
-import { Html } from "@effect/ui/html";
-import { Tooltip as KitTooltip, TooltipProvider as KitTooltipProvider } from "@effect/ui-kit";
+import { Command, UiSchema, type Component, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { Tooltip as KitTooltip, TooltipProvider as KitTooltipProvider } from "effect/ui/kit";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

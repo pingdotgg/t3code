@@ -4,7 +4,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestStack,
 } from "@t3tools/contracts";
-import { Html } from "@effect/ui/html";
+import { Html } from "effect/ui/html";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

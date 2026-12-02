@@ -1,6 +1,6 @@
 import { GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";

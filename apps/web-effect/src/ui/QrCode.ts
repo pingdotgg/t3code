@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html";
+import type { Html } from "effect/ui/html";
 import { QrCode as QrEncoder } from "@t3tools/shared/qrCode";
 
 // apps/web/src/components/ui/qr-code.tsx: one SVG path of dark-module runs, drawn as an <img>

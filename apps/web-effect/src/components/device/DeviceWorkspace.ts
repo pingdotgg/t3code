@@ -1,6 +1,6 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
-import { Html as HtmlComponent } from "@effect/ui/html";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import { Html as HtmlComponent } from "effect/ui/html";
 import {
   duoFoldState,
   duoHoldOrientation,

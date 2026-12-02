@@ -1,5 +1,5 @@
-import { Component, Mount } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Component, Mount } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { preloadPatchFile } from "@pierre/diffs/ssr";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
