@@ -34,6 +34,7 @@ import {
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerDropLayerProps, composerFloatingLayerProps } from "./composerEventScope";
+import { dataTransferHasComposerMention } from "./composerMentionDrag";
 import {
   forwardThreadContextDrop,
   THREAD_CONTEXT_DROP_EVENT,
@@ -41,6 +42,10 @@ import {
 } from "./threadContextDrag";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 import { textDirection } from "~/textDirection";
+
+function composerAcceptsDrop(types: ReadonlyArray<string>): boolean {
+  return types.includes("Files") || dataTransferHasComposerMention(types);
+}
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
@@ -240,8 +245,10 @@ export function AssistantCitationChip({
       });
     return !finishing && settleDraft(reason);
   };
-  const closeComment = () => {
-    if (commentEditor?.open && settleDraftOnClose("focus-out")) commentEditor.onOpenChange(false);
+  const closeComment = (): boolean => {
+    if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
+    commentEditor.onOpenChange(false);
+    return true;
   };
   // Pressing a sidebar thread or a file to drag it onto the box moves focus out first, so the
   // box waits for that press to end.
@@ -253,64 +260,69 @@ export function AssistantCitationChip({
     closeOnReleaseRef.current = false;
     closeComment();
   });
-  // Restoring focus puts the caret after the citation, where a dropped thread or file lands.
-  const closeCommentForDrop = () => {
-    closeComment();
-    commentEditor?.onRestoreFocus?.();
-  };
-  // A file dropped on the box goes to the composer only after the comment is saved; the
-  // composer rewriting its text under an open box would discard the comment.
-  const onDrop = useEffectEvent((event: DragEvent) => {
-    const chip = chipRef.current;
-    const popup = commentPopupRef.current;
-    if (!chip || !popup || !(event.target instanceof Node) || !popup.contains(event.target)) {
+  const settledForDropRef = useRef(false);
+  // The composer rewriting its text under an open box discards the comment, so any drop the
+  // composer takes saves the comment first. A drop on the box itself then goes to the composer.
+  const settleBeforeDrop = useEffectEvent((event: Event) => {
+    if (settledForDropRef.current) return;
+    const onBox =
+      event.target instanceof Node && (commentPopupRef.current?.contains(event.target) ?? false);
+    const drag = event instanceof DragEvent ? event : null;
+    if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) return;
+    if (!closeComment()) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
+    settledForDropRef.current = true;
+    const chip = chipRef.current;
+    if (!onBox || !chip) return;
     event.preventDefault();
     event.stopPropagation();
-    closeCommentForDrop();
+    // Puts the caret after the citation, where a dropped thread lands.
+    commentEditor?.onRestoreFocus?.();
+    if (!drag) {
+      const threads = (event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail;
+      forwardThreadContextDrop(chip, threads);
+      return;
+    }
     chip.dispatchEvent(
       new DragEvent("drop", {
         bubbles: true,
         cancelable: true,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        dataTransfer: event.dataTransfer,
+        clientX: drag.clientX,
+        clientY: drag.clientY,
+        dataTransfer: drag.dataTransfer,
       }),
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks document presses and drops while the comment box is open, which happen outside React's event tree
   useEffect(() => {
     if (!commentOpen) return;
+    settledForDropRef.current = false;
     const onPressStart = () => {
       pressHeldRef.current = true;
     };
+    const onPressCancel = () => {
+      pressHeldRef.current = false;
+    };
     document.addEventListener("pointerdown", onPressStart, true);
+    window.addEventListener("pointercancel", onPressCancel);
     window.addEventListener("pointerup", onPressEnd);
     window.addEventListener("dragend", onPressEnd);
-    window.addEventListener("drop", onDrop, true);
+    window.addEventListener("drop", settleBeforeDrop, true);
+    window.addEventListener(THREAD_CONTEXT_DROP_EVENT, settleBeforeDrop, true);
     return () => {
       document.removeEventListener("pointerdown", onPressStart, true);
+      window.removeEventListener("pointercancel", onPressCancel);
       window.removeEventListener("pointerup", onPressEnd);
       window.removeEventListener("dragend", onPressEnd);
-      window.removeEventListener("drop", onDrop, true);
+      window.removeEventListener("drop", settleBeforeDrop, true);
+      window.removeEventListener(THREAD_CONTEXT_DROP_EVENT, settleBeforeDrop, true);
       pressHeldRef.current = false;
       closeOnReleaseRef.current = false;
     };
   }, [commentOpen]);
-  const onThreadsDropped = useEffectEvent((threads: ReadonlyArray<ThreadContextDropRef>) => {
-    const chip = chipRef.current;
-    closeCommentForDrop();
-    if (chip) forwardThreadContextDrop(chip, threads);
-  });
-  const commentPopupCallbackRef = (popup: HTMLDivElement | null) => {
-    commentPopupRef.current = popup;
-    if (!popup) return;
-    const listener = (event: Event) =>
-      onThreadsDropped((event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail);
-    popup.addEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
-    return () => popup.removeEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
-  };
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
@@ -422,7 +434,7 @@ export function AssistantCitationChip({
                     }
                   : undefined
               }
-              ref={commentPopupCallbackRef}
+              ref={commentPopupRef}
               aria-label={gt`Edit citation comment`}
               width="md"
               padding="compact"
