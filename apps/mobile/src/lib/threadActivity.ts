@@ -1447,7 +1447,7 @@ function deriveThreadFeedRunFolds(
           : [],
       ),
     ]
-      .toSorted((left, right) => left.startIndex - right.startIndex)
+      .sort((left, right) => left.startIndex - right.startIndex)
       // A steer right after a reply splits once, as the steer.
       .filter((split, index, all) => all[index - 1]?.startIndex !== split.startIndex);
     const segments = [
