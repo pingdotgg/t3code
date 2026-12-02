@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f383120522f62c 100644
+index 8d4fbd9..cebce91 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -32,10 +32,10 @@ index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f38312
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
+index 3f8f1f1..4ecce20 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
-@@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
+@@ -103,14 +103,30 @@ const isProcessAlive = (command, childProcess) => {
      return isUnsignallableProcessGroup(error);
    }
  };
@@ -63,20 +63,22 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
 +    stdio: "ignore",
      windowsHide: true
 -  }, onExit);
-+  });
++  }, []);
 +  killer.on("error", finish);
 +  killer.on("exit", code => finish(code === 0 ? null : new Error(`taskkill exited with code ${code}`)));
  };
- const spawnDirect = (command, args, options) => NodeChildProcess.spawn(command, args, options);
+ const spawnDirect = (command, args, options, halfOpen) => {
+   const childProcess = NodeChildProcess.spawn(command, args, options);
+@@ -123,7 +139,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
  // Returns the function that launches a command. The proxy process layer waits
  // here, interruptibly, for a proxy process that is ready, since the launch
  // itself cannot be interrupted.
--const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
-+const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, killSpawn) {
+-const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, supportsInheritedFds) {
++const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, supportsInheritedFds, killSpawn) {
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
    const resolveWorkingDirectory = Effect.fnUntraced(function* (options) {
-@@ -372,7 +388,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
+@@ -418,7 +434,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
    const killProcessGroup = (command, childProcess, signal) => {
      if (globalThis.process.platform === "win32") {
        return Effect.callback(resume => {
@@ -85,19 +87,19 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
-@@ -813,6 +829,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
+@@ -854,6 +870,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
   */
-+export const layerWithSpawn = spawnProcess => Layer.effect(ChildProcessSpawner, makeWith(Effect.succeed(spawnProcess), spawnProcess));
++export const layerWithSpawn = spawnProcess => Layer.effect(ChildProcessSpawner, makeWith(Effect.succeed(spawnProcess), true, spawnProcess));
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0af624d6e5 100644
+index aa48151..329702f 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,6 +164,7 @@ class Proxy {
+@@ -168,6 +168,7 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
@@ -105,7 +107,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
    constructor(options) {
      this.options = options;
      try {
-@@ -186,7 +187,7 @@ class Proxy {
+@@ -190,7 +191,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -114,27 +116,36 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -295,21 +296,31 @@ class Proxy {
+@@ -299,26 +300,35 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
 -    const timer = setTimeout(() => {
--      this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
--        code: "ETIMEDOUT"
--      }));
+-      // Defer past the I/O poll so queued replies are read first; keep
+-      // referenced so an idle loop still runs the check immediately.
+-      setImmediate(() => {
+-        if (this.timers.get(key) !== timer) return;
+-        this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
+-          code: "ETIMEDOUT"
+-        }));
+-      });
 -    }, millis);
 -    // Whatever waits for the reply keeps the application running
 -    timer.unref();
 -    this.timers.set(key, timer);
 +    // Effect-TS/effect#11008: a blocked event loop runs due timers before it reads waiting replies.
 +    const arm = heard => {
-+      const timer = setTimeout(() => setImmediate(() => {
-+        if (this.timers.get(key) !== timer) return;
-+        if (this.heard !== heard) return arm(this.heard);
-+        this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
-+          code: "ETIMEDOUT"
-+        }));
-+      }), millis);
++      const timer = setTimeout(() => {
++        // Defer past the I/O poll so queued replies are read first; keep
++        // referenced so an idle loop still runs the check immediately.
++        setImmediate(() => {
++          if (this.timers.get(key) !== timer) return;
++          if (this.heard !== heard) return arm(this.heard);
++          this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
++            code: "ETIMEDOUT"
++          }));
++        });
++      }, millis);
 +      // Whatever waits for the reply keeps the application running
 +      timer.unref();
 +      this.timers.set(key, timer);
@@ -155,7 +166,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
      this.closeServer();
    }
    updateRef() {
-@@ -322,6 +333,7 @@ class Proxy {
+@@ -331,6 +341,7 @@ class Proxy {
      }
    }
    receive(message) {
@@ -164,7 +175,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
      const command = this.commands.get(message.id);
      if (command === undefined) return;
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
+index 3cd0dab..3d11435 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
 @@ -54,6 +54,8 @@ export const run = ()       => {
@@ -207,7 +218,7 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
+index 6694313..92dd0a1 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
 @@ -49,6 +49,8 @@ export const run = () => {
