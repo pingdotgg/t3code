@@ -15827,6 +15827,50 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect("records a lone added file's patch-like contents as added lines", () =>
+      Effect.gen(function* () {
+        const contents = "--- /dev/null\n+++ b//w/note.patch\n@@ -0,0 +1 @@\n+payload\n";
+        const changes: Array<FileUpdateChange> = [
+          { path: "/w/note.patch", kind: { type: "add" }, diff: contents },
+        ];
+        const { harness } = yield* startApprovalTurn("file-change-single-patch-contents", [
+          fileChange("started", nativeTurnId, "patch-a", changes),
+          fileChange("completed", nativeTurnId, "patch-a", changes),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+
+        const diffStrs = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem.diffStr]
+            : [],
+        );
+        assert.deepEqual(diffStrs, [
+          [
+            'diff --git "a//w/note.patch" "b//w/note.patch"',
+            "--- /dev/null",
+            '+++ "b//w/note.patch"',
+            "@@ -0,0 +1,4 @@",
+            "+--- /dev/null",
+            "++++ b//w/note.patch",
+            "+@@ -0,0 +1 @@",
+            "++payload",
+            "",
+          ].join("\n"),
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("gives empty added and deleted files no hunk in a multi-file patch", () =>
       Effect.gen(function* () {
         const changes: Array<FileUpdateChange> = [
