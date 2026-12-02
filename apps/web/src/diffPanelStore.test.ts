@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   resolveToolCallDiffTarget,
+  selectThreadGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
@@ -14,6 +15,7 @@ describe("diffPanelStore", () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
   });
@@ -148,5 +150,22 @@ describe("diffPanelStore", () => {
     store.selectTurnRepository(ref, RunId.make("run-2"), "/work/api");
     store.selectTurnRepository(ref, RunId.make("run-2"), null);
     expect(selection()).not.toHaveProperty("repository");
+  });
+
+  it("keeps a thread's Git repository until the thread folder is chosen or the thread is removed", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
+    const repository = (threadRef: typeof ref) =>
+      selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef);
+    const store = useDiffPanelStore.getState();
+    store.selectGitRepository(ref, "/work/api");
+    store.selectCommit(ref, "abc123");
+    expect(repository(ref)).toBe("/work/api");
+    expect(repository(other)).toBeNull();
+    store.selectGitRepository(ref, null);
+    expect(repository(ref)).toBeNull();
+    store.selectGitRepository(ref, "/work/api");
+    store.removeThread(ref);
+    expect(repository(ref)).toBeNull();
   });
 });
