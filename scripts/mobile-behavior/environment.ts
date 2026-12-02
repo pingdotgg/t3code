@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -41,6 +42,13 @@ export const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random
 export class EnvironmentError extends Schema.TaggedError<EnvironmentError>()("EnvironmentError", {
   message: Schema.String,
 }) {}
+
+/** A log file descriptor for a child's output, closed when the scope closes. */
+export const openLog = (path: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => NodeFS.openSync(path, "w")),
+    (fd) => Effect.sync(() => NodeFS.closeSync(fd)),
+  );
 
 export const freePort = () =>
   Effect.callback<number>((resume) => {
@@ -153,10 +161,11 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  const log = NodeFS.openSync(NodePath.join(input.baseDir, "server.log"), "w");
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
+  const log = yield* openLog(NodePath.join(input.baseDir, "server.log"));
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  yield* spawner
+    .spawn(
+      ChildProcess.make(
         "node",
         [
           "apps/server/src/bin.ts",
@@ -175,30 +184,21 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         // A scratch HOME keeps the user's own skills and config out of the app under test.
         {
           cwd: REPO_ROOT,
-          stdio: ["ignore", log, log],
-          env: { ...process.env, ...input.serverEnv, HOME: home },
+          stdin: "ignore",
+          stdout: log,
+          stderr: log,
+          extendEnv: true,
+          env: { ...input.serverEnv, HOME: home },
+          forceKillAfter: "10 seconds",
         },
       ),
-    ),
-    (child) =>
-      Effect.gen(function* () {
-        const waitForExit = Effect.callback<void>((resume) => {
-          if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
-          const exited = () => resume(Effect.void);
-          child.once("exit", exited);
-          return Effect.sync(() => child.removeListener("exit", exited));
-        });
-        yield* Effect.sync(() => child.kill("SIGTERM"));
-        const exited = yield* waitForExit.pipe(
-          Effect.as(true),
-          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
-        );
-        if (!exited) {
-          yield* Effect.sync(() => child.kill("SIGKILL"));
-          yield* waitForExit;
-        }
-      }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.closeSync(log)))),
-  );
+    )
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new EnvironmentError({ message: `Starting the server failed: ${cause.message}` }),
+      ),
+    );
   yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;
   const issued = yield* runCli([

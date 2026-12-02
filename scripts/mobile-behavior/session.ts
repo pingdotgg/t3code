@@ -5,16 +5,22 @@
  * on it and paired with the server. Everything stops when the caller's scope closes.
  */
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import {
+  freePort,
+  openLog,
+  startEnvironment,
+  uuid,
+  type EnvironmentOptions,
+} from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -50,10 +56,12 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
   const port = yield* freePort();
   // In release mode the app opens the bytecode proxy on `port`, which fronts Metro.
   const metroPort = release ? yield* freePort() : port;
-  const log = NodeFS.openSync(NodePath.join(input.out, "metro.log"), "w");
-  yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
+  const log = yield* openLog(NodePath.join(input.out, "metro.log"));
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Its own process group, so stopping it reaches the Expo and Metro processes under npx.
+  yield* spawner
+    .spawn(
+      ChildProcess.make(
         "npx",
         [
           "expo",
@@ -69,9 +77,11 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
         {
           cwd: NodePath.join(checkout, "apps/mobile"),
           detached: true,
-          stdio: ["ignore", log, log],
+          stdin: "ignore",
+          stdout: log,
+          stderr: log,
+          extendEnv: true,
           env: {
-            ...process.env,
             APP_VARIANT: "development",
             CI: "1",
             // Lazily fetched chunks sometimes arrive broken on pool emulators and throw SyntaxErrors.
@@ -80,38 +90,15 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
             REACT_NATIVE_PACKAGER_HOSTNAME: input.host,
             ...input.env,
           },
+          forceKillAfter: "10 seconds",
         },
       ),
-    ),
-    (child) =>
-      Effect.gen(function* () {
-        const kill = (signal: NodeJS.Signals) => {
-          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
-            return;
-          try {
-            process.kill(-child.pid, signal);
-          } catch {
-            return;
-          }
-        };
-        const waitForExit = Effect.callback<void>((resume) => {
-          if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
-          const exited = () => resume(Effect.void);
-          child.once("exit", exited);
-          return Effect.sync(() => child.removeListener("exit", exited));
-        });
-        kill("SIGTERM");
-        const exited = yield* waitForExit.pipe(
-          Effect.as(true),
-          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
-        );
-        if (!exited) {
-          if (child.pid === undefined) return;
-          kill("SIGKILL");
-          yield* waitForExit;
-        }
-      }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.closeSync(log)))),
-  );
+    )
+    .pipe(
+      Effect.mapError(
+        (cause) => new DeviceError({ message: `Starting Metro failed: ${cause.message}` }),
+      ),
+    );
   const metro = `http://${input.host}:${port}`;
   for (let attempt = 0; ; attempt++) {
     const ready = yield* HttpClient.get(`http://${input.host}:${metroPort}/status`).pipe(
