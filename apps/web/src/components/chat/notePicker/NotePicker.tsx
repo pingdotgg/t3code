@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { ComposerContextId, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
@@ -53,7 +53,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
     },
   ]);
   const [query, setQuery] = useState("");
-  const [highlightedId, setHighlightedId] = useState<string>();
+  const [highlightedId, setHighlightedId] = useState<ComposerContextId>();
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const closed = useRef(false);
@@ -98,7 +98,7 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
       value={query}
       onValueChange={setQuery}
       items={visibleIds}
-      onItemHighlighted={(value) => setHighlightedId(typeof value === "string" ? value : undefined)}
+      onItemHighlighted={(value) => setHighlightedId(visibleIds.find((id) => id === value))}
     >
       <ComposerBanner.Surface
         className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=command-item]:rounded-lg"

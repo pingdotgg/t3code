@@ -78,22 +78,32 @@ vi.mock("~/connection/runtime", async () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       };
-      const registry = {
+      const unused = () => Effect.die("The note picker does not call this registry method");
+      return EnvironmentRegistry.of({
         entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
           new Map([[target.environmentId, entry]]),
         ),
         networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+        start: Effect.void,
+        register: unused,
+        assertKnownAddress: unused,
+        reconcilePlatform: unused,
+        remove: unused,
+        removeRoute: unused,
+        reorderRoutes: unused,
+        setLabel: unused,
+        removeRelayEnvironments: unused,
+        retryNow: unused,
+        setEnabled: unused,
+        setCompatibility: unused,
+        state: unused,
         stateChanges: () => SubscriptionRef.changes(supervisor.state),
         run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
         runStream: (_id, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor, supervisor),
         followStream: (_id, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor, supervisor),
-      } satisfies Pick<
-        typeof EnvironmentRegistry.Service,
-        "entries" | "networkStatus" | "stateChanges" | "run" | "runStream" | "followStream"
-      >;
-      return registry as typeof EnvironmentRegistry.Service;
+      });
     }),
   );
   return { connectionAtomRuntime: Atom.runtime(layer) };
