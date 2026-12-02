@@ -37,6 +37,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const GitHubActionsPanel = lazy(() => import("../githubActions/GitHubActionsPanel"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -84,6 +85,15 @@ export function RightPanelSurfaceContent(props: {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
+  readonly githubActions?:
+    | {
+        readonly projectId: ProjectId;
+        readonly repository: string;
+        readonly repositoryKey: string;
+        readonly branch: string | null;
+        readonly jobLogsSupported: boolean;
+      }
+    | undefined;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
@@ -232,6 +242,31 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "github-actions": {
+      const target = props.githubActions;
+      if (!target) {
+        return (
+          <p className="p-4 text-sm text-muted-foreground">
+            {gt`GitHub Actions is unavailable for this project.`}
+          </p>
+        );
+      }
+      return visible && props.activeSurfaceId === surface.id ? (
+        <Suspense fallback={null}>
+          <GitHubActionsPanel
+            key={JSON.stringify([
+              props.environmentId,
+              target.projectId,
+              target.repositoryKey,
+              target.branch,
+            ])}
+            environmentId={props.environmentId}
+            draftTarget={props.composerDraftTarget}
+            {...target}
+          />
+        </Suspense>
+      ) : null;
+    }
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

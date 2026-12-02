@@ -2217,6 +2217,23 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectRepository = sourceControlClients.repositorySelector(
     activeProject?.repositoryIdentity,
   );
+  const githubActionsTarget =
+    activeProject?.repositoryIdentity?.provider === "github" &&
+    activeProjectRepository !== null &&
+    serverConfig?.environment.capabilities.githubActions === true
+      ? {
+          projectId: activeProject.id,
+          repository: activeProjectRepository,
+          repositoryKey: activeProject.repositoryIdentity.canonicalKey,
+          branch: activeThread?.branch ?? null,
+          jobLogsSupported: serverConfig.environment.capabilities.githubActionsJobLogs === true,
+        }
+      : undefined;
+  const addGitHubActionsSurface = useStableCallback(() => {
+    if (activeThreadRef && githubActionsTarget) {
+      useRightPanelStore.getState().open(activeThreadRef, "github-actions");
+    }
+  });
   const {
     linked: linkedThreadPullRequest,
     linkedKey: linkedThreadPullRequestKey,
@@ -3585,6 +3602,7 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
+      githubActions={githubActionsTarget}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
@@ -4404,6 +4422,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
+          onAddGitHubActions={githubActionsTarget ? addGitHubActionsSurface : undefined}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

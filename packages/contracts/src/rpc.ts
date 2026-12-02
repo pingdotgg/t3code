@@ -235,6 +235,15 @@ import {
   ThreadIssueKey,
 } from "./issue.ts";
 import {
+  GitHubActionsJobLog,
+  GitHubActionsJobsPage,
+  GitHubActionsListJobsInput,
+  GitHubActionsListRunsInput,
+  GitHubActionsReadError,
+  GitHubActionsReadJobLogInput,
+  GitHubActionsRunsPage,
+} from "./githubActions.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -723,6 +732,11 @@ export const WS_METHODS = {
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
   pullRequestsSetLabels: "pullRequests.setLabels",
+
+  // GitHub Actions methods
+  githubActionsListRuns: "githubActions.listRuns",
+  githubActionsListJobs: "githubActions.listJobs",
+  githubActionsReadJobLog: "githubActions.readJobLog",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -1531,6 +1545,26 @@ const WsPullRequestsSetLabelsRpc = Rpc.make(WS_METHODS.pullRequestsSetLabels, {
   payload: PullRequestLabelChangeInput,
   success: Schema.Void,
   error: PullRequestRpcError,
+});
+
+const GitHubActionsRpcError = Schema.Union([GitHubActionsReadError, EnvironmentAuthorizationError]);
+
+const WsGitHubActionsListRunsRpc = Rpc.make(WS_METHODS.githubActionsListRuns, {
+  payload: GitHubActionsListRunsInput,
+  success: GitHubActionsRunsPage,
+  error: GitHubActionsRpcError,
+});
+
+const WsGitHubActionsListJobsRpc = Rpc.make(WS_METHODS.githubActionsListJobs, {
+  payload: GitHubActionsListJobsInput,
+  success: GitHubActionsJobsPage,
+  error: GitHubActionsRpcError,
+});
+
+const WsGitHubActionsReadJobLogRpc = Rpc.make(WS_METHODS.githubActionsReadJobLog, {
+  payload: GitHubActionsReadJobLogInput,
+  success: GitHubActionsJobLog,
+  error: GitHubActionsRpcError,
 });
 
 const IssueRpcError = Schema.Union([
@@ -2605,6 +2639,9 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsGitHubActionsListRunsRpc,
+  WsGitHubActionsListJobsRpc,
+  WsGitHubActionsReadJobLogRpc,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

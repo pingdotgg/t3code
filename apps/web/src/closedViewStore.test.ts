@@ -114,6 +114,11 @@ describe("closedViewStore", () => {
         navStatus: { _tag: "Success", url: "https://public.example", title: "Public page" },
       },
     });
+    const actionsId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "github-actions", kind: "github-actions" },
+    });
     store.remember({ kind: "browser", threadRef: refA, snapshot });
     const { storage, name } = useClosedViewStore.persist.getOptions();
     await storage!.setItem(name!, {
@@ -131,6 +136,7 @@ describe("closedViewStore", () => {
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
+      actionsId,
       browserId,
       publicId,
       sideChatId,

@@ -153,7 +153,7 @@ const BROWSER_SURFACE: RightPanelSurface = {
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
-function panel(activeSurface: RightPanelSurface) {
+function panel(activeSurface: RightPanelSurface, overrides?: Partial<RightPanelTabsProps>) {
   const noop = () => {};
   const props: RightPanelTabsProps = {
     mode: "inline",
@@ -206,8 +206,26 @@ function panel(activeSurface: RightPanelSurface) {
       </div>
     ),
   };
-  return <RightPanelTabs {...props} />;
+  return <RightPanelTabs {...props} {...overrides} />;
 }
+
+it("offers GitHub Actions and its launcher shortcut only when the thread can open it", async () => {
+  const onAddGitHubActions = vi.fn();
+  await using screen = await render(panel(DIFF_SURFACE, { onAddGitHubActions }));
+  const add = screen.getByRole("button", { name: "Add panel surface" });
+  await add.click();
+  await expect.element(page.getByRole("menuitem", { name: /GitHub Actions/ })).toBeVisible();
+  await userEvent.keyboard("a");
+  expect(onAddGitHubActions).toHaveBeenCalledOnce();
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+
+  await screen.rerender(panel(DIFF_SURFACE));
+  await add.click();
+  await expect.element(page.getByRole("menuitem", { name: /Diff/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: /GitHub Actions/ }))
+    .not.toBeInTheDocument();
+});
 
 it("shows scroll arrows only when the panel tabs and add button cannot fit", async () => {
   const files: RightPanelSurface[] = ["architecture", "configuration", "implementation"].map(

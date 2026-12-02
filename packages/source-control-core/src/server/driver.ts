@@ -1,4 +1,11 @@
 import type {
+  GitHubActionsJobLog,
+  GitHubActionsJobsPage,
+  GitHubActionsListJobsInput,
+  GitHubActionsListRunsInput,
+  GitHubActionsReadError,
+  GitHubActionsReadJobLogInput,
+  GitHubActionsRunsPage,
   SourceControlAppAccess,
   SourceControlProviderKind,
   SourceControlSignInError,
@@ -50,6 +57,8 @@ export interface SourceControlSignIn {
   ) => Effect.Effect<SourceControlAppAccess["status"]>;
 }
 
+type GitHubActionsRepository = { readonly host: string; readonly repository: string };
+
 export interface SourceControlDriverInstance {
   readonly sourceControl: SourceControlProvider.SourceControlProvider["Service"];
   readonly discovery: SourceControlProviderDiscoverySpec;
@@ -57,6 +66,20 @@ export interface SourceControlDriverInstance {
   readonly pullRequests: PullRequestProviderApi | null;
   /** Absent for a host whose issues this build cannot read. */
   readonly issues?: IssueTrackerApi;
+  readonly githubActions?: {
+    readonly listRuns: (
+      input: GitHubActionsRepository &
+        Omit<GitHubActionsListRunsInput, "projectId" | "repositoryKey">,
+    ) => Effect.Effect<GitHubActionsRunsPage, GitHubActionsReadError>;
+    readonly listJobs: (
+      input: GitHubActionsRepository &
+        Omit<GitHubActionsListJobsInput, "projectId" | "repositoryKey">,
+    ) => Effect.Effect<GitHubActionsJobsPage, GitHubActionsReadError>;
+    readonly readJobLog: (
+      input: GitHubActionsRepository &
+        Omit<GitHubActionsReadJobLogInput, "projectId" | "repositoryKey">,
+    ) => Effect.Effect<GitHubActionsJobLog, GitHubActionsReadError>;
+  };
   /**
    * Fetches media the definition's `mediaUrl` claimed, with the credential the host serves it
    * to. Null when the fetch went nowhere a response could come from, such as a redirect loop.

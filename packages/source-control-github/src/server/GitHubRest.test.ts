@@ -22,6 +22,7 @@ import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
 import { GraphQLClient } from "effect/graphql";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import * as GitHubActions from "./githubActions.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -110,6 +111,128 @@ describe("environmentToken", () => {
       }),
     ).toBe("ghe");
     expect(GitHubCredentials.environmentToken("git.acme.internal", { GH_TOKEN: "gh" })).toBeNull();
+  });
+});
+
+describe("GitHub Actions reads", () => {
+  const target = { host: "github.com", repository: "octo/repo" };
+
+  it.effect("reads completed and queued runs with repository filters and pagination", () => {
+    const run = {
+      id: 40,
+      run_number: 8,
+      run_attempt: 2,
+      name: "CI",
+      head_branch: "feature/CI",
+      head_sha: "abc1234",
+      status: "completed",
+      conclusion: "failure",
+      created_at: "2026-10-05T12:00:00Z",
+      html_url: "https://github.com/octo/repo/actions/runs/40",
+      pull_requests: [{ number: 7 }],
+    };
+    const { layer, requests } = harness(() =>
+      json(
+        { workflow_runs: [run, { ...run, id: 41, status: "queued", conclusion: null }] },
+        {
+          headers: {
+            link: '<https://api.github.com/repos/octo/repo/actions/runs?page=3>; rel="next"',
+          },
+        },
+      ),
+    );
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const page = yield* actions.listRuns({
+        ...target,
+        branch: "feature/CI",
+        status: "failure",
+        page: 2,
+      });
+      expect(requests[0]?.url).toBe(
+        "https://api.github.com/repos/octo/repo/actions/runs?per_page=25&page=2&branch=feature%2FCI&status=failure",
+      );
+      expect(page).toMatchObject({
+        nextPage: 3,
+        runs: [
+          { id: 40, attempt: 2, status: "completed", conclusion: "failure", pullRequests: [7] },
+          { id: 41, attempt: 2, status: "queued", conclusion: null },
+        ],
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reads jobs for the requested attempt and keeps queued job details nullable", () => {
+    const { layer, requests } = harness(() =>
+      json({
+        jobs: [
+          {
+            id: 49,
+            name: "Build",
+            status: "queued",
+            conclusion: null,
+            started_at: null,
+            completed_at: null,
+            html_url: null,
+          },
+        ],
+      }),
+    );
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const page = yield* actions.listJobs({ ...target, runId: 40, attempt: 2 });
+      expect(requests[0]?.url).toBe(
+        "https://api.github.com/repos/octo/repo/actions/runs/40/attempts/2/jobs?per_page=25&page=1",
+      );
+      expect(page).toEqual({
+        nextPage: null,
+        jobs: [
+          {
+            id: 49,
+            name: "Build",
+            status: "queued",
+            conclusion: null,
+            startedAt: null,
+            completedAt: null,
+            url: null,
+          },
+        ],
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("returns a bounded, plain-text excerpt of a job log by repository and job ID", () => {
+    const lines = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`);
+    const { layer, requests } = harness(
+      () => new Response([...lines, "\u001b[31mTest failed\u001b[0m"].join("\r\n") + "\r\n"),
+    );
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const result = yield* actions.readJobLog({ ...target, jobId: 49 });
+      expect(requests[0]?.url).toBe("https://api.github.com/repos/octo/repo/actions/jobs/49/logs");
+      expect(result).toEqual({
+        excerpt: "tail",
+        text: [...lines.slice(-249), "Test failed"].join("\n"),
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports an unavailable job log separately from an empty log", () => {
+    const { layer } = harness(() => json({ message: "Not Found" }, { status: 404 }));
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const error = yield* Effect.flip(actions.readJobLog({ ...target, jobId: 49 }));
+      expect(error).toMatchObject({ _tag: "GitHubActionsReadError", reason: "log-unavailable" });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports a repository denied by GitHub separately from an empty result", () => {
+    const { layer } = harness(() => json({ message: "Not Found" }, { status: 404 }));
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const error = yield* Effect.flip(actions.listRuns(target));
+      expect(error).toMatchObject({ _tag: "GitHubActionsReadError", reason: "access" });
+    }).pipe(Effect.provide(layer));
   });
 });
 
