@@ -22,10 +22,11 @@ const FIRST_SCREEN_BYTES = 16 * 1024;
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
   const rows = delimiter
-    ? parseDelimitedPreview(text, delimiter, {
+    ? parseDelimitedPreview(text.replace(/^[\r\n]+/, ""), delimiter, {
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
         maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
+        stripBom: false,
         inputComplete: complete,
       }).rows
     : text

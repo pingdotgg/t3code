@@ -57,9 +57,11 @@ it.each([
 
 it("detects a semicolon CSV streamed with quotes and line breaks across chunks", async () => {
   const parts = [
-    "Name, full;Role\r",
-    '\nDoe, Jane;Engineer\r\nPri"nce;"Writer\r\nand "',
-    '"artist"""',
+    "\uFEFF\r",
+    "\n\r",
+    "\nName, full;Role\r",
+    '\nDoe, Jane;Engineer\r\n\r\nPri"nce;"Writer\r\nand "',
+    '"artist"""\r\n""',
   ];
   const encoder = new TextEncoder();
   const body = new ReadableStream({
@@ -74,7 +76,9 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
     expect(await page(0)).toEqual([
       ["Name, full", "Role"],
       ["Doe, Jane", "Engineer"],
+      [""],
       ['Pri"nce', 'Writer\r\nand "artist"'],
+      [""],
     ]);
   } finally {
     vi.unstubAllGlobals();
