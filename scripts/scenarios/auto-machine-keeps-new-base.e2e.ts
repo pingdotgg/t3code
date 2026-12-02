@@ -16,26 +16,35 @@ test(
       "t3.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
     };
     await t3.project("demo", repository);
-    const configure = (home: string, origin: string) =>
+    type SettingsPatch = {
+      readonly newWorktreesStartFromOrigin: boolean;
+      readonly automaticGitFetchInterval: Duration.Duration;
+    };
+    // Returns the previous values so the shared scenario server can be put back afterwards.
+    const configure = (home: string, origin: string, patch: SettingsPatch) =>
       runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const client = yield* rpcClient(home, origin);
-            yield* client["server.updateSettings"]({
-              patch: {
-                newWorktreesStartFromOrigin: false,
-                automaticGitFetchInterval: Duration.zero,
-              },
-            });
+            const previous = yield* client["server.getSettings"]({});
+            yield* client["server.updateSettings"]({ patch });
+            return {
+              newWorktreesStartFromOrigin: previous.newWorktreesStartFromOrigin,
+              automaticGitFetchInterval: previous.automaticGitFetchInterval,
+            };
           }),
         ),
       );
-    await configure(T3_HOME, app.baseUrl ?? "");
+    const scenarioSettings = {
+      newWorktreesStartFromOrigin: false,
+      automaticGitFetchInterval: Duration.zero,
+    };
+    const primarySettings = await configure(T3_HOME, app.baseUrl ?? "", scenarioSettings);
     const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
     try {
       const { host, token } = await server.ready;
-      await configure(SECOND_HOME, host);
+      await configure(SECOND_HOME, host, scenarioSettings);
       const destination = await second.state.project("demo", repository);
       const git = (...args: string[]) => runPromise(run("git", args, { cwd: destination }));
       await git("branch", "-m", "destination-base");
@@ -121,6 +130,7 @@ test(
       expect(head.stdout.trim()).toBe("Initial commit");
     } finally {
       await server.stop();
+      await configure(T3_HOME, app.baseUrl ?? "", primarySettings);
     }
   },
 );
