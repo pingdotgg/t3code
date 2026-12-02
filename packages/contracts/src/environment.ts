@@ -197,6 +197,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves a thread's stream, history pages and item detail to a link's session
       (`PEER_LINK_THREAD_STREAM_ROUTE`), so a client of the linking environment can read it. */
   linkThreadStream: Schema.optionalKey(Schema.Boolean),
+  /** Runs a link's wake command when a client opens a thread on a linked environment that does
+      not answer (`peerLinks.wake`). Absent on servers from before it. */
+  linkWake: Schema.optionalKey(Schema.Boolean),
   /** A full-access link can ask this server for a one-time pairing credential for a client
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),

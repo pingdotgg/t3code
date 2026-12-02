@@ -85,6 +85,7 @@ vi.mock(import("../../state/environments"), () => ({
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
   useLinkedEnvironments: (() => new Map()) as never,
+  wakeLinkedThreadEnvironment: (() => {}) as never,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
   useArchivedThreadSnapshots: (() => ({

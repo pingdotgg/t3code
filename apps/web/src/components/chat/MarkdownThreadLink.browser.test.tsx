@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   cached: null as unknown,
   linked: new Map<string, string>(),
   connected: [] as Array<string>,
+  wake: vi.fn(),
 }));
 vi.mock(import("../../state/entities"), () => ({
   useThreadShell: ((ref: { environmentId: string } | null) =>
@@ -54,6 +55,7 @@ vi.mock(import("../../state/environments"), () => ({
 vi.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: ((environmentId: string | null) =>
     environmentId === null ? new Map() : state.linked) as never,
+  wakeLinkedThreadEnvironment: state.wake,
 }));
 vi.mock(import("../ProjectFavicon"), () => ({
   ProjectFavicon: () => (
@@ -218,6 +220,10 @@ it.for([
     title: null,
   });
   expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: surface.id, surfaces: [surface] });
+  // The click that opens the thread is what asks its machine to wake.
+  expect(state.wake).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viaEnvironmentId: environmentId, ...link }),
+  );
   await chip.click();
   expect(panel().surfaces).toHaveLength(1);
   expect(screen.router?.state.location.pathname).toBe("/");

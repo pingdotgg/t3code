@@ -145,6 +145,8 @@ export function useLinkedThreadView(
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(targetOf(surface)));
   return {
     view,
+    /** The wake a person's open or Try again asked for. */
+    wake: useAtomValue(peerLinkEnvironment.wakeState(targetOf(surface))),
     /** Why the stream is not running: it ended, or it waits to ask again. */
     error: live.failure ?? view?.error ?? null,
     /** Asks again now. */

@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("../../state/peerLinks", () => ({ wakeLinkedThreadEnvironment: vi.fn() }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
 }));
@@ -30,6 +31,7 @@ vi.mock("@react-navigation/native", async () => {
 });
 
 import { useOpenThreadInspector, useReturnToThread } from "./thread-inspector-navigation";
+import { wakeLinkedThreadEnvironment } from "../../state/peerLinks";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const requireNavigation = NodeModule.createRequire(
@@ -174,6 +176,11 @@ it.each([
     screen.openLinkedRead(thread, linked, "Fix the build", {
       source: screen.source,
       replace: fromAgents,
+    });
+    // The tap that opens the thread is what asks its machine to wake.
+    expect(wakeLinkedThreadEnvironment).toHaveBeenLastCalledWith({
+      viaEnvironmentId: linked.viaEnvironmentId,
+      ...thread,
     });
     if (inspectorSupported) {
       // Beside the parent, like a subagent or a side chat; the Agents sheet gives way.

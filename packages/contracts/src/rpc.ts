@@ -34,6 +34,7 @@ import {
   PeerLinkThreadHistoryInput,
   PeerLinkThreadInput,
   PeerLinkThreadItemInput,
+  PeerLinkWakeResult,
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
 import {
@@ -631,6 +632,7 @@ export const WS_METHODS = {
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
+  peerLinksWake: "peerLinks.wake",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
@@ -1096,6 +1098,13 @@ const WsPeerLinksThreadItemRpc = Rpc.make(WS_METHODS.peerLinksThreadItem, {
   payload: PeerLinkThreadItemInput,
   success: OrchestrationV2RpcSchemas.getTurnItem.output,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
+});
+
+/** Wakes the linked environment a thread is on, for a reader who opened that thread. */
+const WsPeerLinksWakeRpc = Rpc.make(WS_METHODS.peerLinksWake, {
+  payload: PeerLinkThreadInput,
+  success: PeerLinkWakeResult,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksPairClientRpc = Rpc.make(WS_METHODS.peerLinksPairClient, {
@@ -2664,6 +2673,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksSubscribeThreadRpc,
   WsPeerLinksThreadHistoryPageRpc,
   WsPeerLinksThreadItemRpc,
+  WsPeerLinksWakeRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,

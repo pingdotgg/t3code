@@ -318,11 +318,68 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+const environmentWakeCommand = Command.make("wake", {
+  ...authLocationFlags,
+  environmentId: Argument.String("environment-id").pipe(
+    Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+  ),
+  command: Flag.String("command").pipe(
+    Flag.withDescription(
+      "The shell command that starts the linked machine, such as `fleetctl resume box`.",
+    ),
+    Flag.optional,
+  ),
+  clear: Flag.Boolean("clear").pipe(
+    Flag.withDescription("Remove the wake command."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Show, set or clear the command this machine runs to start a linked environment's machine. It runs when someone opens a thread there and the environment does not answer.",
+  ),
+  Command.withHandler((flags) =>
+    runWithPeerLinks(flags, (links) =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make(flags.environmentId);
+        if (flags.clear && Option.isSome(flags.command)) {
+          return yield* new EnvironmentLinkUsageError({
+            detail: "Give --command or --clear, not both.",
+          });
+        }
+        if (!flags.clear && Option.isNone(flags.command)) {
+          if (Option.isNone(yield* links.get(environmentId))) {
+            return yield* Console.log(`No linked environment ${flags.environmentId}.\n`);
+          }
+          const current = yield* links.wakeCommand(environmentId);
+          return yield* Console.log(
+            Option.isNone(current)
+              ? `${flags.environmentId} has no wake command.\n`
+              : `${current.value}\n`,
+          );
+        }
+        const command = Option.getOrNull(flags.command)?.trim() ?? null;
+        if (command === "") {
+          return yield* new EnvironmentLinkUsageError({ detail: "The wake command is empty." });
+        }
+        const saved = yield* links.setWakeCommand(environmentId, command);
+        yield* Console.log(
+          !saved
+            ? `No linked environment ${flags.environmentId}.\n`
+            : command === null
+              ? `Removed the wake command for ${flags.environmentId}.\n`
+              : `Saved the wake command for ${flags.environmentId}.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription("Link other T3 Code environments, so agents here can work there."),
   Command.withSubcommands([
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,
+    environmentWakeCommand,
   ]),
 );

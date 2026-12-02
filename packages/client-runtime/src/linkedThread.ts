@@ -132,7 +132,7 @@ export interface LinkedThreadFailure {
  * A failed read in the user's words. `via` and `label` name the two environments as the client
  * knows them; the server's own label wins once it has answered with one.
  */
-export function linkedThreadFailure(
+function linkedThreadFailure(
   error: unknown,
   names: { readonly via: string; readonly label: string },
   resolve: M = mFallback,
@@ -202,6 +202,54 @@ export function linkedThreadFailure(
         retryable,
       };
   }
+}
+
+/** A wake this client asked the linking environment for, when a person opened a thread. */
+export type LinkedEnvironmentWake =
+  | { readonly phase: "idle" | "waking" }
+  /** The linking environment found it not answering and has no command to start it with. */
+  | { readonly phase: "offline" }
+  /** `message` is the linking environment's account, ending with the command's last line. */
+  | { readonly phase: "failed"; readonly message: string };
+
+/**
+ * What a view says of a read that is not arriving. A wake only speaks for a linked environment
+ * that did not answer: one that answers, or fails for another reason, keeps its own account.
+ */
+export function linkedThreadReadState(
+  input: {
+    readonly error: unknown;
+    readonly wake: LinkedEnvironmentWake;
+    readonly names: { readonly via: string; readonly label: string };
+  },
+  resolve: M = mFallback,
+): { readonly waking: boolean; readonly failure: LinkedThreadFailure | null } {
+  const { error, wake, names } = input;
+  if (error === null) return { waking: false, failure: null };
+  if (isLinkedThreadUnreachable(error)) {
+    if (wake.phase === "waking") return { waking: true, failure: null };
+    if (wake.phase === "failed") {
+      const label = names.label;
+      return {
+        waking: false,
+        failure: {
+          title: resolve(msg`Could not wake ${{ label }}`),
+          detail: wake.message,
+          retryable: true,
+        },
+      };
+    }
+    if (wake.phase === "offline") {
+      return {
+        waking: false,
+        failure: {
+          ...linkedThreadFailure(error, names, resolve),
+          title: resolve(msg`${{ environment: names.label }} is offline`),
+        },
+      };
+    }
+  }
+  return { waking: false, failure: linkedThreadFailure(error, names, resolve) };
 }
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);

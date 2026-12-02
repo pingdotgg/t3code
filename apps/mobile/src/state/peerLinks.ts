@@ -5,16 +5,43 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "./atom-registry";
 import { useEnvironments } from "./environments";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { serverEnvironment } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+/**
+ * Asks `viaEnvironmentId` to start the machine a linked thread is on, when that machine does not
+ * answer. Call it only from a person's tap that opens the thread or asks again: a start can be
+ * metered by the machine's host, so a screen that merely mounts or regains focus must not.
+ */
+export function wakeLinkedThreadEnvironment(target: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): void {
+  const via = appAtomRegistry.get(serverEnvironment.configValueAtom(target.viaEnvironmentId));
+  if (via?.environment.capabilities.linkWake !== true) return;
+  void runAtomCommand(
+    appAtomRegistry,
+    peerLinkEnvironment.wake,
+    {
+      environmentId: target.viaEnvironmentId,
+      input: { environmentId: target.environmentId, threadId: target.threadId },
+    },
+    // The screen of the thread says what came of it.
+    { reportFailure: false, reportDefect: false },
+  );
+}
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.

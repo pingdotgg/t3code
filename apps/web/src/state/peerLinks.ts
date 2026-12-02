@@ -9,13 +9,20 @@ import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
@@ -25,6 +32,32 @@ import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+/**
+ * Asks `viaEnvironmentId` to start the machine a linked thread is on, when that machine does not
+ * answer. Call it only from a person's click that opens the thread or asks again: a start can be
+ * metered by the machine's host, so a view that merely mounts or reconnects must not.
+ */
+export function wakeLinkedThreadEnvironment(target: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): void {
+  const via = appAtomRegistry
+    .get(environmentPresentations.serverConfigsAtom)
+    .get(target.viaEnvironmentId);
+  if (via?.environment.capabilities.linkWake !== true) return;
+  void runAtomCommand(
+    appAtomRegistry,
+    peerLinkEnvironment.wake,
+    {
+      environmentId: target.viaEnvironmentId,
+      input: { environmentId: target.environmentId, threadId: target.threadId },
+    },
+    // The view of the thread says what came of it.
+    { reportFailure: false, reportDefect: false },
+  );
+}
 
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>

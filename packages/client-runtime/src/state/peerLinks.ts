@@ -10,6 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -17,6 +18,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   followLinkedThread,
   keepLinkedThreadView,
+  type LinkedEnvironmentWake,
   type LinkedThreadView,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
@@ -101,9 +103,44 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       (refresh) => refresh(stream),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
   });
+  /** The wake last asked of an environment for one it links to, for the views of its threads. */
+  const wakeState = Atom.family((key: string) =>
+    Atom.make<LinkedEnvironmentWake>({ phase: "idle" }).pipe(
+      Atom.setIdleTTL(5 * 60_000),
+      Atom.withLabel(`environment-data:peer-links:wake-state:${key}`),
+    ),
+  );
+  const wakeKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
+    JSON.stringify([environmentId, input.environmentId]);
   return {
     list,
     names,
+    wakeState: (target: LinkedThreadViewTarget) => wakeState(wakeKey(target)),
+    /**
+     * Asks the linking environment to start the machine a thread is on, when it does not answer.
+     * A start can be metered, so only a person opening the thread or asking again runs this:
+     * never a mounted view, a reconnect or a retry timer.
+     */
+    wake: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:peer-links:wake",
+      tag: WS_METHODS.peerLinksWake,
+      concurrency: { mode: "singleFlight", key: wakeKey },
+      onStart: (target, registry) => registry.set(wakeState(wakeKey(target)), { phase: "waking" }),
+      onSettled: (target, registry, exit) =>
+        Effect.sync(() => {
+          const result = Exit.isSuccess(exit) ? exit.value : null;
+          registry.set(
+            wakeState(wakeKey(target)),
+            result?.type === "failed"
+              ? { phase: "failed", message: result.message }
+              : result?.type === "no_wake_command"
+                ? { phase: "offline" }
+                : { phase: "idle" },
+          );
+          // The stream's own retry waits; the machine answers now.
+          if (result?.type === "woken") registry.refresh(threadView(threadViewKey(target)));
+        }),
+    }),
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
      * are. Links made elsewhere (the CLI, another client, a batch) are not pushed, so a reader

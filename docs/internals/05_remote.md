@@ -41,6 +41,13 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **A wake is a person's act, and what it reports is a hint.**
+  [`PeerLinkWake`](../../apps/server/src/peer/PeerLinkWake.ts) runs a link's wake command only for
+  `peerLinks.wake`, which a client sends from the click that opens a linked thread or its Try
+  again. The thread stream never carries it: a stream is sent again on every reconnect, retry and
+  remount, and a start can be metered by the machine's host. A resumed machine can have a new
+  address, so the command may print one; `PeerLinks.addRoutes` keeps it only when it answers as
+  the linked environment, and never keeps plain HTTP for a link paired over HTTPS.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.

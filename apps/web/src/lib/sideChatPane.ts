@@ -16,6 +16,7 @@ import type { useNavigate } from "@tanstack/react-router";
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { wakeLinkedThreadEnvironment } from "../state/peerLinks";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -97,6 +98,7 @@ export function openLinkedThreadRead(input: {
   readonly navigate: ReturnType<typeof useNavigate>;
 }) {
   const { panelRef, target } = input;
+  wakeLinkedThreadEnvironment(target);
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
