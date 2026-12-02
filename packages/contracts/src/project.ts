@@ -8,6 +8,7 @@ import {
   ForwardCompatibleUnion,
   isUnknownUnionMember,
   IsoDateTime,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -53,7 +54,7 @@ export const PROJECT_TRACKED_FOLDERS_MAX = 128;
  * something on the project's own environment. Git folders get their own history and review.
  */
 export const ProjectTrackedFolder = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: NonBlankString,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   /**
    * The server found this repository inside the project folder and keeps the entry in step with
@@ -252,7 +253,7 @@ export const ProjectMutation = Schema.Union([
     ...ProjectUpdatePayload.fields,
     // Applied to the list as the server has it, so two clients' edits do not undo each other.
     trackFolders: Schema.optional(ProjectAddedFolders),
-    untrackFolders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    untrackFolders: Schema.optional(Schema.Array(NonBlankString)),
   }),
   Schema.Struct({
     type: Schema.Literal("project.delete"),
