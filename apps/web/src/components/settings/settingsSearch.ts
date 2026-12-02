@@ -514,6 +514,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "scheduled-task-quick-add",
+    title: msg("Scheduled task quick add"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta natural language quick add schedule english romanian cron automation")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
