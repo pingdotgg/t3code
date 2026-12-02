@@ -28,7 +28,7 @@ const threadRuntimeSettings = Effect.gen(function* () {
 test(
   "An unsaved queued edit keeps its thread mention when the queued run starts",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, screen, browser }) => {
     const settings = await runPromise(threadRuntimeSettings);
     try {
       // Supervised mode makes the approval recording wait for an answer, which holds its turn open.
@@ -52,7 +52,10 @@ test(
       await screen.getByRole("option", "Release notes", { exact: false }).tap();
       await expect(composer).toContainText("Release notes");
 
-      await screen.getByRole("button", "Approve", { exact: true }).tap();
+      await browser
+        .locator('[data-v2-item-type="approval_request"]')
+        .getByRole("button", "Approve", { exact: true })
+        .tap();
       await expect(screen.getByText("was kept in the composer", { exact: false })).toBeVisible();
       await expect(screen.getByRole("button", "Cancel editing queued message")).not.toBeVisible();
       await app.screenshot("recovered-edit");
