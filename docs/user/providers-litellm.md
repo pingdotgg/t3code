@@ -25,16 +25,22 @@ GPT model on the Claude harness.
 4. Choose **Sign in**, then **Open browser**, and finish your gateway's SSO sign-in.
 
 You keep one LiteLLM sign-in per user account on the server. All LiteLLM instances share it,
-and signing in or out on one instance applies to all of them. `lite` renews the key on its own
-for up to 14 days; after that, sign in again.
+and signing in or out on one instance applies to all of them. `lite` renews the key
+automatically. If your sign-in expires, sign in again.
 
-A running agent keeps the key and the model list it started with. Each new thread starts its
-own agent. After a renewal or a change to the gateway's models, HYR Code restarts an idle agent
-before its next message and resumes the conversation. If a key still expires during a turn,
-and that turn had not run any commands or edits yet, HYR Code sends your message again once.
+Claude Code asks `lite` for a fresh key during the session. HYR Code supplies this setting
+for LiteLLM Claude sessions and keeps your Claude Code settings files intact.
+While the HYR Code server is running with a LiteLLM Claude provider enabled, it also asks
+`lite` to renew the sign-in near key expiry, even when no session is open. Each successful
+renewal replaces the key and the refresh token.
 
-If `lite` can no longer renew the key (after 14 days, or if the gateway revoked it), the
-provider shows as signed out and your message is not sent. Sign in again, then send it again.
+Codex and OpenCode use the key from the start of the session. After a key renewal or a
+change to the gateway's models, HYR Code restarts an idle agent before its next message and
+resumes the conversation. If the gateway rejects a key before the agent runs a command or
+makes an edit, HYR Code can send your message again once.
+
+If `lite` can no longer renew the key, the provider shows as signed out. Sign in again,
+then send your message again.
 
 If you sign in from another device and the final `localhost` page does not load, copy its
 full URL and paste it in HYR Code when it asks.
@@ -105,16 +111,15 @@ HYR Code sends [request tags](https://docs.litellm.ai/docs/proxy/request_tags) w
 Claude, Codex, and OpenCode agent turns, so you can track spend by tag on the gateway. Titles,
 commit messages, and other text generation do not carry tags.
 
-- By default, each request carries the repository name, for example `repo:t3code`,
-  `project:general-admin`, and the harness, for example `tool:T3-Code/claude`. To use your own text
-  instead of the repository name, or to turn all three off, change **LiteLLM default request tag**
-  in **Settings > Providers > Advanced**.
-- To set tags for one thread, use **Tags** in the composer. Fill in **Jira ticket**, **Project**,
-  **Environment**, or **Tool**, and HYR Code adds the category for you, for example
-  `jira:PROJ-1234`. Use **Other tags** for your own categories, such as `team:platform`. Separate
-  more than one value with commas. A tag can have 64 characters, with its category. Any tag
-  replaces `project:general-admin`, and **Tool** replaces the harness tag. A change applies from the next message after the thread's background work ends.
-  A change to the default tag applies the same way.
+- HYR Code adds tags for the repository and the project name. It also adds a tag such as
+  `jira:PROJ-1234` for each Jira issue linked to the thread. To replace the repository tag,
+  change **LiteLLM default request tag** in **Settings > Providers > Advanced**. Choose **Off**
+  to send only tags set on the thread.
+- To set tags for one thread, use **Tags** in the composer. The **Project** field replaces
+  the automatic project tag. Use **Jira ticket** and **Environment** to add values in
+  those categories. Use **Other tags** for categories such as `team:platform` or `tool:my-tool`.
+  Separate values with commas. A tag can have 64 characters, with its category. Tag changes
+  apply from the next message after the thread's background work ends.
 - Threads that a thread starts, such as delegated tasks, forks, and threads an agent creates,
   copy its tags. A scheduled task keeps the tags you set on it.
 

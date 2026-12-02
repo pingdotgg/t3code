@@ -575,6 +575,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     ...(options.launchTags === undefined ? {} : { launchTags: options.launchTags }),
     openSession: (input) =>
       Effect.gen(function* () {
+        const openedRequestTags = yield* (
+          options.launchTags?.(input.runtimePolicy) ?? Effect.undefined
+        );
         if (options.spawnBeforeOpen === true) {
           yield* countClose;
           if (options.hangSessionScopeClose === true) yield* hangClose;
@@ -621,6 +624,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: ProviderInstanceId.make("codex"),
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          openedRequestTags,
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -1348,6 +1352,7 @@ it.effect("ProviderSessionManagerV2 replaces an idle session after its key is re
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const generation = yield* Ref.make<string | undefined>("key-1");
+    const defaultTag = yield* Ref.make("team:old");
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1364,15 +1369,17 @@ it.effect("ProviderSessionManagerV2 replaces an idle session after its key is re
       const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
       const first = yield* open;
-      assert.strictEqual(yield* open, first);
+      const retagged = yield* open;
+      assert.notStrictEqual(retagged, first);
+      assert.strictEqual(yield* open, retagged);
       assert.isTrue(yield* manager.keepsStartupCredentials(modelSelection.instanceId));
 
       yield* Ref.set(generation, "key-2");
       const second = yield* open;
-      assert.notStrictEqual(second, first);
+      assert.notStrictEqual(second, retagged);
       assert.deepEqual(
         [(yield* Ref.get(state)).openCount, (yield* Ref.get(state)).closeCount],
-        [2, 1],
+        [3, 2],
       );
 
       // The process reads its request tags at spawn, so an edit needs a new one.
@@ -1388,7 +1395,7 @@ it.effect("ProviderSessionManagerV2 replaces an idle session after its key is re
       assert.strictEqual(yield* openTagged(["feature-x"]), tagged);
       assert.deepEqual(
         [(yield* Ref.get(state)).openCount, (yield* Ref.get(state)).closeCount],
-        [3, 2],
+        [4, 3],
       );
     });
 
@@ -1398,7 +1405,11 @@ it.effect("ProviderSessionManagerV2 replaces an idle session after its key is re
           state,
           idleTimeoutMs: 60_000,
           launchGeneration: Ref.get(generation),
-          launchTags: tagsOfPolicy,
+          launchTags: (policy) =>
+            Ref.get(defaultTag).pipe(
+              Effect.map((tag) => [tag, ...(policy.requestTags ?? [])].join(",")),
+            ),
+          beforeOpen: () => Ref.set(defaultTag, "team:new"),
         }),
       ),
     );

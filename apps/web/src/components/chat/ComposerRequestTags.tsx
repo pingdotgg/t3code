@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/request-tag-fields";
 import { parseLiteLLMRequestTags } from "@t3tools/contracts";
 import { TagIcon } from "lucide-react";
-import type { LiteLLMDefaultRequestTag } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { memo, useState } from "react";
 
@@ -17,8 +16,6 @@ import { RequestTagFields } from "./RequestTagFields";
 /** LiteLLM request tags for the thread, edited by category and committed on close. */
 export const ComposerRequestTags = memo(function ComposerRequestTags(props: {
   value: string;
-  driver: string;
-  defaultTag: LiteLLMDefaultRequestTag;
   size?: "sm" | "xs";
   onCommit: (text: string) => void;
 }) {
@@ -66,8 +63,6 @@ export const ComposerRequestTags = memo(function ComposerRequestTags(props: {
         <div className="flex flex-col gap-2">
           <RequestTagFields
             value={props.value}
-            driver={props.driver}
-            defaultTag={props.defaultTag}
             onChange={setEdit}
             onSubmit={() => {
               if (!edit?.error) close();

@@ -5,7 +5,6 @@ import {
   type RequestTagFieldsResult,
 } from "@t3tools/client-runtime/request-tag-fields";
 import { parseLiteLLMRequestTags } from "@t3tools/contracts";
-import type { LiteLLMDefaultRequestTag } from "@t3tools/contracts/settings";
 import { useMessages } from "gt-react";
 import { useId, useState } from "react";
 
@@ -15,8 +14,6 @@ import { Label } from "../ui/label";
 /** One labeled input per tag category. `value` seeds the fields; remount to reset them. */
 export function RequestTagFields(props: {
   value: string;
-  driver: string | undefined;
-  defaultTag: LiteLLMDefaultRequestTag;
   onChange: (result: RequestTagFieldsResult) => void;
   onSubmit?: () => void;
 }) {
@@ -28,7 +25,7 @@ export function RequestTagFields(props: {
 
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
-      {requestTagFieldRows(props.driver, props.defaultTag, m).map(({ key, label, placeholder }) => (
+      {requestTagFieldRows(m).map(({ key, label, placeholder }) => (
         <div key={key} className="contents">
           <Label htmlFor={`${id}-${key}`}>{label}</Label>
           <Input

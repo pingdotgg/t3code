@@ -1,10 +1,8 @@
 import {
-  automaticLiteLLMToolValue,
   isCategorizedLiteLLMRequestTag,
   REQUEST_TAG_MAX_CHARS,
   REQUEST_TAGS_MAX,
 } from "@t3tools/contracts";
-import type { LiteLLMDefaultRequestTag } from "@t3tools/contracts/settings";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -12,7 +10,6 @@ const REQUEST_TAG_FIELDS = [
   { category: "jira", label: msg("Jira ticket"), placeholder: msg("PROJ-1234") },
   { category: "project", label: msg("Project"), placeholder: msg("passport") },
   { category: "env", label: msg("Environment"), placeholder: msg("dev") },
-  { category: "tool", label: msg("Tool"), placeholder: msg("Automatic") },
 ] as const;
 
 type RequestTagFieldKey = (typeof REQUEST_TAG_FIELDS)[number]["category"] | "other";
@@ -42,21 +39,12 @@ const fieldOfTag = (tag: string): { key: RequestTagFieldKey; value: string } => 
 const encodeFieldValue = (key: RequestTagFieldKey, value: string) =>
   key === "other" || value.startsWith(`${key}:`) ? value : `${key}:${value}`;
 
-/** The Tool row shows what the server sends when the field stays blank. */
-export function requestTagFieldRows(
-  driver: string | undefined,
-  defaultTag: LiteLLMDefaultRequestTag,
-  resolve: MFunctionType = mFallback,
-) {
-  const toolPlaceholder =
-    defaultTag.mode === "off"
-      ? resolve(msg("None"))
-      : (automaticLiteLLMToolValue(driver, defaultTag) ?? resolve(msg("Automatic")));
+export function requestTagFieldRows(resolve: MFunctionType = mFallback) {
   return [
     ...REQUEST_TAG_FIELDS.map(({ category, label, placeholder }) => ({
       key: category,
       label: resolve(label),
-      placeholder: category === "tool" ? toolPlaceholder : resolve(placeholder),
+      placeholder: resolve(placeholder),
     })),
     {
       key: "other" as const,
@@ -77,7 +65,6 @@ export function requestTagFieldValues(tags: ReadonlyArray<string>): RequestTagFi
     jira: valuesOf("jira"),
     project: valuesOf("project"),
     env: valuesOf("env"),
-    tool: valuesOf("tool"),
     other: valuesOf("other"),
   };
 }

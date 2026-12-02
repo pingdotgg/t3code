@@ -10,6 +10,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
+  REQUEST_TAGS_MAX,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -23,20 +24,31 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { ProviderDriver, ProviderDriverCreateInput, ProviderInstance } from "./driver.ts";
 import { knownProviderFailureMessage } from "./failure.ts";
 import {
   applyLiteLLMStatus,
+  liteLLMClaudeLaunch,
   liteLLMCallbackTarget,
   liteLLMShimScript,
   liteLLMSignedOutMessage,
@@ -217,19 +229,33 @@ describe("lite output parsing", () => {
 
 const FAKE_LITE = `#!/bin/sh
 echo "$*" >> "$FAKE_LITE_DIR/calls"
+if [ "$1" = "--base-url" ]; then
+  [ "$2" = "$LITELLM_PROXY_URL" ] || exit 1
+  shift 2
+fi
 case "$1" in
   version) echo "LiteLLM Proxy CLI Version: \${FAKE_LITE_VERSION:-1.106.2}" ;;
   auth)
     if [ -n "\${FAKE_LITE_RENEWED_EXPIRY-}" ]; then
       mkdir -p "$HOME/.litellm"; echo '{"expires_at": '"$FAKE_LITE_RENEWED_EXPIRY"'}' > "$HOME/.litellm/token.json"
     fi
-    if [ -f "$FAKE_LITE_DIR/signed-in" ]; then echo sk-live-key; exit 0; fi
+    if [ -f "$FAKE_LITE_DIR/signed-in" ]; then
+      cat "$FAKE_LITE_DIR/key" 2>/dev/null || echo sk-live-key
+      exit 0
+    fi
     echo "Error: Not authenticated. Run 'lite login'." >&2; exit 1 ;;
   models) cat "$FAKE_LITE_DIR/models" 2>/dev/null || echo '[{"id": "gpt-5"}]' ;;
   login)
     echo "Opening browser to: https://gw.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A5123%2Fcallback"
     touch "$FAKE_LITE_DIR/signed-in" ;;
-  logout) rm -f "$FAKE_LITE_DIR/signed-in" ;;
+  logout)
+    if [ -f "$FAKE_LITE_DIR/revoke-unavailable" ]; then
+      echo "Error: The proxy could not record the revocation (503)." >&2; exit 1
+    fi
+    if [ -f "$FAKE_LITE_DIR/credential-read-only" ]; then
+      echo "Could not remove the stored credential." >&2; exit 0
+    fi
+    rm -f "$FAKE_LITE_DIR/signed-in" ;;
   *) echo "litellm: routing through proxy"; echo "lite-ran $* OPENCODE_CONFIG_CONTENT=\${OPENCODE_CONFIG_CONTENT-unset} OPENCODE_CONFIG=\${OPENCODE_CONFIG-unset} HEADERS=\${ANTHROPIC_CUSTOM_HEADERS-unset}" ;;
 esac
 `;
@@ -486,7 +512,12 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
           harness,
           runtimeOverrides: {
             hasPendingBackgroundWork: Effect.succeed(true),
-            startTurn: () => Effect.void,
+            startTurn: (turn) =>
+              Effect.sync(() => {
+                const tags = turn.runtimePolicy.launchEnvironment?.LITELLM_REQUEST_TAGS ?? "";
+                assert.include(tags.split(","), "jira:ABC-1");
+                assert.notInclude(tags.split(","), "jira:ABC-2");
+              }),
           },
           events: Stream.make(usageEvent),
           httpClient: HttpClient.make((request) =>
@@ -522,7 +553,7 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: fixture.dir,
-            requestTags: ["jira:ABC-1"],
+            requestTagContext: { projectTitle: "Widgets", jiraIssueKeys: ["ABC-1"] },
           },
         });
         assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
@@ -533,7 +564,7 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: fixture.dir,
-            requestTags: ["jira:CHANGED"],
+            requestTagContext: { projectTitle: "Widgets", jiraIssueKeys: ["ABC-2"] },
           },
         } as unknown as ProviderAdapterV2TurnInput);
         const subscription = yield* runtime.subscribeEvents!;
@@ -545,12 +576,16 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
             assert.closeTo(priced.providerTurn.turnTokenUsage?.proxyCostUsd ?? -1, 0.14, 1e-10);
             assert.include(
               priced.providerTurn.turnTokenUsage?.proxyRequestTags ?? [],
-              harness === "claude" ? "jira:CHANGED" : "jira:ABC-1",
+              "jira:ABC-1",
+            );
+            assert.notInclude(
+              priced.providerTurn.turnTokenUsage?.proxyRequestTags ?? [],
+              "jira:ABC-2",
             );
             assert.deepEqual(priced.providerTurn.turnTokenUsage?.models, [reportedModel]);
             assert.include(
               priced.providerTurn.turnTokenUsage?.proxyRequestTags ?? [],
-              "tool:T3-Code/claude",
+              "project:Widgets",
             );
           }
         }
@@ -614,6 +649,17 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
         });
       }
       assert.deepEqual(titleModels, ["gpt-5", "my-alias", "alias"]);
+
+      for (const reason of ["revoke-unavailable", "credential-read-only"]) {
+        const unavailable = NodePath.join(fixture.dir, reason);
+        NodeFS.writeFileSync(unavailable, "");
+        const failed = yield* auth.logout(Effect.void).pipe(Effect.flip);
+        assert.equal(failed.operation, "logout");
+        assert.equal((yield* instance.snapshot.getSnapshot).auth.status, "authenticated");
+        NodeFS.rmSync(unavailable);
+      }
+      assert.equal((yield* auth.logout(Effect.void)).message, "Signed out.");
+      assert.equal((yield* instance.snapshot.getSnapshot).auth.status, "unauthenticated");
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 
@@ -639,16 +685,169 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
       using fixture = makeFixture();
       signIn(fixture);
       writeKeyExpiry(fixture, farExpiry);
-      const generation = (yield* createLiteLLMInstance(fixture, [])).orchestrationAdapter
-        .launchGeneration!;
+      const generation = (yield* createLiteLLMInstance(fixture, [], { harness: "codex" }))
+        .orchestrationAdapter.launchGeneration!;
       assert.equal(yield* generation, `${farExpiry}:gpt-5`);
       assert.notInclude(fixture.calls(), "auth print-token renew");
 
       writeKeyExpiry(fixture, 1);
       fixture.environment.FAKE_LITE_RENEWED_EXPIRY = String(farExpiry + 86_400);
-      const renewing = (yield* createLiteLLMInstance(fixture, [])).orchestrationAdapter
-        .launchGeneration!;
+      const renewing = (yield* createLiteLLMInstance(fixture, [], { harness: "codex" }))
+        .orchestrationAdapter.launchGeneration!;
       assert.equal(yield* renewing, `${farExpiry + 86_400}:gpt-5`);
+    }).pipe(Effect.scoped, Effect.provide(testServices)),
+  );
+
+  it.effect("renews an idle Claude PKCE login before expiry and retries a failed renewal", () =>
+    Effect.gen(function* () {
+      using fixture = makeFixture();
+      const gateway = "https://gw.example";
+      const startedAt = yield* Clock.currentTimeMillis;
+      const expiry = (startedAt + 11 * 60_000) / 1_000;
+      const makeToken = (baseUrl: string, expiresAt: number) =>
+        JSON.stringify({
+          expires_at: expiresAt,
+          base_url: baseUrl,
+          token_endpoint: `${baseUrl}/token`,
+        });
+      const token = yield* Ref.make(makeToken("https://another.example", startedAt / 1_000));
+      const tokenPath = NodePath.join(fixture.dir, ".litellm", "token.json");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const attempts: number[] = [];
+      const finishRenewal = yield* Deferred.make<void>();
+      const finished = yield* Ref.make(false);
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          assert(ChildProcess.isStandardCommand(command));
+          assert.deepEqual(command.args, ["--base-url", gateway, "auth", "print-token"]);
+          assert.equal(command.options.stdout, "ignore");
+          attempts.push(yield* Clock.currentTimeMillis);
+          const succeed = attempts.length === 2;
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: succeed
+              ? Deferred.await(finishRenewal).pipe(
+                  Effect.andThen(Ref.set(token, makeToken(gateway, farExpiry))),
+                  Effect.andThen(Ref.set(finished, true)),
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                )
+              : Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+
+      const instanceScope = yield* Scope.make();
+      yield* createLiteLLMInstance(fixture, []).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readFileString: (path, encoding) =>
+            path === tokenPath ? Ref.get(token) : fileSystem.readFileString(path, encoding),
+        }),
+        Scope.provide(instanceScope),
+      );
+      yield* TestClock.adjust("4 minutes");
+      assert.deepEqual(attempts, []);
+      yield* Ref.set(token, makeToken(gateway, expiry));
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(attempts, [startedAt + 5 * 60_000]);
+      yield* TestClock.adjust("5 minutes");
+      assert.deepEqual(attempts, [startedAt + 5 * 60_000, startedAt + 10 * 60_000]);
+
+      const stopping = yield* Scope.close(instanceScope, Exit.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("31 seconds");
+      const stoppedBeforeRenewal = stopping.pollUnsafe() !== undefined;
+      yield* Deferred.succeed(finishRenewal, undefined);
+      yield* Fiber.join(stopping);
+      assert.isFalse(stoppedBeforeRenewal);
+      assert.isTrue(yield* Ref.get(finished));
+    }).pipe(Effect.scoped, Effect.provide(testServices)),
+  );
+
+  it.live("lets Claude read a renewed gateway key without changing the launch generation", () =>
+    Effect.gen(function* () {
+      using fixture = makeFixture();
+      signIn(fixture);
+      writeKeyExpiry(fixture, farExpiry);
+      const created: Array<ProviderDriverCreateInput<FakeConfig>> = [];
+      const launchEnvironment = yield* Ref.make<NodeJS.ProcessEnv>({});
+      const instance = yield* createLiteLLMInstance(fixture, created, {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          liteLLMDefaultRequestTag: { mode: "off", custom: "" },
+        },
+        runtimeOverrides: {
+          startTurn: ({ runtimePolicy }) =>
+            Ref.set(launchEnvironment, runtimePolicy.launchEnvironment ?? {}),
+        },
+      });
+      const adapter = instance.orchestrationAdapter;
+      const generation = adapter.launchGeneration!;
+      const before = yield* generation;
+      assert.equal(before, "gpt-5");
+      const { config } = created[0]!;
+      const session = {
+        threadId: ThreadId.make("app-thread"),
+        providerSessionId: ProviderSessionId.make("session"),
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: fixture.dir },
+      } as const;
+      const runtime = yield* adapter.openSession(session);
+      yield* runtime.startTurn({
+        ...session,
+        attemptId: RunAttemptId.make("attempt-1"),
+      } as unknown as ProviderAdapterV2TurnInput);
+      const launch = liteLLMClaudeLaunch(
+        {
+          disableAllHooks: true,
+          env: { ANTHROPIC_AUTH_TOKEN: "other-key", CUSTOM_SETTING: "keep" },
+        },
+        { ...fixture.environment, ...(yield* Ref.get(launchEnvironment)) },
+      );
+      assert.propertyVal(launch.settings, "disableAllHooks", true);
+      assert.deepEqual(launch.settings.env, {
+        ANTHROPIC_BASE_URL: "https://gw.example",
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_AUTH_TOKEN: "",
+        CUSTOM_SETTING: "keep",
+      });
+      assert.property(launch.settings, "apiKeyHelper");
+      const helper = "apiKeyHelper" in launch.settings ? launch.settings.apiKeyHelper : "";
+      const readKey = (gateway = "https://gw.example") =>
+        spawnAndCollect(
+          "Claude apiKeyHelper",
+          ChildProcess.make("/bin/sh", ["-c", helper], {
+            env: { ...launch.environment, ANTHROPIC_BASE_URL: gateway },
+          }),
+        );
+      assert.equal((yield* readKey()).stdout.trim(), "sk-live-key");
+      assert.equal((yield* readKey("https://another.example")).code, 1);
+      const directLaunch = yield* spawnAndCollect(
+        config.binaryPath,
+        ChildProcess.make(config.binaryPath, ["-p"], { env: launch.environment }),
+      );
+      assert.equal(directLaunch.code, 0);
+      assert.notInclude(fixture.calls(), "claude -p");
+      const oneShot = yield* spawnAndCollect(
+        config.binaryPath,
+        ChildProcess.make(config.binaryPath, ["-p"], { env: fixture.environment }),
+      );
+      assert.include(oneShot.stdout, "lite-ran claude -p");
+
+      NodeFS.writeFileSync(NodePath.join(fixture.dir, "key"), "sk-renewed-key\n");
+      writeKeyExpiry(fixture, farExpiry + 86_400);
+      assert.equal((yield* readKey()).stdout.trim(), "sk-renewed-key");
+      yield* instance.snapshot.refresh;
+      assert.equal(yield* generation, before);
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 
@@ -719,7 +918,7 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 
-  it.live("tags each session with the repository and the thread's own tags", () =>
+  it.live("tags each session with its project and linked Jira issues", () =>
     Effect.gen(function* () {
       using fixture = makeFixture();
       signIn(fixture);
@@ -730,12 +929,28 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
       yield* git(["init", "-q"]);
       yield* git(["remote", "add", "origin", "git@github.com:acme/Widgets.git"]);
       const adapter = (yield* createLiteLLMInstance(fixture, [])).orchestrationAdapter;
+      const requestTagContext = {
+        projectTitle: "Widgets, Inc.",
+        jiraIssueKeys: ["PROJ-1234", "NEXT-2", "bad,key"],
+      };
+      const fullThreadTags = Array.from({ length: REQUEST_TAGS_MAX }, (_, i) => `team:team-${i}`);
 
       sessionTags.length = 0;
       for (const runtimePolicy of [
-        { cwd: repository, requestTags: ["feature-x", "project:billing", "billing"] },
-        { cwd: repository, requestTags: ["jira:PROJ-1234", "env:dev", "tool:opencode"] },
-        { cwd: repository },
+        {
+          cwd: repository,
+          requestTags: ["feature-x", "project:billing", "billing"],
+          requestTagContext,
+        },
+        {
+          cwd: repository,
+          requestTags: ["jira:proj-1234", "env:dev", "tool:opencode"],
+          requestTagContext,
+        },
+        { cwd: repository, requestTagContext },
+        { cwd: null, requestTagContext: { projectTitle: "計画", jiraIssueKeys: [] } },
+        { cwd: null, requestTagContext: { projectTitle: "プロジェクト計画", jiraIssueKeys: [] } },
+        { cwd: repository, requestTags: fullThreadTags, requestTagContext },
         { cwd: repository, requestTags: [] },
         { cwd: null },
       ])
@@ -746,11 +961,20 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
           } as unknown as ProviderAdapterV2OpenSessionInput)
           .pipe(Effect.scoped);
       assert.deepEqual(sessionTags, [
-        "repo:widgets,project:feature-x,project:billing,tool:T3-Code/claude",
-        "repo:widgets,jira:PROJ-1234,env:dev,tool:opencode",
-        "repo:widgets,project:general-admin,tool:T3-Code/claude",
-        "repo:widgets,project:general-admin,tool:T3-Code/claude",
-        "project:general-admin,tool:T3-Code/claude",
+        "project:feature-x,project:billing,repo:widgets,jira:PROJ-1234,jira:NEXT-2",
+        "jira:proj-1234,env:dev,tool:opencode,repo:widgets,jira:NEXT-2,project:Widgets Inc.",
+        "repo:widgets,jira:PROJ-1234,jira:NEXT-2,project:Widgets Inc.",
+        "project:%E8%A8%88%E7%94%BB",
+        `project:${encodeURIComponent("プロジェクト")}`,
+        [
+          ...fullThreadTags,
+          "repo:widgets",
+          "jira:PROJ-1234",
+          "jira:NEXT-2",
+          "project:Widgets Inc.",
+        ].join(","),
+        "repo:widgets",
+        undefined,
       ]);
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
@@ -767,18 +991,19 @@ describe.skipIf(windowsHost)("withLiteLLMLauncher", () => {
             Effect.forEach([{ requestTags: [] }, { requestTags: ["billing"] }], (policy) =>
               orchestrationAdapter.launchTags!({
                 cwd: null,
+                requestTagContext: { projectTitle: "Widgets", jiraIssueKeys: ["PROJ-1234"] },
                 ...policy,
               } as unknown as ProviderAdapterV2RuntimePolicy),
             ),
           ),
         );
       assert.deepEqual(yield* tagsWith({ mode: "custom", custom: "acme" }), [
-        "acme,project:general-admin,tool:T3-Code/claude",
-        "acme,project:billing,tool:T3-Code/claude",
+        "acme,jira:PROJ-1234,project:Widgets",
+        "project:billing,acme,jira:PROJ-1234",
       ]);
       assert.deepEqual(yield* tagsWith({ mode: "custom", custom: "tool:company" }), [
-        "tool:company,project:general-admin",
-        "tool:company,project:billing",
+        "tool:company,jira:PROJ-1234,project:Widgets",
+        "project:billing,tool:company,jira:PROJ-1234",
       ]);
       assert.deepEqual(yield* tagsWith({ mode: "off", custom: "" }), ["", "project:billing"]);
     }).pipe(Effect.scoped, Effect.provide(testServices)),

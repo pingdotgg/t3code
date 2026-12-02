@@ -152,31 +152,30 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new RuntimePolicyResolveError({
-                  projectId: input.thread.projectId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+        const supportsRequestTags = instance?.orchestrationAdapter?.launchTags !== undefined;
+        const readProject = projects.get(input.thread.projectId);
+        const project = yield* input.thread.worktreePath === null
+          ? readProject.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new RuntimePolicyResolveError({
+                    projectId: input.thread.projectId,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    cause,
+                  }),
+              ),
+            )
+          : supportsRequestTags
+            ? readProject.pipe(Effect.orElseSucceed(Option.none))
+            : Effect.succeedNone;
+        const projectRow = Option.getOrUndefined(project);
+        const cwd = input.thread.worktreePath ?? projectRow?.workspaceRoot;
+        if (cwd === undefined)
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: "Project not found.",
+          });
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -198,6 +197,17 @@ export const layerFromProjectStore: Layer.Layer<
           ...(input.thread.requestTags === undefined
             ? {}
             : { requestTags: input.thread.requestTags }),
+          ...(supportsRequestTags
+            ? {
+                requestTagContext: {
+                  projectTitle: projectRow?.title,
+                  jiraIssueKeys:
+                    input.thread.issues
+                      ?.filter((issue) => issue.tracker === "jira")
+                      .map((issue) => issue.displayKey) ?? [],
+                },
+              }
+            : {}),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });
       }),

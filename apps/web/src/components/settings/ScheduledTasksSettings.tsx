@@ -2031,8 +2031,6 @@ function ScheduledTaskEditorForm({
             <Field label={gt("Tags")} hint={gt("LiteLLM, optional")}>
               <RequestTagFields
                 value={draft.requestTags}
-                driver={activeEntry?.driverKind}
-                defaultTag={settings.liteLLMDefaultRequestTag}
                 onChange={({ tags, error }) => {
                   setRequestTagsError(error);
                   setDraft((current) => ({ ...current, requestTags: tags.join(", ") }));

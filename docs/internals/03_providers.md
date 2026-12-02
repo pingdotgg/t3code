@@ -77,16 +77,17 @@ and permission claims match what the protocol can enforce.
 
 ## Launchers wrap a driver, not a protocol
 
-An instance with `launcher: "litellm"` uses the same driver, but its `binaryPath` points at a
-per-instance shim that `exec`s `lite <harness>`. See [litellm.ts](../../packages/provider-core/src/server/litellm.ts).
-`lite` owns the key, its renewal, the gateway URL, and the harness's gateway config, so T3 stores
-no LiteLLM secret. Two consequences are easy to break:
+An instance with `launcher: "litellm"` uses the same driver and points its `binaryPath` at a
+per-instance shim. `lite` stores and renews the key.
+See [litellm.ts](../../packages/provider-core/src/server/litellm.ts).
 
-- Every CLI subcommand a driver spawns now goes through `lite`, which prints a routing line on
-  stdout first and needs a signed-in key. Parsers must tolerate leading non-protocol text, and
-  `--version` probes bypass `lite` in the shim.
-- A harness process keeps the key and the model list `lite` gave it at spawn, and both change
-  under it. The adapter's `launchGeneration` (key expiry plus gateway model list) lets the
+- Pass the gateway and `apiKeyHelper` through `--settings` for Claude sessions. This lets
+  Claude renew its key without changing the settings files it may share with other instances.
+  Probes and text generation use `lite claude`, which reads the current key at launch.
+- When the shim runs `lite <harness>`, parsers must tolerate a routing line before the
+  protocol output. The shim runs `--version` probes directly.
+- Codex and OpenCode keep the key and model list they get at launch. The adapter's
+  `launchGeneration` (key expiry plus gateway model list) lets the
   session manager replace an idle process before its next turn. A process shared by many
   threads is rarely idle, so a LiteLLM instance reports per-thread sessions even for Codex and
   OpenCode 2, and OpenCode's server owner starts a new server for a new generation while the

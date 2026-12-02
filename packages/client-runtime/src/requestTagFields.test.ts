@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  requestTagFieldRows,
   requestTagFieldValues,
   requestTagsFromFields,
   sameRequestTags,
@@ -23,8 +22,7 @@ describe("request tag fields", () => {
       jira: "PROJ-1, PROJ-2",
       project: "passport, billing",
       env: "dev",
-      tool: "opencode",
-      other: "team:platform",
+      other: "tool:opencode, team:platform",
     });
   });
 
@@ -34,7 +32,6 @@ describe("request tag fields", () => {
         jira: " PROJ-1, jira:PROJ-2 ,",
         project: "",
         env: "dev",
-        tool: "  ",
         other: "team:platform",
       }),
     ).toEqual({
@@ -45,7 +42,13 @@ describe("request tag fields", () => {
 
   it("keeps existing tags exactly when another value changes", () => {
     const bare = "x".repeat(64);
-    const original = ["project:project:billing", "project: spaced", bare, "env:dev"];
+    const original = [
+      "project:project:billing",
+      "project: spaced",
+      bare,
+      "env:dev",
+      "tool:opencode",
+    ];
     const values = requestTagFieldValues(original);
     expect(
       requestTagsFromFields(original, {
@@ -54,7 +57,7 @@ describe("request tag fields", () => {
         project: `${values.project}, new`,
       }),
     ).toEqual({
-      tags: ["jira:PROJ-1", ...original.slice(0, 3), "project:new", "env:dev"],
+      tags: ["jira:PROJ-1", ...original.slice(0, 3), "project:new", "env:dev", "tool:opencode"],
       error: null,
     });
   });
@@ -66,21 +69,6 @@ describe("request tag fields", () => {
     expect(tooLong.error).toContain("64");
     const tooMany = Array.from({ length: 17 }, (_, index) => `PROJ-${index}`).join(",");
     expect(requestTagsFromFields([], { ...empty, jira: tooMany }).error).toContain("16");
-  });
-
-  it("shows the tool tag the server sends when the field stays blank", () => {
-    const toolPlaceholder = (...input: Parameters<typeof requestTagFieldRows>) =>
-      requestTagFieldRows(...input).find(({ key }) => key === "tool")?.placeholder;
-    const repo = { mode: "repo", custom: "" } as const;
-    expect(toolPlaceholder("claudeAgent", repo)).toBe("T3-Code/claude");
-    expect(toolPlaceholder("opencode", { mode: "custom", custom: "acme" })).toBe(
-      "T3-Code/opencode",
-    );
-    expect(toolPlaceholder("codex", { mode: "custom", custom: "acme, tool:company" })).toBe(
-      "company",
-    );
-    expect(toolPlaceholder("claudeAgent", { mode: "off", custom: "" })).toBe("None");
-    expect(toolPlaceholder(undefined, repo)).toBe("Automatic");
   });
 
   it("ignores order when it compares tags", () => {

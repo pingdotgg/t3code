@@ -156,7 +156,7 @@ function LiteLLMDefaultRequestTagRow(props: {
     <SettingsRow
       title={gt("LiteLLM default request tag")}
       description={gt(
-        "Sent with every LiteLLM agent turn. Threads without tags also send project:general-admin, and all threads send tool:T3-Code/<harness> unless they set a tool tag. Off sends none of these.",
+        "Adds the project name and linked Jira issues to LiteLLM turns. Off sends only tags set on the thread.",
       )}
       control={
         <div

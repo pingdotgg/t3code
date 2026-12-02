@@ -75,6 +75,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   maxRuntimeMode: Schema.optional(RuntimeMode),
   /** The thread's LiteLLM request tags; only a LiteLLM launcher sends them. */
   requestTags: Schema.optional(Schema.Array(Schema.String)),
+  requestTagContext: Schema.optional(
+    Schema.Struct({
+      projectTitle: Schema.optional(Schema.String),
+      jiraIssueKeys: Schema.Array(Schema.String),
+    }),
+  ),
   /** Extra environment for the harness processes this session spawns. */
   launchEnvironment: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
@@ -778,6 +784,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
   readonly providerSession: OrchestrationV2ProviderSession;
+  /** The request tag header captured when this session opened. */
+  readonly openedRequestTags?: string | undefined;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;

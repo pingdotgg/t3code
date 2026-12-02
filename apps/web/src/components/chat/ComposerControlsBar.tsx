@@ -2,7 +2,6 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
@@ -92,7 +91,6 @@ export function ComposerControlsBar(props: {
   /** Present only for LiteLLM instances that carry request tags. */
   requestTags: {
     value: string;
-    defaultTag: UnifiedSettings["liteLLMDefaultRequestTag"];
     onCommit: (text: string) => void;
   } | null;
 }) {
@@ -321,8 +319,6 @@ export function ComposerControlsBar(props: {
         {requestTags ? (
           <ComposerRequestTags
             value={requestTags.value}
-            driver={selectedProvider}
-            defaultTag={requestTags.defaultTag}
             size={composerControlsCollapsed ? "xs" : "sm"}
             onCommit={requestTags.onCommit}
           />

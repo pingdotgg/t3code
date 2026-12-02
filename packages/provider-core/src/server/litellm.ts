@@ -1,15 +1,13 @@
 /**
- * Runs an existing harness (Claude, Codex, OpenCode) through the LiteLLM CLI
- * (`lite <harness>`), which signs in with SSO, routes the harness at the gateway
- * and syncs the gateway's models into the harness. T3 keeps no LiteLLM secrets:
- * `lite` owns the key, its refresh, and the gateway URL (`LITELLM_PROXY_URL`).
+ * Runs an existing harness through a LiteLLM gateway. Claude can ask `lite`
+ * for its key during a session. Codex and OpenCode get their key and models
+ * from `lite <harness>` at launch.
  */
 import {
-  automaticLiteLLMToolValue,
   isCategorizedLiteLLMRequestTag,
-  LITELLM_TOOL_TAG_PREFIX,
   parseLiteLLMRequestTags,
   ProviderSetupError,
+  REQUEST_TAG_MAX_CHARS,
   type ModelCapabilities,
   type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
@@ -20,6 +18,7 @@ import {
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -28,9 +27,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -59,12 +60,15 @@ const LOGIN_TIMEOUT_MS = 300_000;
 const LITE_RENEWAL_WINDOW_MS = 6 * 60_000;
 
 const TokenMetadata = Schema.fromJsonString(
-  Schema.Struct({ expires_at: Schema.optional(Schema.Number) }),
+  Schema.Struct({
+    expires_at: Schema.optional(Schema.Number),
+    base_url: Schema.optional(Schema.String),
+    token_endpoint: Schema.optional(Schema.String),
+  }),
 );
 const decodeTokenMetadata = Schema.decodeUnknownOption(TokenMetadata);
-/** Reads only the non-secret expiry `lite` keeps beside the keychain entry. */
-const parseLiteLLMKeyExpiry = (tokenJson: string): number | undefined =>
-  Option.getOrUndefined(decodeTokenMetadata(tokenJson))?.expires_at;
+// Idle renewal must not race a HYR Code sign-in or sign-out of the shared login.
+const liteLLMAuthGate = Semaphore.makeUnsafe(1);
 
 export type LiteLLMAuthState =
   | { readonly status: "authenticated" }
@@ -87,6 +91,37 @@ export class LiteLLMGatewayError extends Schema.TaggedError<LiteLLMGatewayError>
   }
 }
 
+const CLAUDE_LITE_EXECUTABLE_ENV = "T3CODE_LITELLM_CLAUDE_LITE";
+const quoteShell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+/** Apply the gateway credentials at flag priority, including for Claude's isolated queries. */
+export function liteLLMClaudeLaunch<Settings extends object | string | undefined>(
+  settings: Settings,
+  environment: NodeJS.ProcessEnv = {},
+) {
+  const lite = environment[CLAUDE_LITE_EXECUTABLE_ENV];
+  if (!lite) return { settings, environment };
+  const gateway = environment.LITELLM_PROXY_URL?.trim().replace(/\/+$/, "");
+  if (!gateway || typeof settings === "string")
+    return { settings, environment: { ...environment, [CLAUDE_LITE_EXECUTABLE_ENV]: undefined } };
+  const env = settings && "env" in settings && Predicate.isObject(settings.env) ? settings.env : {};
+  const quotedGateway = quoteShell(gateway);
+  return {
+    settings: {
+      ...(typeof settings === "object" ? settings : {}),
+      // Managed Claude settings can override the gateway even when it is set by a flag.
+      apiKeyHelper: `[ "$ANTHROPIC_BASE_URL" = ${quotedGateway} ] && exec ${quoteShell(lite)} --base-url ${quotedGateway} auth print-token`,
+      env: {
+        ...env,
+        ANTHROPIC_BASE_URL: gateway,
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    environment,
+  };
+}
+
 /**
  * `--version` goes straight to the harness: it needs no gateway, and `lite` would
  * print its routing banner, verify the key over the network and fail when signed
@@ -102,6 +137,16 @@ export const liteLLMShimScript = (harness: LiteLLMHarness): string =>
       ? ['if [ "${OPENCODE_CONFIG_CONTENT-}" = "{}" ]; then unset OPENCODE_CONFIG_CONTENT; fi']
       : []),
     ...requestTagShimLines(harness),
+    ...(harness === "claude"
+      ? [
+          `if [ -n "\${${CLAUDE_LITE_EXECUTABLE_ENV}-}" ]; then`,
+          `  unset ${CLAUDE_LITE_EXECUTABLE_ENV} ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN`,
+          '  export ENABLE_TOOL_SEARCH="${ENABLE_TOOL_SEARCH-true}"',
+          '  export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY="${CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY-1}"',
+          '  exec claude "$@"',
+          "fi",
+        ]
+      : []),
     `exec lite ${harness} "$@"`,
     "",
   ].join("\n");
@@ -109,7 +154,20 @@ export const liteLLMShimScript = (harness: LiteLLMHarness): string =>
 /** T3 sets this per session; the shim turns it into the harness's own header setting. */
 const LITELLM_REQUEST_TAGS_ENV = "LITELLM_REQUEST_TAGS";
 const PROJECT_TAG_PREFIX = "project:";
-const DEFAULT_PROJECT_TAG = `${PROJECT_TAG_PREFIX}general-admin`;
+const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9_]*-\d+$/;
+// Fit complete encoded characters within the HTTP header tag's length limit.
+const requestTagFromName = (prefix: string, name: string) => {
+  let tag = prefix;
+  for (const character of name
+    .replace(/[,\s]+/g, " ")
+    .trim()
+    .toWellFormed()) {
+    const encoded = /^[ -~]$/.test(character) ? character : encodeURIComponent(character);
+    if (tag.length + encoded.length > REQUEST_TAG_MAX_CHARS) break;
+    tag += encoded;
+  }
+  return tag === prefix ? undefined : tag.trimEnd();
+};
 const TAGS_SET = `[ -n "\${${LITELLM_REQUEST_TAGS_ENV}-}" ]`;
 
 /**
@@ -384,7 +442,7 @@ export type LiteLLMLauncherEnv =
 const makeLiteLLMAuth = Effect.fn("LiteLLM.makeAuth")(function* (input: {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
-  readonly onChange: Effect.Effect<void>;
+  readonly onChange: Effect.Effect<ServerProvider>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -472,12 +530,17 @@ const makeLiteLLMAuth = Effect.fn("LiteLLM.makeAuth")(function* (input: {
       if (Option.isNone(token) || token.value.code !== 0)
         return yield* failure("verify", "LiteLLM did not store a key. Start again.");
       yield* input.onChange;
-    }),
-    logout: runLite(["logout"], input.environment).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.mapError(() => failure("logout", `LiteLLM CLI not found. ${INSTALL_HINT}`)),
-      Effect.tap(() => input.onChange),
-      Effect.asVoid,
+    }, liteLLMAuthGate.withPermit),
+    logout: liteLLMAuthGate.withPermit(
+      Effect.gen(function* () {
+        const { code } = yield* runLite(["logout"], input.environment).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.mapError(() => failure("logout", `LiteLLM CLI not found. ${INSTALL_HINT}`)),
+        );
+        // lite can exit successfully even when it could not clear its credential store.
+        if (code !== 0 || (yield* input.onChange).auth.status === "authenticated")
+          return yield* failure("logout", "LiteLLM could not sign out. Try again.");
+      }),
     ),
   });
 });
@@ -541,9 +604,8 @@ export const liteLLMHomeDir = (path: Path.Path, stateDir: string, instanceId: st
   path.join(stateDir, "litellm", instanceId, "home");
 
 /**
- * Adds a `litellm` launcher to a driver. The variant writes a per-instance shim
- * that `exec`s `lite <harness>`, points the driver's `binaryPath` at it, and
- * overlays the gateway sign-in on the driver's snapshot.
+ * Adds a `litellm` launcher to a driver. The variant points its `binaryPath`
+ * at a per-instance shim and overlays the gateway sign-in on its snapshot.
  */
 export const withLiteLLMLauncher = <Config, R, UsageR>(
   driver: ProviderDriver<Config, R, UsageR>,
@@ -562,7 +624,8 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
         detail,
         cause,
       });
-    if ((yield* HostProcess.Platform) === "win32")
+    const platform = yield* HostProcess.Platform;
+    if (platform === "win32")
       return yield* fail("The LiteLLM launcher is not supported on Windows yet.");
 
     const instanceDir = path.join(host.paths.stateDir, "litellm", input.instanceId);
@@ -581,6 +644,14 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
     }).pipe(Effect.mapError((cause) => fail("Could not write the LiteLLM launcher.", cause)));
 
     const processEnv = yield* mergeProviderInstanceEnvironment(input.environment);
+    const resolveExecutable = yield* SpawnExecutableResolution;
+    const gatewayUrl = processEnv.LITELLM_PROXY_URL?.trim().replace(/\/+$/, "");
+    const claudeLite =
+      spec.harness === "claude" && gatewayUrl && !processEnv.LITELLM_PROXY_API_KEY?.trim()
+        ? yield* Effect.promise(async () => resolveExecutable("lite", platform, processEnv)).pipe(
+            Effect.map((resolved) => (resolved === undefined ? undefined : path.resolve(resolved))),
+          )
+        : undefined;
     const config = yield* spec
       .configure(input.config, { binaryPath, homeDir, environment: processEnv })
       .pipe(Effect.mapError((detail) => fail(detail)));
@@ -620,13 +691,18 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
       ".litellm",
       "token.json",
     );
-    const keyExpiry = fileSystem.readFileString(tokenPath).pipe(
-      Effect.map(parseLiteLLMKeyExpiry),
+    const tokenMetadata = fileSystem.readFileString(tokenPath).pipe(
+      Effect.map((json) => Option.getOrUndefined(decodeTokenMetadata(json))),
       Effect.orElseSucceed(() => undefined),
     );
-    // A process keeps the key and the model list `lite` gave it at spawn. Close to
-    // expiry, renew first so the process started for the next turn gets the new key.
+    const keyExpiry = tokenMetadata.pipe(Effect.map((metadata) => metadata?.expires_at));
+    // The Claude helper renews inside the running process. The other launchers
+    // keep a startup key, so renew it before starting the next process.
     const launchGeneration = Effect.gen(function* () {
+      if (claudeLite) {
+        const { models } = yield* status;
+        return models === undefined ? undefined : modelListKey(models);
+      }
       const expiry = yield* keyExpiry;
       if (expiry === undefined) return undefined;
       if (expiry * 1_000 - (yield* Clock.currentTimeMillis) <= LITE_RENEWAL_WINDOW_MS) {
@@ -674,36 +750,63 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
       repositoryTags.set(cwd, tag);
       return tag;
     });
-    const withRequestTags = Effect.fn("LiteLLM.withRequestTags")(function* (
+    const withLaunchEnvironment = Effect.fn("LiteLLM.withLaunchEnvironment")(function* (
       policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     ) {
       const setting = yield* host.settings.get.pipe(
         Effect.map((settings) => settings.liteLLMDefaultRequestTag),
         Effect.orElseSucceed(() => ({ mode: "repo" as const, custom: "" })),
       );
+      const repoTag =
+        setting.mode === "repo" && policy.cwd !== null
+          ? requestTagFromName("repo:", yield* repositoryTag(policy.cwd))
+          : undefined;
       const defaultTags =
         setting.mode === "custom"
           ? parseLiteLLMRequestTags(setting.custom)
-          : setting.mode === "repo" && policy.cwd !== null
-            ? [`repo:${yield* repositoryTag(policy.cwd)}`]
-            : [];
+          : repoTag === undefined
+            ? []
+            : [repoTag];
       const threadTags = (policy.requestTags ?? []).map((tag) =>
-        isCategorizedLiteLLMRequestTag(tag) ? tag : `${PROJECT_TAG_PREFIX}${tag}`,
+        (isCategorizedLiteLLMRequestTag(tag) ? tag : `${PROJECT_TAG_PREFIX}${tag}`).slice(
+          0,
+          REQUEST_TAG_MAX_CHARS,
+        ),
       );
-      const projectTags =
-        threadTags.length === 0 && setting.mode !== "off" ? [DEFAULT_PROJECT_TAG] : threadTags;
-      const toolValue = projectTags.some((tag) => tag.startsWith(LITELLM_TOOL_TAG_PREFIX))
-        ? undefined
-        : automaticLiteLLMToolValue(driver.driverKind, setting);
-      const toolTags = toolValue === undefined ? [] : [`${LITELLM_TOOL_TAG_PREFIX}${toolValue}`];
-      const tags = [...new Set([...defaultTags, ...projectTags, ...toolTags])];
-      return tags.length === 0
+      const configuredTags = [...threadTags, ...defaultTags];
+      const projectTag =
+        setting.mode !== "off" && !configuredTags.some((tag) => tag.startsWith(PROJECT_TAG_PREFIX))
+          ? requestTagFromName(PROJECT_TAG_PREFIX, policy.requestTagContext?.projectTitle ?? "")
+          : undefined;
+      const configuredJiraTags = new Set(
+        configuredTags.filter((tag) => tag.startsWith("jira:")).map((tag) => tag.toUpperCase()),
+      );
+      const jiraTags =
+        setting.mode === "off"
+          ? []
+          : (policy.requestTagContext?.jiraIssueKeys ?? [])
+              .map((key) => key.trim().toUpperCase())
+              .filter((key) => JIRA_KEY_PATTERN.test(key))
+              .map((key) => `jira:${key}`)
+              .filter(
+                (tag) =>
+                  tag.length <= REQUEST_TAG_MAX_CHARS && !configuredJiraTags.has(tag.toUpperCase()),
+              );
+      const tags = [
+        ...new Set([
+          ...configuredTags,
+          ...jiraTags,
+          ...(projectTag === undefined ? [] : [projectTag]),
+        ]),
+      ];
+      return tags.length === 0 && !claudeLite
         ? policy
         : {
             ...policy,
             launchEnvironment: {
               ...policy.launchEnvironment,
-              [LITELLM_REQUEST_TAGS_ENV]: tags.join(","),
+              ...(tags.length === 0 ? {} : { [LITELLM_REQUEST_TAGS_ENV]: tags.join(",") }),
+              ...(claudeLite ? { [CLAUDE_LITE_EXECUTABLE_ENV]: claudeLite } : {}),
             },
           };
     });
@@ -722,8 +825,44 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
     const auth = yield* makeLiteLLMAuth({
       instanceId: input.instanceId,
       environment: processEnv,
-      onChange: snapshot.refresh.pipe(Effect.asVoid),
+      onChange: snapshot.refresh,
     });
+    if (input.enabled && claudeLite && gatewayUrl) {
+      const renewIdleLogin = liteLLMAuthGate.withPermitsIfAvailable(1)(
+        Effect.gen(function* () {
+          const metadata = yield* tokenMetadata;
+          if (
+            !metadata?.token_endpoint ||
+            metadata.base_url !== gatewayUrl ||
+            metadata.expires_at === undefined ||
+            metadata.expires_at * 1_000 - (yield* Clock.currentTimeMillis) > LITE_RENEWAL_WINDOW_MS
+          )
+            return;
+          // Let lite save the replacement refresh token before closing the instance scope.
+          yield* spawner
+            .spawn(
+              ChildProcess.make(claudeLite, ["--base-url", gatewayUrl, "auth", "print-token"], {
+                env: processEnv,
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "ignore",
+              }),
+            )
+            .pipe(
+              Effect.flatMap((child) => child.exitCode),
+              Effect.scoped,
+              Effect.uninterruptible,
+              Effect.ignore,
+            );
+        }),
+      );
+      yield* (host.awaitServerReady ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.forever(renewIdleLogin.pipe(Effect.andThen(Effect.sleep("5 minutes")))),
+        ),
+        Effect.forkScoped,
+      );
+    }
     const adapter = instance.orchestrationAdapter;
     const perThreadSessions = (capabilities: OrchestrationV2ProviderCapabilities) => ({
       ...capabilities,
@@ -741,7 +880,7 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
         ...adapter,
         launchGeneration,
         launchTags: (policy) =>
-          withRequestTags(policy).pipe(
+          withLaunchEnvironment(policy).pipe(
             Effect.map(
               ({ launchEnvironment }) => launchEnvironment?.[LITELLM_REQUEST_TAGS_ENV] ?? "",
             ),
@@ -759,30 +898,24 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
                 detail: `${current.auth.message} Sign in again in Settings > Providers.`,
               }),
             });
-          const launchPolicy = yield* withRequestTags(session.runtimePolicy);
-          const initialTags = parseLiteLLMRequestTags(
-            launchPolicy.launchEnvironment?.[LITELLM_REQUEST_TAGS_ENV] ?? "",
-          );
-          const tagsByAttempt = new Map<string, ReadonlyArray<string>>();
+          const launchPolicy = yield* withLaunchEnvironment(session.runtimePolicy);
+          const initialTagHeader = launchPolicy.launchEnvironment?.[LITELLM_REQUEST_TAGS_ENV];
+          const initialTags = initialTagHeader ? initialTagHeader.split(",") : [];
           const runtime = yield* adapter.openSession({
             ...session,
             runtimePolicy: launchPolicy,
           });
-          const tagged = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-            withRequestTags(turn.runtimePolicy).pipe(
-              Effect.map((runtimePolicy) => {
-                tagsByAttempt.set(
-                  turn.attemptId,
-                  // Codex and OpenCode keep the process environment until the session restarts.
-                  spec.harness === "claude"
-                    ? parseLiteLLMRequestTags(
-                        runtimePolicy.launchEnvironment?.[LITELLM_REQUEST_TAGS_ENV] ?? "",
-                      )
-                    : initialTags,
-                );
-                return { ...turn, runtimePolicy };
-              }),
-            );
+          // Claude can open its process during a turn. Keep the session's tags until replacement.
+          const withSessionEnvironment = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => ({
+            ...turn,
+            runtimePolicy: {
+              ...turn.runtimePolicy,
+              launchEnvironment: {
+                ...turn.runtimePolicy.launchEnvironment,
+                ...launchPolicy.launchEnvironment,
+              },
+            },
+          });
           const priceEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
             if (event.type !== "provider_turn.updated" || !event.providerTurn.turnTokenUsage)
               return Effect.succeed(event);
@@ -807,10 +940,7 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
                     ...event.providerTurn,
                     turnTokenUsage: {
                       ...usage,
-                      proxyRequestTags:
-                        (event.providerTurn.runAttemptId === null
-                          ? undefined
-                          : tagsByAttempt.get(event.providerTurn.runAttemptId)) ?? initialTags,
+                      proxyRequestTags: initialTags,
                       ...(proxyCostUsd === undefined ? {} : { proxyCostUsd }),
                     },
                   },
@@ -821,6 +951,7 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
           const compactThread = runtime.compactThread;
           return {
             ...runtime,
+            openedRequestTags: initialTagHeader ?? "",
             events: runtime.events.pipe(Stream.mapEffect(priceEvent)),
             ...(runtime.subscribeEvents
               ? {
@@ -834,13 +965,13 @@ export const withLiteLLMLauncher = <Config, R, UsageR>(
               : {}),
             ...(compactThread === undefined
               ? {}
-              : { compactThread: (turn) => tagged(turn).pipe(Effect.flatMap(compactThread)) }),
+              : { compactThread: (turn) => compactThread(withSessionEnvironment(turn)) }),
             startTurn: (turn) =>
               snapshot.getSnapshot.pipe(
                 Effect.flatMap(({ models }) =>
                   models.length === 0 ||
                   servesRequestedModel(models, turn.modelSelection.model, spec.servesModel)
-                    ? tagged(turn).pipe(Effect.flatMap(runtime.startTurn))
+                    ? runtime.startTurn(withSessionEnvironment(turn))
                     : new ProviderAdapter.ProviderAdapterTurnStartError({
                         driver: adapter.driver,
                         threadId: turn.threadId,

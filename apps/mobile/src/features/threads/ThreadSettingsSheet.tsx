@@ -735,15 +735,7 @@ function ThreadSettingsSessionProvider(
     )
       ? props.requestTags
       : undefined,
-    requestTagRows: requestTagFieldRows(
-      config?.providers.find(
-        (provider) =>
-          provider.instanceId ===
-          (displayedModel?.selection.instanceId ?? props.providerInstanceId),
-      )?.driver,
-      settings?.liteLLMDefaultRequestTag ?? DEFAULT_SERVER_SETTINGS.liteLLMDefaultRequestTag,
-      messages,
-    ),
+    requestTagRows: requestTagFieldRows(messages),
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,

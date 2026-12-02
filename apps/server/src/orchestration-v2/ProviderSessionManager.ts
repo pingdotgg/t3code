@@ -3595,7 +3595,7 @@ export const layerWithOptions = (
                       current: adapter.launchGeneration,
                       openedWith: yield* adapter.launchGeneration,
                       tags: adapter.launchTags ?? noLaunchTags,
-                      openedTags: yield* (adapter.launchTags ?? noLaunchTags)(input.runtimePolicy),
+                      openedTags: runtime.openedRequestTags ?? "",
                     };
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
