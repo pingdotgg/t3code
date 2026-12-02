@@ -75,6 +75,8 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
+// One provider call can stall while the next answers in seconds.
+const BRANCH_NAME_SECOND_ATTEMPT_AFTER = "10 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -685,8 +687,8 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
-            .generateBranchName({
+          const attempt = Effect.suspend(() =>
+            textGeneration.generateBranchName({
               naming: {
                 mode: settings.branchNamingMode,
                 prefix: settings.branchNamePrefix,
@@ -698,23 +700,31 @@ const make = Effect.gen(function* () {
               ...(message.context ? { context: message.context } : {}),
               modelSelection,
               projectId: input.projectId,
-            })
-            .pipe(
-              Effect.timeoutOrElse({
-                duration: BRANCH_NAME_TIMEOUT,
-                orElse: () =>
-                  Effect.fail(
-                    new TextGenerationError({
-                      operation: "generateBranchName",
-                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
-                    }),
-                  ),
-              }),
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+            }),
+          );
+          return yield* attempt.pipe(
+            Effect.raceFirst(
+              Effect.sleep(BRANCH_NAME_SECOND_ATTEMPT_AFTER).pipe(
+                Effect.andThen(attempt),
+                // A slow first attempt may still answer after the second one fails.
+                Effect.catch(() => Effect.never),
+              ),
+            ),
+            Effect.timeoutOrElse({
+              duration: BRANCH_NAME_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateBranchName",
+                    detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
+                  }),
+                ),
+            }),
+            Effect.map((result) => ({
+              branch: result.branch,
+              exactName: settings.branchNamingMode === "custom",
+            })),
+          );
         },
       );
 
