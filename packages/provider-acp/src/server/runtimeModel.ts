@@ -1308,10 +1308,13 @@ export function extractMcpToolCallIdentity(
     const match = ACP_MCP_FALLBACK_CALL.exec(command);
     if (match?.[1] !== undefined) {
       const input = acpMcpFallbackInput(match[2]);
-      return unwrapT3ToolCallProxy(
+      const identity = unwrapT3ToolCallProxy(
         { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
         input,
       );
+      // A shell line may run other commands beside the proxy call, so its approval keeps the whole line.
+      t3ToolCallProxyTargets.delete(identity);
+      return identity;
     }
   }
   return undefined;
@@ -1474,11 +1477,8 @@ export function parsePermissionRequest(
   const sentTitle = params.toolCall.title ?? undefined;
   const mcpIdentity = toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall);
   // The proxy's own title names only `tool_call`; approve the T3 tool and arguments that will run.
-  // A shell command keeps its full line: other commands may run beside the proxy call.
   const proxyTarget =
-    toolCall?.command === undefined &&
-    mcpIdentity !== undefined &&
-    t3ToolCallProxyTargets.has(mcpIdentity)
+    mcpIdentity !== undefined && t3ToolCallProxyTargets.has(mcpIdentity)
       ? `${mcpIdentity.tool} ${JSON.stringify(mcpIdentity.input ?? {})}`
       : undefined;
   const detail =
