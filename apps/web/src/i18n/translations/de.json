@@ -8400,6 +8400,7 @@
   "8f769eaef1b7d7e8": "Nie",
   "1f8bf7d711574275": "Thread",
   "53f81ff92ff07943": "Thread-ID",
+  "32ba0349629e3705": "Thread als Markdown",
   "875235e18aff9e7e": "Thread archivieren",
   "22cdd22bba830acc": "Löschen",
   "6ac6617c5cc58099": "Titelerzeugung fehlgeschlagen.",
@@ -8830,6 +8831,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Thread als Markdown kopiert",
+  "469ec9fe2f08eedd": "Thread konnte nicht als Markdown kopiert werden",
   "7bd8c69e96c39d0f": "Die Zwischenablage-API ist beim Kopieren des Pull-Request-Links nicht verfügbar.",
   "094eb44f1a7fd0a1": "Der Pull-Request-Link konnte nicht in die Zwischenablage kopiert werden.",
   "4bb536911ff6387f": "Die Zwischenablage-API ist beim Kopieren des Threads nicht verfügbar.",

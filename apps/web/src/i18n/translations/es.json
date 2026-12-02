@@ -8346,6 +8346,7 @@
   "8f769eaef1b7d7e8": "Nunca",
   "1f8bf7d711574275": "Hilo",
   "53f81ff92ff07943": "ID del hilo",
+  "32ba0349629e3705": "Conversación como Markdown",
   "875235e18aff9e7e": "Archivar hilo",
   "22cdd22bba830acc": "Eliminar",
   "6ac6617c5cc58099": "Falló la generación del título.",
@@ -8742,6 +8743,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Conversación copiada como Markdown",
+  "469ec9fe2f08eedd": "No se pudo copiar la conversación como Markdown",
   "7bd8c69e96c39d0f": "La API del portapapeles no está disponible al copiar el enlace de la pull request.",
   "094eb44f1a7fd0a1": "No se pudo copiar el enlace de la pull request al portapapeles.",
   "4bb536911ff6387f": "La API del portapapeles no está disponible al copiar el hilo.",
