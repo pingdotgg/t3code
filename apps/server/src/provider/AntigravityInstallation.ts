@@ -621,6 +621,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           env: spawnEnv,
           extendEnv: false,
           shell: resolved.shell,
+          stdin: "ignore",
           stdout: "pipe",
           stderr: "ignore",
         }),
@@ -766,7 +767,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   });
 
   const resolveOverrideUnlocked = Effect.fn("AntigravityInstallation.resolveOverrideUnlocked")(
-    function* (override: string, processEnvironment: NodeJS.ProcessEnv, probeVersion = true) {
+    function* (override: string, processEnvironment: NodeJS.ProcessEnv) {
       for (const candidate of yield* commandCandidates(override, processEnvironment)) {
         if (!(yield* executableFile(candidate))) continue;
         const realExecutablePath = yield* fs.realPath(candidate);
@@ -777,13 +778,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         }
         // Keep launcher symlinks intact: version-manager shims dispatch by their invoked name.
         if (!isAntigravityCli(candidate, realExecutablePath)) continue;
-        const probed = probeVersion
-          ? yield* probeExternalVersion(candidate, realExecutablePath, processEnvironment)
-          : null;
         return {
           executablePath: candidate,
           source: "override" as const,
-          version: probed?.version ?? null,
+          version: null,
           managedVersionDirectory: null,
         } satisfies AntigravityExecutable;
       }
@@ -806,15 +804,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (Option.isNone(realExecutablePath)) continue;
       if (yield* isManagedVersionCandidate(realExecutablePath.value)) break;
       if (!isAntigravityCli(candidate, realExecutablePath.value)) continue;
-      const probed = yield* probeExternalVersion(
-        candidate,
-        realExecutablePath.value,
-        processEnvironment,
-      );
       return {
         executablePath: candidate,
         source: "override" as const,
-        version: probed?.version ?? null,
+        version: null,
         managedVersionDirectory: null,
       } satisfies AntigravityExecutable;
     }
@@ -1617,11 +1610,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                       if (!trimmed) continue;
                       const expanded = expandHomePath(trimmed, homeDirectory);
                       // Check protected managed paths without spawning external CLIs under the lock.
-                      const selected = yield* resolveOverrideUnlocked(
-                        expanded,
-                        environment,
-                        false,
-                      ).pipe(Effect.option);
+                      const selected = yield* resolveOverrideUnlocked(expanded, environment).pipe(
+                        Effect.option,
+                      );
                       if (Option.isSome(selected) && selected.value.managedVersionDirectory) {
                         return yield* installationError(
                           "remove",

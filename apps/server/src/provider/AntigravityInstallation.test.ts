@@ -1035,17 +1035,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* installation.resolve(cli)).toMatchObject({
           executablePath: cli,
           source: "override",
-          version: "1.5.18",
+          version: null,
         });
         expect(yield* installation.resolve(alias)).toMatchObject({
           executablePath: alias,
           source: "override",
-          version: "1.5.18",
+          version: null,
         });
         expect(yield* installation.resolve("agy", { PATH: cliDirectory })).toMatchObject({
           executablePath: alias,
           source: "override",
-          version: "1.5.18",
+          version: null,
         });
         expect(
           yield* installation.resolve(undefined, {
@@ -1145,7 +1145,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* installation.resolve(externalExecutable)).toMatchObject({
           executablePath: externalExecutable,
           source: "override",
-          version: "1.5.18",
+          version: null,
           managedVersionDirectory: null,
         });
         expect(yield* installation.resolve("agy")).toMatchObject({ source: "override" });
@@ -1249,7 +1249,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         ).toMatchObject({
           source: "override",
           executablePath: externalExecutable,
-          version: "1.5.19",
+          version: null,
         });
 
         // A timed-out probe must retry after the bounded cooldown instead of staying cached forever.
