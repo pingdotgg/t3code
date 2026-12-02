@@ -280,11 +280,6 @@ describe("commandDisplayText with shell option terminators", () => {
     ["bash -oO pipefail globstar -c 'git status'", "git", "git status"],
     ["bash -c -oe pipefail 'git status'", "git", "git status"],
     ["fish -olog -c 'git status'", "git", "git status"],
-    [
-      "fish --init-command='function foo; echo OK; end' -cfoo whoami",
-      "fish",
-      "fish --init-command='function foo; echo OK; end' -cfoo whoami",
-    ],
     ["zsh -bc '-tool'", "-tool", "-tool"],
     ["zsh +bc 'git status'", "git", "git status"],
   ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {

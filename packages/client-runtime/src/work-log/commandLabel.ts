@@ -243,13 +243,14 @@ function shellCommandArgumentIndex(
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
     const isShortBundle = /^[-+][a-zA-Z]+$/.test(option);
-    const optionValueCount = attachesName
-      ? Number(isShortBundle && option.indexOf("o") === option.length - 1)
-      : isShortBundle
-        ? shell === "fish"
+    // bash and sh take one word per `o`/`O` in a bundle (`-oO pipefail globstar`).
+    const optionValueCount = !isShortBundle
+      ? Number(SHELL_OPTIONS_WITH_VALUE.has(option))
+      : attachesName
+        ? Number(option.indexOf("o") === option.length - 1)
+        : shell === "fish"
           ? Number(/[oO]$/.test(option))
-          : (option.match(/[oO]/g)?.length ?? 0)
-        : Number(SHELL_OPTIONS_WITH_VALUE.has(option));
+          : (option.match(/[oO]/g)?.length ?? 0);
     const flags = attachesName ? option.split("o", 1)[0]! : option;
     // zsh honors `c` in `+` bundles too (`zsh +bc 'git status'`).
     const hasShortCommand = (
