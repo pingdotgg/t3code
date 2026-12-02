@@ -5398,4 +5398,49 @@ describe("AntigravityAdapterV2 failed edits", () => {
       assert.equal(item?.type === "file_change" ? item.diffStr : undefined, error);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("keeps the tool's error when the failed update resends no content", () =>
+    Effect.gen(function* () {
+      const error =
+        "target content not found in the file; the Target must exactly match existing file text, including whitespace";
+      const edit = {
+        toolCallId: "call_failed_edit",
+        kind: "edit",
+        title: "File example.py",
+        locations: [{ path: "/project/example.py" }],
+        rawInput: {
+          Path: "/project/example.py",
+          Replacement: 'return "bye"',
+          Target: 'return "goodbye"',
+        },
+      } as const;
+      const { usage, send, startTurn, until, throughPromptSettled } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...edit, status: "in_progress" },
+            {
+              sessionUpdate: "tool_call_update",
+              ...edit,
+              status: "failed",
+              rawOutput: error,
+            },
+          ],
+        });
+      yield* startTurn(1, false);
+      const events = [...(yield* throughPromptSettled)];
+      yield* send(usage);
+      yield* TestClock.adjust("3 seconds");
+      events.push(...(yield* until((event) => event.type === "turn.terminal")));
+      const failedEdit = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_failed_edit",
+      );
+      assert.isTrue(failedEdit?.type === "turn_item.updated");
+      const item = failedEdit?.type === "turn_item.updated" ? failedEdit.turnItem : undefined;
+      assert.equal(item?.type, "file_change");
+      assert.equal(item?.status, "failed");
+      assert.equal(item?.type === "file_change" ? item.diffStr : undefined, error);
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
