@@ -304,6 +304,12 @@ const make = Effect.gen(function* () {
       prefix: "review-guide-",
     });
     const path = `${directory}/checkout`;
+    // Registered before the add: git can register the worktree before an interrupt reaches it.
+    yield* Effect.addFinalizer(() =>
+      git
+        .removeWorktree({ cwd: workspaceRoot, path, force: true })
+        .pipe(Effect.ignore({ log: true })),
+    );
     yield* git.execute({
       operation: "PullRequestReviewGuideService.addWorktree",
       cwd: workspaceRoot,
@@ -320,11 +326,6 @@ const make = Effect.gen(function* () {
       ],
       timeoutMs: 5 * 60_000,
     });
-    yield* Effect.addFinalizer(() =>
-      git
-        .removeWorktree({ cwd: workspaceRoot, path, force: true })
-        .pipe(Effect.ignore({ log: true })),
-    );
     const mergeBase = yield* git.execute({
       operation: "PullRequestReviewGuideService.mergeBase",
       cwd: path,
