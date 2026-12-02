@@ -137,17 +137,24 @@ text:
   - files:
       - apps/mobile/src/components/BrandMark.tsx
       - apps/mobile/src/components/CompactBrandTitle.tsx
+      - apps/mobile/src/features/browser/LocalPreviewRouteScreen.tsx
+      - apps/mobile/src/features/connection/ConnectDeviceApprovalCoordinator.tsx
       - apps/mobile/src/features/home/HomeRouteScreen.tsx
       - apps/mobile/src/features/home/HostPressurePill.tsx
+      - apps/mobile/src/features/issues/IssuesScreen.tsx
       - apps/mobile/src/features/layout/workspace/ListSearchToolbar.android.tsx
       - apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx
+      - apps/mobile/src/features/settings/OutdatedServerUpdateSection.tsx
+      - apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx
       - apps/mobile/src/features/settings/SettingsNotificationsRouteScreen.tsx
+      - apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
       - apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
       - apps/mobile/src/features/settings/ThreadSettingsSections.tsx
       - apps/mobile/src/features/settings/VoiceModelSection.tsx
       - apps/mobile/src/features/threads/McpAppWebView.tsx
       - apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
       - apps/mobile/src/features/usage/UsageAccessCard.tsx
+      - apps/mobile/src/state/use-thread-composer-state.ts
     from: T3 Code
     to: Avalon Flow
   - files: [apps/mobile/src/components/CompactBrandTitle.tsx]
@@ -330,9 +337,18 @@ text:
     from: T3 Code service
     to: Avalon Flow service
     exact: true
-  - files: [apps/server/src/cli/service.ts]
+  - files: [apps/server/src/cli/service.ts, apps/server/src/cli/uninstall.ts]
     from: A T3 Code service definition was found
     to: An Avalon Flow service definition was found
+  - files: [apps/server/src/cli/service.ts]
+    from: "Protected T3 Code's OOM score"
+    to: "Protected Avalon Flow's OOM score"
+  - files: [apps/server/src/cli/uninstall.ts]
+    from: "The T3 Code service serves"
+    to: "The Avalon Flow service serves"
+  - files: [apps/server/src/cli/thread.ts]
+    from: "Update T3 Code, then retry."
+    to: "Update Avalon Flow, then retry."
   - files: [apps/server/src/cli/thread.ts]
     from: "This T3 Code server has no "
     to: "This Avalon Flow server has no "
@@ -363,6 +379,18 @@ text:
   - files: [apps/server/src/cloud/ConnectReachability.ts]
     from: Restart T3 Code so the tunnel
     to: Restart Avalon Flow so the tunnel
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: "and then restart T3 Code."
+    to: "and then restart Avalon Flow."
+  - files: [apps/server/src/cloud/relayResponse.ts]
+    from: "update T3 Code, then restart it."
+    to: "update Avalon Flow, then restart it."
+  - files: [apps/server/src/cloud/relayResponse.ts]
+    from: "restart T3 Code on this machine."
+    to: "restart Avalon Flow on this machine."
+  - files: [apps/server/src/peer/PeerThreadRelay.ts]
+    from: "a T3 Code version"
+    to: "an Avalon Flow version"
   - files: [apps/server/src/orchestration-v2/pullRequestWatch.ts]
     from: ", so T3 Code stopped watching it."
     to: ", so Avalon Flow stopped watching it."
@@ -375,6 +403,9 @@ text:
   - files: [apps/server/src/persistence/DatabaseMaintenance.ts]
     from: No existing T3 Code database
     to: No existing Avalon Flow database
+  - files: [apps/server/src/persistence/Sqlite.ts]
+    from: "Another T3 Code process"
+    to: "Another Avalon Flow process"
   - files: [apps/server/src/persistence/Sqlite.ts]
     from: The T3 Code database at
     to: The Avalon Flow database at
@@ -524,7 +555,19 @@ text:
     from: t3 command
     to: kin command
     exact: true
+  # Desktop service recovery and update messages.
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: "a T3 Code app"
+    to: "an Avalon Flow app"
+  - files:
+      - apps/desktop/src/backend/DesktopHomeOwner.ts
+      - apps/desktop/src/window/DesktopApplicationMenu.ts
+    from: "T3 Code"
+    to: "Avalon Flow"
   # Desktop permission and preview messages.
+  - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
+    from: "T3 Code restarts when the download is done."
+    to: "Avalon Flow restarts when the download is done."
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: T3 Code could not start
     to: Avalon Flow could not start
@@ -683,7 +726,16 @@ text:
   - files: [apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx]
     from: wait on threads there
     to: wait on work there
+  - files: [apps/web/src/components/settings/SavedEnvironmentRows.tsx]
+    from: "restart T3 Code there."
+    to: "restart Avalon Flow there."
   # Web chat, local pairing and workspace controls.
+  - files: [apps/web/src/components/chat/RightPanelSurfaceContent.tsx]
+    from: "Update this environment's T3 Code server to browse issues."
+    to: "Update this environment's Avalon Flow server to browse issues."
+  - files: [apps/web/src/components/desktopUpdate.logic.ts]
+    from: "and restart T3 Code?"
+    to: "and restart Avalon Flow?"
   - files: [apps/web/src/components/workflows/WorkflowsPage.tsx]
     from: a T3 Code
     to: an Avalon Flow
@@ -699,9 +751,11 @@ text:
       - apps/web/src/components/chat/turnDetailAnnouncement.ts
       - apps/web/src/components/chat/useSystemComposerBanners.tsx
       - apps/web/src/components/desktop/SshPasswordPromptDialog.tsx
+      - apps/web/src/components/issue/IssuesPage.tsx
       - apps/web/src/components/promptLinks/linkedPrompt.ts
       - apps/web/src/components/sidebar/SidebarFolderDrop.tsx
       - apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+      - apps/web/src/components/sidebar/updateEverything.logic.ts
       - apps/web/src/components/usage/UsageAccessDialog.tsx
       - apps/web/src/components/usage/UsageAccessReads.tsx
       - apps/web/src/components/workflows/WorkflowsPage.tsx
@@ -749,6 +803,9 @@ text:
     exact: true
   # Shared client and provider diagnostics.
   - files: [packages/client-runtime/src/contractLabels.ts]
+    from: "manages T3 Code updates"
+    to: "manages Avalon Flow updates"
+  - files: [packages/client-runtime/src/contractLabels.ts]
     from: Give T3 Code Full Disk Access
     to: Give Avalon Flow Full Disk Access
   - files: [packages/contracts/src/t3ProjectFile.ts]
@@ -764,10 +821,13 @@ text:
     from: without T3 Code tools
     to: without Avalon Flow tools
   - files:
+      - apps/server/src/provider/AntigravityInstallation.ts
+      - apps/server/src/provider/Drivers/AntigravityDriver.ts
       - packages/client-runtime/src/connection/errors.ts
       - packages/contracts/src/device.ts
       - packages/contracts/src/pullRequest.ts
       - packages/provider-acp/src/server/mcpOverAcpBridge.ts
+      - packages/provider-core/src/server/compatibility.ts
       - packages/provider-core/src/server/failure.ts
       - packages/provider-cursor/src/server/status.ts
       - packages/provider-cursor/src/server/textGeneration.ts
