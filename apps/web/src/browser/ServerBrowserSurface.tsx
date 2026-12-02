@@ -14,6 +14,7 @@ import {
   type PreviewStreamSelectMenu,
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
+  PREVIEW_STREAM_WINDOW,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
   EnvironmentId,
@@ -73,7 +74,6 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
-const PREVIEW_STREAM_WINDOW = 6;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 

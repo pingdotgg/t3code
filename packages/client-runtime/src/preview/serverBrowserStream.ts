@@ -208,6 +208,9 @@ export const previewStreamModifiers = (event: {
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
 
+/** Frames a full-size viewer may have unacknowledged; the server shrinks it under congestion. */
+export const PREVIEW_STREAM_WINDOW = 6;
+
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
   readonly threadId: string;

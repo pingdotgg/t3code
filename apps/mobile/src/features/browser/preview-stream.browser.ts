@@ -2,6 +2,7 @@ import {
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamModifiers,
+  PREVIEW_STREAM_WINDOW,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
@@ -169,6 +170,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         maxWidth: cap.width,
         maxHeight: cap.height,
         interactive,
+        ...(interactive ? { window: PREVIEW_STREAM_WINDOW } : {}),
       },
       {
         onFrame: (jpeg) => painter.paint(jpeg),
