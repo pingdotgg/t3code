@@ -283,16 +283,19 @@ describe("vcsActionState", () => {
         },
       ];
 
-      const actual = yield* consumeVcsActionProgress(Stream.fromIterable(events), {
-        target,
-        transportActionId,
-        actionId,
-        action,
-        onProgress: (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      });
+      const actual = yield* consumeVcsActionProgress(
+        Stream.concat(Stream.fromIterable(events), Stream.fail("connection lost")),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }),
+        },
+      );
 
       expect(actual).toEqual(result);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
