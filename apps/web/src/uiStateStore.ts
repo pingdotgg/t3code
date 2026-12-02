@@ -345,11 +345,28 @@ export function reorderProjects(
       ? projectOrder.findLastIndex((id) => targetSet.has(id)) + 1
       : projectOrder.findIndex((id) => targetSet.has(id));
   projectOrder.splice(insertIndex, 0, ...dragged);
-  // Keep orders saved for projects this client has not loaded yet.
+  // Keep unloaded projects in their saved positions by refilling only the loaded slots.
   const loaded = new Set(currentProjectOrder);
+  const mergedOrder: string[] = [];
+  let nextLoadedIndex = 0;
+  for (const id of state.projectOrder) {
+    if (!loaded.has(id)) {
+      mergedOrder.push(id);
+      continue;
+    }
+    const nextLoadedId = projectOrder[nextLoadedIndex];
+    if (nextLoadedId !== undefined) {
+      mergedOrder.push(nextLoadedId);
+      nextLoadedIndex += 1;
+    }
+  }
+  while (nextLoadedIndex < projectOrder.length) {
+    mergedOrder.push(projectOrder[nextLoadedIndex]!);
+    nextLoadedIndex += 1;
+  }
   return {
     ...state,
-    projectOrder: [...projectOrder, ...state.projectOrder.filter((id) => !loaded.has(id))],
+    projectOrder: mergedOrder,
   };
 }
 

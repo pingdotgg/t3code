@@ -90,7 +90,9 @@ describe("uiStateStore pure functions", () => {
     const currentOrder = [keyALocal, keyARemote, keyB, keyCLocal, keyCRemote];
 
     const next = reorderProjects(
-      makeUiState({ projectOrder: [disconnected] }),
+      makeUiState({
+        projectOrder: [keyALocal, keyARemote, disconnected, keyB, keyCLocal, keyCRemote],
+      }),
       currentOrder,
       [keyALocal, keyARemote],
       [keyCLocal, keyCRemote],
@@ -99,15 +101,23 @@ describe("uiStateStore pure functions", () => {
     expect(next.projectOrder).toEqual([
       keyB,
       keyCLocal,
+      disconnected,
       keyCRemote,
       keyALocal,
       keyARemote,
-      disconnected,
     ]);
     expect(
       reorderProjects(makeUiState(), currentOrder, [keyCLocal, keyCRemote], [keyALocal, keyARemote])
         .projectOrder,
     ).toEqual([keyCLocal, keyCRemote, keyALocal, keyARemote, keyB]);
+    expect(
+      reorderProjects(
+        makeUiState({ projectOrder: [keyALocal, disconnected, keyB, keyCLocal] }),
+        [keyALocal, keyB, keyCLocal],
+        [keyB],
+        [keyCLocal],
+      ).projectOrder,
+    ).toEqual([keyALocal, disconnected, keyCLocal, keyB]);
   });
 });
 
