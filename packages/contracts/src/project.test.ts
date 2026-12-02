@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CommandId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { VcsStatusInput } from "./git.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   TaskFolderRepository,
@@ -87,6 +88,8 @@ describe("project RPC errors", () => {
         { repositoryPath: folderPath, worktreePath: `/task/${relativePath}`, name: folder.name },
       ];
       expect(roundTrip(storedRepositories, repositories)).toEqual(repositories);
+      const status = { cwd: repositories[0]!.worktreePath };
+      expect(roundTrip(VcsStatusInput, status)).toEqual(status);
       const untrack = {
         type: "project.update" as const,
         commandId: CommandId.make("untrack-folder"),
