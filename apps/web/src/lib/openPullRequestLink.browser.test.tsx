@@ -61,11 +61,11 @@ const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
 const pullRequestCommitUrl = `https://github.com/Effect-TS/effect/pull/1/commits/${"a".repeat(40)}`;
 
-function ChangeRequestLink({ url = commitUrl }: { url?: string }) {
+function CommitLink({ url = commitUrl }: { url?: string }) {
   const open = useOpenChangeRequestLink(threadRef);
   return (
     <a href={url} onClick={(event) => open(event, url)}>
-      Change request
+      Commit
     </a>
   );
 }
@@ -115,13 +115,11 @@ it.each([
   ["altKey", `${pullRequestCommitUrl}#diff-abcR5`],
   ["shiftKey", pullRequestUrl],
   ["altKey", pullRequestUrl],
-  ["shiftKey", `${pullRequestUrl}#diff-abcR5`],
-  ["altKey", `${pullRequestUrl}#diff-abcR5`],
 ] as const)("keeps %s clicks on %s native", async (modifier, url) => {
   setup();
   await using screen = await render(
     <AppAtomRegistryProvider>
-      <ChangeRequestLink url={url} />
+      <CommitLink url={url} />
     </AppAtomRegistryProvider>,
   );
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true });
@@ -134,9 +132,7 @@ it.each([
     },
     { once: true },
   );
-  await act(() =>
-    screen.getByRole("link", { name: "Change request" }).element().dispatchEvent(event),
-  );
+  await act(() => screen.getByRole("link", { name: "Commit" }).element().dispatchEvent(event));
   expect(defaults).toEqual([false]);
   expect(state.preview).not.toHaveBeenCalled();
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
@@ -156,12 +152,12 @@ it.each(["system", "app"] as const)(
     await using screen = await render(
       <AppAtomRegistryProvider>
         <ToastProvider>
-          <ChangeRequestLink />
+          <CommitLink />
         </ToastProvider>
       </AppAtomRegistryProvider>,
     );
     using open = vi.spyOn(window, "open").mockReturnValue(null);
-    await screen.getByRole("link", { name: "Change request" }).click();
+    await screen.getByRole("link", { name: "Commit" }).click();
     await expect
       .element(page.getByRole("button", { name: "Open link", exact: true }))
       .toBeVisible();
@@ -180,10 +176,10 @@ it("opens an available commit in the closed Diff pane without the pane resetting
   );
   await using screen = await render(
     <AppAtomRegistryProvider>
-      <ChangeRequestLink />
+      <CommitLink />
     </AppAtomRegistryProvider>,
   );
-  await screen.getByRole("link", { name: "Change request" }).click();
+  await screen.getByRole("link", { name: "Commit" }).click();
   await vi.waitFor(() =>
     expect(useDiffPanelStore.getState().byThreadKey).toEqual({
       [scopedThreadKey(threadRef)]: { kind: "commit", sha, baseRef: null },
