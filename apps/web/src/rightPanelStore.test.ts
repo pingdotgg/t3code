@@ -1,9 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { linkedThreadTitle } from "./linkedThreadSurface";
+import { linkedThreadSurface, linkedThreadTitle } from "./linkedThreadSurface";
 import { reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
@@ -16,6 +16,47 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
+import { useConnectLinkedEnvironment } from "./state/linkedThreadView";
+
+const pairing = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  finish: vi.fn(),
+}));
+
+vi.mock("@effect/atom-react", () => ({
+  useAtom: () => [{ phase: "idle" }, vi.fn()],
+  useAtomSet: () => vi.fn(),
+  useAtomValue: () => true,
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => pairing.navigate,
+  useRouter: () => ({ state: { location: { href: "/env-1/thread-A" } } }),
+}));
+vi.mock("./connection/onboarding", () => ({
+  connectPairing: "connect",
+  reachesEnvironment: "reaches",
+}));
+vi.mock("./state/peerLinks", () => ({
+  peerLinkEnvironment: { pairClient: { permissionAtom: vi.fn() } },
+}));
+vi.mock("./state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) => {
+    if (command === "connect") return pairing.finish;
+    if (command === "reaches") return async () => ({ _tag: "Success", value: true });
+    return async () => ({
+      _tag: "Success",
+      value: {
+        type: "credential",
+        label: "Remote",
+        urls: ["http://127.0.0.1:1234"],
+        credential: "fixture",
+      },
+    });
+  },
+}));
+vi.mock("./state/environments", () => ({}));
+vi.mock("./state/query", () => ({}));
+vi.mock("./lib/sideChatPane", () => ({}));
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
@@ -560,6 +601,58 @@ describe("rightPanelStore", () => {
     expect(linkedThreadTitle({ title: " " }, "Thread on fs-17")).toBe("Thread on fs-17");
     expect(linkedThreadTitle({ title: null }, "Thread on fs-17")).toBe("Thread on fs-17");
   });
+
+  it.each([
+    {
+      choice: "switches tabs",
+      act: () => useRightPanelStore.getState().activateSurface(refA, "diff"),
+      navigations: 0,
+      isOpen: true,
+    },
+    {
+      choice: "hides the panel",
+      act: () => useRightPanelStore.getState().close(refA),
+      navigations: 0,
+      isOpen: false,
+    },
+    { choice: "keeps the linked tab selected", navigations: 1, isOpen: true },
+  ])(
+    "respects the panel when the user $choice during pairing",
+    async ({ act, navigations, isOpen }) => {
+      const surface = linkedThreadSurface({
+        viaEnvironmentId: refA.environmentId,
+        environmentId: EnvironmentId.make("env-2"),
+        threadId: ThreadId.make("remote"),
+        label: "Remote",
+        title: null,
+      });
+      const store = useRightPanelStore.getState();
+      store.open(refA, "diff");
+      store.openLinkedThread(refA, surface);
+      const requested = Promise.withResolvers<void>();
+      const response = Promise.withResolvers<{ _tag: "Success" }>();
+      pairing.navigate.mockClear();
+      pairing.finish.mockImplementationOnce(() => {
+        requested.resolve();
+        return response.promise;
+      });
+
+      const connectLinkedTab = useConnectLinkedEnvironment(refA, surface).connect;
+      const result = connectLinkedTab();
+      await requested.promise;
+      act?.();
+      response.resolve({ _tag: "Success" });
+
+      expect(await result).toEqual({ type: "connected" });
+      expect(pairing.navigate).toHaveBeenCalledTimes(navigations);
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+      ).toMatchObject({
+        activeSurfaceId: "diff",
+        isOpen,
+      });
+    },
+  );
 
   it("keeps saved linked threads it can show and drops surfaces it cannot", () => {
     const linked = {
