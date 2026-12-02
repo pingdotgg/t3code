@@ -4272,11 +4272,20 @@ export const make = Effect.gen(function* () {
               ),
             ),
           ),
-          // A settled request's recorded head stays its head after the source branch moves on.
+          // A settled request's recorded head only confirms a checkout already there; never move to it.
           Effect.catch((error) =>
             settledHeadSha === null
               ? Effect.fail(error)
-              : gitCore.resolveCommit({ cwd, revision: settledHeadSha }),
+              : Effect.all([
+                  gitCore.resolveCommit({ cwd, revision: settledHeadSha }),
+                  gitCore.resolveCommit({ cwd, revision: "HEAD" }),
+                ]).pipe(
+                  Effect.filterOrFail(
+                    ([recorded, head]) => recorded.commitSha === head.commitSha,
+                    () => error,
+                  ),
+                  Effect.map(([recorded]) => recorded),
+                ),
           ),
         );
         const { commitSha: headCommit } = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" });
