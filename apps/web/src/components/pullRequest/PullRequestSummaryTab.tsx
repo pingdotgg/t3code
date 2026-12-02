@@ -40,6 +40,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -301,6 +302,9 @@ function AddToChatButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+// Right-panel tabs unmount when switched away, so an opened conversation outlives the component.
+const openedConversations = new LRUCache<boolean>(256, 64 * 1024);
+
 function CollapsedComment({
   comment,
   editing,
@@ -329,7 +333,12 @@ function CollapsedComment({
   onAddToChat?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const openKey = `${editing.viewKey}:${comment.id}`;
+  const [open, setOpenState] = useState(() => openedConversations.get(openKey) ?? false);
+  const setOpen = (next: boolean) => {
+    openedConversations.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const statusTriggerRef = useRef<HTMLButtonElement>(null);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
