@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 interface Viewer {
   getHeight(): number;
   getScrollHeight(): number;
+  getRenderedItems(): ReadonlyArray<{ id: string }>;
+  getTopForItem(id: string): number | undefined;
 }
 
 interface ScrollRestoreHandle {
@@ -33,11 +35,16 @@ export function createCodeViewScrollRestore() {
       loadMore?.();
       return;
     }
-    // Pierre lands an in-range position target one sticky header (32px) above it and clamps
-    // one past the end to the end, so the end itself must be passed out of range.
+    // Pierre lowers an in-range position target by the sticky header, so the last header's
+    // height is unreachable; an item target offset back to the saved position is not lowered.
+    const anchor = viewer.getRenderedItems()[0];
+    const anchorTop = anchor && viewer.getTopForItem(anchor.id);
+    if (pending > 0 && (!anchor || anchorTop === undefined)) return;
     const position = pending;
     pending = null;
-    if (position > 0) handle.scrollTo({ type: "position", position: position + 32 });
+    if (position > 0 && anchor && anchorTop !== undefined) {
+      handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset: anchorTop - position });
+    }
   };
   return {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
