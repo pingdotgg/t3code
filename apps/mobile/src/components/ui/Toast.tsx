@@ -137,7 +137,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
         ) : null}
         {props.onDismiss && props.dismissMode !== "swipe" ? (
           <IconButton
-            accessibilityLabel={gt("Dismiss message")}
+            accessibilityLabel={gt`Dismiss message`}
             icon="xmark"
             onPress={props.onDismiss}
           />
@@ -185,7 +185,7 @@ function Disclosure(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Details")}
+      accessibilityLabel={gt`Details`}
       accessibilityState={{ expanded }}
       hitSlop={4}
       onPress={() => props.onExpandedChange(!expanded)}
@@ -318,7 +318,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
               accessibilityRole="alert"
               accessibilityLiveRegion="assertive"
               accessibilityLabel={props.message}
-              accessibilityActions={[{ name: "dismiss", label: gt("Dismiss message") }]}
+              accessibilityActions={[{ name: "dismiss", label: gt`Dismiss message` }]}
               onAccessibilityAction={({ nativeEvent }) => {
                 if (nativeEvent.actionName === "dismiss") onDismiss();
               }}

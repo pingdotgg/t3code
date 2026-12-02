@@ -43,6 +43,10 @@ describe("inlineCodeFilePathCandidate", () => {
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["http.ts:42-64", "http.ts:42-64"],
+    ["src/a.ts#section", null],
+    ["C#/a.cs#L10", null],
+    ["src/a.ts#L10-L20-extra", null],
+    [String.raw`C:\My Files\a.ts#section`, null],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["share/man/ls.1", "share/man/ls.1"],
@@ -82,6 +86,11 @@ describe("inlineCodeFilePathCandidate", () => {
       "\\\\server\\share\\Project\\Guide Notes.md:10-20",
     ],
     ["\\\\server\\Shared Docs\\Guide.md", "\\\\server\\Shared Docs\\Guide.md"],
+    // regression: #46241 consecutive spaces stay inside one path
+    [String.raw`C:\My  Folder\notes.md#L10-L20`, String.raw`C:\My  Folder\notes.md#L10-L20`],
+    [String.raw`\\server\Team  Share\notes.md`, String.raw`\\server\Team  Share\notes.md`],
+    ["/Users/me/Path  Test/notes.md", "/Users/me/Path  Test/notes.md"],
+    ["/Users/me/tool  --fast notes.md", null],
     ["\\\\server name\\share\\Guide Notes.md", null],
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
@@ -89,6 +98,20 @@ describe("inlineCodeFilePathCandidate", () => {
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
+
+  it.each(["src/a.ts", String.raw`C:\My Files\a.ts`])(
+    "recognizes inline GitHub line ranges in %s like colon ranges",
+    (path) => {
+      const anchored = `${path}#L10-L20`;
+      expect(inlineCodeFilePathCandidate(anchored)).toBe(anchored);
+      expect(resolveMarkdownFileLink(anchored, "/work")).toEqual(
+        resolveMarkdownFileLink(`${path}:10-20`, "/work"),
+      );
+      expect(resolveMarkdownFileLink(anchored, "/work")).toMatchObject({
+        position: { line: 10, endLine: 20 },
+      });
+    },
+  );
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -460,6 +483,21 @@ describe("resolveMarkdownFileLinkTarget", () => {
   it("does not double-decode file URLs", () => {
     expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
       "/Users/julius/project/file%20name.md",
+    );
+  });
+
+  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
+    expect(
+      resolveMarkdownFileLink("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
+    ).toMatchObject({
+      targetPath: "C:/My Folder/100%/notes.md:10",
+      position: { path: "C:/My Folder/100%/notes.md", line: 10, endLine: 20 },
+    });
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
+      "/tmp/My Folder/100%%/a%20b.md",
+    );
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
+      "/tmp/100%/notes%FF.md:10",
     );
   });
 
