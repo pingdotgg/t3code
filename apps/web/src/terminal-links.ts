@@ -86,10 +86,10 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
   const unpunctuated = value.replace(trailingPunctuation, "");
   // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
-  const output =
-    emphasis.length > 0 && unpunctuated.endsWith(emphasis)
-      ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
-      : unpunctuated;
+  const closesEmphasis = emphasis.length > 0 && unpunctuated.endsWith(emphasis);
+  const output = closesEmphasis
+    ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+    : unpunctuated;
   if (output.length === 0) return output;
   const excess = new Map<string, number>(
     (
@@ -108,7 +108,11 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
     close = output.charAt(end - 1);
   }
   // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
-  return output.slice(0, end).replace(trailingPunctuation, "");
+  const peeled = output.slice(0, end).replace(trailingPunctuation, "");
+  // It can also expose the closing marks, as in `(**https://example.com**)`, if none went yet.
+  return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
+    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
+    : peeled;
 }
 
 function toPosition(_: string, row: string, column?: string): string {
