@@ -400,6 +400,177 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect(
+    "shares managed update state across enabled siblings on the same runtime and rejects duplicate sibling updates",
+    () => {
+      const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
+      const AG_1 = ProviderInstanceId.make("antigravity_1");
+      const AG_2 = ProviderInstanceId.make("antigravity_2");
+      const AG_CUSTOM = ProviderInstanceId.make("antigravity_custom");
+      const AG_DISABLED = ProviderInstanceId.make("antigravity_disabled");
+      const progressShown = Deferred.makeUnsafe<void>();
+      const releaseInstall = Deferred.makeUnsafe<void>();
+      const baseAg: ServerProvider = {
+        ...baseProvider,
+        instanceId: AG_1,
+        driver: ANTIGRAVITY_DRIVER,
+        version: "1.5.16",
+      };
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            baseAg,
+            { ...baseAg, instanceId: AG_2 },
+            { ...baseAg, instanceId: AG_CUSTOM },
+            { ...baseAg, instanceId: AG_DISABLED, enabled: false },
+          ],
+          { installedVersionAfterUpdate: "1.5.18" },
+        );
+        const manualCapabilities = makeManualOnlyProviderMaintenanceCapabilities({
+          provider: ANTIGRAVITY_DRIVER,
+          packageName: null,
+        });
+        const managedCapabilities: ProviderMaintenanceCapabilities = {
+          ...manualCapabilities,
+          latestVersion: "1.5.18",
+          managedUpdate: {
+            lockKey: "antigravity-managed",
+            run: (onProgress) =>
+              onProgress("Downloading Google's official Antigravity runtime.").pipe(
+                Effect.andThen(Deferred.succeed(progressShown, undefined)),
+                Effect.andThen(Deferred.await(releaseInstall)),
+              ),
+          },
+        };
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(id === AG_CUSTOM ? manualCapabilities : managedCapabilities),
+        });
+
+        const running = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(progressShown);
+
+        const midProviders = yield* Ref.get(providersRef);
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+
+        assert.strictEqual(byId(midProviders, AG_1)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_1)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_2)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_2)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(midProviders, AG_DISABLED)?.updateState, undefined);
+
+        const duplicate = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_2 })
+          .pipe(Effect.exit);
+        assert.strictEqual(Exit.isFailure(duplicate), true);
+        if (Exit.isFailure(duplicate)) {
+          const error = Cause.squash(duplicate.cause);
+          assert.strictEqual(isServerProviderUpdateError(error), true);
+          if (isServerProviderUpdateError(error)) {
+            assert.include(error.reason, "already running");
+          }
+        }
+
+        yield* Deferred.succeed(releaseInstall, undefined);
+        const finished = yield* Fiber.join(running);
+        assert.strictEqual(byId(finished.providers, AG_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(finished.providers, AG_DISABLED)?.updateState, undefined);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("9.9.9"),
+            layerMockSpawner(() => ({})),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "isolates native-updater state when siblings point to different custom executables",
+    () => {
+      const NATIVE_1 = ProviderInstanceId.make("nativeCli_1");
+      const NATIVE_2 = ProviderInstanceId.make("nativeCli_2");
+      const NATIVE_CUSTOM = ProviderInstanceId.make("nativeCli_custom");
+      const commandStarted = Deferred.makeUnsafe<void>();
+      const releaseCommand = Deferred.makeUnsafe<void>();
+      const nativeLockKey = `${NATIVE_CLI_DRIVER}-native`;
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            { ...baseNativeCliProvider, instanceId: NATIVE_1, version: "0.9.0" },
+            { ...baseNativeCliProvider, instanceId: NATIVE_2, version: "0.9.0" },
+            { ...baseNativeCliProvider, instanceId: NATIVE_CUSTOM, version: "0.9.0" },
+          ],
+          { installedVersionAfterUpdate: "1.0.0" },
+        );
+        const capabilitiesFor = (id: ProviderInstanceId) =>
+          makeProviderMaintenanceCapabilities({
+            provider: NATIVE_CLI_DRIVER,
+            packageName: null,
+            updateExecutable:
+              id === NATIVE_CUSTOM ? "/opt/custom/native-agent" : "/usr/local/bin/native-agent",
+            updateArgs: ["update"],
+            updateLockKey: nativeLockKey,
+          });
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(capabilitiesFor(id)),
+        });
+
+        const running = yield* updater
+          .updateProvider({ provider: NATIVE_CLI_DRIVER, instanceId: NATIVE_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(commandStarted);
+
+        const midProviders = yield* Ref.get(providersRef);
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+
+        assert.strictEqual(byId(midProviders, NATIVE_1)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, NATIVE_2)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, NATIVE_CUSTOM)?.updateState, undefined);
+
+        yield* Deferred.succeed(releaseCommand, undefined);
+        const finished = yield* Fiber.join(running);
+        assert.strictEqual(byId(finished.providers, NATIVE_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, NATIVE_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, NATIVE_CUSTOM)?.updateState, undefined);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner(() => ({
+              stdout: "updated",
+              exitCode: Deferred.succeed(commandStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCommand)),
+                Effect.as(ChildProcessSpawner.ExitCode(0)),
+              ),
+            })),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect.each([
     { name: "current", probe: {}, skip: true },
     { name: "failed", probe: { status: "error" }, skip: false },
