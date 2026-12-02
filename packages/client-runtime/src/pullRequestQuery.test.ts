@@ -108,6 +108,39 @@ describe("changing a menu filter after typing its qualifier", () => {
     });
   });
 
+  it("keeps OR label groups in the query when labels change", () => {
+    expect(
+      applyPullRequestFilterChange(
+        'fix label:bug,"needs design" label:ready',
+        {},
+        { labels: [["bug", "needs design"]] },
+      ),
+    ).toEqual({ query: 'fix label:bug,"needs design"', filters: {} });
+    expect(
+      applyPullRequestFilterChange(
+        "label:bug,ui label:ready",
+        {},
+        { labels: [["bug"], ["ready"]] },
+      ),
+    ).toEqual({ query: "", filters: { labels: [["bug"], ["ready"]] } });
+    expect(
+      applyPullRequestFilterChange("label:bug,ui", {}, { labels: [["bug", "ui"], ['a" b']] }),
+    ).toEqual({ query: "label:bug,ui", filters: { labels: [['a" b']] } });
+  });
+
+  it("moves typed labels into the menu when one is removed, without duplicating the rest", () => {
+    expect(
+      applyPullRequestFilterChange(
+        "label:bug label:ui author:Ana fix",
+        { labels: [["wip"]] },
+        {
+          author: "ana",
+          labels: [["ui"]],
+        },
+      ),
+    ).toEqual({ query: "author:Ana fix", filters: { labels: [["ui"]] } });
+  });
+
   it("shows typed qualifiers in place of the stored menu values", () => {
     expect(
       pullRequestMenuFilters(
@@ -119,7 +152,7 @@ describe("changing a menu filter after typing its qualifier", () => {
       checks: "passing",
       review: "none",
       draft: "hide",
-      labels: [["wip"]],
+      labels: [["wip"], ["bug"]],
     });
     for (const query of ["author:@me", "author:ME", "author:me author:@me"]) {
       expect(pullRequestMenuFilters(parsePullRequestQuery(query).filters, {}).author).toBe("me");

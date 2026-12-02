@@ -19,6 +19,7 @@ import type {
   PullRequestAction,
   PullRequestInvolvement,
   PullRequestListCursors,
+  PullRequestListFilters,
   PullRequestListInput,
   PullRequestListResult,
   PullRequestListState,
@@ -28,6 +29,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, select } from "gt-react";
+import type { RowFilterAction } from "./pullRequestLinkContextMenu";
 
 import { m } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
@@ -335,6 +337,77 @@ export function PullRequestsPage() {
     localFilters,
     hasLocalFilters,
   } = usePullRequestQueryFilters(search, typedQuery);
+  const shownFilters = pullRequestMenuFilters(typedParsed.filters, menuFilters);
+  const applyFilters = (value: PullRequestListFilters) => {
+    const { query, filters: next } = applyPullRequestFilterChange(typedQuery, menuFilters, value);
+    updateListScope({
+      ...(query === typedQuery ? {} : { q: query || undefined }),
+      draft: next.draft,
+      review: next.review,
+      checks: next.checks,
+      author: next.author,
+      labels: next.labels?.flatMap((group) => group),
+    });
+  };
+  const rowFiltersOf = (entry: EnvironmentPullRequestEntry): ReadonlyArray<RowFilterAction> => {
+    const projectActive =
+      scopedProjectId === entry.projectId && scopedProject?.environmentId === entry.environmentId;
+    const author = entry.author?.login;
+    const authorActive =
+      author !== undefined && shownFilters.author?.toLowerCase() === author.toLowerCase();
+    const labelGroups = shownFilters.labels ?? [];
+    const labels = labelGroups.flat();
+    const setLabelGroups = (next: ReadonlyArray<ReadonlyArray<string>>) =>
+      applyFilters({ ...shownFilters, labels: next });
+    return [
+      ...(scopedProjects.length < 2
+        ? []
+        : [
+            projectActive
+              ? {
+                  label: resolve(msg("Show all projects")),
+                  apply: () => updateListScope({ projectId: undefined }),
+                }
+              : {
+                  label: resolve(msg`Only show ${{ repository: entry.repository }}`),
+                  apply: () =>
+                    updateListScope({
+                      projectId: entry.projectId,
+                      environmentId: entry.environmentId,
+                    }),
+                },
+          ]),
+      ...(author === undefined
+        ? []
+        : [
+            authorActive
+              ? {
+                  label: resolve(msg("Show all authors")),
+                  apply: () => applyFilters({ ...shownFilters, author: undefined }),
+                }
+              : {
+                  label: resolve(msg`Only show pull requests by ${{ author }}`),
+                  apply: () => applyFilters({ ...shownFilters, author }),
+                },
+          ]),
+      ...entry.labels.map(({ name }) =>
+        labels.includes(name)
+          ? {
+              label: resolve(msg`Remove the ${{ label: name }} filter`),
+              apply: () =>
+                setLabelGroups(
+                  labelGroups
+                    .map((group) => group.filter((held) => held !== name))
+                    .filter((group) => group.length > 0),
+                ),
+            }
+          : {
+              label: resolve(msg`Only show ${{ label: name }}`),
+              apply: () => setLabelGroups([...labelGroups, [name]]),
+            },
+      ),
+    ];
+  };
   const turnRefreshes = usePullRequestTurnRefreshes([
     ...new Set(environmentQueries.map(({ environmentId }) => environmentId)),
   ]);
@@ -1356,6 +1429,7 @@ export function PullRequestsPage() {
           closingKeys={closingKeys}
           sweepingKeys={closeSweepKeys}
           onCloseSweepStart={startCloseSweep}
+          filtersOf={rowFiltersOf}
         />
       )}
 
@@ -1434,22 +1508,8 @@ export function PullRequestsPage() {
       involvement={search.involvement}
       involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
       onInvolvement={(involvement) => updateListScope({ involvement })}
-      filters={pullRequestMenuFilters(typedParsed.filters, menuFilters)}
-      onFilters={(value) => {
-        const { query, filters: next } = applyPullRequestFilterChange(
-          typedQuery,
-          menuFilters,
-          value,
-        );
-        updateListScope({
-          ...(query === typedQuery ? {} : { q: query || undefined }),
-          draft: next.draft,
-          review: next.review,
-          checks: next.checks,
-          author: next.author,
-          labels: next.labels?.flatMap((group) => group),
-        });
-      }}
+      filters={shownFilters}
+      onFilters={applyFilters}
       authorOptions={facets.authors}
       labelOptions={facets.labels}
       optionScope={filterOptionScope}

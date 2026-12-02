@@ -24207,5 +24207,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Элементы навигации: включено ", ["enabled"], " из ", ["total"]]
+  "4ffc7bec32e0b867": ["Элементы навигации: включено ", ["enabled"], " из ", ["total"]],
+  "0a3316ce10b79c9f": ["Only show ", ["project"]],
+  "b5e7c676a3b00f18": ["Remove the ", ["label"], " filter"],
+  "8612754f58bba42b": ["Only show ", ["label"]],
+  "d69402d9421ddd0a": ["Only show ", ["repository"]],
+  "9ffc3e8708bd2f76": "Show all authors",
+  "e110a913dbfdeb7a": ["Only show pull requests by ", ["author"]]
 }

@@ -201,13 +201,22 @@ export function boundPullRequestFilters(filters: PullRequestListFilters): PullRe
   };
 }
 
-/** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
-const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
+/** Qualifiers the Filters menu also stores: it shows a typed one in place of its own value. */
+const MENU_QUALIFIERS = ["author", "draft", "review", "checks", "labels"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 function menuAuthor(author: string | undefined): string | undefined {
   return author !== undefined && authorKey(author) === "me" ? "me" : author;
 }
+
+const sameQualifier = (
+  key: MenuQualifier,
+  left: PullRequestListFilters,
+  right: PullRequestListFilters,
+) =>
+  key === "author"
+    ? menuAuthor(left.author)?.toLowerCase() === right.author?.toLowerCase()
+    : JSON.stringify(left[key]) === JSON.stringify(right[key]);
 
 export function pullRequestMenuFilters(
   typed: PullRequestListFilters,
@@ -219,8 +228,13 @@ export function pullRequestMenuFilters(
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
+    labels: combinePullRequestFilters(menuFilters, typed).labels,
   };
 }
+
+// shortcut: an OR-group label holding `"` before a space or comma does not round-trip; typing can't make one.
+const labelQualifier = (names: ReadonlyArray<string>) =>
+  `label:${names.map((name) => (/[\s,"]/.test(name) ? `"${name.replaceAll('"', '\\"')}"` : name)).join(",")}`;
 
 /**
  * Picking another menu value takes the matching typed qualifier out of the query: left in, it
@@ -233,34 +247,57 @@ export function applyPullRequestFilterChange(
 ) {
   const typed = parsePullRequestQuery(query).filters;
   const shown = pullRequestMenuFilters(typed, menuFilters);
-  const changed = (key: MenuQualifier) =>
-    (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
+  const changed = (key: MenuQualifier) => !sameQualifier(key, next, shown);
   const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
     return replaced.some((key) => filters[key] !== undefined);
   };
+  // Menu storage ANDs single labels, so only OR groups (`label:a,b`) go back into the query.
+  const orLabels = changed("labels") ? (next.labels ?? []).filter((group) => group.length > 1) : [];
+  const singleLabels = (next.labels ?? []).filter((group) => group.length === 1);
+  // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
+  const stripped =
+    replaced.length === 0
+      ? query
+      : [...query.matchAll(QUERY_TOKEN)]
+          .reduceRight(
+            (rest, match) =>
+              removes(match[0])
+                ? rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart()
+                : rest,
+            query,
+          )
+          .trim();
+  // OR groups go before an unclosed quote, which would otherwise swallow their quoted labels.
+  const strayQuote =
+    [...stripped.matchAll(QUOTED_OR_STRAY_QUOTE)].find((match) => match[0] === '"')?.index ??
+    stripped.length;
   return {
-    // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:
-      replaced.length === 0
-        ? query
-        : [...query.matchAll(QUERY_TOKEN)]
-            .reduceRight(
-              (rest, match) =>
-                removes(match[0])
-                  ? rest.slice(0, match.index) +
-                    rest.slice(match.index + match[0].length).trimStart()
-                  : rest,
-              query,
-            )
-            .trim(),
+      orLabels.length === 0
+        ? stripped
+        : [
+            stripped.slice(0, strayQuote).trim(),
+            ...orLabels.map(labelQualifier),
+            stripped.slice(strayQuote),
+          ]
+            .filter(Boolean)
+            .join(" "),
     filters: {
       ...next,
       author: changed("author") ? next.author : menuFilters.author,
       draft: changed("draft") ? next.draft : menuFilters.draft,
       review: changed("review") ? next.review : menuFilters.review,
       checks: changed("checks") ? next.checks : menuFilters.checks,
+      labels:
+        orLabels.length > 0
+          ? singleLabels.length > 0
+            ? singleLabels
+            : undefined
+          : changed("labels")
+            ? next.labels
+            : menuFilters.labels,
     },
   };
 }

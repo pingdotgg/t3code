@@ -76,6 +76,27 @@ export const issueProjectKeys = (pairs: IssuesSearch["hideProjects"]): ReadonlyS
   new Set((pairs ?? []).map((pair) => JSON.stringify(pair)));
 
 /**
+ * A row's "only show this project" filter: undefined when there is no other project to hide;
+ * `active` when every other project is hidden and this one is not.
+ */
+export function issueProjectRowFilter<
+  Project extends { readonly id: ProjectId; readonly environmentId: EnvironmentId },
+>(
+  projects: ReadonlyArray<Project>,
+  hidden: IssuesSearch["hideProjects"],
+  row: Project["id"],
+  environmentId: EnvironmentId,
+) {
+  const keys = issueProjectKeys(hidden);
+  const ownKey = projectKey({ id: row, environmentId });
+  const own = projects.find((project) => projectKey(project) === ownKey);
+  const others = projects.filter((project) => projectKey(project) !== ownKey);
+  if (own === undefined || others.length === 0) return undefined;
+  const active = !keys.has(ownKey) && others.every((project) => keys.has(projectKey(project)));
+  return { own, others, active };
+}
+
+/**
  * Each environment leaves out its hidden projects, named from the saved pairs so a listing sent
  * before the project list loads still leaves them out. One with every project hidden is not read.
  * Rows past the request limit are hidden on the client.
