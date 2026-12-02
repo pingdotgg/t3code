@@ -34,6 +34,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -670,6 +671,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const description = descriptionDraftKept?.body ?? detail.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
+  const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // Hosts can reuse comment ids across pull requests.
   const [commentScope, setCommentScope] = useState<{
     readonly pullRequest: string;
@@ -1104,7 +1106,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
+              onCancel={() => {
+                flushSync(() => setBodyScope(null));
+                editDescriptionButtonRef.current?.focus({ preventScroll: true });
+              }}
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
@@ -1118,6 +1123,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               />
               {canEditDescription ? (
                 <PullRequestEditButton
+                  ref={editDescriptionButtonRef}
                   aria-label={gt`Edit description`}
                   onClick={() => setBodyScope({ url: detail.url, body: description })}
                 />
