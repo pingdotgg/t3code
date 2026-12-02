@@ -23,10 +23,10 @@ function hasSpacedDestinationAfterBracket(source: string): boolean {
         } else if (ch === "(") {
           parenDepth += 1;
         } else if (ch === ")") {
-          if (parenDepth === 0) {
-            if (sawSpace) return true;
-            break;
-          }
+          // Permissive pre-check: any `)` after a space is enough to run the real scan.
+          if (sawSpace) return true;
+          if (source[index - 1] === "\\") continue;
+          if (parenDepth === 0) break;
           parenDepth -= 1;
         }
       }
@@ -213,7 +213,8 @@ function* spacedFilePathCandidates(
       bracketStart > 0 && source[bracketStart - 1] === "!" && !isEscaped(source, bracketStart - 1);
     const opener = isImage ? bracketStart - 1 : bracketStart;
     yield { isImage, opener, start, end: destination.hrefEnd };
-    openBrackets.length = 0;
+    // Links cannot nest, but an image can sit inside an enclosing link's label.
+    if (!isImage) openBrackets.length = 0;
     token.lastIndex = destination.end;
   }
 }
@@ -253,7 +254,7 @@ export function wrapSpacedFilePathsInProtectedRanges(
   let writtenTo = 0;
   for (const { isImage, opener, start, end } of candidates) {
     if (
-      opener < writtenTo ||
+      start < writtenTo ||
       (mergedAllowed !== undefined && !containsMergedOffset(mergedAllowed, opener)) ||
       containsMergedOffset(mergedProtected, opener) ||
       overlapsMergedRanges(mergedProtected, start, end) ||

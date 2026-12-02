@@ -436,6 +436,8 @@ describe("extractMarkdownLinkHrefs", () => {
       ],
     ],
     [`[a](/tmp/x y.md "unclosed) [b](ok)`, ["ok"]],
+    [`[a](/tmp/x y.md 'unclosed) [b](ok)`, ["ok"]],
+    [`[a](/tmp/Rock 'n' Roll/a.md)`, ["/tmp/Rock 'n' Roll/a.md"]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });

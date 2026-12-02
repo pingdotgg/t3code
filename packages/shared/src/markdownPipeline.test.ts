@@ -1236,6 +1236,16 @@ it("repairs bare local media embeds and file links with spaces across Windows, P
     expect(linkUrlsOf(codeLabelLink)).toEqual(["/tmp/My Project/README.md"]);
   }
 
+  // A spaced image inside a link label must not stop the enclosing spaced file link from repairing.
+  const linkedSpacedImage = "[![Shot](/tmp/my shot.png)](/tmp/my report.pdf)";
+  expect(linkUrlsOf(linkedSpacedImage)).toEqual(["/tmp/my report.pdf"]);
+  expect(chatMarkdownImageSources(linkedSpacedImage).map(decodeURI)).toEqual(["/tmp/my shot.png"]);
+
+  // An escaped `)` before the first space must not hide the destination from the quick pre-check.
+  expect(chatMarkdownImageSources(String.raw`![x](./a\) b.png)`).map(decodeURI)).toEqual([
+    "./a) b.png",
+  ]);
+
   // A quoted title after a spaced path stays the link's title, even when it contains `)`.
   const titled = `[Report](/tmp/My Project/report.pdf "Revision )") ![Shot](C:/My Shots/a.png 'Shot')`;
   expect(linkUrlsOf(titled)).toEqual(["/tmp/My Project/report.pdf"]);

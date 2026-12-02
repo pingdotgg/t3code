@@ -879,12 +879,13 @@ function hasTrailingUnescapedBackslash(value: string): boolean {
   return count % 2 !== 0;
 }
 
-function quotedTitleCloseParen(markdown: string, quoteIndex: number): number | null {
+/** The title's closing `)`, `"unclosed"` when the quote never closes, or null when it closes mid-path. */
+function quotedTitleCloseParen(markdown: string, quoteIndex: number): number | "unclosed" | null {
   const quote = markdown[quoteIndex];
   for (let index = quoteIndex + 1; index < markdown.length; index += 1) {
     const char = markdown[index]!;
-    if (char === "\r" || char === "\n") return null;
-    if (char === "]" && markdown[index + 1] === "(") return null;
+    if (char === "\r" || char === "\n") return "unclosed";
+    if (char === "]" && markdown[index + 1] === "(") return "unclosed";
     if (char === "\\") {
       index += 1;
       continue;
@@ -894,7 +895,7 @@ function quotedTitleCloseParen(markdown: string, quoteIndex: number): number | n
     while (markdown[close] === " " || markdown[close] === "\t") close += 1;
     return markdown[close] === ")" ? close : null;
   }
-  return null;
+  return "unclosed";
 }
 
 /**
@@ -921,6 +922,7 @@ export function spacedFilePathDestinationEnd(
       (previous === " " || previous === "\t")
     ) {
       const titleClose = quotedTitleCloseParen(markdown, index);
+      if (titleClose === "unclosed") return null;
       if (titleClose !== null) {
         pathEnd = index;
         closeParen = titleClose;
