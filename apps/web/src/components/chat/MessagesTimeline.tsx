@@ -1748,6 +1748,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Rebuilt from the key, so a streamed row update keeps renderItem and the rows it renders.
   const gapSeamsByRow = gapSeamsFromKey(gapRowsKey);
   const onLoadGap = historyControls?.onLoadGap;
+  // A string, so the footer stays the same element while rows stream.
+  const footerGapSeamsKey = JSON.stringify(gapSeamsByRow.get(null) ?? []);
   const gapControls = (rowId: string | null) =>
     onLoadGap
       ? gapSeamsByRow
@@ -1798,7 +1800,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       onGrow={onFooterGrow}
       status={footerStatus}
     >
-      {gapControls(null)}
+      <TimelineFooterGaps seamsKey={footerGapSeamsKey} onLoadGap={onLoadGap} />
       {footer}
       {unmatchedPendingApprovals.length > 0 || unmatchedChildApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
@@ -2009,6 +2011,19 @@ function gapSeamsKey(seams: ReadonlyMap<string | null, ReadonlyArray<string>>): 
 
 function gapSeamsFromKey(key: string): ReadonlyMap<string | null, ReadonlyArray<string>> {
   return key === "" ? NO_GAP_SEAMS : new Map(JSON.parse(key));
+}
+
+function TimelineFooterGaps({
+  seamsKey,
+  onLoadGap,
+}: {
+  seamsKey: string;
+  onLoadGap: ((seamItemId: string) => Promise<unknown>) | undefined;
+}) {
+  if (!onLoadGap) return null;
+  return (JSON.parse(seamsKey) as string[]).map((seam) => (
+    <TimelineHistoryGap key={seam} onLoad={() => onLoadGap(seam)} />
+  ));
 }
 
 function TimelineHistoryGap({ onLoad }: { onLoad: () => Promise<unknown> }) {
