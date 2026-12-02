@@ -232,7 +232,17 @@ const codeyDir = NodePath.join(home, ".codey", "agent");
 const piDir = NodePath.join(home, ".pi", "agent");
 for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
 if (verifyReview) {
-  const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: workspace });
+  // Use the same Apple Git and isolated configuration as the Seatbelt review fixture.
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("/usr/bin/git", args, {
+      cwd: workspace,
+      env: {
+        HOME: home,
+        PATH: "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+    });
   const commit = () =>
     git(
       "-c",
