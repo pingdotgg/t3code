@@ -10067,8 +10067,8 @@
   "4735b9b3b4d00deb": "Odpowiadanie na",
   "10f20fe7ed18a8e2": "Anuluj odpowiedź",
   "c2ed9fa66ed5d5c6": ["Nie udało się uzyskać ścieżki \\\"", ["name"], "\\\""],
-  "b5971dabf86941ef": "Wpisz zamiast tego ścieżkę folderu ze znakiem @.",
-  "bbe74fb72b580e54": "Nie udało się dodać folderu",
+  "413be08e38be1a94": "Wpisz zamiast tego ścieżkę ze znakiem @.",
+  "37bba33a791787a1": "Nie udało się dodać ścieżki",
   "3d8f1885a3a44cc6": "Foldery można przywoływać tylko na serwerze działającym na tym komputerze",
   "06b27eebdd3f33be": "Nie udało się otworzyć wyboru folderu",
   "e09777ac514010b6": "Wczytywanie kontekstu wątku…",
@@ -23833,5 +23833,14 @@
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
   "cf13d3cec58613fb": "Brak projektu",
-  "dbdefddd97dbdbac": "Przenieś wątek"
+  "dbdefddd97dbdbac": "Przenieś wątek",
+  "c005a1dd661cc480": "Upuść, aby wstawić ścieżki",
+  "3fb7cdf7e0c4e6c1": [
+    "Przytrzymaj ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", aby wstawić ścieżki"
+  ]
 }

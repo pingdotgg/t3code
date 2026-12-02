@@ -9126,8 +9126,8 @@
   "4735b9b3b4d00deb": "Respondiendo a",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
   "c2ed9fa66ed5d5c6": ["No se pudo obtener la ruta de \"", ["name"], "\""],
-  "b5971dabf86941ef": "Escribe la ruta de la carpeta con @ en su lugar.",
-  "bbe74fb72b580e54": "No se puede añadir la carpeta",
+  "413be08e38be1a94": "Escribe la ruta con @ en su lugar.",
+  "37bba33a791787a1": "No se puede añadir la ruta",
   "3d8f1885a3a44cc6": "Solo se puede hacer referencia a carpetas en un servidor que se ejecuta en este equipo",
   "06b27eebdd3f33be": "No se pudo abrir el selector de carpetas",
   "e09777ac514010b6": "Cargando el contexto del hilo…",
@@ -22225,5 +22225,14 @@
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
   "6837963e9a802a65": "Carpeta actual",
   "cf13d3cec58613fb": "Sin proyecto",
-  "dbdefddd97dbdbac": "Mover hilo"
+  "dbdefddd97dbdbac": "Mover hilo",
+  "c005a1dd661cc480": "Suelta para insertar rutas",
+  "3fb7cdf7e0c4e6c1": [
+    "Mantén ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para insertar rutas"
+  ]
 }

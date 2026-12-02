@@ -9166,8 +9166,8 @@
   "4735b9b3b4d00deb": "Respondendo a",
   "10f20fe7ed18a8e2": "Cancelar resposta",
   "c2ed9fa66ed5d5c6": ["Não foi possível obter o caminho de \"", ["name"], "\""],
-  "b5971dabf86941ef": "Digite o caminho da pasta com @.",
-  "bbe74fb72b580e54": "Não foi possível adicionar a pasta",
+  "413be08e38be1a94": "Digite o caminho com @.",
+  "37bba33a791787a1": "Não foi possível adicionar o caminho",
   "3d8f1885a3a44cc6": "Só é possível referenciar pastas em um servidor rodando neste computador",
   "06b27eebdd3f33be": "Não foi possível abrir o seletor de pastas",
   "e09777ac514010b6": "Carregando o contexto da thread…",
@@ -22239,5 +22239,14 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "c005a1dd661cc480": "Solte para inserir os caminhos",
+  "3fb7cdf7e0c4e6c1": [
+    "Segure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para inserir os caminhos"
+  ]
 }

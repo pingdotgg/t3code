@@ -8983,8 +8983,8 @@
   "4735b9b3b4d00deb": "Replying to",
   "10f20fe7ed18a8e2": "Cancel reply",
   "c2ed9fa66ed5d5c6": ["Couldn't get the path of \"", ["name"], "\""],
-  "b5971dabf86941ef": "Type the folder path with @ instead.",
-  "bbe74fb72b580e54": "Unable to add folder",
+  "413be08e38be1a94": "Type the path with @ instead.",
+  "37bba33a791787a1": "Unable to add path",
   "3d8f1885a3a44cc6": "Folders can only be referenced on a server running on this computer",
   "06b27eebdd3f33be": "Couldn't open the folder picker",
   "e09777ac514010b6": "Loading thread context…",
@@ -21935,5 +21935,14 @@
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
   "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "dbdefddd97dbdbac": "Move thread",
+  "c005a1dd661cc480": "Drop to insert paths",
+  "3fb7cdf7e0c4e6c1": [
+    "Hold ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to insert paths"
+  ]
 }

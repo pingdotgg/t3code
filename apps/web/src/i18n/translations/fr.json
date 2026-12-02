@@ -9188,8 +9188,8 @@
   "4735b9b3b4d00deb": "En réponse à",
   "10f20fe7ed18a8e2": "Annuler la réponse",
   "c2ed9fa66ed5d5c6": ["Impossible d’obtenir le chemin de « ", ["name"], " »"],
-  "b5971dabf86941ef": "Saisissez plutôt le chemin du dossier avec @.",
-  "bbe74fb72b580e54": "Impossible d’ajouter le dossier",
+  "413be08e38be1a94": "Saisissez plutôt le chemin avec @.",
+  "37bba33a791787a1": "Impossible d’ajouter le chemin",
   "3d8f1885a3a44cc6": "Les dossiers ne peuvent être référencés que sur un serveur qui tourne sur cet ordinateur",
   "06b27eebdd3f33be": "Impossible d’ouvrir le sélecteur de dossier",
   "e09777ac514010b6": "Chargement du contexte du fil…",
@@ -22334,5 +22334,14 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "c005a1dd661cc480": "Déposez pour insérer les chemins",
+  "3fb7cdf7e0c4e6c1": [
+    "Maintenez ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pour insérer les chemins"
+  ]
 }

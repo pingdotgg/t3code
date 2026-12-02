@@ -9215,8 +9215,8 @@
   "4735b9b3b4d00deb": "Antwort auf",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
   "c2ed9fa66ed5d5c6": ["Der Pfad von „", ["name"], "“ konnte nicht ermittelt werden"],
-  "b5971dabf86941ef": "Gib den Ordnerpfad stattdessen mit @ ein.",
-  "bbe74fb72b580e54": "Ordner kann nicht hinzugefügt werden",
+  "413be08e38be1a94": "Gib den Pfad stattdessen mit @ ein.",
+  "37bba33a791787a1": "Pfad kann nicht hinzugefügt werden",
   "3d8f1885a3a44cc6": "Ordner können nur auf einem Server referenziert werden, der auf diesem Computer läuft",
   "06b27eebdd3f33be": "Ordnerauswahl konnte nicht geöffnet werden",
   "e09777ac514010b6": "Thread-Kontext wird geladen…",
@@ -22293,5 +22293,14 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "c005a1dd661cc480": "Ablegen, um Pfade einzufügen",
+  "3fb7cdf7e0c4e6c1": [
+    "Halte ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gedrückt, um Pfade einzufügen"
+  ]
 }

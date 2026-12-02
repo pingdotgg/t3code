@@ -9082,8 +9082,8 @@
   "4735b9b3b4d00deb": "Svarar på",
   "10f20fe7ed18a8e2": "Avbryt svar",
   "c2ed9fa66ed5d5c6": ["Kunde inte hämta sökvägen till ”", ["name"], "”"],
-  "b5971dabf86941ef": "Skriv mappens sökväg med @ i stället.",
-  "bbe74fb72b580e54": "Det gick inte att lägga till mappen",
+  "413be08e38be1a94": "Skriv sökvägen med @ i stället.",
+  "37bba33a791787a1": "Det gick inte att lägga till sökvägen",
   "3d8f1885a3a44cc6": "Mappar kan bara refereras på en server som körs på den här datorn",
   "06b27eebdd3f33be": "Kunde inte öppna mappväljaren",
   "e09777ac514010b6": "Läser in trådkontext…",
@@ -22089,5 +22089,14 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "c005a1dd661cc480": "Släpp för att infoga sökvägar",
+  "3fb7cdf7e0c4e6c1": [
+    "Håll ned ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att infoga sökvägar"
+  ]
 }
