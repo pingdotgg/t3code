@@ -13765,6 +13765,80 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "repairing a missing project folder clears stale branch and branch pull request metadata",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const missing = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repair-branch-missing-",
+        });
+        const replacement = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repair-branch-replacement-",
+        });
+        const projectId = ProjectId.make("repair-project-branch");
+        yield* projects.create({
+          commandId: CommandId.make("repair-branch-project-create"),
+          projectId,
+          title: "Repair branch",
+          workspaceRoot: missing,
+        });
+        const threadId = ThreadId.make("repair-branch-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("repair-branch-thread-create"),
+          threadId,
+          projectId,
+          title: "Repair branch thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature/old-folder",
+          worktreePath: null,
+        });
+        const snapshot = yield* orchestrator.getShellSnapshot();
+        const pullRequest = {
+          projectId,
+          repository: "owner/repository",
+          number: 42,
+          url: "https://github.com/owner/repository/pull/42",
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.sync",
+          commandId: CommandId.make("repair-branch-pr-sync"),
+          threadId,
+          projectId,
+          snapshotSequence: snapshot.snapshotSequence,
+          expected: {
+            workspaceRoot: missing,
+            branch: "feature/old-folder",
+            worktreePath: null,
+            linkedPullRequest: null,
+            branchPullRequest: null,
+          },
+          branchPullRequest: pullRequest,
+        });
+        const beforeRepair = yield* shellOf(threadId);
+        assert.equal(beforeRepair?.branch, "feature/old-folder");
+        assert.deepEqual(beforeRepair?.branchPullRequest, pullRequest);
+
+        yield* fileSystem.remove(missing, { recursive: true });
+        yield* workspace.moveWorkspace({
+          threadId,
+          target: { type: "project-directory", path: replacement },
+        });
+
+        const afterRepair = yield* shellOf(threadId);
+        assert.isNull(afterRepair?.branch);
+        assert.isNull(afterRepair?.branchPullRequest);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps a missing project folder while another thread in it is busy", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
