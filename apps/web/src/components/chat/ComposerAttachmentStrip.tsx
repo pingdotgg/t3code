@@ -6,7 +6,7 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   CircleAlertIcon,
   FileIcon,
@@ -79,7 +79,7 @@ function ComposerImageFallback() {
   return (
     <span
       role="img"
-      aria-label={gt("Image attachment")}
+      aria-label={gt`Image attachment`}
       className="flex size-full items-center justify-center p-3 text-secondary-label"
     >
       <ImageIcon aria-hidden="true" className="size-4" />
@@ -242,7 +242,7 @@ export function ComposerAttachmentMediaRow({
                 <button
                   type="button"
                   className={cn("h-full w-full", ready && "cursor-zoom-in")}
-                  aria-label={gt("Preview {name}", { name: image.name })}
+                  aria-label={gt`Preview ${{ name: image.name }}`}
                   disabled={!ready}
                   onClick={() => {
                     const preview = buildExpandedImagePreview(
@@ -292,7 +292,7 @@ export function ComposerAttachmentMediaRow({
                   render={
                     <span
                       role="img"
-                      aria-label={gt("Draft attachment may not persist")}
+                      aria-label={gt`Draft attachment may not persist`}
                       className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
                     >
                       <CircleAlertIcon className="size-3" />
@@ -312,9 +312,9 @@ export function ComposerAttachmentMediaRow({
                   {upload?.status === "uploading" ? (
                     <ComposerAttachmentUploadProgress id={image.id} upload={upload} />
                   ) : (
-                    gt("Preparing", {
-                      $context: "attachment status while an image is being processed",
-                    })
+                    gt({
+                      context: "attachment status while an image is being processed",
+                    })`Preparing`
                   )}
                 </span>
               )}
@@ -333,7 +333,7 @@ export function ComposerAttachmentMediaRow({
                         })
                       }
                       disabled={!canOperateThread}
-                      aria-label={gt("Retry upload for {name}", { name: image.name })}
+                      aria-label={gt`Retry upload for ${{ name: image.name }}`}
                     />
                   }
                   label={attachmentUploadFailureText(upload, messages)}
@@ -352,7 +352,7 @@ export function ComposerAttachmentMediaRow({
                   variant="media-close"
                   size="icon-xs"
                   onClick={() => onRemoveImage(image.id)}
-                  aria-label={gt("Remove {name}", { name: image.name })}
+                  aria-label={gt`Remove ${{ name: image.name }}`}
                 >
                   <XIcon />
                 </Button>
@@ -390,7 +390,7 @@ export function ComposerAttachmentMediaRow({
             <button
               type="button"
               className="flex h-full w-full cursor-zoom-in flex-col items-center justify-center gap-1 px-1 text-white"
-              aria-label={gt("Play {name}", { name: file.name })}
+              aria-label={gt`Play ${{ name: file.name }}`}
               onClick={() => {
                 if (file.file !== null) {
                   const preview = buildExpandedImagePreview([file], file.id);
@@ -429,7 +429,7 @@ export function ComposerAttachmentMediaRow({
                       })
                     }
                     disabled={!canOperateThread}
-                    aria-label={gt("Retry upload for {name}", { name: file.name })}
+                    aria-label={gt`Retry upload for ${{ name: file.name }}`}
                   />
                 }
                 label={attachmentUploadFailureText(upload, messages)}
@@ -442,7 +442,7 @@ export function ComposerAttachmentMediaRow({
               size="icon-xs"
               className="absolute right-1 top-1"
               onClick={() => onRemoveFile(file.id)}
-              aria-label={gt("Remove {name}", { name: file.name })}
+              aria-label={gt`Remove ${{ name: file.name }}`}
             >
               <XIcon />
             </Button>
@@ -507,9 +507,9 @@ export function ComposerAttachmentFileList({
             <span className="shrink-0 text-xs text-secondary-label">
               {needsReattach ? (
                 canReattachFile ? (
-                  gt("Attach again")
+                  gt`Attach again`
                 ) : (
-                  gt("Remove to send")
+                  gt`Remove to send`
                 )
               ) : upload?.status === "uploading" ? (
                 <ComposerAttachmentUploadProgress
@@ -535,7 +535,7 @@ export function ComposerAttachmentFileList({
                       })
                     }
                     disabled={!canOperateThread}
-                    aria-label={gt("Retry upload for {name}", { name: file.name })}
+                    aria-label={gt`Retry upload for ${{ name: file.name }}`}
                   />
                 }
                 label={attachmentUploadFailureText(upload, messages)}
@@ -547,7 +547,7 @@ export function ComposerAttachmentFileList({
               variant="ghost"
               size="icon-xs"
               onClick={() => onRemoveFile(file.id)}
-              aria-label={gt("Remove {name}", { name: file.name })}
+              aria-label={gt`Remove ${{ name: file.name }}`}
             >
               <XIcon />
             </Button>
@@ -588,7 +588,7 @@ export function ComposerFilePreviewDialog({
           mimeType={file.mimeType}
           sizeBytes={file.sizeBytes}
           file={file.file}
-          origin={gt("Draft", { $context: "where an attachment comes from: the unsent message" })}
+          origin={gt({ context: "where an attachment comes from: the unsent message" })`Draft`}
           {...(file.uploadedAttachmentId && file.uploadEnvironmentId
             ? {
                 asset: {
@@ -636,7 +636,7 @@ export function ComposerRestingImagePreviews({
           key={image.id}
           type="button"
           className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border/70 bg-muted/60"
-          aria-label={gt("Preview {name}", { name: image.name })}
+          aria-label={gt`Preview ${{ name: image.name }}`}
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             const preview = buildExpandedImagePreview(
@@ -686,12 +686,13 @@ export function ComposerRestingImagePreviews({
         <button
           type="button"
           className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-muted/60 font-medium text-secondary-label text-xs tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-          aria-label={gt(
-            "{count, plural, one {Show {count} more image attachment} other {Show {count} more image attachments}}",
+          aria-label={gt`${plural(
+            { count: counts.overflowCount },
             {
-              count: counts.overflowCount,
+              one: part`Show ${{ count: counts.overflowCount }} more image attachment`,
+              other: part`Show ${{ count: counts.overflowCount }} more image attachments`,
             },
-          )}
+          )}`}
           onPointerDown={(event) => event.preventDefault()}
           onClick={onShowMore}
         >
@@ -733,7 +734,7 @@ export function ComposerQueuedAttachmentRow({
             size="icon-xs"
             className="absolute right-1 top-1"
             onClick={() => onRemove(attachment.id)}
-            aria-label={gt("Remove {name}", { name: attachment.name })}
+            aria-label={gt`Remove ${{ name: attachment.name }}`}
           >
             <XIcon />
           </Button>
@@ -795,7 +796,7 @@ export function ComposerAttachButton({
             size="icon-sm"
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
-            aria-label={gt("Attach files")}
+            aria-label={gt`Attach files`}
           />
         }
         label={
@@ -818,7 +819,7 @@ export function ComposerAttachButton({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label={gt("Attach files or a folder")}
+                aria-label={gt`Attach files or a folder`}
               />
             }
           />

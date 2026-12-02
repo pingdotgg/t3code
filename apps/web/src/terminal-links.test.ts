@@ -288,10 +288,23 @@ describe("extractTerminalLinks", () => {
   it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+    ["Build file '/home/dev/app/build.gradle' line: 12", "/home/dev/app/build.gradle"],
   ])("opens the quoted path at the line that follows it in %s", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh"],
+    ["PHP Warning:  x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php"],
+    ['syntax error at /home/dev/app/job.pl line 7, near "}"', "/home/dev/app/job.pl"],
+  ])("opens the path at the line the words after it name in %s", (line, path) => {
+    const start = line.indexOf(path);
+    const row = /line (\d+)/.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
     ]);
   });
 
@@ -331,6 +344,8 @@ describe("extractTerminalLinks", () => {
     ["see **https://example.com/docs**.", "https://example.com/docs", 6],
     ["https://example.com/search?q=*", "https://example.com/search?q=*", 0],
     ["**https://example.com/files/***", "https://example.com/files/*", 2],
+    ["(**https://example.com/docs**)", "https://example.com/docs", 3],
+    ["**https://example.com/search?q=**)**", "https://example.com/search?q=**", 2],
   ])(
     "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
     (line, text, start) => {
