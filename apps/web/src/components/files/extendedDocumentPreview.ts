@@ -462,7 +462,10 @@ export async function openDocument(
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
             const value =
-              cell.name === "table:covered-table-cell"
+              cell.name === "table:covered-table-cell" ||
+              // An empty display paragraph is how Calc stores a value its number format hides.
+              (cell.children.some((child) => child.name === "text:p" && !child.children.length) &&
+                !odsCellText(cell))
                 ? ""
                 : odsCellText(cell) ||
                   cell.attrs["office:value"] ||
