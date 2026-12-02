@@ -313,16 +313,21 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       };
 
       const onItem = (item: OrchestrationV2ThreadStreamItem) => {
-        let thread = applyThreadStreamItem(view.thread, item);
-        if (thread.projection === null && view.thread.projection !== null) {
+        if (
+          item.kind === "event" &&
+          item.event.type === "thread.deleted" &&
+          item.sequence > view.thread.sequence &&
+          item.event.threadId === view.thread.projection?.thread.id
+        ) {
           snapshotWindow = null;
           return show({
-            thread,
+            thread: { ...initialThreadStreamState, sequence: item.sequence },
             loadedHistory: null,
             history: { loading: false, failed: false },
             error: linkedThreadDeleted,
           });
         }
+        let thread = applyThreadStreamItem(view.thread, item);
         if (item.kind !== "snapshot") return show({ thread, error: null });
 
         const kept = view.thread.projection === null ? previous : view;
@@ -415,7 +420,6 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       // Reduce snapshots, live items and history results in publication order.
       return Stream.merge(attempt(), earlier, { haltStrategy: "left" }).pipe(
         Stream.filterMap((update) => {
-          if (view.error === linkedThreadDeleted) return Result.failVoid;
           if (update.kind === "item") return Result.succeed(onItem(update.item));
           if (update.kind === "unreachable") return Result.succeed(show({ error: update.error }));
           const { window, cursor } = update.request;
