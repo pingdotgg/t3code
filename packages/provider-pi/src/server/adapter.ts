@@ -3358,7 +3358,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               yield* handleExtensionUiRequest(
                 {
                   method: "select",
-                  id: crypto.randomUUID(),
+                  id: `codey-plan-confirm:${pendingPrompt.id}`,
                   title: "Finish read-only Plan?",
                   message:
                     "Confirmation returns to Auto. Send a separate new message to start execution.",
