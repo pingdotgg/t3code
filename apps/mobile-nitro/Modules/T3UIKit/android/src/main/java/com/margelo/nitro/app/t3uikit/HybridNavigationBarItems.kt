@@ -615,6 +615,7 @@ private constructor(
         "arrow.up.left.and.arrow.down.right" -> "ic_t3_expand"
         "iphone" -> "ic_t3_iphone"
         "terminal" -> "ic_t3_terminal"
+        "keyboard" -> "ic_t3_keyboard"
         "info.circle" -> "ic_t3_info"
         "chevron.left" -> "ic_t3_chevron_left"
         "doc.text" -> "ic_t3_doc_text"

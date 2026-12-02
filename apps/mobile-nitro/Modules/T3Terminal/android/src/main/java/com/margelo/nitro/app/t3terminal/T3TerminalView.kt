@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import kotlin.math.max
@@ -49,6 +50,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     orientation = HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
   }
+  private val accessoryDivider = View(context)
 
   private val inputView = object : EditText(context) {
     override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -79,6 +81,16 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   var onInput: ((String) -> Unit)? = null
   var onPaste: ((String) -> Unit)? = null
   var onResize: ((cols: Int, rows: Int) -> Unit)? = null
+    set(value) {
+      field = value
+      if (value != null && measuredCols > 0 && measuredRows > 0) {
+        post {
+          if (onResize === value && measuredCols > 0 && measuredRows > 0) {
+            value.invoke(measuredCols, measuredRows)
+          }
+        }
+      }
+    }
   var onCapture: ((String) -> Unit)? = null
   var onAccessoryAction: ((String) -> Unit)? = null
 
@@ -100,9 +112,13 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   var terminalKey: String = ""
     set(value) {
       if (field == value) return
+      val hadKey = field.isNotEmpty()
       field = value
       contentDescription = "t3-terminal-$value"
-      recreateTerminal()
+      if (hadKey) {
+        streamedOutput = null
+        recreateTerminal()
+      }
     }
 
   var fontSize: Float = 10f
@@ -170,7 +186,9 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         inputView.clearFocus()
         hideKeyboard()
       }
-      updateAccessoryVisibility()
+      accessoryDivider.visibility =
+      if (accessoryLeading.childCount > 0 && accessoryTrailing.childCount > 0) View.VISIBLE else View.GONE
+    updateAccessoryVisibility()
     }
 
   var autoFocus: Boolean = true
@@ -274,24 +292,57 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     )
     accessoryBar.addView(accessoryScroll, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
     accessoryBar.addView(
+      accessoryDivider,
+      LayoutParams(max(1, (1 * density).toInt()), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+        marginStart = (4 * density).toInt()
+        marginEnd = (4 * density).toInt()
+        topMargin = (4 * density).toInt()
+        bottomMargin = (4 * density).toInt()
+      },
+    )
+    accessoryBar.addView(
       accessoryTrailing,
       LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT),
     )
     addView(accessoryBar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (42 * density).toInt()))
 
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-      val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-      val bottom = max(0, ime - nav)
-      if (bottom != imeBottomInsetPx) {
-        imeBottomInsetPx = bottom
-        setPadding(paddingLeft, paddingTop, paddingRight, imeBottomInsetPx)
-        post { emitResize() }
-      }
+      applyBottomInsets(insets)
       insets
     }
+    ViewCompat.setWindowInsetsAnimationCallback(
+      this,
+      object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        override fun onProgress(
+          insets: WindowInsetsCompat,
+          runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+        ): WindowInsetsCompat {
+          applyBottomInsets(insets)
+          return insets
+        }
+      },
+    )
 
     applyTheme()
+  }
+
+  private fun applyBottomInsets(insets: WindowInsetsCompat) {
+    val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+    val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    val rawBottom = max(ime, nav)
+    val bottom = if (isAttachedToWindow && height > 0 && rootView.height > 0) {
+      val location = IntArray(2)
+      getLocationInWindow(location)
+      val distanceFromWindowBottom = max(0, rootView.height - (location[1] + height))
+      max(0, rawBottom - distanceFromWindowBottom)
+    } else {
+      rawBottom
+    }
+    if (bottom != imeBottomInsetPx) {
+      imeBottomInsetPx = bottom
+      setPadding(paddingLeft, paddingTop, paddingRight, imeBottomInsetPx)
+      post { emitResize() }
+    }
   }
 
   override fun onAttachedToWindow() {
@@ -318,7 +369,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
-    if (changed) emitResize()
+    emitResize()
   }
 
   fun writeOutput(data: String, reset: Boolean) {
@@ -444,7 +495,9 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     val activeBg = if (dark) 0xFF346BF1.toInt() else 0xFF1B4ED8.toInt()
     val keyText = if (dark) 0xFFF4F4F5.toInt() else 0xFF18181B.toInt()
     val activeText = 0xFFFFFFFF.toInt()
+    val dividerColor = if (dark) 0xFF3F3F46.toInt() else 0xFFD4D4D8.toInt()
     accessoryBar.setBackgroundColor(barBg)
+    accessoryDivider.setBackgroundColor(dividerColor)
     val padH = (6 * density).toInt()
     val padV = (4 * density).toInt()
     accessoryBar.setPadding(padH, padV, padH, padV)
@@ -488,6 +541,8 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       }
       if (trailing) accessoryTrailing.addView(button, lp) else accessoryLeading.addView(button, lp)
     }
+    accessoryDivider.visibility =
+      if (accessoryLeading.childCount > 0 && accessoryTrailing.childCount > 0) View.VISIBLE else View.GONE
     updateAccessoryVisibility()
     post { emitResize() }
   }
@@ -607,6 +662,10 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   private fun hideKeyboard() {
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
     imm?.hideSoftInputFromWindow(windowToken, 0)
+  }
+
+  internal fun reapplyBackground() {
+    setBackgroundColor(backgroundColorValue)
   }
 
   private fun applyTheme() {

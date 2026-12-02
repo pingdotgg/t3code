@@ -145,6 +145,7 @@ private constructor(
 
   init {
     nativeState.bind(this)
+    terminalView.reapplyBackground()
   }
 
   companion object : HybridT3TerminalViewSpec.Companion {
