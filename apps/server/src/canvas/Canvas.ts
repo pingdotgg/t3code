@@ -264,6 +264,7 @@ const make = Effect.gen(function* () {
         threadId: thread.id,
         title: input.title ?? frame.name,
         height: frame.height,
+        frameSize: frame,
         canvas: input,
       });
     }),

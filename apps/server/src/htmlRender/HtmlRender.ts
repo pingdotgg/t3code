@@ -41,6 +41,7 @@ import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
+import { wrapCanvasFrame } from "./canvasFrameDocument.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -188,6 +189,7 @@ interface PublishOptions {
   readonly title: string;
   readonly height: number;
   readonly canvas?: McpProviderSessions.CanvasPublishInput;
+  readonly frameSize?: { readonly width: number; readonly height: number };
 }
 
 interface PreviewOptions {
@@ -458,6 +460,9 @@ const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
+const CANVAS_MEASURE_WIDTHS = [...HTML_RENDER_MEASURE_WIDTHS, 360, 700].toSorted(
+  (left, right) => left - right,
+);
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
@@ -599,8 +604,12 @@ const make = Effect.gen(function* () {
     return { html, missing: [...new Set(findLocalImages(source).map(({ path }) => path))] };
   });
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, selfContained = false) {
-    yield* rejectViewportHeight(html);
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (
+    html: string,
+    selfContained = false,
+    frameSize?: PublishOptions["frameSize"],
+  ) {
+    if (frameSize === undefined) yield* rejectViewportHeight(html);
     const inlined = yield* inline(html, selfContained);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({
@@ -608,14 +617,19 @@ const make = Effect.gen(function* () {
         ...(selfContained ? { selfContained } : {}),
       });
     }
-    return inlined.html;
+    if (frameSize === undefined) return inlined.html;
+    const wrapped = wrapCanvasFrame(inlined.html, frameSize);
+    const sizeBytes = Buffer.byteLength(wrapped);
+    if (sizeBytes > MAX_PAGE_BYTES) return yield* new HtmlRenderPageTooLargeError({ sizeBytes });
+    return wrapped;
   });
 
   const publish = Effect.fn("HtmlRender.publish")(function* (
     input: HtmlRenderSource & PublishOptions,
   ) {
     const source = yield* readSource(input);
-    const html = yield* prepare(source, "html" in input && input.selfContained);
+    const frameSize = input.frameSize;
+    const html = yield* prepare(source, "html" in input && input.selfContained, frameSize);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -636,7 +650,19 @@ const make = Effect.gen(function* () {
     return yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
-      Effect.andThen(measure(html)),
+      Effect.andThen(
+        frameSize === undefined
+          ? measure(html)
+          : Effect.succeed(
+              CANVAS_MEASURE_WIDTHS.map(
+                (width) =>
+                  [
+                    width,
+                    Math.ceil(frameSize.height * Math.min(1, width / frameSize.width)),
+                  ] as const,
+              ),
+            ),
+      ),
       Effect.andThen((heights) => {
         const reference: HtmlRenderReference = {
           ...baseReference,
