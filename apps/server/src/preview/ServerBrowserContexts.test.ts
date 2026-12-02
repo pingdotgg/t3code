@@ -65,9 +65,9 @@ const makeBrowser = () => {
 
 const options = () => ({
   profilesDir: "/test/profiles",
-  executable: vi.fn(async () => "/test/chromium"),
+  executable: vi.fn(async () => ({ path: "/test/chromium", version: "157.0.8103.78" })),
   env: {},
-  chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
+  platform: "linux" as NodeJS.Platform,
 });
 
 const withLauncher = () => {
@@ -288,7 +288,7 @@ describe("ServerBrowserContexts", () => {
     const launchedAfterDelete: Array<boolean> = [];
     configuration.executable.mockImplementation(async () => {
       launchedAfterDelete.push(deleted);
-      return "/test/chromium";
+      return { path: "/test/chromium", version: "157.0.8103.78" };
     });
     const clearing = pool.clearProfile("work/team");
     const reopening = pool.contextFor("work/team");
@@ -326,6 +326,25 @@ describe("ServerBrowserContexts", () => {
     await pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);
     expect(launches.launch).toHaveBeenCalledWith(
       expect.objectContaining({ chromiumSandbox: false }),
+    );
+    await pool.close();
+  });
+
+  it("names the launched browser's own Chrome version in its user agent", async () => {
+    const browser = makeBrowser();
+    launches.launch.mockResolvedValue(browser as unknown as Browser);
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      executable: vi.fn(async () => ({
+        path: "/opt/google/chrome/chrome",
+        version: "160.0.8300.5",
+      })),
+    });
+    await pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);
+    const launched = launches.launch.mock.calls[0]?.[0];
+    expect(launched?.executablePath).toBe("/opt/google/chrome/chrome");
+    expect(launched?.args).toContain(
+      "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
     );
     await pool.close();
   });
@@ -443,7 +462,8 @@ describe("ServerBrowserContexts", () => {
       const pool = new ServerBrowserContexts({
         ...options(),
         env: { ...process.env, T3CODE_SERVER_BROWSER_SANDBOX: "0" },
-        chrome: { version, platform: host.platform },
+        executable: async () => ({ path: "/test/chromium", version }),
+        platform: host.platform,
       });
       try {
         const context = await pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);

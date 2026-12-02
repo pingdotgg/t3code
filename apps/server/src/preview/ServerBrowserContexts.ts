@@ -53,7 +53,8 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 
 interface Options {
   readonly profilesDir: string;
-  readonly executable: () => Promise<string>;
+  /** The browser to launch and its version, which names Chrome in the user agent. */
+  readonly executable: () => Promise<{ readonly path: string; readonly version: string }>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
    * Released after the whole launch call, since Playwright retries the same path after a glibc race.
@@ -63,8 +64,7 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
-  /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
-  readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
+  readonly platform: NodeJS.Platform;
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
@@ -85,7 +85,10 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
 
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (chrome: Options["chrome"]) => {
+const chromeUserAgent = (chrome: {
+  readonly version: string;
+  readonly platform: NodeJS.Platform;
+}) => {
   const major = /^\d+/.exec(chrome.version)?.[0];
   const system = UA_SYSTEMS[chrome.platform];
   return major && system
@@ -147,10 +150,10 @@ export class ServerBrowserContexts {
   }
 
   private async launchOptions() {
-    const executable = await this.options.executable();
+    const { path: executable, version } = await this.options.executable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
-    const userAgent = chromeUserAgent(this.options.chrome);
+    const userAgent = chromeUserAgent({ version, platform: this.options.platform });
     return {
       executable,
       env,
