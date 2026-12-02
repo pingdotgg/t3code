@@ -32,6 +32,15 @@ type HostObservation = {
   readonly darwinMemoryLevel: number | null;
   readonly darwinAvailableMemoryBytes: number | null;
   readonly loadOne: number | null;
+  readonly linux: {
+    readonly sampledAt: number;
+    readonly cpuSomeAvg60: number | null;
+    readonly memoryFullAvg60: number | null;
+    readonly memoryAvailableBytes: number | null;
+    readonly memoryTotalBytes: number | null;
+    readonly rootFreeBytes: number | null;
+    readonly rootInodesFree: number | null;
+  } | null;
 };
 
 export class HostResources extends Context.Service<
@@ -352,6 +361,36 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
+  // Host PSI and memory are shared by the pressure stream and the Factory snapshot.
+  const linuxKernel = yield* Cache.make({
+    capacity: 1,
+    lookup: Effect.fn("HostResources.readLinuxKernel")(function* (_key: "host") {
+      const [meminfo, cpu, memory, io] = yield* Effect.all(
+        [
+          readFile("/proc/meminfo"),
+          readFile("/proc/pressure/cpu"),
+          readFile("/proc/pressure/memory"),
+          readFile("/proc/pressure/io"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const available = cgroupNumber(meminfo, /^MemAvailable:\s+(\d+)\s+kB$/m);
+      const total = cgroupNumber(meminfo, /^MemTotal:\s+(\d+)\s+kB$/m);
+      return {
+        sampledAt: yield* Clock.currentTimeMillis,
+        cpuSomeAvg60: psiAverage(cpu, "some", "avg60"),
+        memoryFullAvg60: psiAverage(memory, "full", "avg60"),
+        memorySomeAvg10: psiAverage(memory, "some", "avg10"),
+        memoryFullAvg10: psiAverage(memory, "full", "avg10"),
+        ioFullAvg60: psiAverage(io, "full", "avg60"),
+        memoryAvailableBytes: available === null ? null : available * 1024,
+        memoryTotalBytes: total === null ? null : total * 1024,
+      };
+    }),
+    timeToLive: HOST_SAMPLE_INTERVAL,
+  });
+  const readLinuxKernel = Cache.get(linuxKernel, "host");
+
   // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
   const serverCgroup = Effect.gen(function* () {
     const path =
@@ -423,6 +462,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           ? {
               free: stats.value.bavail * stats.value.bsize,
               total: stats.value.blocks * stats.value.bsize,
+              inodesFree: stats.value.ffree,
             }
           : null,
       ),
@@ -483,14 +523,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     let availableMemoryBytes = NodeOS.freemem();
     let darwinAvailableMemoryBytes: number | null = null;
     // The running sidecar can still report pressure when a new process would stall.
+    const kernel = platform === "linux" ? yield* readLinuxKernel : null;
+    const root = kernel === null ? null : yield* readDiskSpace("/");
     const darwinMemoryLevel =
       platform === "darwin"
         ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
         : null;
-    if (platform === "linux") {
-      const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+    if (kernel !== null) {
+      availableMemoryBytes = kernel.memoryAvailableBytes ?? availableMemoryBytes;
     } else if (platform === "darwin" && (darwinMemoryLevel ?? 0) < 4) {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -533,6 +573,18 @@ const make = Effect.fn("makeHostResources")(function* () {
       darwinMemoryLevel,
       darwinAvailableMemoryBytes,
       loadOne: platform === "win32" ? null : (NodeOS.loadavg()[0] ?? null),
+      linux:
+        kernel === null
+          ? null
+          : {
+              sampledAt: kernel.sampledAt,
+              cpuSomeAvg60: kernel.cpuSomeAvg60,
+              memoryFullAvg60: kernel.memoryFullAvg60,
+              memoryAvailableBytes: kernel.memoryAvailableBytes,
+              memoryTotalBytes: kernel.memoryTotalBytes,
+              rootFreeBytes: root?.free ?? null,
+              rootInodesFree: root?.inodesFree ?? null,
+            },
     } satisfies HostObservation;
   });
 
@@ -555,16 +607,13 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
-    const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
-    const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
-    const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
+    const kernel = linux ? yield* readLinuxKernel : null;
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
-    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
-    const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-    const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    const memoryAvailable = kernel?.memoryAvailableBytes;
+    const memoryTotal = kernel?.memoryTotalBytes;
     const darwinMemoryLevel = observation?.darwinMemoryLevel ?? null;
-    const cpuSome = psiAverage(cpuPsi, "some", "avg60");
+    const cpuSome = kernel?.cpuSomeAvg60 ?? null;
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
       cpuSome === null && platform !== "win32"
@@ -614,16 +663,16 @@ const make = Effect.fn("makeHostResources")(function* () {
             }
           : null;
     const sample: PressureSample = {
-      memorySome: psiAverage(memoryPsi, "some", "avg10"),
-      memoryFull: psiAverage(memoryPsi, "full", "avg10"),
+      memorySome: kernel?.memorySomeAvg10 ?? null,
+      memoryFull: kernel?.memoryFullAvg10 ?? null,
       agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
       memoryAvailableShare:
-        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+        agents === undefined || memoryAvailable == null || memoryTotal == null || memoryTotal === 0
           ? null
-          : Number(memoryAvailable) / Number(memoryTotal),
+          : memoryAvailable / memoryTotal,
       darwinMemoryLevel,
       cpuSome,
-      ioFull: psiAverage(ioPsi, "full", "avg60"),
+      ioFull: kernel?.ioFullAvg60 ?? null,
       loadPerCpu,
       cpuIdle,
       diskFreeBytes: disk?.free ?? null,

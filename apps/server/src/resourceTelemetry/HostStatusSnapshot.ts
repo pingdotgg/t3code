@@ -28,12 +28,15 @@ const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
-    if (platform !== "darwin") return;
+    if (platform !== "darwin" && platform !== "linux") return;
     const config = yield* Config.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
-    const reportJob = path.join(home, "Library", "LaunchAgents", "com.caria.host-status.plist");
+    const reportJob =
+      platform === "linux"
+        ? path.join(home, ".config", "systemd", "user", "caria-host-status.service")
+        : path.join(home, "Library", "LaunchAgents", "com.caria.host-status.plist");
     if (!(yield* fs.exists(reportJob).pipe(Effect.orElseSucceed(() => false)))) return;
     const sql = yield* SqlClient.SqlClient;
     const projects = yield* ProjectStore.ProjectStoreV2;

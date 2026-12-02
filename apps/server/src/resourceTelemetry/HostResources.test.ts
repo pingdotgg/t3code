@@ -33,7 +33,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
     host.statfsCalls++;
     if (host.hangStatfs) return new Promise(() => {});
     const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
-    return Promise.resolve({ ...disk });
+    return Promise.resolve({ ...disk, ffree: 420_000 });
   },
 }));
 vi.mock("node:os", async (importOriginal) => {
@@ -88,8 +88,10 @@ const unlimitedCgroup = {
 };
 
 // Each path serves its values in order and repeats the last one.
-const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
-  const reads = new Map<string, number>();
+const linuxHost = (
+  files: Record<string, ReadonlyArray<string>>,
+  reads = new Map<string, number>(),
+) => {
   return HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -131,6 +133,46 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("shares Linux PSI and host memory with the pressure stream for 30 seconds", () => {
+    const reads = new Map<string, number>();
+    return Effect.gen(function* () {
+      setup();
+      const resources = yield* HostResources.HostResources;
+      const request = yield* Effect.forkChild(resources.observe);
+      yield* TestClock.adjust("200 millis");
+      const observation = yield* Fiber.join(request);
+      expect(observation.resources.totalMemoryBytes).toBe(GiB);
+      expect(observation.linux).toMatchObject({
+        cpuSomeAvg60: 0.3,
+        memoryFullAvg60: 0.7,
+        memoryAvailableBytes: 2 * GiB,
+        memoryTotalBytes: 4 * GiB,
+        rootFreeBytes: 256 * GiB,
+        rootInodesFree: 420_000,
+      });
+      yield* resources.readPressure;
+      for (const path of ["/proc/meminfo", "/proc/pressure/cpu", "/proc/pressure/memory"]) {
+        expect(reads.get(path)).toBe(1);
+      }
+      yield* TestClock.adjust("31 seconds");
+      yield* resources.readPressure;
+      expect(reads.get("/proc/meminfo")).toBe(2);
+      expect(reads.get("/proc/pressure/memory")).toBe(2);
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          {
+            ...unlimitedCgroup,
+            [`${cgroup}/memory.max`]: [`${GiB}\n`],
+            "/proc/pressure/cpu": ["some avg10=0.1 avg60=0.3\n"],
+            "/proc/pressure/memory": ["some avg10=0.1 avg60=0.2\nfull avg10=0.4 avg60=0.7\n"],
+          },
+          reads,
+        ),
+      ),
+    );
+  });
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       setup();
@@ -542,10 +584,10 @@ describe("HostResources pressure on Linux", () => {
       setup(0.98);
       const starts: Array<number | undefined> = [];
       for (let sample = 0; sample < 4; sample++) {
-        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("31 seconds");
         starts.push((yield* readPressure).severeSince?.cpu);
       }
-      expect(starts).toEqual([5_200, 5_200, undefined, 20_800]);
+      expect(starts).toEqual([31_200, 31_200, undefined, 124_800]);
     }).pipe(
       Effect.provide(
         pressured({
