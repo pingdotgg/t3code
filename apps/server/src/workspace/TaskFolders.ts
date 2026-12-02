@@ -129,6 +129,8 @@ export class TaskFolders extends Context.Service<
     readonly plan: (input: {
       readonly projectId: ProjectId;
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
+      /** The branch the thread starts from; a repository with no commit on `HEAD` may have it. */
+      readonly baseBranch?: string | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
@@ -621,6 +623,13 @@ const make = Effect.gen(function* () {
     return row.value;
   });
 
+  /** The branch name a base asks for, if it names one. */
+  const wantedBranch = (baseBranch: string | undefined) => {
+    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
+    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    return wanted === undefined || wanted === "" || wanted === "HEAD" ? undefined : wanted;
+  };
+
   const plan: TaskFolders["Service"]["plan"] = Effect.fn("TaskFolders.plan")(function* (input) {
     const project = yield* readProject("plan", input.projectId);
     const projectRoot = path.resolve(project.workspaceRoot);
@@ -654,14 +663,20 @@ const make = Effect.gen(function* () {
       tracked.map((folder) => folder.path),
     );
     const reachable = tracked.filter((folder) => !unreachable.includes(folder.path));
-    // A repository with no commit yet has nothing to branch from, so it is left out.
+    // A repository with nothing to branch from, neither `HEAD` nor the base, is left out.
+    const wanted = wantedBranch(input.baseBranch);
     const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
       Effect.filter(
         folders,
         (folder) =>
-          git
-            .hasCommit({ cwd: folder.path, refName: "HEAD" })
-            .pipe(Effect.orElseSucceed(() => true)),
+          Effect.gen(function* () {
+            if (yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" })) return true;
+            if (wanted === undefined) return false;
+            return (
+              (yield* git.hasCommit({ cwd: folder.path, refName: `refs/heads/${wanted}` })) ||
+              (yield* git.hasCommit({ cwd: folder.path, refName: `refs/remotes/origin/${wanted}` }))
+            );
+          }).pipe(Effect.orElseSucceed(() => true)),
         { concurrency: REPOSITORY_CONCURRENCY },
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
@@ -743,12 +758,9 @@ const make = Effect.gen(function* () {
     startFromOrigin: boolean,
     baseBranch?: string,
   ) {
-    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const wanted = wantedBranch(baseBranch);
     const defaultBranch =
       wanted !== undefined &&
-      wanted !== "" &&
-      wanted !== "HEAD" &&
       ((yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` })) ||
         (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` })))
         ? wanted
@@ -1459,7 +1471,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fail("plan", "Could not read the project")));
     if (Option.isNone(project)) return null;
     const { projectId } = project.value;
-    const taskPlan = yield* plan({ projectId });
+    const taskPlan = yield* plan({ projectId, baseBranch: input.baseRefName ?? input.refName });
     if (taskPlan === null) return null;
     const { taskFolder, branch } = yield* create({
       plan: taskPlan,

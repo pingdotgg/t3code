@@ -758,7 +758,11 @@ const make = Effect.gen(function* () {
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
       if (input.workspaceStrategy.type === "worktree") {
         const taskPlan = yield* taskFolders
-          .plan({ projectId: project.id, repositories: input.workspaceStrategy.repositories })
+          .plan({
+            projectId: project.id,
+            repositories: input.workspaceStrategy.repositories,
+            baseBranch: input.workspaceStrategy.baseRef,
+          })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
