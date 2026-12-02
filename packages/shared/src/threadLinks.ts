@@ -382,17 +382,35 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
-// An HTML tag's quoted attribute may hold a backtick, which must not open a code span.
-// A backslash-escaped < is literal text, not a tag.
-const HTML_OPEN_TAG =
-  /(?<=(?:^|[^\\])(?:\\\\)*)<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
+// An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
+// CommonMark, escapes and code spans are read left to right first, so only real tags are masked.
+const BACKTICK_TAG_SCAN = new RegExp(
+  String.raw`${ESCAPED_CHARACTER}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  "g",
+);
 
 // Masks whole tags, attribute links included, keeping offsets and line breaks.
 function maskBacktickTags(markdown: string) {
   if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
-  return markdown.replace(HTML_OPEN_TAG, (tag) =>
-    tag.includes("`") ? tag.replace(/[^\r\n]/g, "x") : tag,
-  );
+  const pattern = new RegExp(BACKTICK_TAG_SCAN);
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
+  let masked = "";
+  let cursor = 0;
+  for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
+    const ticks = match.groups?.ticks;
+    if (ticks !== undefined) {
+      lines ??= codeSpanLines(markdown);
+      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
+        lineIndex++;
+      const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
+      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+    } else if (match[0].startsWith("<") && match[0].includes("`")) {
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+      cursor = pattern.lastIndex;
+    }
+  }
+  return masked + markdown.slice(cursor);
 }
 
 function parsedLinkSource(markdown: string) {
