@@ -73,7 +73,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, n, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -255,7 +255,11 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 // Main's status glyphs and plain labels also serve the redesign's extra shelves.
 const SIDEBAR_STATUSES: Record<
   SidebarV2TopStatusKind,
-  { readonly label: string; readonly Icon: typeof CircleDashedIcon; readonly className: string }
+  {
+    readonly label: string | Msg;
+    readonly Icon: typeof CircleDashedIcon;
+    readonly className: string;
+  }
 > = {
   connecting: {
     label: msg("Connecting"),

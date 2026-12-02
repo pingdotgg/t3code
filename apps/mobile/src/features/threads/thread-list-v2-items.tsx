@@ -268,7 +268,7 @@ function threadPrMoreCount(pr: ThreadPrPresentation): number {
 /** The pill a row with `status` shows, or undefined when it shows none. A null label uses the pill's own. */
 export interface StatusLabel {
   readonly kind: ThreadListV2PillKind;
-  readonly label: string | null;
+  readonly label: string | Msg | null;
 }
 
 export function threadRowStatusLabel(

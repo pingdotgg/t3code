@@ -1,9 +1,9 @@
 import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { Button, ContentButton } from "../ui/button";
 
-const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string> = {
+const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string | Msg> = {
   "gradient-rim": msg({ context: "surface style" })`Toned aqua`,
   flat: msg({ context: "surface style" })`Flat`,
   "soft-gradient": msg({ context: "surface style" })`Soft gradient`,
