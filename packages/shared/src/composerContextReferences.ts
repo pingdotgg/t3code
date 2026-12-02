@@ -116,7 +116,7 @@ export function threadLinkContextReferences(
   const rewritten = replaceThreadLinks(text, (link, label) => {
     if (link.environmentId === null) return undefined;
     const candidates = threadLinkCandidates(link, link.environmentId);
-    const record =
+    const found =
       copied.find(
         (candidate): candidate is ThreadContextRecord =>
           candidate.kind === "thread" &&
@@ -131,6 +131,15 @@ export function threadLinkContextReferences(
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
       threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+    // Threads on two machines can share an id, as an imported provider session does.
+    const owner = `${found.environmentId}/${found.threadId}`;
+    let chipId = found.contextId;
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = records.get(chipId);
+      if (taken === undefined || `${taken.environmentId}/${taken.threadId}` === owner) break;
+      chipId = toKindScopedComposerContextId("thread", `${owner}/${attempt}`);
+    }
+    const record = chipId === found.contextId ? found : { ...found, contextId: chipId };
     const contextId = accept(record);
     if (contextId === undefined) return undefined;
     records.set(record.contextId, record);
@@ -164,9 +173,10 @@ const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
-// indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
-// an unclosed fence above them would run to the end and silently drop their context.
-function codeRanges(markdown: string, inline = false) {
+// indent is not one. Context extraction counts only closed fences: chips are appended at the end
+// of the prompt, and an unclosed fence above them would run to the end and silently drop their
+// context. Completion (`unclosed`) also treats a fence still being typed as code.
+function codeRanges(markdown: string, inline = false, unclosed = false) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
@@ -194,6 +204,9 @@ function codeRanges(markdown: string, inline = false) {
         closer.length >= opener.length
       ) {
         ranges.push({ start, end });
+      } else if (unclosed && opener !== undefined) {
+        // Include the end offset: the caret sits there while typing in the fence.
+        ranges.push({ start, end: end + 1 });
       }
     } else if ("children" in node) {
       for (const child of node.children) visit(child);
@@ -201,6 +214,11 @@ function codeRanges(markdown: string, inline = false) {
   };
   visit(markdownParser.parse(markdown));
   return ranges;
+}
+
+/** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
+export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
+  return codeRanges(markdown, true, true).some(({ start, end }) => start < cursor && cursor < end);
 }
 
 export function collectComposerContextReferences(
