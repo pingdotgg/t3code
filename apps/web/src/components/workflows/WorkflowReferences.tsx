@@ -65,7 +65,7 @@ export function WorkflowReferenceChip({
   readonly open: boolean;
   /** On a step, where the label is enough. */
   readonly small?: boolean;
-  readonly onOpen: () => void;
+  readonly onOpen: (opener: HTMLButtonElement) => void;
 }) {
   const label = workflowReferenceLabel(reference);
   const title = reference.title === label ? "" : reference.title;
@@ -77,7 +77,7 @@ export function WorkflowReferenceChip({
       aria-pressed={open}
       aria-label={name}
       className="min-w-0 max-w-72"
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
