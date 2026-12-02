@@ -12207,6 +12207,7 @@
   "5608ecc50b01947d": "Odłożonych komputerów nie można użyć w odpowiedzi",
   "ef4cb923bcc27e45": "Odłożone pliki należą do innego środowiska",
   "accf62d0df299c53": "Przywróć ten prompt w środowisku, które otrzymało jego pliki.",
+  "0fd73b26bb7d56d5": "Przywróć ten prompt, gdy jego obrazy zostaną zapisane.",
   "ba7c2c6a906261d5": "Przywrócony prompt może ponownie pojawić się w schowku",
   "8cab6f88570418eb": "Pamięć przeglądarki odrzuciła aktualizację, więc ten wpis może nadal tam być po odświeżeniu.",
   "441e8d3f2548ab3f": [
@@ -13335,6 +13336,7 @@
   "c721b2d1d3a71b6e": "Podglądy baz danych są ograniczone do 100 tabel.",
   "1dee3d6aebe912dd": "Podglądy tekstu obsługują pliki do 256 MB.",
   "b32ba29fde7513d2": "Ten plik zawiera dane binarne.",
+  "1739c231b22644c5": "Ten plik nie jest tekstem UTF-8. Otwórz go w innej aplikacji, aby zobaczyć jego zawartość.",
   "6899ece6b5c96d88": "Wiersz lub rekord przekracza limit podglądu 1 MB.",
   "01747e7d54d77bcd": "Podglądy tekstu obsługują do 5 milionów wierszy.",
   "ff20cd8ef9ef937b": "Pobieranie pliku nie zostało ukończone. Zamknij go i spróbuj ponownie.",
@@ -16434,7 +16436,16 @@
   "739c6af9b23c2762": "Nie udało się wyłączyć automatycznego scalania",
   "4567f447ab644255": "Host odmówił. Sprawdź, czy masz dostęp do zapisu i czy gałąź bazowa nie rozeszła się w sposób, którego host nie może scalić.",
   "5aeab156de5a401f": "Host odmówił. Sprawdź, czy automatyczne scalanie jest włączone dla tego repozytorium i czy masz dostęp do zapisu.",
-  "359ab84295216d99": ["Zamknięto ", ["closed"], " z ", ["total"], " pull requestów"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Zamknięto ", ["closed"], " z ", ["total"], " pull requestu"],
+        "other": ["Zamknięto ", ["closed"], " z ", ["total"], " pull requestów"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -19778,7 +19789,6 @@
   "baae238d32303934": "Nie ustawiono",
   "7b421fa00833aeca": "Podaj nazwę.",
   "ee817488b5716bc0": "Podaj konto 1Password.",
-  "10c3f518f0ce2d86": "Nazwa musi zawierać co najmniej jedną literę lub cyfrę.",
   "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
   "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
   "a6163bffd6001d73": "Dodaj dostawcę 1Password",
@@ -23815,5 +23825,24 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "4cf9f622f256004d": "Brak folderu roboczego",
+  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
+  "a4c53bf5d0a7ed47": "Zaktualizowano folder projektu",
+  "89b07083f1587c13": "Zaktualizowano obszar roboczy wątku",
+  "e7bd97e7e42f893c": "Wybierz folder roboczy",
+  "39db243430e8a76e": "Użyj folderu",
+  "58dcadb35e8e5fce": "Wybierz folder na komputerze, na którym działa wątek.",
+  "37217296b2d03faf": "Przenieś do projektu…",
+  "16a8dea865f34121": "Projekt docelowy",
+  "0ee67c40e79362f8": "Brak folderu roboczego",
+  "32cfc1bf9dd250a7": "Zmień folder projektu",
+  "23e7449cfd05fb45": "Wybierz folder",
+  "9f7c800f44d9f94c": "Kontynuuj bez projektu",
+  "8c9cb890056dbc1b": "Przenieś wątek do projektu",
+  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
+  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
+  "6837963e9a802a65": "Bieżący folder",
+  "cf13d3cec58613fb": "Brak projektu",
+  "dbdefddd97dbdbac": "Przenieś wątek"
 }

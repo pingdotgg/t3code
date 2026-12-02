@@ -227,6 +227,17 @@ export function useComposerStash(input: {
       return;
     }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
+    // Taking the entry now would leave its images nowhere to land once they finish saving.
+    const savingImages = usePromptStashStore
+      .getState()
+      .entries.find((candidate) => candidate.id === menuEntry.id)?.pendingImageCount;
+    if (savingImages) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Restore this prompt once its images are saved.")),
+      });
+      return;
+    }
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
@@ -448,9 +459,9 @@ export function useComposerStash(input: {
       // and no longer counted as preparing, and files restored above are already in it too.
       const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
       const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
-      // Filter on the draft store's dedupe key here. Counting a duplicate
-      // against capacity would burn a slot the store then refuses to fill,
-      // pushing a genuinely unique image into the overflow list for nothing.
+      // Filter on the draft store's dedupe key, against the draft and earlier stashed images
+      // alike. Counting a duplicate against capacity would burn a slot the store then refuses
+      // to fill, pushing a genuinely unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
       const capacity = remainingComposerAttachmentSlots(
         attachmentDraft.images.length +
@@ -458,10 +469,12 @@ export function useComposerStash(input: {
           countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      const pending = hydrateImagesFromPersisted(entry.attachments).filter(
-        (image) =>
-          !existingIds.has(image.id) && !existingDedupKeys.has(composerImageDedupKey(image)),
-      );
+      const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
+        const key = composerImageDedupKey(image);
+        if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;
+        existingDedupKeys.add(key);
+        return true;
+      });
       const skippedImages = pending.slice(capacity);
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {

@@ -32,6 +32,12 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
+/** A side chat's own commands, run from anywhere in its pane: its find and its queue. */
+const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "chat.find",
+  "thread.steerQueuedMessage",
+  "thread.editQueuedMessage",
+]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 
@@ -72,9 +78,9 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
-   * A side chat inside another chat handles its pane's find, composer chords, and portalled
-   * composer popups via a capture listener on `window`, while keeping Escape find dismissal
-   * on its pane and leaving non-composer window shortcuts to the outer chat.
+   * A side chat inside another chat handles its pane's find and queue, composer chords, and
+   * portalled composer popups via a capture listener on `window`, while keeping Escape find
+   * dismissal on its pane and leaving non-composer window shortcuts to the outer chat.
    */
   readonly embedded?: boolean;
   readonly composerElement?: HTMLElement | null;
@@ -141,7 +147,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      (command === "thread.stop" && event.key === "Escape");
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     const run =
       input.commands[command] ??
@@ -184,7 +191,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context: input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
-    if (command === "chat.find") run = input.commands[command];
+    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
