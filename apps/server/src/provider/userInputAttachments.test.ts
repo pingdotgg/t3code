@@ -641,6 +641,7 @@ describe("question answer paths", () => {
                 evalue: "\u001b[31mdivision by zero\u001b[0m",
                 traceback: [
                   "\u001b[32mCell In[1], line 1\u001b[0m",
+                  "",
                   "\u001b[31m----> 1 1 / 0\u001b[0m",
                   "ZeroDivisionError: division by zero",
                 ],
@@ -692,7 +693,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("## Cell 4 (code)\ntotal = 42\n\n## Cell 5 (code)");
       expect(extracted).toMatch(/## Cell 5 \(code\)\ndisplay\(chart\)$/u);
       expect(extracted).toContain(
-        "ZeroDivisionError: division by zero\nCell In[1], line 1\n----> 1 1 / 0\nZeroDivisionError: division by zero",
+        "ZeroDivisionError: division by zero\nCell In[1], line 1\n\n----> 1 1 / 0\nZeroDivisionError: division by zero",
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);

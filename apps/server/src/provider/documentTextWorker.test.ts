@@ -21,7 +21,33 @@ it.each([
     outputs: ["\uD83D", "\uDE00"],
     remainder: "\nOutput:\n\uD83D\n\uDE00\n\n## Cell 2 (markdown)\nLater cell",
   },
-])("$name", async ({ source, outputs, remainder }) => {
+  {
+    name: "counts the stream's own trailing newline before the next cell",
+    source: "run()",
+    outputs: ["Finished\n"],
+    remainder: "\nOutput:\nFinished\n\n## Cell 2 (markdown)\nLater cell",
+  },
+  {
+    name: "preserves saved blank lines that exceed the gap before the next cell",
+    source: "run()",
+    outputs: ["Finished\n\n\n"],
+    remainder: "\nOutput:\nFinished\n\n\n## Cell 2 (markdown)\nLater cell",
+  },
+  {
+    name: "keeps all saved trailing blank lines in the final stream",
+    source: "run()",
+    outputs: ["Finished\n\n\n"],
+    lastCell: true,
+    remainder: "\nOutput:\nFinished\n\n\n",
+  },
+  {
+    name: "preserves the final source's trailing whitespace when no output is visible",
+    source: "run()  \r\n\r\n",
+    outputs: ["\n"],
+    lastCell: true,
+    remainder: "",
+  },
+])("$name", async ({ source, outputs, remainder, lastCell }) => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-notebook-budget-"));
   try {
     const path = NodePath.join(folder, "output.ipynb");
@@ -32,14 +58,18 @@ it.each([
           {
             cell_type: "code",
             source,
-            outputs: outputs.map((text) => ({ output_type: "stream", text })),
+            outputs: outputs.map((text, index) => ({
+              output_type: "stream",
+              name: index === 0 ? "stdout" : "stderr",
+              text,
+            })),
           },
-          { cell_type: "markdown", source: "Later cell" },
+          ...(lastCell ? [] : [{ cell_type: "markdown", source: "Later cell" }]),
         ],
       }),
     );
     const extracted = await extractDocumentText(path, ".ipynb");
-    expect(extracted.slice(source.length + cellHeading.length)).toBe(remainder);
+    expect(extracted).toBe(cellHeading + source + remainder);
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
