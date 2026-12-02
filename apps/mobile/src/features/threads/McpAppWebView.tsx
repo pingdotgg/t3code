@@ -329,12 +329,7 @@ export function ThreadMcpApp(props: {
         if (
           !info.value.readOnly &&
           !(await requestApproval(
-            m(
-              msg("Allow {server} to run {tool}?", {
-                server: app.server,
-                tool: info.value.title ?? name,
-              }),
-            ),
+            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
             JSON.stringify(args, null, 2),
           ))
         ) {
@@ -360,9 +355,9 @@ export function ThreadMcpApp(props: {
         // WebViews cannot prove user activation; confirm links to prevent timer-driven navigation out of T3.
         if (
           !(await confirm(
-            m(msg("Open a link from {server}?", { server: app.server })),
+            m(msg`Open a link from ${{ server: app.server }}?`),
             url,
-            m(msg("Open", { $context: "verb, opens a link" })),
+            m(msg({ context: "verb, opens a link" })`Open`),
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
@@ -374,9 +369,9 @@ export function ThreadMcpApp(props: {
       sendMessage: async (text) => {
         if (
           !(await confirm(
-            m(msg("Send this message from {server}?", { server: app.server })),
+            m(msg`Send this message from ${{ server: app.server }}?`),
             text,
-            m(msg("Send", { $context: "verb, sends the message" })),
+            m(msg({ context: "verb, sends the message" })`Send`),
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
@@ -446,9 +441,9 @@ export function ThreadMcpApp(props: {
         const names = files.map((file) => file.name).join(", ");
         if (
           !(await confirm(
-            m(msg("Save a file from {server}?", { server: app.server })),
+            m(msg`Save a file from ${{ server: app.server }}?`),
             names,
-            m(msg("Save", { $context: "verb, confirm button" })),
+            m(msg({ context: "verb, confirm button" })`Save`),
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
@@ -532,10 +527,10 @@ export function ThreadMcpApp(props: {
     grantedTools.length > 0 ? (
       <View className="flex-row flex-wrap items-center justify-between gap-2 border-border border-b bg-background px-3 py-2">
         <Text className="min-w-0 shrink text-sm">
-          {gt("Allowed in this conversation: {tools}", { tools: grantedTools.join(", ") })}
+          {gt`Allowed in this conversation: ${{ tools: grantedTools.join(", ") }}`}
         </Text>
         <Button
-          label={gt("Revoke tool access")}
+          label={gt`Revoke tool access`}
           tone="secondary"
           onPress={() => toolGrants.revoke(appAtomRegistry)}
         />
@@ -555,7 +550,7 @@ export function ThreadMcpApp(props: {
         </Text>
         <View className="items-center">
           <Button
-            label={gt("Show app")}
+            label={gt`Show app`}
             tone="secondary"
             onPress={() => {
               reopenDocument();
@@ -578,23 +573,23 @@ export function ThreadMcpApp(props: {
       <View className="flex-row flex-wrap items-center justify-between gap-2 border-border border-b bg-background px-3 py-2">
         <Text className="min-w-0 shrink text-sm">{toolApproval.title}</Text>
         <Button
-          label={gt("Review tool request")}
+          label={gt`Review tool request`}
           tone="secondary"
           onPress={() =>
             Dialog.alert(
               toolApproval.title,
-              `${gt("Allowing in this conversation also approves future requests from this preview for this tool, including changes it can make, until you close or reload T3 Code.")}\n\n${toolApproval.details}`,
+              `${gt`Allowing in this conversation also approves future requests from this preview for this tool, including changes it can make, until you close or reload T3 Code.`}\n\n${toolApproval.details}`,
               [
                 {
-                  text: gt("Cancel"),
+                  text: gt`Cancel`,
                   style: "cancel",
                   onPress: () => toolApproval.respond("deny"),
                 },
                 {
-                  text: gt("Allow in this conversation"),
+                  text: gt`Allow in this conversation`,
                   onPress: () => toolApproval.respond("conversation"),
                 },
-                { text: gt("Allow once"), onPress: () => toolApproval.respond("once") },
+                { text: gt`Allow once`, onPress: () => toolApproval.respond("once") },
               ],
               { cancelable: true, onDismiss: () => toolApproval.respond("deny") },
             )
@@ -631,7 +626,7 @@ export function ThreadMcpApp(props: {
           onContentProcessDidTerminate={restart}
           onRenderProcessGone={restart}
           source={source!}
-          accessibilityLabel={gt("{server} app", { server: app.server })}
+          accessibilityLabel={gt`${{ server: app.server }} app`}
           style={{ flex: 1, backgroundColor: "transparent" }}
           nestedScrollEnabled
           decelerationRate={webViewDecelerationRate}
