@@ -168,6 +168,7 @@ export const placeRefusals = Effect.fn("KinWork.placeRefusals")(function* (
 });
 export const writerOf = (viewer: Viewer): Writer =>
   viewer.teammate ? { ...ownerWriter(viewer.person), teammate: true } : ownerWriter(viewer.person);
+/** The write and its answer run in one transaction, the caller's level asked again inside it. */
 export const asViewer = Effect.fn("KinWork.asViewer")(function* <A, R>(
   viewer: Viewer,
   write: Effect.Effect<A, KinChatError, R>,
