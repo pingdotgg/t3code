@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
   endpointDefaultPreferenceKey,
+  endpointDisplayLabel,
   formatAccessTimestamp,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
@@ -54,8 +55,14 @@ describe("formatAccessTimestamp", () => {
   const afternoon = new Date(2026, 0, 2, 13, 5).toISOString();
 
   it("follows the Time format setting", () => {
-    expect(formatAccessTimestamp(afternoon, "24-hour")).toContain("13:05");
-    expect(formatAccessTimestamp(afternoon, "12-hour")).toMatch(/1:05\s?PM/);
+    const expected = (hour12: boolean) =>
+      new Date(afternoon).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        hour12,
+      });
+    expect(formatAccessTimestamp(afternoon, "24-hour")).toBe(expected(false));
+    expect(formatAccessTimestamp(afternoon, "12-hour")).toBe(expected(true));
   });
 
   it("keeps a value it cannot parse", () => {
@@ -203,6 +210,23 @@ describe("selectQrEndpointOption", () => {
 });
 
 describe("endpointDefaultPreferenceKey", () => {
+  it("localizes built-in display names while keeping saved preferences and custom names stable", () => {
+    const endpoint = createAdvertisedEndpoint({
+      id: "desktop-lan:http://192.168.1.42:4780",
+      label: "Local network",
+      provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+      httpBaseUrl: "http://192.168.1.42:4780",
+      reachability: "lan",
+      source: "desktop-core",
+    });
+    const translate = vi.fn(() => "Yerel ağ");
+    expect(endpointDisplayLabel(endpoint, translate)).toBe("Yerel ağ");
+    expect(translate).toHaveBeenCalledWith("Local network");
+    expect(endpointDefaultPreferenceKey(endpoint)).toBe("desktop-core:lan:http");
+    expect(endpointDisplayLabel({ ...endpoint, source: "user" }, translate)).toBe("Local network");
+    expect(translate).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps two VPN addresses apart so setting one default does not mark the other", () => {
     const vpnEndpoint = (address: string) =>
       createAdvertisedEndpoint({

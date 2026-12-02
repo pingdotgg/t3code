@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ImageIO
 import QuickLook
 import UIKit
@@ -89,7 +90,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
         openError = NSError(
           domain: "T3NativePresentation",
           code: 3,
-          userInfo: [NSLocalizedDescriptionKey: "This file type cannot be previewed on this device."]
+          userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("This file type cannot be previewed on this device.")]
         )
         finish()
         return

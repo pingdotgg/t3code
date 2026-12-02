@@ -27,12 +27,12 @@ it("keeps structured translations distinct when the recipient changes", async ()
   );
   await using screen = await render(consent("localhost:5711"));
 
-  const recipient = screen.getByText("Erişimi alan", { exact: true }).element().nextElementSibling;
-  expect(recipient?.textContent).toContain("bu sayfayı açan bilgisayarda");
+  const recipient = () =>
+    screen.getByText("Erişimi alan", { exact: true }).element().nextElementSibling?.textContent;
+  await expect.poll(recipient).toBe("localhost:5711 bu sayfayı açan bilgisayarda");
   await screen.rerender(consent("review.example.org"));
 
   await expect
-    .poll(() => recipient?.textContent)
-    .toContain("çalıştıran herkes bu erişime sahip olur");
-  expect(recipient?.textContent).not.toContain("bu sayfayı açan bilgisayarda");
+    .poll(recipient)
+    .toBe("review.example.org · bu sunucuyu işleten kişi bu erişimi elde eder");
 });

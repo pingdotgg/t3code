@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ExpoModulesCore
 import UIKit
 
@@ -102,7 +103,7 @@ func presentFileShare(
     throw NSError(
       domain: "T3NativePresentation",
       code: 1,
-      userInfo: [NSLocalizedDescriptionKey: "The file is no longer available."]
+      userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("The file is no longer available.")]
     )
   }
 
@@ -110,7 +111,7 @@ func presentFileShare(
     throw NSError(
       domain: "T3NativePresentation",
       code: 2,
-      userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+      userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("The presenting screen is no longer open.")]
     )
   }
 

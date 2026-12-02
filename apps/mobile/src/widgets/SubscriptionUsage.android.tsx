@@ -54,20 +54,29 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         track: material.surfaceVariant,
         error: material.error,
       };
-  // English until the app publishes its first snapshot in the UI language.
+  // Before the app publishes its first snapshot, the widget only knows the device locale.
+  const locale = props.locale ?? new Intl.DateTimeFormat().resolvedOptions().locale;
+  const turkish = locale.split("-")[0] === "tr";
+  const percent = new Intl.NumberFormat(locale, { style: "percent" });
   const text = props.text ?? {
-    refresh: "Open T3 to refresh",
-    left: "left",
-    asOf: "As of {time}",
-    tapToConnect: "Tap to connect in T3",
+    refresh: turkish ? "Yenilemek için T3 uygulamasını açın" : "Open T3 to refresh",
+    left: turkish ? "kaldı" : "left",
+    asOf: turkish ? "Son güncelleme: {time}" : "As of {time}",
+    tapToConnect: turkish
+      ? "Bağlanmak için dokunarak T3 uygulamasını açın"
+      : "Tap to connect in T3",
     moreInApp: {} as Record<string, string>,
   };
-  const providers = props.providers ?? [
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
-    { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
-  ];
+  const providers: SubscriptionUsageProps["providers"] =
+    props.providers ??
+    ["Codex", "Claude"].map((name) => ({
+      name,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- the standalone widget has no GT catalog until the app publishes a snapshot
+      detail: turkish ? "Bağlanmak için T3 uygulamasını açın" : "Open T3 to connect",
+      windows: [],
+      expiresAt: 0,
+      totalWindows: 0,
+    }));
 
   const pad = 14;
   const labelWidth = 92;
@@ -215,7 +224,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               maxLines={1}
               style={{ fontSize: 10, fontWeight: "bold" }}
             >
-              {`${account.remaining}%`}
+              {percent.format(account.remaining / 100)}
             </Text>
           </Row>
         ) : null}
@@ -263,7 +272,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {percent.format(remaining / 100)}
     </Text>
   );
 
@@ -337,8 +346,9 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {shown.map(row)}
           {hidden > 0 ? (
             <Text color={colors.muted} maxLines={1} style={{ fontSize: 10 }}>
-              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
-              {text.moreInApp[String(hidden)] ?? `${hidden} more in T3`}
+              {text.moreInApp[String(hidden)] ??
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- first render or a snapshot from an older app
+                (turkish ? `T3 uygulamasında ${hidden} tane daha` : `${hidden} more in T3`)}
             </Text>
           ) : null}
         </Column>
@@ -351,7 +361,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(undefined, {
+                new Date(props.checkedAt).toLocaleString(locale, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",

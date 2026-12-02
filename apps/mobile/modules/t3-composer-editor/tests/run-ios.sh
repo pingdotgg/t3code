@@ -8,10 +8,17 @@ trap 'rm -rf "$output"' EXIT
 # Compile the real editor view; only the Expo bridge and clipboard are stubbed.
 python3 - "$module_dir" "$output/main.swift" <<'PYTHON'
 import sys
+import json
+import plistlib
 from pathlib import Path
 module = Path(sys.argv[1])
+resources = Path(sys.argv[2]).parent / "tr.lproj"
+resources.mkdir()
+catalog = json.loads((module.parents[1] / "locales/tr.json").read_text())
+(resources / "Localizable.strings").write_bytes(plistlib.dumps(catalog["ios"]["Localizable.strings"]))
 source = (module / "ios/T3ComposerEditorView.swift").read_text()
 source = source.replace("import ExpoModulesCore\n", "")
+source = source.replace("import T3NativeLocalization\n", "")
 stubs = """
 public final class AppContext {}
 open class ExpoView: UIView {
@@ -33,5 +40,6 @@ Path(sys.argv[2]).write_text(source + "\n" + stubs + "\n" + (module / "tests/ios
 PYTHON
 "$compiler" -target "$(uname -m)-apple-ios16.1-macabi" -sdk "$sdk" \
   -F "$sdk/System/iOSSupport/System/Library/Frameworks" \
+  "$module_dir/../t3-native-controls/localization/T3NativeStrings.swift" \
   "$output/main.swift" -o "$output/editor-tests"
 "$output/editor-tests"

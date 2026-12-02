@@ -14,7 +14,6 @@ vi.mock("../hooks/useSettings", () => ({
   subscribeClientSettings: subscribeSettings,
 }));
 vi.mock("./initializeI18n", () => ({ initializeI18n: () => {} }));
-vi.mock("./messages", () => ({ setActiveLocale: () => {} }));
 
 describe("startI18n", () => {
   let languages: string[];
@@ -85,11 +84,14 @@ describe("startI18n", () => {
     loadCatalog.mockRejectedValue(new Error("Catalog unavailable"));
     settings.language = "tr";
     const runtime = await import("./runtime");
+    const { getActiveLocale } = await import("./messages");
     const listener = vi.fn();
     const unsubscribe = runtime.subscribeI18n(listener);
     runtime.startI18n();
     await runtime.whenLocaleReady();
     expect(runtime.getI18nSnapshot().locale).toBe("tr");
+    expect(getActiveLocale()).toBe("tr");
+    expect(runtime.getFormattingLocale()).toBe("tr");
     expect(listener).toHaveBeenCalledOnce();
 
     await runtime.whenLocaleReady();
@@ -100,6 +102,8 @@ describe("startI18n", () => {
     changeSettings();
     await runtime.whenLocaleReady();
     expect(runtime.getI18nSnapshot().locale).toBe("en");
+    expect(getActiveLocale()).toBe("en");
+    expect(runtime.getFormattingLocale()).toBeUndefined();
     expect(listener).toHaveBeenCalledOnce();
   });
 });

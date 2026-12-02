@@ -1,0 +1,11 @@
+"Subscription usage" = "Abonelik kullanımı";
+"Subscription usage Configuration" = "Abonelik kullanımı ayarları";
+"Subscription quotas from your connected T3 Code environments." = "Bağlı T3 Code ortamlarınızdaki abonelik kotaları.";
+"Both shows Session and Weekly when available. The Lock Screen shows the tightest selected limit." = "Her ikisi seçiliyse oturum ve haftalık kotalar mevcut olduğunda birlikte gösterilir. Kilit Ekranı’nda seçili kotalar arasında en az payı kalan görünür.";
+"Codex limits" = "Codex kotaları";
+"Claude limits" = "Claude kotaları";
+"Both" = "Her ikisi";
+"Session" = "Oturum";
+"Weekly" = "Haftalık";
+"Agent Activity" = "Ajan etkinliği";
+"Shows the current state of active T3 Code agents." = "Etkin T3 Code ajanlarının güncel durumunu gösterir.";

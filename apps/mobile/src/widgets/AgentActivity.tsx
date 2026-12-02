@@ -45,7 +45,7 @@ export interface AgentActivityRowProps {
 
 /**
  * Copy for the widget extension, which runs without the app's catalogs. Count-keyed tables hold
- * one string per count. Live Activities updated by push have none and fall back to English.
+ * one string per count. Live Activities updated by push can lack this copy and use the device language.
  */
 export interface AgentActivityText {
   readonly outOfDate: string;
@@ -80,6 +80,7 @@ function AgentActivity(
   "widget";
 
   const text = props.text;
+  const turkish = Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0] === "tr";
   // Hierarchical foregrounds inherit system tint and vibrancy.
   type Foreground = Parameters<typeof foregroundStyle>[0];
   const primaryForeground = { type: "hierarchical", style: "primary" } as const;
@@ -125,7 +126,11 @@ function AgentActivity(
     ? props.activities.map((row) =>
         row.phase === "completed" || row.phase === "failed"
           ? row
-          : { ...row, phase: "stale", status: text?.outOfDate ?? "Out of date" },
+          : {
+              ...row,
+              phase: "stale",
+              status: text?.outOfDate ?? (turkish ? "Güncel değil" : "Out of date"),
+            },
       )
     : props.activities;
   const ordered = [...activities].sort((a, b) => phasePriority(a.phase) - phasePriority(b.phase));
@@ -149,28 +154,34 @@ function AgentActivity(
       : tint;
 
   const allDone = props.activeCount === 0;
-  const doneLabel = failedRow ? (text?.failed ?? "Failed") : (text?.done ?? "Done");
+  const doneLabel = failedRow
+    ? (text?.failed ?? (turkish ? "Başarısız" : "Failed"))
+    : (text?.done ?? (turkish ? "Bitti" : "Done"));
   const outcomeLabel = failedRow
-    ? (text?.workFailed ?? "Agent work failed")
-    : (text?.workCompleted ?? "Agent work completed");
+    ? (text?.workFailed ?? (turkish ? "Ajanın çalışması başarısız oldu" : "Agent work failed"))
+    : (text?.workCompleted ?? (turkish ? "Ajan çalışmasını tamamladı" : "Agent work completed"));
 
   const agentWord = props.activeCount === 1 ? "agent" : "agents";
   const agentsLabel = allDone
     ? outcomeLabel
     : environment.isStale
-      ? (text?.statusOutOfDate ?? "Agent status out of date")
+      ? (text?.statusOutOfDate ??
+        (turkish ? "Ajan durumu güncel değil" : "Agent status out of date"))
       : (text?.activeAgents[String(props.activeCount)] ??
-        `${props.activeCount} active ${agentWord}`);
+        (turkish ? `${props.activeCount} etkin ajan` : `${props.activeCount} active ${agentWord}`));
   const attentionSuffix =
     attentionRows.length > 0
       ? (text?.needAttention[String(attentionRows.length)] ??
-        `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention`)
+        (turkish
+          ? `${attentionRows.length} ajan ilginizi bekliyor`
+          : `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention`))
       : "";
   const activeLabel = allDone
     ? doneLabel
     : environment.isStale
-      ? (text?.outOfDate ?? "Out of date")
-      : (text?.active[String(props.activeCount)] ?? `${props.activeCount} active`);
+      ? (text?.outOfDate ?? (turkish ? "Güncel değil" : "Out of date"))
+      : (text?.active[String(props.activeCount)] ??
+        (turkish ? `${props.activeCount} etkin` : `${props.activeCount} active`));
   const showCompactGlyph = !attentionRow && !failedRow && !allDone && !environment.isStale;
   const summary = attentionSuffix || activeLabel;
 
@@ -372,12 +383,12 @@ function AgentActivity(
         {attentionRow
           ? attentionRow.phase === "waiting_for_approval"
             ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.approval ?? "Approval")
+              (text?.approval ?? (turkish ? "Onay" : "Approval"))
             : // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.input ?? "Input")
+              (text?.input ?? (turkish ? "Girdi" : "Input"))
           : failedRow
             ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.failed ?? "Failed")
+              (text?.failed ?? (turkish ? "Başarısız" : "Failed"))
             : activeLabel}
       </Text>
     ),

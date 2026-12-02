@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { msg, part, plural } from "gt-i18n";
 import { vi } from "vite-plus/test";
+import { snapShotShortcutSystemConflict } from "../snapShot/snapShot.ts";
 
 vi.mock("electron", () => ({}));
 
@@ -34,12 +35,27 @@ it.effect("loads the Turkish catalog for an explicit selection and interpolates 
     yield* applyLanguage("tr");
 
     expect(m(fileMenuLabel)).toBe("Dosya");
+    const copyShortcut = {
+      key: "c",
+      modKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    };
+    expect(snapShotShortcutSystemConflict(copyShortcut, m)).toBe(
+      "Çoğu uygulamada bu kısayol “Kopyala” komutunu çalıştırır.",
+    );
     expect(
       m(
         msg`Downloading ${{ version: "1.2.3" }} (${{ percent: "42" }}%). T3 Code restarts when the download is done.`,
       ),
     ).toBe("1.2.3 indiriliyor (%42). İndirme tamamlandığında T3 Code yeniden başlatılacak.");
     expect(m(msg`Untranslated path: ${{ path: "/example" }}`)).toBe("Untranslated path: /example");
+    yield* applyLanguage("en");
+    expect(snapShotShortcutSystemConflict(copyShortcut, m)).toBe(
+      "This shortcut is Copy in most apps.",
+    );
   }),
 );
 

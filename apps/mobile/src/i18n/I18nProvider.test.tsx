@@ -1,7 +1,14 @@
 import * as NodeModule from "node:module";
 import { RegistryContext } from "@effect/atom-react";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
-import { getNativeLocales, GTProvider, initializeGT, msg, useLocale } from "gt-react-native";
+import {
+  getCurrentMessages,
+  getNativeLocales,
+  GTProvider,
+  initializeGT,
+  msg,
+  useLocale,
+} from "gt-react-native";
 import { initializeGT as initializeTestGT } from "gt-react-native/testing";
 import { act, createContext, useContext } from "react";
 import { createRoot } from "react-dom/client";
@@ -100,6 +107,10 @@ it("resolves call-time messages with the Turkish catalog or the English source",
   try {
     const settings = msg("Settings");
     expect(m(settings)).toBe("Settings");
+    const name = "T3 Code";
+    const unlisted = msg`Untranslated ${{ name }}`;
+    vi.mocked(getCurrentMessages).mockReturnValueOnce(undefined);
+    expect(m(unlisted)).toBe("Untranslated T3 Code");
 
     const translations = await loadTranslations("tr");
     type Catalog = NonNullable<Parameters<typeof initializeTestGT>[0]>["translations"];
@@ -110,8 +121,7 @@ it("resolves call-time messages with the Turkish catalog or the English source",
     });
     expect(m(settings)).toBe("Ayarlar");
 
-    const name = "T3 Code";
-    expect(m(msg`Untranslated ${{ name }}`)).toBe("Untranslated T3 Code");
+    expect(m(unlisted)).toBe("Untranslated T3 Code");
     expect(m(null)).toBeNull();
     expect(m(undefined)).toBeUndefined();
 

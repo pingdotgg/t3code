@@ -14,6 +14,8 @@ const ACTOOL_SCRIPT = [
   'DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"',
   'mkdir -p "$DEST"',
   'xcrun actool "$CATALOG" --compile "$DEST" --platform "${PLATFORM_NAME}" --minimum-deployment-target "${IPHONEOS_DEPLOYMENT_TARGET:-16.0}" --output-format human-readable-text',
+  'mkdir -p "$DEST/tr.lproj"',
+  'cp "${SRCROOT}/../locales/widgets/tr.lproj/Localizable.strings" "$DEST/tr.lproj/Localizable.strings"',
 ].join("\n");
 
 function stripComments(map) {

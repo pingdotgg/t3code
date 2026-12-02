@@ -3,6 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
 import { nativeImage } from "electron";
 
 // Keep dbus-next out of desktop detection and PNG reads in the main process.
@@ -105,7 +107,9 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
     KEY_NAMES[key] ??
     (/^[a-z0-9]$/.test(key) || /^f([1-9]|1\d|2[0-4])$/.test(key) ? key.toUpperCase() : undefined);
   if (!keysym)
-    throw new Error("This key isn't supported as a Wayland capture shortcut. Choose another key.");
+    throw new Error(
+      m(msg("This key isn't supported as a Wayland capture shortcut. Choose another key.")),
+    );
   return [
     shortcut.ctrlKey || shortcut.modKey ? "CTRL" : null,
     shortcut.altKey ? "ALT" : null,

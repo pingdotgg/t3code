@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="t3_close_navigation_rail">Close navigation rail</string>
+    <string name="t3_collapse_navigation_rail">Collapse navigation rail</string>
+    <string name="t3_expand_navigation_rail">Expand navigation rail</string>
+</resources>

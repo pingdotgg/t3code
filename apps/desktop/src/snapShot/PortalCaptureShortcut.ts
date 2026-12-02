@@ -12,6 +12,8 @@ import {
   type MessageLike,
 } from "dbus-next";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import { HYPRLAND_CAPTURE_ACTION, portalShortcutTrigger } from "./linuxCaptureSession.ts";
 export { portalShortcutTrigger } from "./linuxCaptureSession.ts";
@@ -59,12 +61,30 @@ export interface PortalShortcutState {
   readonly shortcutMessage: string | null;
 }
 
+class PortalShortcutError extends Schema.TaggedError<PortalShortcutError>()("PortalShortcutError", {
+  key: Schema.String,
+}) {
+  override get message() {
+    return this.key;
+  }
+}
+const portalShortcutError = (key: string) => new PortalShortcutError({ key });
+const isPortalShortcutError = Schema.is(PortalShortcutError);
+
+type PendingPortalState = Omit<PortalShortcutState, "shortcutMessage"> & {
+  readonly shortcutMessage: () => string;
+};
+
 export class PortalCaptureShortcut {
-  state: PortalShortcutState = {
+  private currentState: PendingPortalState = {
     shortcutRegistered: false,
     shortcutPending: true,
-    shortcutMessage: "Waiting for shortcut permission. Approve the desktop prompt if one appears.",
+    shortcutMessage: () =>
+      m(msg("Waiting for shortcut permission. Approve the desktop prompt if one appears.")),
   };
+  get state(): PortalShortcutState {
+    return { ...this.currentState, shortcutMessage: this.currentState.shortcutMessage() };
+  }
   readonly ready: Promise<void>;
   private closed = false;
   private connection = 0;
@@ -99,10 +119,10 @@ export class PortalCaptureShortcut {
     this.bus = bus;
     this.managedByHyprland = managedByHyprland;
     if (managedByHyprland)
-      this.state = {
+      this.currentState = {
         shortcutRegistered: false,
         shortcutPending: true,
-        shortcutMessage: "Connecting to Hyprland shortcuts…",
+        shortcutMessage: () => m(msg("Connecting to Hyprland shortcuts…")),
       };
     this.resetStopped();
     bus.on("error", this.failed);
@@ -125,7 +145,7 @@ export class PortalCaptureShortcut {
   }
 
   private portalGone() {
-    this.rejectStopped(new Error("The desktop shortcut service restarted."));
+    this.rejectStopped(portalShortcutError(msg("The desktop shortcut service restarted.")));
     this.resetStopped();
     this.owner = "";
     this.session = "";
@@ -135,7 +155,7 @@ export class PortalCaptureShortcut {
       shortcutRegistered: false,
       shortcutActionRegistered: false,
       shortcutPending: true,
-      shortcutMessage: "The desktop shortcut service restarted. Reconnecting…",
+      shortcutMessage: () => m(msg("The desktop shortcut service restarted. Reconnecting…")),
     });
     // Register is sent to the well-known name, so it D-Bus-activates a portal that is not running.
     void this.connect();
@@ -144,7 +164,7 @@ export class PortalCaptureShortcut {
   close = () => {
     if (this.closed) return;
     this.closed = true;
-    this.rejectStopped(new Error("Capture shortcut registration closed."));
+    this.rejectStopped(portalShortcutError(msg("Capture shortcut registration closed.")));
     try {
       if (this.pending) this.closeObject(this.pending.path, REQUEST);
       if (this.session) this.closeObject(this.session, SESSION);
@@ -160,10 +180,10 @@ export class PortalCaptureShortcut {
 
   async configure() {
     if (this.managedByHyprland)
-      throw new Error("Change the capture binding in your Hyprland config, then save it.");
+      throw new Error(m(msg("Change the capture binding in your Hyprland config, then save it.")));
     if (!this.hasSession || this.version < 2)
       throw new Error(
-        "Open your desktop's shortcut settings and allow T3 Code's capture shortcut.",
+        m(msg("Open your desktop's shortcut settings and allow T3 Code's capture shortcut.")),
       );
     await this.call({
       destination: this.owner,
@@ -175,9 +195,9 @@ export class PortalCaptureShortcut {
     });
   }
 
-  private update(state: PortalShortcutState) {
+  private update(state: PendingPortalState) {
     if (this.closed) return;
-    this.state = {
+    this.currentState = {
       shortcutCanRetry: !this.managedByHyprland && (!this.hasSession || this.version >= 2),
       ...state,
     };
@@ -190,11 +210,18 @@ export class PortalCaptureShortcut {
       shortcutRegistered: false,
       shortcutPending: false,
       shortcutCanRetry: !this.managedByHyprland,
-      shortcutMessage: this.managedByHyprland
-        ? "Couldn't connect to Hyprland shortcuts. Make sure xdg-desktop-portal-hyprland is running, then restart T3 Code."
-        : error instanceof Error
-          ? error.message
-          : "Could not register the capture shortcut.",
+      shortcutMessage: () =>
+        this.managedByHyprland
+          ? m(
+              msg(
+                "Couldn't connect to Hyprland shortcuts. Make sure xdg-desktop-portal-hyprland is running, then restart T3 Code.",
+              ),
+            )
+          : isPortalShortcutError(error)
+            ? m(error.key)
+            : error instanceof Error
+              ? error.message
+              : m(msg("Could not register the capture shortcut.")),
     });
     this.close();
   };
@@ -207,7 +234,8 @@ export class PortalCaptureShortcut {
         this.stopped,
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new Error("Shortcut permission request timed out. Try again.")),
+            () =>
+              reject(portalShortcutError(msg("Shortcut permission request timed out. Try again."))),
             timeoutMs,
           );
         }),
@@ -218,9 +246,9 @@ export class PortalCaptureShortcut {
   }
 
   private async call(message: MessageLike) {
-    if (this.closed) throw new Error("Capture shortcut registration closed.");
+    if (this.closed) throw portalShortcutError(msg("Capture shortcut registration closed."));
     const reply = await this.wait(this.bus.call(new Message(message)));
-    if (!reply) throw new Error("Missing shortcut portal reply.");
+    if (!reply) throw portalShortcutError(msg("Missing shortcut portal reply."));
     return reply;
   }
 
@@ -264,7 +292,9 @@ export class PortalCaptureShortcut {
       message.member === "Closed"
     ) {
       this.failed(
-        new Error("Your desktop closed the capture shortcut. Retry the shortcut request."),
+        portalShortcutError(
+          msg("Your desktop closed the capture shortcut. Retry the shortcut request."),
+        ),
       );
       return;
     }
@@ -278,7 +308,7 @@ export class PortalCaptureShortcut {
       message.member === "Activated" &&
       message.signature === "osta{sv}" &&
       message.body[1] === this.shortcutId &&
-      (this.state.shortcutRegistered || this.state.shortcutActionRegistered)
+      (this.currentState.shortcutRegistered || this.currentState.shortcutActionRegistered)
     )
       this.onCapture();
     if (message.member === "ShortcutsChanged") {
@@ -316,7 +346,8 @@ export class PortalCaptureShortcut {
         body: [...body, { ...options, handle_token: new Variant("s", token) }],
       });
       const handle = string(reply.body[0]);
-      if (!handle.startsWith(this.namespace)) throw new Error("Invalid shortcut request handle.");
+      if (!handle.startsWith(this.namespace))
+        throw portalShortcutError(msg("Invalid shortcut request handle."));
       pending.path = handle;
       if (this.responses.has(handle)) resolve(this.responses.get(handle));
       const [status, results] = decodeResponse(
@@ -328,14 +359,22 @@ export class PortalCaptureShortcut {
           this.update({
             shortcutRegistered: false,
             shortcutPending: false,
-            shortcutMessage:
+            shortcutMessage: () =>
               this.version >= 2
-                ? "Shortcut permission wasn't granted. Open shortcut permissions to allow it."
-                : "Shortcut permission wasn't granted. Allow T3 Code in your desktop's shortcut settings.",
+                ? m(
+                    msg(
+                      "Shortcut permission wasn't granted. Open shortcut permissions to allow it.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "Shortcut permission wasn't granted. Allow T3 Code in your desktop's shortcut settings.",
+                    ),
+                  ),
           });
           return undefined;
         }
-        throw new Error("Your desktop could not create a capture shortcut session.");
+        throw portalShortcutError(msg("Your desktop could not create a capture shortcut session."));
       }
       return results;
     } finally {
@@ -354,9 +393,14 @@ export class PortalCaptureShortcut {
         shortcutRegistered: false,
         shortcutActionRegistered: Boolean(shortcut),
         shortcutPending: false,
-        shortcutMessage: shortcut
-          ? "Managed by Hyprland. Add the binding to your config and save it."
-          : "Hyprland did not register the capture action. Check that xdg-desktop-portal-hyprland is running, then restart T3 Code.",
+        shortcutMessage: () =>
+          shortcut
+            ? m(msg("Managed by Hyprland. Add the binding to your config and save it."))
+            : m(
+                msg(
+                  "Hyprland did not register the capture action. Check that xdg-desktop-portal-hyprland is running, then restart T3 Code.",
+                ),
+              ),
       });
       return;
     }
@@ -365,11 +409,12 @@ export class PortalCaptureShortcut {
       shortcutRegistered: Boolean(shortcut && label),
       shortcutPending: false,
       ...(label ? { shortcutLabel: label } : {}),
-      shortcutMessage: label
-        ? `Desktop shortcut: ${label}`
-        : this.version >= 2
-          ? "No shortcut is assigned. Open shortcut permissions to choose one."
-          : "No shortcut is assigned. Choose one in your desktop's shortcut settings.",
+      shortcutMessage: () =>
+        label
+          ? m(msg`Desktop shortcut: ${{ label }}`)
+          : this.version >= 2
+            ? m(msg("No shortcut is assigned. Open shortcut permissions to choose one."))
+            : m(msg("No shortcut is assigned. Choose one in your desktop's shortcut settings.")),
     });
   }
 
@@ -438,7 +483,8 @@ export class PortalCaptureShortcut {
     });
     const session = decodeSession(created).session_handle.value;
     const sessionNamespace = this.namespace.replace("/request/", "/session/");
-    if (!session.startsWith(sessionNamespace)) throw new Error("Invalid shortcut session handle.");
+    if (!session.startsWith(sessionNamespace))
+      throw portalShortcutError(msg("Invalid shortcut session handle."));
     this.session = session;
     this.shortcutId = this.managedByHyprland
       ? HYPRLAND_CAPTURE_ACTION
@@ -450,7 +496,7 @@ export class PortalCaptureShortcut {
         [
           this.shortcutId,
           {
-            description: new Variant("s", "Capture a window"),
+            description: new Variant("s", m(msg("Capture a window"))),
             ...(!this.managedByHyprland ? { preferred_trigger: new Variant("s", trigger) } : {}),
           },
         ],

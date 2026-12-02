@@ -238,8 +238,8 @@
   "3a5a0fec59ad0d3d": "buna referans verdi",
   "89925bf629ed0b61": ["bunu ", ["state"], " durumuna taşıdı"],
   "1436d705d1050f37": "durumu değiştirdi",
-  "1076a1951e6b3b7a": "Bu takip aracına yazmak için kaynak denetimi yazma izni gerekir.",
-  "926484cbb3c88023": "Bu sorun hiçbir projenin kapsamına girmediği için burada salt okunur.",
+  "1076a1951e6b3b7a": "Bu takip sisteminde değişiklik yapabilmek için kaynak kod yönetiminde yazma izni gerekir.",
+  "926484cbb3c88023": "Bu issue hiçbir projenin kapsamına girmediği için burada salt okunur.",
   "9cc3c721b0c8d818": "Bağlantılı olup olmadığı henüz bilinmiyor",
   "e4a5c813644623b8": "Zaten bağlantılı",
   "925784e5630d12ab": "Bu uygulama buna bağlı değil",
@@ -1106,8 +1106,8 @@
       "count",
       "plural",
       {
-        "one": ["Sorunlar ", ["count"], " kez listelendi"],
-        "other": ["Sorunlar ", ["count"], " kez listelendi"]
+        "one": ["Issue'lar ", ["count"], " kez listelendi"],
+        "other": ["Issue'lar ", ["count"], " kez listelendi"]
       }
     ]
   ],
@@ -1116,8 +1116,8 @@
       "count",
       "plural",
       {
-        "one": ["Sorunlar ", ["count"], " kez listelenmeye çalışıldı"],
-        "other": ["Sorunlar ", ["count"], " kez listelenmeye çalışıldı"]
+        "one": ["Issue'lar ", ["count"], " kez listelenmeye çalışıldı"],
+        "other": ["Issue'lar ", ["count"], " kez listelenmeye çalışıldı"]
       }
     ]
   ],
@@ -1126,8 +1126,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun okundu"],
-        "other": [["count"], " sorun okundu"]
+        "one": [["count"], " issue okundu"],
+        "other": [["count"], " issue okundu"]
       }
     ]
   ],
@@ -1136,8 +1136,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun okunmaya çalışıldı"],
-        "other": [["count"], " sorun okunmaya çalışıldı"]
+        "one": [["count"], " issue okunmaya çalışıldı"],
+        "other": [["count"], " issue okunmaya çalışıldı"]
       }
     ]
   ],
@@ -1146,8 +1146,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun kaydedildi"],
-        "other": [["count"], " sorun kaydedildi"]
+        "one": [["count"], " issue kaydedildi"],
+        "other": [["count"], " issue kaydedildi"]
       }
     ]
   ],
@@ -1156,8 +1156,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun kaydedilmeye çalışıldı"],
-        "other": [["count"], " sorun kaydedilmeye çalışıldı"]
+        "one": [["count"], " issue kaydedilmeye çalışıldı"],
+        "other": [["count"], " issue kaydedilmeye çalışıldı"]
       }
     ]
   ],
@@ -1166,8 +1166,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun hakkında yorum yapıldı"],
-        "other": [["count"], " sorun hakkında yorum yapıldı"]
+        "one": [["count"], " issue hakkında yorum yapıldı"],
+        "other": [["count"], " issue hakkında yorum yapıldı"]
       }
     ]
   ],
@@ -1176,8 +1176,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun hakkında yorum yapılmaya çalışıldı"],
-        "other": [["count"], " sorun hakkında yorum yapılmaya çalışıldı"]
+        "one": [["count"], " issue hakkında yorum yapılmaya çalışıldı"],
+        "other": [["count"], " issue hakkında yorum yapılmaya çalışıldı"]
       }
     ]
   ],
@@ -1186,8 +1186,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorunun durumu değiştirildi"],
-        "other": [["count"], " sorunun durumu değiştirildi"]
+        "one": [["count"], " issue'nun durumu değiştirildi"],
+        "other": [["count"], " issue'nun durumu değiştirildi"]
       }
     ]
   ],
@@ -1196,8 +1196,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorunun durumu değiştirilmeye çalışıldı"],
-        "other": [["count"], " sorunun durumu değiştirilmeye çalışıldı"]
+        "one": [["count"], " issue'nun durumu değiştirilmeye çalışıldı"],
+        "other": [["count"], " issue'nun durumu değiştirilmeye çalışıldı"]
       }
     ]
   ],
@@ -1206,8 +1206,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun bağlandı"],
-        "other": [["count"], " sorun bağlandı"]
+        "one": [["count"], " issue bağlandı"],
+        "other": [["count"], " issue bağlandı"]
       }
     ]
   ],
@@ -1216,8 +1216,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorun bağlanmaya çalışıldı"],
-        "other": [["count"], " sorun bağlanmaya çalışıldı"]
+        "one": [["count"], " issue bağlanmaya çalışıldı"],
+        "other": [["count"], " issue bağlanmaya çalışıldı"]
       }
     ]
   ],
@@ -1226,8 +1226,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorunun bağlantısı kaldırıldı"],
-        "other": [["count"], " sorunun bağlantısı kaldırıldı"]
+        "one": [["count"], " issue'nun bağlantısı kaldırıldı"],
+        "other": [["count"], " issue'nun bağlantısı kaldırıldı"]
       }
     ]
   ],
@@ -1236,20 +1236,20 @@
       "count",
       "plural",
       {
-        "one": [["count"], " sorunun bağlantısı kaldırılmaya çalışıldı"],
-        "other": [["count"], " sorunun bağlantısı kaldırılmaya çalışıldı"]
+        "one": [["count"], " issue'nun bağlantısı kaldırılmaya çalışıldı"],
+        "other": [["count"], " issue'nun bağlantısı kaldırılmaya çalışıldı"]
       }
     ]
   ],
-  "6ce488aca787e6c3": "Bağlantılı sorunlar kontrol edildi",
-  "85bc02790a389d5b": "Bağlantılı sorunlar kontrol edilmeye çalışıldı",
+  "6ce488aca787e6c3": "Bağlantılı issue'lar kontrol edildi",
+  "85bc02790a389d5b": "Bağlantılı issue'lar kontrol edilmeye çalışıldı",
   "c5e8abebeb78e918": [
     [
       "count",
       "plural",
       {
-        "one": ["Bağlantılı sorunlar ", ["count"], " kez kontrol edildi"],
-        "other": ["Bağlantılı sorunlar ", ["count"], " kez kontrol edildi"]
+        "one": ["Bağlantılı issue'lar ", ["count"], " kez kontrol edildi"],
+        "other": ["Bağlantılı issue'lar ", ["count"], " kez kontrol edildi"]
       }
     ]
   ],
@@ -1258,8 +1258,8 @@
       "count",
       "plural",
       {
-        "one": ["Bağlantılı sorunlar ", ["count"], " kez kontrol edilmeye çalışıldı"],
-        "other": ["Bağlantılı sorunlar ", ["count"], " kez kontrol edilmeye çalışıldı"]
+        "one": ["Bağlantılı issue'lar ", ["count"], " kez kontrol edilmeye çalışıldı"],
+        "other": ["Bağlantılı issue'lar ", ["count"], " kez kontrol edilmeye çalışıldı"]
       }
     ]
   ],
@@ -2557,7 +2557,7 @@
   "5ddfcfbf50681002": "Dal ve worktree",
   "5f4b5c713e83e97f": "Çalışan terminaller",
   "cf8ae88059c0f90f": "pull request",
-  "aa9d6b9fc5e5238a": "Bağlantılı sorunlar",
+  "aa9d6b9fc5e5238a": "Bağlantılı issue'lar",
   "f6ee86dff72ea9ff": "Sağlayıcı",
   "bbb06b41a032f146": "Çalışan alt ajanlar",
   "62d0b7045746d0a3": "Zaman ve durum",
@@ -2856,29 +2856,29 @@
   "bebb7714dd6b1312": "İpucu: Her iki cihazda da otomatik tarih ve saat ayarının etkin olduğunu kontrol edip yeniden deneyin.",
   "a0d101eb315155fe": "İpucu: Yeniden deneyin. Sorun sürerse saat farkı buna neden olabilir; her iki cihazda da otomatik tarih ve saat ayarının etkin olduğunu kontrol edin.",
   "60cda93de4503e9b": "İpucu: Yeniden deneyin. Sorun sürerse izleme kimliğini kopyalayın.",
-  "4b158536bcdefb51": "Relay, bulut oturumu tokenını reddetti.",
-  "cf2d0f7908e7e145": "Relay, DPoP kanıtını reddetti.",
-  "c0f95819f7b40c4a": "Relay, kimliği doğrulanmış isteği reddetti.",
-  "d97bd3895f42af39": "Relay, süresi dolmuş ortam bağlantısı kanıtını reddetti.",
-  "ef1c3cc4ca798ef0": ["Relay, ortam bağlantısı kanıtını reddetti (", ["reason"], ")."],
-  "f1d9007e232392b0": "Bu ortam için etkin Relay bağlantısı yok. T3 Connect kaydı silindiyse o bilgisayarda yeniden bağlayın.",
+  "4b158536bcdefb51": "Aktarma sunucusu bulut oturumu tokenını reddetti.",
+  "cf2d0f7908e7e145": "Aktarma sunucusu DPoP kanıtını reddetti.",
+  "c0f95819f7b40c4a": "Aktarma sunucusu kimliği doğrulanmış isteği reddetti.",
+  "d97bd3895f42af39": "Aktarma sunucusu süresi dolmuş ortam bağlantısı kanıtını reddetti.",
+  "ef1c3cc4ca798ef0": ["Aktarma sunucusu ortam bağlantısı kanıtını reddetti (", ["reason"], ")."],
+  "f1d9007e232392b0": "Bu ortam için etkin bir aktarma sunucusu bağlantısı yok. T3 Connect kaydı silindiyse o bilgisayarda yeniden bağlayın.",
   "8589743dd6d95593": "Ortamın T3 Connect tüneli hâlâ kuruluyor.",
   "7ce2293d65777d54": "Bu ortam yalnızca ajan etkinliğini yayınlamak için bağlı olduğundan bağlantı kabul edemez. O bilgisayarda Ayarlar > Paylaşım ve erişim bölümünü açıp T3 Connect'i etkinleştirin.",
-  "0185144978496216": ["Relay, ortam bağlantı isteğini reddetti (", ["reason"], ")."],
-  "7862e9408c2e2094": "Relay, ortam bağlantı isteğini reddetti.",
-  "a7ae4d73f8f95762": ["Relay, ortam uç noktasına erişemedi (", ["reason"], ")."],
-  "7de1163e87f29054": "Relay, ortam uç noktasıyla iletişim kurarken zaman aşımına uğradı.",
-  "cb03dfc4be3fd1f0": ["Relay, ortamı bağlayamadı (", ["reason"], ")."],
+  "0185144978496216": ["Aktarma sunucusu ortam bağlantı isteğini reddetti (", ["reason"], ")."],
+  "7862e9408c2e2094": "Aktarma sunucusu ortam bağlantı isteğini reddetti.",
+  "a7ae4d73f8f95762": ["Aktarma sunucusu ortam uç noktasına erişemedi (", ["reason"], ")."],
+  "7de1163e87f29054": "Aktarma sunucusu ortam uç noktasıyla iletişim kurarken zaman aşımına uğradı.",
+  "cb03dfc4be3fd1f0": ["Aktarma sunucusu ortamı bağlayamadı (", ["reason"], ")."],
   "b476062918884875": [
-    "Relay, yönetilen uç noktayı hazırlayamıyor (",
+    "Aktarma sunucusu yönetilen uç noktayı hazırlayamıyor (",
     ["reason"],
     "). Başarısız aşama: ",
     ["stage"],
     "."
   ],
-  "0eb6b4d6d8d550e8": ["Relay, yönetilen uç noktayı hazırlayamıyor (", ["reason"], ")."],
+  "0eb6b4d6d8d550e8": ["Aktarma sunucusu yönetilen uç noktayı hazırlayamıyor (", ["reason"], ")."],
   "9d908d3bc33e3492": [
-    "Relay bağlantıyı reddetti: bu hesapta izin verilen en fazla yönetilen tünel sayısına (",
+    "Aktarma sunucusu bağlantıyı reddetti: bu hesapta izin verilen en fazla yönetilen tünel sayısına (",
     ["maxTunnels"],
     ") zaten ulaşıldı. Bir ortamın bağlantısını kaldırın veya web ya da masaüstündeki T3 Connect hesap ayarlarından ücretli bir T3 Chat hesabı bağlayın. Pro varsayılan sınırı ",
     ["pro"],
@@ -2887,73 +2887,77 @@
     " yapar."
   ],
   "393dd3ea657c1ffd": [
-    "Relay bağlantıyı reddetti: bu hesapta izin verilen en fazla yönetilen tünel sayısına (",
+    "Aktarma sunucusu bağlantıyı reddetti: bu hesapta izin verilen en fazla yönetilen tünel sayısına (",
     ["maxTunnels"],
     ") zaten ulaşıldı. Bir tüneli boşaltmak için bir ortamın bağlantısını kaldırın."
   ],
-  "0711643f9d3fb731": "Relay, süresi dolmuş ajan etkinliği yayınlama kanıtını reddetti.",
-  "57a2b2f0a8bbe64e": ["Relay, ajan etkinliği yayınlama kanıtını reddetti (", ["reason"], ")."],
-  "95690dfe04bff138": ["Relay dahili bir hatayla karşılaştı (", ["reason"], ")."],
-  "451052f59781a678": "Relay, isteği tamamlayamadan zaman aşımına uğradı (HTTP 504). Birkaç dakika sonra yeniden deneyin. Sorun sürerse bildirirken izleme kimliğini kopyalayın.",
-  "cd1b7f7fe4209f60": ["Relay beklenmeyen bir HTTP ", ["status"], " yanıtı verdi."],
+  "0711643f9d3fb731": "Aktarma sunucusu süresi dolmuş ajan etkinliği yayınlama kanıtını reddetti.",
+  "57a2b2f0a8bbe64e": [
+    "Aktarma sunucusu ajan etkinliği yayınlama kanıtını reddetti (",
+    ["reason"],
+    ")."
+  ],
+  "95690dfe04bff138": ["Aktarma sunucusu dahili bir hatayla karşılaştı (", ["reason"], ")."],
+  "451052f59781a678": "Aktarma sunucusu isteği tamamlayamadan zaman aşımına uğradı (HTTP 504). Birkaç dakika sonra yeniden deneyin. Sorun sürerse bildirirken izleme kimliğini kopyalayın.",
+  "cd1b7f7fe4209f60": ["Aktarma sunucusu beklenmeyen bir HTTP ", ["status"], " yanıtı verdi."],
   "9aaa21da01497d8d": "Uzun süre çevrimdışı kaldığından T3 Connect tüneli kaldırıldı. Yeniden bağlanmak için o bilgisayarda T3 Code'u başlatıp en son sürüme güncelleyin.",
-  "2047a3b7ca77f365": "Relay DPoP kanıt anahtarı yüklenemedi.",
-  "9516251633488486": "Relay DPoP erişim tokenı değişimi zaman aşımına uğradı.",
-  "1860144bdea16f13": "Relay ortamlarını listeleme işlemi zaman aşımına uğradı.",
+  "2047a3b7ca77f365": "Aktarma sunucusu için DPoP kanıt anahtarı yüklenemedi.",
+  "9516251633488486": "Aktarma sunucusuyla DPoP erişim tokenı değişimi zaman aşımına uğradı.",
+  "1860144bdea16f13": "Aktarma sunucusundaki ortamlar listelenirken zaman aşımına uğrandı.",
   "0f01679cbd70c2eb": "Aktarma istemcisine bağlı cihazlar listelenirken zaman aşımı oldu.",
-  "0337e93cb6c39f61": "Relay ortam bağlantısı sorgulaması zaman aşımına uğradı.",
-  "3632768b95354f46": "Relay ortamı bağlantısı zaman aşımına uğradı.",
-  "7237ac10d727f112": "Relay ortamı bağlantısını kaldırma işlemi zaman aşımına uğradı.",
-  "6b66574410eb43ef": "Relay ortam durumu isteği zaman aşımına uğradı.",
-  "35ff303c3f0d69f5": "Relay ortamına bağlanma işlemi zaman aşımına uğradı.",
-  "8d57196a7854d2e7": "Relay mobil cihaz kaydı zaman aşımına uğradı.",
-  "fb761922741fe1c4": "Relay mobil cihaz kaydını silme işlemi zaman aşımına uğradı.",
-  "3f2f592f75954336": "Relay Live Activity kaydı zaman aşımına uğradı.",
-  "0cf612f686bb2491": "Relay ajan etkinliği anlık görüntüsü zaman aşımına uğradı.",
-  "aac81e62cf8cd19b": "Relay T3 Chat bağlantısını arama işlemi zaman aşımına uğradı.",
-  "fd16edb8e14be650": "Relay T3 Chat bağlantı isteği zaman aşımına uğradı.",
-  "3757a7e7e6614061": "Relay T3 Chat bağlantısını kaldırma işlemi zaman aşımına uğradı.",
-  "3972e190f347696f": "Relay URL'si güvenli, mutlak bir HTTPS kaynağı olmalıdır.",
-  "ea5ada135b0ccf17": "Relay DPoP erişim tokenı değiştirilemedi.",
-  "737d3906ffff5cc6": "Relay DPoP erişim tokenı değiştirilemedi:",
-  "db4b483af318c526": "Relay tarafından yönetilen ortamlar listelenemedi.",
-  "d2b5993ea9857052": "Relay tarafından yönetilen ortamlar listelenemedi:",
+  "0337e93cb6c39f61": "Ortamı aktarma sunucusuna bağlamak için gereken doğrulama isteği zaman aşımına uğradı.",
+  "3632768b95354f46": "Ortamı aktarma sunucusuna bağlama işlemi zaman aşımına uğradı.",
+  "7237ac10d727f112": "Ortamın aktarma sunucusuyla bağlantısını kaldırma işlemi zaman aşımına uğradı.",
+  "6b66574410eb43ef": "Ortamın durumunu aktarma sunucusundan alma isteği zaman aşımına uğradı.",
+  "35ff303c3f0d69f5": "Aktarma sunucusu üzerinden ortama bağlanma işlemi zaman aşımına uğradı.",
+  "8d57196a7854d2e7": "Mobil cihazı aktarma sunucusuna kaydetme işlemi zaman aşımına uğradı.",
+  "fb761922741fe1c4": "Mobil cihazın aktarma sunucusundaki kaydını silme işlemi zaman aşımına uğradı.",
+  "3f2f592f75954336": "Canlı Etkinliği aktarma sunucusuna kaydetme işlemi zaman aşımına uğradı.",
+  "0cf612f686bb2491": "Ajan etkinliğinin anlık görüntüsünü aktarma sunucusundan alma işlemi zaman aşımına uğradı.",
+  "aac81e62cf8cd19b": "Aktarma sunucusunda T3 Chat bağlantısını arama işlemi zaman aşımına uğradı.",
+  "fd16edb8e14be650": "Aktarma sunucusundaki T3 Chat bağlantı isteği zaman aşımına uğradı.",
+  "3757a7e7e6614061": "Aktarma sunucusundaki T3 Chat bağlantısını kaldırma işlemi zaman aşımına uğradı.",
+  "3972e190f347696f": "Aktarma sunucusunun URL'si güvenli, mutlak bir HTTPS kaynağı olmalıdır.",
+  "ea5ada135b0ccf17": "Aktarma sunucusuyla DPoP erişim tokenı değişimi yapılamadı.",
+  "737d3906ffff5cc6": "Aktarma sunucusuyla DPoP erişim tokenı değişimi yapılamadı:",
+  "db4b483af318c526": "Aktarma sunucusunun yönettiği ortamlar listelenemedi.",
+  "d2b5993ea9857052": "Aktarma sunucusunun yönettiği ortamlar listelenemedi:",
   "8b9f85308d36e202": "Aktarma istemcisine bağlı cihazlar listelenemedi.",
   "d74be79bf76cf53f": "Aktarma istemcisine bağlı cihazlar listelenemedi:",
-  "35461566f5b6cd17": "Relay ortam bağlantısı sorgulaması oluşturulamadı.",
-  "b72837cc5bcc62ce": "Relay ortam bağlantısı sorgulaması oluşturulamadı:",
-  "aef62d5995a9efb9": "Relay ortamı bağlanamadı.",
-  "3dc555b1b7265a6b": "Relay ortamı bağlanamadı:",
-  "dea79845757b440c": "Relay ortamının bağlantısı kaldırılamadı.",
-  "cf8e529baceed0b9": "Relay ortamının bağlantısı kaldırılamadı:",
-  "d11f4f2cd0f13fc3": "Relay ortam durumu alınamadı.",
-  "43a4f3d9d06615c9": "Relay ortam durumu alınamadı:",
-  "80b2d0995e0674a7": "Relay ortamına bağlanılamadı.",
-  "8a24ec2ea7eeb8de": "Relay ortamına bağlanılamadı:",
-  "ea43bceb3c7ca3df": "Relay mobil cihazı kaydedilemedi.",
-  "4484635e6409b504": "Relay mobil cihazı kaydedilemedi:",
-  "a69a73702723349c": "Relay mobil cihazının kaydı silinemedi.",
-  "a375aa781a25da80": "Relay mobil cihazının kaydı silinemedi:",
-  "0252b24c45880c93": "Relay Live Activity kaydedilemedi.",
-  "ec24a20f52d9a3a9": "Relay Live Activity kaydedilemedi:",
-  "3b970dd08cd01ad7": "Relay ajan etkinliği anlık görüntüsü okunamadı.",
-  "07e22f29bc10acdc": "Relay ajan etkinliği anlık görüntüsü okunamadı:",
+  "35461566f5b6cd17": "Ortamı aktarma sunucusuna bağlamak için gereken doğrulama isteği oluşturulamadı.",
+  "b72837cc5bcc62ce": "Ortamı aktarma sunucusuna bağlamak için gereken doğrulama isteği oluşturulamadı:",
+  "aef62d5995a9efb9": "Ortam aktarma sunucusuna bağlanamadı.",
+  "3dc555b1b7265a6b": "Ortam aktarma sunucusuna bağlanamadı:",
+  "dea79845757b440c": "Ortamın aktarma sunucusuyla bağlantısı kaldırılamadı.",
+  "cf8e529baceed0b9": "Ortamın aktarma sunucusuyla bağlantısı kaldırılamadı:",
+  "d11f4f2cd0f13fc3": "Ortamın durumu aktarma sunucusundan alınamadı.",
+  "43a4f3d9d06615c9": "Ortamın durumu aktarma sunucusundan alınamadı:",
+  "80b2d0995e0674a7": "Aktarma sunucusu üzerinden ortama bağlanılamadı.",
+  "8a24ec2ea7eeb8de": "Aktarma sunucusu üzerinden ortama bağlanılamadı:",
+  "ea43bceb3c7ca3df": "Mobil cihaz aktarma sunucusuna kaydedilemedi.",
+  "4484635e6409b504": "Mobil cihaz aktarma sunucusuna kaydedilemedi:",
+  "a69a73702723349c": "Mobil cihazın aktarma sunucusundaki kaydı silinemedi.",
+  "a375aa781a25da80": "Mobil cihazın aktarma sunucusundaki kaydı silinemedi:",
+  "0252b24c45880c93": "Canlı Etkinlik aktarma sunucusuna kaydedilemedi.",
+  "ec24a20f52d9a3a9": "Canlı Etkinlik aktarma sunucusuna kaydedilemedi:",
+  "3b970dd08cd01ad7": "Ajan etkinliğinin anlık görüntüsü aktarma sunucusundan okunamadı.",
+  "07e22f29bc10acdc": "Ajan etkinliğinin anlık görüntüsü aktarma sunucusundan okunamadı:",
   "63e5559bcec057a3": "Bağlı T3 Chat hesabı okunamadı.",
   "023665709a4a8cce": "Bağlı T3 Chat hesabı okunamadı:",
   "95d4efeeb910db27": "T3 Chat bağlantısı başlatılamadı.",
   "2a84feba2a5a0f50": "T3 Chat bağlantısı başlatılamadı:",
   "2574c185a04794cc": "T3 Chat hesabının bağlantısı kaldırılamadı.",
   "9aede2e3f482a399": "T3 Chat hesabının bağlantısı kaldırılamadı:",
-  "732a89aba392f0e2": "Relay beklenmeyen DPoP erişim tokenı kapsamları verdi.",
-  "5f452876d6f22e93": "Relay tokenı için DPoP kanıtı oluşturulamadı.",
-  "5ccb5d6ac62fb4c4": "Relay isteği için DPoP kanıtı oluşturulamadı.",
+  "732a89aba392f0e2": "Aktarma sunucusu, DPoP erişim tokenı için beklenmeyen yetki kapsamları verdi.",
+  "5f452876d6f22e93": "Aktarma sunucusu tokenı için DPoP kanıtı oluşturulamadı.",
+  "5ccb5d6ac62fb4c4": "Aktarma sunucusuna gönderilecek istek için DPoP kanıtı oluşturulamadı.",
   "6901989f53524711": "T3 Connect oturum tokenı alınamadı.",
   "33a1468c910c1c59": "T3 Connect oturum tokenını alma işlemi zaman aşımına uğradı.",
   "8d8c6560ae7c6983": "T3 Connect oturum tokenı kullanılamıyor.",
   "5dcd1920bf4390e5": "Bir ortamın kaydını silmeden önce T3 Connect'te oturum açın.",
   "90eecee7de5a621f": "T3 Chat'i bağlamadan önce T3 Connect'te oturum açın.",
   "165d0f587b040a74": "T3 Chat'in bağlantısını kaldırmadan önce T3 Connect'te oturum açın.",
-  "4ab74e5b04bcbbdb": "Relay verilerini yüklemeden önce T3 Connect'te oturum açın.",
+  "4ab74e5b04bcbbdb": "Aktarma sunucusundaki verileri yüklemeden önce T3 Connect'te oturum açın.",
   "f50c2c167df8c59e": "T3 Connect verileri yüklenemedi.",
   "3d04fa76db44a4c8": ["Bu bağlantı için ", ["scope"], " izni gerekiyor."],
   "849d98121b8e81c5": [["host"], " bağlı değil."],
@@ -3022,7 +3026,7 @@
   "eb6ece736b73c30b": "Ortam isteğini yetkilendirmek için kullanılabilir bir DPoP imzalayıcısı yok.",
   "1cc3606699b32265": "Ortam isteği için yetkilendirme kanıtı oluşturulamadı.",
   "80f2e896f90df81a": "Ortam bağlı değil.",
-  "b99d23b1147d1483": "Ortam isteği için kullanılabilir bir Relay yetkilendirme hizmeti yok.",
+  "b99d23b1147d1483": "Ortam isteği için kullanılabilir bir aktarma sunucusu yetkilendirme hizmeti yok.",
   "4e2c7d3a46bfc1a4": "Ortam isteği yetkilendirilemedi.",
   "a38602a0ece3f34d": "Ortam, yenilenen oturum yetkilendirmesini reddetti.",
   "83297c79d5753217": "Bu ortam bağlı değil.",
@@ -3214,17 +3218,17 @@
       }
     ]
   ],
-  "12ebc88b678d7a97": "Bu barındırma hizmetindeki sorunlara henüz göz atılamıyor.",
-  "bee6095ec0820dd2": "Bağlı değil. Sorunları listelemek için kişisel API anahtarınızı ekleyin.",
-  "6c9e9697e0097edd": "Bağlı değil. Sorunları listelemek için API tokenınızı ekleyin.",
+  "12ebc88b678d7a97": "Bu barındırma hizmetindeki issue'lara henüz göz atılamıyor.",
+  "bee6095ec0820dd2": "Bağlı değil. Issue'ları listelemek için kişisel API anahtarınızı ekleyin.",
+  "6c9e9697e0097edd": "Bağlı değil. Issue'ları listelemek için API tokenınızı ekleyin.",
   "15054a99a0bf2e22": "Kaydedilen kimlik bilgisi reddedildi.",
   "d1b3f4aa69283c36": [
     ["account"],
-    " hesabıyla bağlandı · henüz proje bağlı değil. Sorunlarını listelemek için bir projeyi Linear ekibine bağlayın."
+    " hesabıyla bağlantı kuruldu. Henüz bağlı proje yok. Bir Linear ekibindeki issue'ları listelemek için projelerinizden birini o ekibe bağlayın."
   ],
   "020ad88a80ac8aa5": [
     ["account"],
-    " hesabıyla bağlandı · henüz proje bağlı değil. Sorunlarını listelemek için bir projeyi Jira projesine bağlayın."
+    " hesabıyla bağlantı kuruldu. Henüz bağlı proje yok. Bir Jira projesindeki issue'ları listelemek için projelerinizden birini o projeye bağlayın."
   ],
   "38eeb45ad3f80152": [
     [
@@ -4077,12 +4081,12 @@
       "status",
       "select",
       {
-        "completed": "Sorunlar listelendi",
-        "declined": "Sorunları listeleme isteği reddedildi",
-        "failed": "Sorunlar listelenemedi",
-        "inProgress": "Sorunlar listeleniyor",
-        "other": "Sorunlar listeleniyor",
-        "stopped": "Sorunları listeleme durduruldu"
+        "completed": "Issue'lar listelendi",
+        "declined": "Issue'ları listeleme isteği reddedildi",
+        "failed": "Issue'lar listelenemedi",
+        "inProgress": "Issue'lar listeleniyor",
+        "other": "Issue'lar listeleniyor",
+        "stopped": "Issue listeleme işlemi durduruldu"
       }
     ]
   ],
@@ -4091,12 +4095,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorun okundu",
-        "declined": "Bir sorunu okuma isteği reddedildi",
-        "failed": "Bir sorun okunamadı",
-        "inProgress": "Bir sorun okunuyor",
-        "other": "Bir sorun okunuyor",
-        "stopped": "Bir sorunu okuma durduruldu"
+        "completed": "Bir issue okundu",
+        "declined": "Bir issue'yu okuma isteği reddedildi",
+        "failed": "Bir issue okunamadı",
+        "inProgress": "Bir issue okunuyor",
+        "other": "Bir issue okunuyor",
+        "stopped": "Issue okuma işlemi durduruldu"
       }
     ]
   ],
@@ -4105,12 +4109,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorun kayda geçirildi",
-        "declined": "Bir sorunu kayda geçirme isteği reddedildi",
-        "failed": "Bir sorun kayda geçirilemedi",
-        "inProgress": "Bir sorun kayda geçiriliyor",
-        "other": "Bir sorun kayda geçiriliyor",
-        "stopped": "Bir sorunu kayda geçirme durduruldu"
+        "completed": "Issue açıldı",
+        "declined": "Issue açma isteği reddedildi",
+        "failed": "Issue açılamadı",
+        "inProgress": "Issue açılıyor",
+        "other": "Issue açılıyor",
+        "stopped": "Issue açma işlemi durduruldu"
       }
     ]
   ],
@@ -4119,12 +4123,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorun yorumlandı",
-        "declined": "Bir soruna yorum yazma isteği reddedildi",
-        "failed": "Bir soruna yorum yazılamadı",
-        "inProgress": "Bir soruna yorum yazılıyor",
-        "other": "Bir soruna yorum yazılıyor",
-        "stopped": "Bir soruna yorum yazma durduruldu"
+        "completed": "Bir issue'ya yorum yazıldı",
+        "declined": "Bir issue'ya yorum yazma isteği reddedildi",
+        "failed": "Bir issue'ya yorum yazılamadı",
+        "inProgress": "Bir issue'ya yorum yazılıyor",
+        "other": "Bir issue'ya yorum yazılıyor",
+        "stopped": "Yorum yazma işlemi durduruldu"
       }
     ]
   ],
@@ -4133,12 +4137,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorunun durumu değiştirildi",
-        "declined": "Bir sorunun durumunu değiştirme isteği reddedildi",
-        "failed": "Bir sorunun durumu değiştirilemedi",
-        "inProgress": "Bir sorunun durumu değiştiriliyor",
-        "other": "Bir sorunun durumu değiştiriliyor",
-        "stopped": "Bir sorunun durumunu değiştirme durduruldu"
+        "completed": "Bir issue'nun durumu değiştirildi",
+        "declined": "Bir issue'nun durumunu değiştirme isteği reddedildi",
+        "failed": "Bir issue'nun durumu değiştirilemedi",
+        "inProgress": "Bir issue'nun durumu değiştiriliyor",
+        "other": "Bir issue'nun durumu değiştiriliyor",
+        "stopped": "Issue durumunu değiştirme işlemi durduruldu"
       }
     ]
   ],
@@ -4147,12 +4151,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorun bağlandı",
-        "declined": "Bir soruyu bağlama isteği reddedildi",
-        "failed": "Bir sorun bağlanamadı",
-        "inProgress": "Bir sorun bağlanıyor",
-        "other": "Bir sorun bağlanıyor",
-        "stopped": "Bir soruyu bağlama durduruldu"
+        "completed": "Bir issue bağlandı",
+        "declined": "Bir issue'yu bağlama isteği reddedildi",
+        "failed": "Bir issue bağlanamadı",
+        "inProgress": "Bir issue bağlanıyor",
+        "other": "Bir issue bağlanıyor",
+        "stopped": "Issue bağlama işlemi durduruldu"
       }
     ]
   ],
@@ -4161,12 +4165,12 @@
       "status",
       "select",
       {
-        "completed": "Bir sorunun bağlantısı kaldırıldı",
-        "declined": "Bir sorunun bağlantısını kaldırma isteği reddedildi",
-        "failed": "Bir sorunun bağlantısı kaldırılamadı",
-        "inProgress": "Bir sorunun bağlantısı kaldırılıyor",
-        "other": "Bir sorunun bağlantısı kaldırılıyor",
-        "stopped": "Bir sorunun bağlantısını kaldırma durduruldu"
+        "completed": "Bir issue'nun bağlantısı kaldırıldı",
+        "declined": "Bir issue'nun bağlantısını kaldırma isteği reddedildi",
+        "failed": "Bir issue'nun bağlantısı kaldırılamadı",
+        "inProgress": "Bir issue'nun bağlantısı kaldırılıyor",
+        "other": "Bir issue'nun bağlantısı kaldırılıyor",
+        "stopped": "Issue bağlantısını kaldırma işlemi durduruldu"
       }
     ]
   ],
@@ -4175,12 +4179,12 @@
       "status",
       "select",
       {
-        "completed": "Bağlantılı sorunlar kontrol edildi",
-        "declined": "Bağlantılı sorunları kontrol etme isteği reddedildi",
-        "failed": "Bağlantılı sorunlar kontrol edilemedi",
-        "inProgress": "Bağlantılı sorunlar kontrol ediliyor",
-        "other": "Bağlantılı sorunlar kontrol ediliyor",
-        "stopped": "Bağlantılı sorunları kontrol etme durduruldu"
+        "completed": "Bağlantılı issue'lar kontrol edildi",
+        "declined": "Bağlantılı issue'ları kontrol etme isteği reddedildi",
+        "failed": "Bağlantılı issue'lar kontrol edilemedi",
+        "inProgress": "Bağlantılı issue'lar kontrol ediliyor",
+        "other": "Bağlantılı issue'lar kontrol ediliyor",
+        "stopped": "Bağlantılı issue'ları denetleme işlemi durduruldu"
       }
     ]
   ],
@@ -5522,14 +5526,14 @@
   "38fde2d59c82c5f1": "Bir pull request'i birleştirin",
   "22f467e9b33118ac": "CI günlüklerini okuyun",
   "19a158e0e79f75a5": "CI'yi yeniden çalıştırın",
-  "c0ccdf04ac123a4d": "Sorunları listeleyin",
-  "7ecbb6ac7c1ff728": "Bir sorunu oku",
-  "751a7c7e9d81ed38": "Sorun bildir",
-  "73d61ab5913c6ed3": "Bir sorun hakkında yorum yap",
-  "412acd7029956ab1": "Bir sorunun durumunu değiştir",
-  "565e362437d7ca22": "Bir soruna bağlantı ver",
-  "05c2fd21900a554a": "Bir sorunun bağlantısını kaldır",
-  "659c3e2a86becef7": "Bağlantılı sorunları denetle",
+  "c0ccdf04ac123a4d": "Issue'ları listele",
+  "7ecbb6ac7c1ff728": "Bir issue'yu oku",
+  "751a7c7e9d81ed38": "Issue aç",
+  "73d61ab5913c6ed3": "Bir issue hakkında yorum yap",
+  "412acd7029956ab1": "Bir issue'nun durumunu değiştir",
+  "565e362437d7ca22": "Issue bağla",
+  "05c2fd21900a554a": "Bir issue'nun bağlantısını kaldır",
+  "659c3e2a86becef7": "Bağlantılı issue'ları denetle",
   "355f11d151598dc4": "Orkestrasyon yeteneklerini al",
   "11cedd35683a1ec6": "Bir alt görevi devret",
   "0c5899baa4bdea45": "Devredilen görevin durumunu al",
@@ -6162,7 +6166,7 @@
   "5a5871ff4f304d82": ["Ana kenar çubuğunu aç/kapat (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Oturumlar",
   "9ca05b5fe661652d": "Ref'lerde ara...",
-  "ed84bc1fcb047d58": "Uzak depodan worktree başlat",
+  "ed84bc1fcb047d58": "Worktree’yi uzak daldan başlat",
   "abe09be0859888d6": "geçerli",
   "35305496295eb206": "worktree",
   "741ff4e0a092e805": "uzak",
@@ -6352,7 +6356,7 @@
   "2bf8fbd744403f7e": "Yan sohbetler henüz hazır değil. Birazdan yeniden deneyin.",
   "d8eefaa63f4e7c6d": "Yan sohbetleri kullanmak için bu ortamın T3 Code sunucusunu güncelleyin.",
   "04c97ae61f290b83": "Yan sohbetler ilk mesajdan sonra başlar.",
-  "48b6684ebd5e0190": "Oturumun worktree kurulduktan sonra kullanılabilir.",
+  "48b6684ebd5e0190": "Oturuma ait worktree hazır olduğunda kullanılabilir.",
   "f8abce94738017ae": "Bağlam sıkıştırılamadı.",
   "a4207f6bc2774754": [
     [
@@ -6414,8 +6418,8 @@
   "abd95723403df0ca": [["project"], " içinde yeni oturum"],
   "7ad1ff3a368cfe88": "Yeni oturum...",
   "571ffaa4bc0b1432": "Proje olmadan yeni oturum",
-  "9a9813c9ac981d18": "Bir sorunu önceliklendir",
-  "e11e974339bb75ad": "Bir ajan T3 Code sorununu inceler ve sorun bildirimi oluşturmaya yardımcı olur",
+  "9a9813c9ac981d18": "Bir issue'yu önceliklendir",
+  "e11e974339bb75ad": "Bir ajan T3 Code'daki sorunu inceler ve bununla ilgili bir issue açmanıza yardımcı olur",
   "f6386ab1adfc0f0a": "Geçerli oturumda bul",
   "0a11016604287688": "Tarayıcıda sayfada bul",
   "1e4799a24780496c": "Prompt bağlantısını kopyala",
@@ -6432,7 +6436,7 @@
   "a98430e73239726f": "Proje ekle",
   "5e80a98bcdfca4b7": "WSL klasörünü aç",
   "62b66356b58cb841": "Pull request'leri aç",
-  "6e63446be265174c": "Sorunları aç",
+  "6e63446be265174c": "Issue listesini aç",
   "c239ef746faef305": "T3 Code'u başka bir uygulamada kullan (MCP)",
   "c4a57796810f295b": "İş akışlarını aç",
   "cb786d50180baabf": "Kullanımı aç",
@@ -6888,19 +6892,19 @@
     " oluşturulsun mu?"
   ],
   "a4f25ab910bc2f7d": [
-    "Bu işlem değişiklikleri kaydedip uzak depoya gönderecek ve ",
+    "Bu işlem değişiklikleri commit edip uzak depoya gönderecek ve ",
     [
       "term",
       "select",
       {
         "cr": "değişiklik isteği",
         "mr": "merge request",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " açacak. İsteğin kaynak referansı \"",
     ["branch"],
-    "\". Bu referansla devam edebilir veya özellik için yeni bir referans oluşturup aynı işlemi orada çalıştırabilirsiniz."
+    "\". Bu referansla devam edebilir veya özellik geliştirmek için yeni bir referans oluşturup aynı işlemi orada çalıştırabilirsiniz."
   ],
   "18592efd7024bc8e": [
     "Commit et, push yap ve ",
@@ -6936,12 +6940,12 @@
       {
         "cr": "değişiklik isteği",
         "mr": "merge request",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " açacak. İsteğin kaynak referansı \"",
     ["branch"],
-    "\". Bu referansla devam edebilir veya özellik için yeni bir referans oluşturup aynı işlemi orada çalıştırabilirsiniz."
+    "\". Bu referansla devam edebilir veya özellik geliştirmek için yeni bir referans oluşturup aynı işlemi orada çalıştırabilirsiniz."
   ],
   "4baef1042216985d": [
     "Commit edilecek değişiklik olmadığından özellik dalına ad verilemiyor. Kendiniz bir dal oluşturun veya ",
@@ -7494,7 +7498,7 @@
       "list",
       "select",
       {
-        "other": "Kaydedilmiş sorun görünümleri",
+        "other": "Kaydedilmiş issue görünümleri",
         "pullRequest": "Kaydedilmiş pull request görünümleri"
       }
     ]
@@ -7504,7 +7508,7 @@
       "list",
       "select",
       {
-        "other": "Sorun görünümleri kaydedilemedi",
+        "other": "Issue görünümleri kaydedilemedi",
         "pullRequest": "PR görünümleri kaydedilemedi"
       }
     ]
@@ -7519,7 +7523,7 @@
       "list",
       "select",
       {
-        "other": "Sorun görünümünü yeniden adlandır",
+        "other": "Issue görünümünü yeniden adlandır",
         "pullRequest": "PR görünümünü yeniden adlandır"
       }
     ]
@@ -7529,7 +7533,7 @@
       "list",
       "select",
       {
-        "other": "Sorun görünümünü kaydet",
+        "other": "Issue görünümünü kaydet",
         "pullRequest": "PR görünümünü kaydet"
       }
     ]
@@ -7765,7 +7769,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, açık"
+          " içeren dal zinciri, açık"
         ],
         "other": [
           ["count"],
@@ -7779,7 +7783,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, açık"
+          " içeren dal zinciri, açık"
         ]
       }
     ]
@@ -7801,7 +7805,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, taslak"
+          " içeren dal zinciri, taslak"
         ],
         "other": [
           ["count"],
@@ -7815,7 +7819,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, taslak"
+          " içeren dal zinciri, taslak"
         ]
       }
     ]
@@ -7837,7 +7841,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, kapalı"
+          " içeren dal zinciri, kapalı"
         ],
         "other": [
           ["count"],
@@ -7851,7 +7855,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, kapalı"
+          " içeren dal zinciri, kapalı"
         ]
       }
     ]
@@ -7873,7 +7877,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, birleştirildi"
+          " içeren dal zinciri, birleştirildi"
         ],
         "other": [
           ["count"],
@@ -7887,7 +7891,7 @@
               "other": "pull request"
             }
           ],
-          " içeren yığın, birleştirildi"
+          " içeren dal zinciri, birleştirildi"
         ]
       }
     ]
@@ -8085,7 +8089,7 @@
     },
     " öğe daha"
   ],
-  "56f37ff8ca568059": "yığın",
+  "56f37ff8ca568059": "dal zinciri",
   "6831e9a46cbd8939": "zincir",
   "3326a14ee3ac5341": "Sohbete ekle",
   "54346cbaeca965aa": "Kopyala",
@@ -8998,7 +9002,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· çalıştıran herkes bu erişime sahip olur"]
+      "c": [" ", "· bu sunucuyu işleten kişi bu erişimi elde eder"]
     }
   ],
   "c54cc9c75db9dc58": "Yalnızca az önce kendiniz başlattığınız bir oturum açma işlemini onaylayın.",
@@ -9788,7 +9792,7 @@
   "9bbecec926c3b695": "Yeniden dene",
   "de5331276861cb54": "Mesajı kopyala",
   "e9425ec49c42b470": "Akıl yürütme",
-  "eb3d2650a8b6632a": "Web'de ara",
+  "eb3d2650a8b6632a": "Web araması",
   "4e61e6a74e395adc": [
     [
       "count",
@@ -11038,7 +11042,7 @@
   "4a5b2fa42b4f00e5": "Dal ve pull request",
   "aa3c0b142e86e0b7": "Değişiklikler",
   "89b47ad6c14843e3": "Sunucular",
-  "bc3eb65b3b8e1dd9": "İz geçmişi",
+  "bc3eb65b3b8e1dd9": "Soy ağacı",
   "ae019410a77801db": "Ajan görevleri",
   "8adb8d5bf0dd8021": "Makine yükü",
   "65ffeb57c792abf4": "Üst oturum ve yan sohbetler",
@@ -12392,7 +12396,7 @@
   "bd9638c8c6126488": "Müşteriye yanıt ver",
   "6a66deb361123960": "Yorum gönderiliyor",
   "75a44bdd14d5f8f2": "Yorum",
-  "ccb1bd8c7385aa66": "Sorun yükleniyor",
+  "ccb1bd8c7385aa66": "Issue yükleniyor",
   "30eb15110eddb5cc": [["provider"], " üzerinde aç"],
   "97881b6cf193fcf7": [
     "açıldı ",
@@ -12415,7 +12419,7 @@
   "e82721605094f507": "Etiketler değiştirilemedi",
   "4fcbe53002c54c39": "Atananlar değiştirilemedi",
   "320bac1830ec4217": "Eski yorumlar okunamadı",
-  "f0f60d747f7bcd07": "Sorun güncellenemedi",
+  "f0f60d747f7bcd07": "Issue güncellenemedi",
   "2e281fa90f45f417": "Durum değiştirilemedi",
   "62f63229f663a83d": "Etiketleri değiştir",
   "dd633616606eb095": "Etiketlerde ara",
@@ -12431,12 +12435,12 @@
   "07e4b3fa9dab4118": "Kişiler okunamadı.",
   "f68c98020a1dcb99": "Burada listelenenden daha fazla kişi var.",
   "44f66a3d0b227aa6": "Atandı",
-  "483ba9a20f8226cc": "Bu sorun yüklenemedi",
-  "49e9fd60a80f16b4": ["Sorun durumu: ", ["state"]],
-  "03d3f7ee253e43a3": [["issue"], " sorununu ", ["provider"], " üzerinde aç"],
-  "a246ca71ed45239b": "Sorunu yenile",
-  "920a5aff23fb3601": "Bu sorun yenilenemedi",
-  "3ae8121f7b01bef0": "Sorun başlığı",
+  "483ba9a20f8226cc": "Bu issue yüklenemedi",
+  "49e9fd60a80f16b4": ["Issue durumu: ", ["state"]],
+  "03d3f7ee253e43a3": [["issue"], " kaydını ", ["provider"], " üzerinde aç"],
+  "a246ca71ed45239b": "Issue'yu yenile",
+  "920a5aff23fb3601": "Bu issue yenilenemedi",
+  "3ae8121f7b01bef0": "Issue başlığı",
   "133d7c7d7e275e56": "Başlığı düzenle",
   "92e0c20d16914811": "Etiketler",
   "ceb04aa7bec4922a": "Etiketleri değiştirmek için bu sorun takip sisteminde triyaj erişimi gerekir.",
@@ -12447,7 +12451,7 @@
   "0b1272e86761a7d9": "_Açıklama eklenmemiş._",
   "7a35b2050efbd057": ["Etkinlik (", ["count"], ")"],
   "7bab2b82defa0500": "Burada yorum yapamazsınız.",
-  "516def6f5a881e00": "Bu işlem sorunu kapatır",
+  "516def6f5a881e00": "Bu işlem issue'yu kapatır",
   "fd93f4720ff70aaf": "Yok",
   "b6a29fff7c7c0808": "Yok",
   "54420465784bb1bd": "Eski yorumları yükle",
@@ -12478,8 +12482,8 @@
   "309a68dc21af399d": "Herkes",
   "4dc86e84bb5ece63": "Kişiler okunamadı",
   "4103b6b8e0ff3f46": "Burada listelenenden daha fazla kişi var.",
-  "85da5e5141fa2893": "Sorunun bağlantısı kaldırılamadı",
-  "8b025c5face1b204": "Sorun bağlanamadı",
+  "85da5e5141fa2893": "Issue'nun bağlantısı kaldırılamadı",
+  "8b025c5face1b204": "Issue bağlanamadı",
   "6d96e652810e6b8d": "Sunucu isteği reddetti.",
   "ce21db997b2c55f4": [
     [
@@ -12495,7 +12499,7 @@
   "06c4e05725e70fdf": [["label"], ". Komut paletinde arayın."],
   "1d1268c1a332a292": "Bu oturumun bağlantısını kaldır",
   "882a7614e3caa566": "Bu oturuma bağla",
-  "bdb2f1444e74c895": "Sorunu bir oturuma bağla",
+  "bdb2f1444e74c895": "Issue'yu bir oturuma bağla",
   "0b5fd614f5e2d41c": "Açık",
   "aafd11c2573b140b": "Kapalı",
   "80934a4c6acdae70": "Tümü",
@@ -12517,13 +12521,13 @@
     ]
   ],
   "66f919cd9fe92841": "Bu sorun takip sistemi şu anda okunamıyor.",
-  "487e4bdd845ad99f": "Sorunlar gezinme yolu",
-  "d1e2a4e443e39c86": "Önce bir sorun seçin",
-  "e680f3baa388d993": "Sorunlarda ara",
-  "259ecde6f0782070": "Sorunları sıralama ölçütü",
+  "487e4bdd845ad99f": "Issue listesi için gezinme yolu",
+  "d1e2a4e443e39c86": "Önce bir issue seçin",
+  "e680f3baa388d993": "Issue'larda ara",
+  "259ecde6f0782070": "Issue'ları sırala",
   "690ededdfdb226e2": "Sırala",
   "05853523f71247da": "Sorun takip sistemine göre filtrele",
-  "bae60e3f04d27020": "Sorunları yenile",
+  "bae60e3f04d27020": "Issue'ları yenile",
   "df23678c28c56593": "Tüm projeler gizli",
   "2ccf231996dc89c2": "Okunabilecek sorun takip sistemi yok",
   "ffdb63a22901a1fa": "Uzak deposu desteklenen bir sorun takip aracında bulunan bir proje ekleyin.",
@@ -12532,13 +12536,13 @@
       "i": 1,
       "v": "v"
     },
-    " Yüklenen sorunlar gösteriliyor."
+    " Yüklenen issue'lar gösteriliyor."
   ],
   "952ef13679903db1": "Eşleşme bulunamadı.",
-  "50d0eefcbc70f840": "Bu filtrelerle eşleşen sorun yok.",
+  "50d0eefcbc70f840": "Bu filtrelerle eşleşen issue yok.",
   "c9cae7bac5f42342": "Daha fazla yükle",
-  "54f59582f641cbaf": "Sorunlar",
-  "5e187b57c02408b8": "Bana atanan sorunlar",
+  "54f59582f641cbaf": "Issue'lar",
+  "5e187b57c02408b8": "Bana atanan issue'lar",
   "d10b9053652c352a": "Uygulama",
   "e97ae06dbdd1bb66": "Erişim",
   "11940688ec3a7047": "Bağlan",
@@ -13881,8 +13885,8 @@
     ],
     " checkout komutu panoya kopyalanamadı."
   ],
-  "becf3e34a74397c7": "Yığın üyeliği kontrol edilemedi",
-  "6b9d2b7e175ebfa0": "Yığın üyeliği kontrol ediliyor…",
+  "becf3e34a74397c7": "Dal zincirine dahil olup olmadığı denetlenemedi",
+  "6b9d2b7e175ebfa0": "Dal zincirine dahil olup olmadığı denetleniyor…",
   "d3e7281c3d7f33f1": "Otomatik birleştirme",
   "d37a348d26551bcc": [
     [
@@ -13991,7 +13995,7 @@
     ],
     " yerine issue olabilir veya bu hesap isteği göremiyor."
   ],
-  "6d2ebc126fb570a9": "Yığın aramasını yeniden dene",
+  "6d2ebc126fb570a9": "Dal zinciri aramasını yeniden dene",
   "9c81bb6cea0a08fa": [
     "güncellendi",
     " ",
@@ -14151,16 +14155,16 @@
   "52c1065afd9755da": "Yaz",
   "40c823d072934fae": "Önizleme",
   "af62cbfbc072050b": "Önizlenecek bir şey yok.",
-  "981bf38a0194ba8d": "Açık sorun",
-  "59a8c815c74a55ca": "Kapalı sorun",
+  "981bf38a0194ba8d": "Açık issue",
+  "59a8c815c74a55ca": "Kapalı issue",
   "3446540566683f55": "Bir kullanıcıdan bahsedin",
   "1e69f6a7c7aabdb9": "Kullanıcılar aranıyor...",
   "ed3ad83cd5f9a146": "Barındırma hizmetinde kullanıcılar aranamadı",
   "9840fb83cc4b557e": "Eşleşen kullanıcı yok",
-  "e75032bff0f9f3e0": "Bir soruna veya değişiklik isteğine referans verin",
+  "e75032bff0f9f3e0": "Bir issue'ya veya değişiklik isteğine referans verin",
   "2533fb04e87ded96": "Aranıyor...",
   "abfc2d0b78393de8": "Barındırma hizmetinde arama yapılamadı",
-  "c697fb7652f28276": "Eşleşen sorun veya değişiklik isteği yok",
+  "c697fb7652f28276": "Eşleşen issue veya değişiklik isteği yok",
   "0637345f4c31d918": [
     [
       "count",
@@ -14261,14 +14265,14 @@
       {
         "cr": "değişiklik isteği",
         "mr": "merge request",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " #",
     ["number"]
   ],
   "e3ba98d77eb53659": [
-    "Yığınını birleştirmek için bu ",
+    "Dal zincirini birleştirmek için bu ",
     [
       "term",
       "select",
@@ -14283,41 +14287,40 @@
   "4d5082ed0b0d6cfc": "Hemen kapatın veya birkaçını kapatmak için satırlar arasında sürükleyin",
   "82c10a877d1455e8": "Güncelliğini yitirmiş olabilir",
   "5ce2bc280d4ade08": [
-    "Yığın #",
+    "Dal zinciri #",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "4c4f2c77259ba591": "Yığın birleştiriliyor...",
-  "ec57a04292f780c5": "Yığın otomatik birleştirmesi etkinleştiriliyor…",
+  "4c4f2c77259ba591": "Dal zinciri birleştiriliyor...",
+  "ec57a04292f780c5": "Dal zinciri için otomatik birleştirme etkinleştiriliyor…",
   "ed96875ff06f129b": "Dal zinciri rebase ediliyor…",
-  "76dc133052545af2": "Yığın birleştirilemedi",
-  "ada1e0284f14e997": "Yığın otomatik birleştirmesi etkinleştirilemedi",
+  "76dc133052545af2": "Dal zinciri birleştirilemedi",
+  "ada1e0284f14e997": "Dal zinciri için otomatik birleştirme etkinleştirilemedi",
   "09ffb557af18f3b8": "Dal zinciri rebase edilemedi",
   "e912f0e5c452958a": "Barındırma hizmeti rebase işlemini reddetti. Rebase, sorunsuz uygulanamayan ilk commit’te durur.",
-  "56e440e355fc998b": "Yığın merge request tamamlandı",
-  "1a3f40c2574ecb68": "Yığın otomatik birleştirmesi etkinleştirildi",
+  "56e440e355fc998b": "Dal zincirini birleştirme isteği kabul edildi",
+  "1a3f40c2574ecb68": "Dal zinciri için otomatik birleştirme etkinleştirildi",
   "028adc9cc35bdcf4": "Dal zinciri rebase edildi",
-  "85e6bebce921bac6": [["host"], " yığını birleştirdi veya birleştirme kuyruğuna ekledi."],
+  "85e6bebce921bac6": [["host"], " dal zincirini birleştirdi veya birleştirme kuyruğuna ekledi."],
   "48c646af7f5e8712": [
-    "Gereksinimleri karşılandığında ",
     ["host"],
-    ", yığını #",
+    ", gerekli koşullar sağlandığında dal zincirini #",
     ["number"],
-    " üzerinden birleştirir."
+    " numaralı katman da dahil olacak şekilde birleştirir."
   ],
-  "253b49d79f6c9a18": "Yığın otomatik birleştirmesi iptal edilemedi",
+  "253b49d79f6c9a18": "Dal zincirinin otomatik birleştirilmesi iptal edilemedi",
   "61b6cb85c6bb0640": "Barındırma hizmeti otomatik birleştirmeyi iptal etmeyi reddetti. Yenileyip yeniden deneyin.",
-  "b32d509ef232874a": "Yığının durumu barındırma hizmetinde kontrol ediliyor…",
-  "dbf46b8a81df4b2e": ["Yığın ", ["number"], ", katman ", ["position"], "/", ["size"]],
+  "b32d509ef232874a": "Dal zincirinin durumu barındırma hizmetinde kontrol ediliyor…",
+  "dbf46b8a81df4b2e": ["Dal zinciri ", ["number"], ", katman ", ["position"], "/", ["size"]],
   "b1fce9712969aab1": [
     [
       "count",
       "plural",
       {
         "one": [
-          "Yığını #",
+          "Dal zincirini #",
           ["number"],
           " dahil olmak üzere ",
           ["base"],
@@ -14330,13 +14333,13 @@
             {
               "cr": "değişiklik isteği",
               "mr": "merge request",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           ")"
         ],
         "other": [
-          "Yığını #",
+          "Dal zincirini #",
           ["number"],
           " dahil olmak üzere ",
           ["base"],
@@ -14349,7 +14352,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "merge request",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           ")"
@@ -14492,10 +14495,10 @@
     ["base"],
     " dalını temel alarak rebase edin. Bu işlem dal geçmişini yeniden yazar ve kontrolleri yeniden başlatabilir. Bir dalda işlem başarısız olursa önceki güncellemeler korunur."
   ],
-  "c8b252c8b044533a": "Yığını birleştir",
+  "c8b252c8b044533a": "Dal zincirini birleştir",
   "fcb59aa57586e96b": "Dal zincirini rebase et",
   "ea95b748abde863c": [
-    "Yığın #",
+    "Dal zinciri #",
     {
       "i": 1,
       "v": "v"
@@ -14512,9 +14515,9 @@
     },
     " · Görüntüle"
   ],
-  "bed78531c2555646": "Yığın yenilemeyi yeniden dene",
+  "bed78531c2555646": "Dal zincirini yenilemeyi yeniden dene",
   "00b7a02b9d565b82": [
-    "Yığını birleştir (",
+    "Dal zincirini birleştir (",
     {
       "i": 1,
       "v": "v"
@@ -14522,20 +14525,20 @@
     ")"
   ],
   "6d17c9d09a90fab6": [
-    "Yığın otomatik birleştirme (",
+    "Dal zincirini otomatik birleştir (",
     {
       "i": 1,
       "v": "v"
     },
     ")"
   ],
-  "33d18dda74f6d7b3": "Yığın otomatik birleştirmesini iptal et",
+  "33d18dda74f6d7b3": "Dal zincirinin otomatik birleştirilmesini iptal et",
   "30440f98e929440a": "Dal zincirini rebase et",
   "13718a03e3144142": "Birleştirilecek her katman açık ve incelemeye hazır olmalıdır.",
-  "012c67c7f1a99e33": "Yığını otomatik birleştir",
-  "4aafe1baf113088a": "Yığını birleştir",
-  "8fbfc09ab7f1109c": "Yığın yükleniyor…",
-  "eced1f84abab0149": "Bu pull request artık bir yığında değil.",
+  "012c67c7f1a99e33": "Dal zincirini otomatik birleştir",
+  "4aafe1baf113088a": "Dal zincirini birleştir",
+  "8fbfc09ab7f1109c": "Dal zinciri yükleniyor…",
+  "eced1f84abab0149": "Bu pull request artık bir dal zincirinde değil.",
   "5a1271fb492ed596": "Yorum yapıldı",
   "d68811ce81b1937b": "Beklemede",
   "bffbde386696893e": "Açıklama kaydedilemedi",
@@ -14834,7 +14837,7 @@
   "90084d8fffa782d8": "Sizin bağladığınız",
   "d7ed527e069220cf": "Bu oturumdan oluşturuldu",
   "8f6d43742110dd63": "Ajanın bağladığı",
-  "3b86a20ad2f01d95": "Yığında bulundu",
+  "3b86a20ad2f01d95": "Dal zincirinde bulundu",
   "edd5611a96a67013": "Geri çekildi",
   "3d6039f3e56f6448": "Barındırma hizmetinden durum bilgisi bekleniyor",
   "e1a0ce2e00552177": "İzleniyor",
@@ -14842,7 +14845,7 @@
     ["host"],
     " üzerindeki ",
     ["size"],
-    " katmanlı yığın: Bir katman birleştirildiğinde altındaki katmanlar da ana dala alınır."
+    " katmanlı dal zinciri: Bir katman birleştirildiğinde altındaki katmanlar da hedef dala alınır."
   ],
   "82f90776dbf36695": [
     "Temel dala göre zincirlenmiş ",
@@ -14888,7 +14891,7 @@
   "15a560968264b0ed": "Açık",
   "a4e0e1e0bad3dcd8": "Bağlantılı pull request yok",
   "973b668999e33451": "Ajanın bu oturumdan açtığı pull request'ler burada görünür. URL veya numarasını girerek kendiniz de bağlantı kurabilirsiniz.",
-  "24303a7d08e18647": "Sorunlar",
+  "24303a7d08e18647": "Issue'lar",
   "c90f05b0ffda7189": [
     "eşitlendi",
     " ",
@@ -15073,8 +15076,8 @@
   "3067f0998a85baff": [["login"], " profilini aç"],
   "e8f34134e0717d84": "Profili aç",
   "536afa69113b3cdc": "PR'ler incelememi bekliyor",
-  "3c0e3770fb13d6a9": "Yığın verileri güncel olmayabilir. Yenileyemedik.",
-  "3b020e1cfbe7b7de": "Yığın yenileniyor… Kayıtlı veriler gösteriliyor.",
+  "3c0e3770fb13d6a9": "Dal zincirinin verileri güncel olmayabilir. Yenileme başarısız oldu.",
+  "3b020e1cfbe7b7de": "Dal zinciri yenileniyor… Kayıtlı veriler gösteriliyor.",
   "708c65c108a697e9": "Birleştirme istendi",
   "f41625bd9dbab266": "İncelemeye hazır olarak işaretlendi",
   "86f4e5be2bc437db": "Taslağa dönüştürüldü",
@@ -15545,7 +15548,7 @@
   "a8df2967c0a42400": "Adlandırma promptuna eklenir. Model dal adının tamamını döndürür; önek veya sonek eklenmez.",
   "70f2226cebb3a0b0": "Dal adlandırma talimatlarını varsayılana sıfırla",
   "fbda18083a6279a9": "Karma. Seçili tüm hedeflere uygulanacak talimatları girin.",
-  "dbbca9164c6ebe4b": "julius/ önekini, ardından sorun kimliğini ve kısa bir açıklamayı kullanın.",
+  "dbbca9164c6ebe4b": "julius/ önekini, ardından issue kimliğini ve kısa bir açıklamayı kullanın.",
   "39960648c227d717": "çerez yok",
   "71d689a2e5a69553": [
     [
@@ -16028,6 +16031,9 @@
       }
     ]
   ],
+  "c658c30c9b59fceb": "Yerel ağ",
+  "48b935fa23038eaf": "Özel HTTPS",
+  "46584a63459697ea": "Özel uç nokta",
   "4ee96a892dc0c0d9": "Barındırılan uygulamayı açar; yükleme gerekmez",
   "a5352b78d2b927b7": "Aynı ağdaki cihazlar",
   "bcc6fe6a75afe4c6": "Özel ağınızdaki cihazlar",
@@ -16366,18 +16372,18 @@
   "9906104070d69f39": "İzleme tanılaması",
   "5e9530b8ecf540f0": "Günlükler klasörünü aç",
   "cf9087c4a38b3ab3": "İzleme tanılamasını yenile",
-  "a8746aab35f3d034": "Aralıklar",
+  "a8746aab35f3d034": "Span'ler",
   "fd11d7e665ca9690": "Hatalar",
-  "70f1b7c0b66eb79a": "Yavaş aralıklar",
-  "ef3efe4b3c6d8b03": ["Süresi ", ["duration"], " veya daha uzun olan aralıklar."],
-  "0d400baa378cfc9f": "Yapılandırılmış yavaş aralık eşiğine eşit veya bu eşiği aşan aralıklar.",
+  "70f1b7c0b66eb79a": "Yavaş span'ler",
+  "ef3efe4b3c6d8b03": ["Süresi ", ["duration"], " veya daha uzun olan span'ler."],
+  "0d400baa378cfc9f": "Süresi ayarlanan yavaşlık eşiğine ulaşan veya bu eşiği aşan span'ler.",
   "05a88654eabf48e5": "Ayrıştırma hataları",
   "42198a0954946492": [
     "Bazı izleme dosyaları okunamadı; tanılama bilgileri eksik olabilir. ",
     ["message"]
   ],
   "d04a21c084ed59ec": "Son hatalar",
-  "c4cff8f4d61cd9fd": "Aralık",
+  "c4cff8f4d61cd9fd": "Span",
   "b2174f1ce1985736": "Neden",
   "3b5b767e7f5cb670": "Süre",
   "1be55b1db636492b": "Bitti",
@@ -16912,8 +16918,8 @@
   ],
   "e913ae62f3907911": "Bu profilin sitelerindeki oturumunuz kapatılır. Sunucu tarayıcısında bu profilde açık olan sekmeler hemen kapanır.",
   "7a4464dfc6c856e5": "Verileri temizle",
-  "a7c420e54506ca34": "Sorun takip sistemleri",
-  "6098c24bf1ab71d1": "Sorun takip sistemleri yüklenemedi",
+  "a7c420e54506ca34": "Issue takip sistemleri",
+  "6098c24bf1ab71d1": "Issue takip sistemleri yüklenemedi",
   "81166a3a6d78cf1e": ["Önce ", ["field"], " alanını doldurun."],
   "0d38cd39d91bbb34": [["tracker"], " ayrıntılarını aç/kapat"],
   "97b38194c60f3fc7": [["tracker"], " bağlantısını kes"],
@@ -16922,7 +16928,7 @@
     ["tracker"],
     " ",
     ["scope"],
-    " seçin. Bu sistemlerdeki sorunlar deponun kendi sorunlarının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni sorunları ilk sisteme kaydeder."
+    " seçin. Bu sistemlerdeki issue'lar deponun kendi issue'larının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni issue'ları ilk sisteme kaydeder."
   ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " (", ["project"], ")"],
   "08cbda46f4044edb": "Bağlı değil",
@@ -17090,7 +17096,7 @@
   "bb45f1f3e73b1a88": "Karışık",
   "1fdf38562bbcf86e": "Claude veya Codex turu tamamlandıktan sonra, boş ileti oluşturucuda tahmin edilen sonraki mesajı gösterin. Bu mesajı kullanmak için Tab'a basın. Her öneri, planınızda önbelleğe alınan ek bir istek kullanır. Codex 0.165 veya üzeri gerekir. Claude oturumları yeniden başlatıldığında güncellenir.",
   "ab8c13ed56c1c28b": "Sonraki promptu öner",
-  "a9a30551ce8c448f": "Simlock aygıt barındırıcıları",
+  "a9a30551ce8c448f": "Simlock cihaz ana bilgisayarları",
   "852caba091be79ab": "Mac'te yeni worktree’lerini, her dosyayı yeniden yazmak yerine T3 ana klasöründe önbelleğe alınmış bir çalışma kopyasından oluşturun. Bu mümkün olmadığında Git'in normal checkout yöntemini kullanır. Kapatıldığında önbellek silinir.",
   "eaa192350a5a77de": "Hızlı worktree oluşturma",
   "c883c4e2a030429c": "Seçili makinelerde farklı ajan geri bildirim modları kullanılıyor.",
@@ -17401,7 +17407,7 @@
   "f3615838d74a4416": "Varsayılan otomatik pull ayarını sıfırla",
   "0cea10482d460bc6": "Otomatik pull ayarını kapalı olarak sıfırla",
   "4151c479194b4590": "Varsayılan otomatik pull",
-  "afcc7d5b90debb54": "Bu özelliği destekleyen platformlarda, birleştirme ve squash commit mesajlarından ajan atfı olarak tanıdığı satırları kaldırır. İnsan ortak yazarları korur. Otomatik birleştirmelerde de geçerlidir. Birleştirme kuyrukları, yığın birleştirmeleri ve mevcut commit’ler kapsam dışıdır.",
+  "afcc7d5b90debb54": "Bu özelliği destekleyen platformlarda, birleştirme ve squash commit mesajlarından ajan atfı olarak tanıdığı satırları kaldırır. İnsan ortak yazarları korur. Otomatik birleştirmelerde de geçerlidir. Birleştirme kuyrukları, dal zinciri birleştirmeleri ve mevcut commit’ler kapsam dışıdır.",
   "ad503706e1739f5f": "Ajanı belirten satırları kaldırma ayarını varsayılana döndür",
   "657c5f528413deee": "Ajanı belirten satırları koru",
   "e2c145d54ad3df58": "Birleştirirken ajanı belirten satırları kaldır",
@@ -17773,7 +17779,7 @@
   "85ed7d87f9d82e97": "Ana makinede ayrı olarak saklanır.",
   "05100e67460b0231": "Pi kodlama ajanı ikili dosyasının yolu.",
   "0cd1d572e8d4d0de": "Oturum başlarken pi --mode rpc komutuna iletilen ek CLI bağımsız değişkenleri.",
-  "5de5b5e2925cbf52": "Tek bir depo, proje veya çalışma alanı için geçerlidir. Belirteci ilgili öğenin Bitbucket ayarlarından oluşturun.",
+  "5de5b5e2925cbf52": "Tek bir depo, proje veya çalışma alanı için geçerlidir. Tokenı ilgili öğenin Bitbucket ayarlarından oluşturun.",
   "9e5b039959e38eb3": "Erişim tokenı yerine API tokenı kullanılır.",
   "cdeb60d92a16086a": "Atlassian hesabınızın erişebildiği tüm depolara erişir. Depolar ve pull request'ler için okuma ve yazma izinleriyle birlikte read:user:bitbucket ve read:workspace:bitbucket izinlerini verin.",
   "733db4a56e82c7a4": "CLI'da oturum açılmamış olsa da GitCafe'in çalışmasını sağlayan git.cafe tokenı. CAFE_TOKEN'dan ve cafe login oturumundan önce kullanılır.",
@@ -18584,7 +18590,7 @@
   "786cf46a0c226dc5": "Arka plan etkinliği",
   "ed2b58aa84b4ca1c": "Ajanlar çalışırken bilgisayarı uyanık tut",
   "cdc4bd4153a3c440": "Yeni oturum modu",
-  "7977c8bfe083b169": "Yeni worktree’lerinde uzak depodaki dalı temel al",
+  "7977c8bfe083b169": "Yeni worktree’leri uzak daldan başlat",
   "31024bdb03ce8c2e": "Proje eklerken açılacak dizin",
   "0515115a707117e7": "Ana makine klasörlerine klonla",
   "40bd3f35b245e2d4": "Oturumun sabitlemesini kaldırırken onay iste",
@@ -18979,8 +18985,8 @@
   "819b8358f449c6c2": "Satır yüksekliği",
   "c29d5f2a4c4e6870": "Simlock ana bilgisayarı ekle",
   "7e36fa960692e061": "Simlock ana bilgisayarını düzenle",
-  "f605747d4ffbc063": "Seçilen her ortamın sunucusu, cihazları kendi ajan tokenını kullanarak Simlock ağ geçidinizden kiralar ve ortam kapatıldığında serbest bırakır.",
-  "7f192f48583b5dd5": "Ortamın sunucusu, cihazları Simlock ağ geçidinizden kiralar ve ortam kapatıldığında serbest bırakır.",
+  "f605747d4ffbc063": "Seçilen her ortamın sunucusu kendi ajan tokenını kullanarak Simlock ağ geçidinizden cihaz kiralar. Cihaz oturumu kapandığında cihaz havuza geri verilir.",
+  "7f192f48583b5dd5": "Ortamın sunucusu Simlock ağ geçidinizden cihaz kiralar. Cihaz oturumu kapandığında cihaz havuza geri verilir.",
   "911b93b1f5237e0a": ["Ajan tokenı · ", ["label"]],
   "497919553714c876": "Ajan tokenı",
   "884e8ccb9b7453fb": "Aynı anda kullanılacak cihaz sayısı",
@@ -20269,7 +20275,7 @@
   "a836a4f621b15434": "Apple Speech (kullanılamıyor)",
   "b12c91a8ad1a965e": "OpenRouter'ı yönet",
   "f08f50f15e5fb4d4": "Anahtarı yönet",
-  "84f46bbfb6d142e3": "Giriş alanı",
+  "84f46bbfb6d142e3": "Ses girişi",
   "c24ee4d1a8a1787a": "Ses girişi, bu listedeki ilk bağlı mikrofonu kullanır.",
   "6b881c141776e1a9": "Dikte kısayolu",
   "e8cf331376ab432d": "Dikte kısayolu modu",
@@ -20342,9 +20348,9 @@
   ],
   "625f25278bc683ba": "Seçilen ortam (kullanılamıyor)",
   "e69e34d4f44d4136": "Yerleşik",
-  "cddc988a3dec56bf": "Adı farklı olsa bile ana dalın izlenen uzak dalındaki en son commit'i kullanır. Aksi durumda origin'deki aynı adlı dalı kullanır. Uzak dal yoksa yerel dalı kullanır.",
-  "16c4d5f3c37666d0": "Yeni worktree’lerini varsayılan olarak uzak depodan başlatma ayarını sıfırla",
-  "d013fecdabd3c75f": "Yeni worktree’lerini varsayılan olarak uzak depodan başlat",
+  "cddc988a3dec56bf": "Adı farklı olsa bile temel dalın izlediği uzak dalın en son commit'ini kullanır. Aksi hâlde origin'deki aynı adlı dalı kullanır. Bu uzak dal yoksa yerel dalınızı kullanır.",
+  "16c4d5f3c37666d0": "Yeni worktree’leri uzak daldan başlatma ayarını varsayılana döndür",
+  "d013fecdabd3c75f": "Yeni worktree’leri varsayılan olarak uzak daldan başlat",
   "f679a90b37c71003": "Oluşturma",
   "c7dc5fc7033b8b8f": "Dallar",
   "91cc78b8513ee55c": [["domains"], " ve ", ["last"]],
@@ -20461,10 +20467,10 @@
   "f7dd19c838cedc00": "Birleştirme aralığı başladı",
   "501f7cad16bb6365": "Çalıştırıldı",
   "78f1a93496fc08c7": "Bu ayar ortam genelindedir ve proje bazında değiştirilemez.",
-  "2cd5344147152fed": "Proje ayarını kaydetmek için seçilen çalışma alanlarını bağlayın veya ortamlarını güncelleyin.",
+  "2cd5344147152fed": "Projeye özel ayarı kaydetmek için seçilen çalışma kopyalarını bağlayın veya bunların ortamlarını güncelleyin.",
   "7adfab5b775b2fbe": ["Bu ayarı kaydetmek için ", ["environment"], " ortamını bağlayın."],
   "12036a935185b94f": "Bu ayarı kaydetmek için bir ortam bağlayın.",
-  "a13bf104e9658b64": "Bu geçersiz kılmayı sıfırlamak için seçilen çalışma alanlarını bağlayın veya ortamlarını güncelleyin.",
+  "a13bf104e9658b64": "Bu özel ayarı sıfırlamak için seçilen çalışma kopyalarını bağlayın veya bunların ortamlarını güncelleyin.",
   "ccbf9b85953438d9": "Bu geçersiz kılmaları sıfırlamak için ortamları bağlayın.",
   "1e152e52e1854268": "Bu ortam bu ayarı desteklemiyor. T3 Code'u bu ortamda güncelleyin.",
   "bb07d11abf370eed": "Arka plan ilkesi ayrıntıları",
@@ -20483,7 +20489,7 @@
   "c57cf74f4032f4ac": "Ortamda ayarlandı",
   "ddc3377ea8cd893d": "Yerleşik varsayılan",
   "1ae0f59f32d82ff4": "Varsayılana sıfırla",
-  "2275c11955885196": "Çalışma alanlarından birini seçmek için proje seçin.",
+  "2275c11955885196": "Çalışma kopyalarından birini seçmek için önce bir proje seçin.",
   "ccc2752d7196d198": "Bu ortam artık kullanılamıyor.",
   "5145e5f0cbd6a98b": "Bu çalışma kopyası, seçili proje ve ortamda artık kullanılamıyor.",
   "a1b1741582304d10": "Bu projenin bu ortamda çalışma kopyası yok.",
@@ -20532,7 +20538,7 @@
   "43641551d79f7e37": "geniş tam genişlikte satır içi sayfa görüntüleme grafik kontrol paneli yapıt ortalı",
   "817c75fd131771b6": "özelleştirme göster gizle panel kart ortam düzenleyici betikler dal pull request Git değişiklikleri sunucular otomasyonlar geçmiş kullanım sınırları 5 saatlik ve haftalık kota token bağlam penceresi",
   "5b0e2687bc15a535": "Kenar çubuğu oturum satırları",
-  "b5c67211f1634ede": "özelleştir düzen kenar çubuğu oturum satırı kart satır dal worktree ortam makine proje pull request sorunlar terminaller ajanlar gizle taşı",
+  "b5c67211f1634ede": "özelleştir düzen kenar çubuğu oturum satırı kart satır dal worktree ortam makine proje pull request sorunlar issue terminaller ajanlar gizle taşı",
   "a9c3ac6e1ee4a822": "akıl yürütme düzeyi düşünme çubukları grafik sözcük etiketi",
   "d588ba32a73e7116": "LaTeX tex KaTeX denklemler formüller Markdown",
   "083607c9731cf2e5": "dev geliştirme nightly gecelik latest kararlı kanal görseli rozet etiketi gizle hiçbiri",
@@ -20560,7 +20566,7 @@
   "ad9c3407cab83d7a": "iş akışı geçmişini saklama, eski atlanan çalıştırmaları silme, webhook",
   "7e4e0b984dd8e00d": "beta sekme otomatik tamamlama sonraki mesajı tahmin etme claude codex silik öneri metni",
   "6c09c8eca7fa5da8": "Simlock cihaz ana bilgisayarları (alfa)",
-  "f64cfb78d6194173": "beta, alfa, Simlock, çağrı yığını, simülatör, emülatör, iOS, Android, havuz, kiralama, ağ geçidi",
+  "f64cfb78d6194173": "beta, alfa, Simlock, Callstack, simülatör, emülatör, iOS, Android, havuz, kiralama, ağ geçidi",
   "53893f6abff70b43": "beta, hızlı worktree, checkout, klonlama, APFS, yazma anında kopyalama, önbellek, macOS, hız",
   "7980d0b2268783f3": "mikrofon, ses gönderme, dikte, hedef, konuşma, ses, STT, sesi yazıya dönüştürme, ortam, makine, onay, gizlilik, bulut, OpenAI, Grok, OpenRouter",
   "3645943f4c91d7ff": "mikrofon girişi, ses aygıtı sırası, öncelik, tercih edilen",
@@ -20606,7 +20612,7 @@
   "2daed4667c7dad3b": "varsayılan çalışma alanı modu, taslak, yerel worktree",
   "bc2c491bd598d957": "Alt modüller",
   "8eebb69fcd317398": "git submodule init, özyinelemeli, üst düzey, hiçbiri, worktree, t3.json",
-  "1e665270ce85b8a5": "Uzak depodan başlat",
+  "1e665270ce85b8a5": "Uzak daldan başlat",
   "67470327cb21eb7f": "yeni worktree’lerini uzak depodan, en son fetch edilen daldan başlatma",
   "00c6864b8b2efc98": "Proje eklerken açılacak dizin",
   "c7b97f0636ba5228": "kök dizin, klasör, dosya gezgini, yol, ana dizin",
@@ -20645,10 +20651,10 @@
   "4789486105d5b4aa": "model API'si, API anahtarı, OpenAI, OpenRouter, Anthropic, Ollama, LM Studio, özel uç nokta, temel URL, oturum başlıkları, commit mesajları",
   "ba742ef27be1950e": "Durum denetimi aralığı",
   "17705d2a5c2f4986": "kullanılabilirliği, sürümleri, kimlik doğrulama durumunu ve modelleri yenileme, arka plan denetimleri, saniye, kapalı",
-  "9218dce2812c9f0d": "izin ver, devre dışı bırak, etkinleştir, aç, sürücü, önizleme araçları, oturumlar, proje geçersiz kılması",
+  "9218dce2812c9f0d": "izin ver, devre dışı bırak, etkinleştir, aç, tarayıcıyı yönet, önizleme araçları, oturumlar, projeye özel ayar",
   "81aca3de1b2118ca": "cihaz ana bilgisayarları, SSH, uzak, Mac mini, kimlik anahtarı, bağlantı, EAS, Expo, bulut, Simlock, havuz, ağ geçidi, yerel simülatörler",
   "13af20be1cca2a7e": "Ajanlar cihazları kullanabilir",
-  "6acc981c55b72099": "simülatör ve emülatör, iOS, Android, sürücü araçları, oturumlara izin ver",
+  "6acc981c55b72099": "izin ver, simülatör, emülatör, iOS, Android, cihazı kontrol et, araçlar, oturumlar",
   "d619bbb1d51bb16b": "Cihazları kullan",
   "3b5beae9541e613b": "cihaz merkezi, simülatör, emülatör, iOS, Android, yükleme, başlatma, sürüm",
   "1b2f5a8deec6762f": "simülatör desteği, Xcode, Android Studio, SDK, AVD, çalışma zamanı",
@@ -20665,7 +20671,7 @@
   "c20dc0afc7217fec": "varsayılan dalı otomatik çekme, mevcut checkout, fast-forward, upstream",
   "28245cf117e2dba3": "Varsayılan birleştirme yöntemi",
   "05687ad16a38bd2d": "pull request birleştirme yöntemi, squash, rebase, son seçilen",
-  "8741aa00df2aae1a": "Linear, Jira, sorun takip sistemi, ekip, API anahtarı, bağlanma, projeyi eşleme",
+  "8741aa00df2aae1a": "Linear, Jira, issue, sorun takip sistemi, ekip, API anahtarı, bağlanma, projeyi eşleme",
   "c3b53d05717c10dd": "Kaynak kod yönetimi",
   "21eb8942d936fa12": "Git fetch aralığı",
   "ae890328c0aa7f00": "uzak dalları otomatik yenileme, arka planda, kimlik bilgileri, güvenlik anahtarları, saniye, kapalı",
@@ -20788,7 +20794,7 @@
   "2fbd421139ce3c29": "Geri git",
   "c4828c33d09ed09c": "İleri git",
   "18600b36873c0a35": "T3 Code ana sayfası",
-  "b1b6544a2908aef6": "Sorunlar",
+  "b1b6544a2908aef6": "Issue'lar",
   "883cb1fd1467ce6f": "Kullanım",
   "aba2fe3ecdb4e1ed": [
     [
@@ -20890,14 +20896,14 @@
   "615d2fdc0a93bb24": "Erteleme sona erdi",
   "3289313a9cc92802": "Tamamlandı",
   "915c92ecde05b381": "Beklemede",
-  "231c9f85d96ddef0": ["Sorun ", ["key"], ": ", ["title"], ", ", ["state"]],
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " bağlantılı sorun"],
-        "other": [["count"], " bağlantılı sorun"]
+        "one": [["count"], " bağlantılı issue"],
+        "other": [["count"], " bağlantılı issue"]
       }
     ]
   ],

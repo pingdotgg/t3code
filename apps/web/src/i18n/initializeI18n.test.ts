@@ -20,4 +20,5 @@ it("configures lazy catalogs for Turkish and English", async () => {
   });
   await expect(config.loadTranslations?.("en")).resolves.toEqual({});
   await expect(config.loadTranslations?.("tr")).resolves.toEqual(turkish);
+  await expect(config.loadTranslations?.("und")).rejects.toThrow();
 });

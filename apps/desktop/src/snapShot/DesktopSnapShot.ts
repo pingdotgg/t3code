@@ -1,6 +1,7 @@
 // @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
-import { pipe } from "effect/Function";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DesktopPendingSnapShot,
@@ -99,8 +100,9 @@ const isCaptureSetupRequiredError = Schema.is(CaptureSetupRequiredError);
 const MAX_CAPTURE_WIDTH = 2_560;
 const MAX_CAPTURE_HEIGHT = 1_600;
 const SHORTCUT_COOLDOWN_NS = 200_000_000n;
-const WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE =
-  "Modifier-pair shortcuts aren't available in this Wayland session. Choose another shortcut or use Take snapshot from the command palette.";
+const WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE = msg(
+  "Modifier-pair shortcuts aren't available in this Wayland session. Choose another shortcut or use Take snapshot from the command palette.",
+);
 const FLASH_ANIMATION_DURATION_MS = 180;
 const FLASH_STATIC_DURATION_MS = 60;
 const FLASH_FRAME_INTERVAL_MS = 16;
@@ -735,14 +737,17 @@ function observedPairMessage(
 ): string {
   const modifier = snapShotShortcutModifierPair(shortcut);
   const label = snapShotModifierPairLabel(modifier, platform === "darwin");
-  const base = `${label} is observed and cannot be reserved exclusively.`;
   if (modifier === "meta" && platform !== "darwin") {
-    return `${base} This key can also open the system's own menu.`;
+    return m(
+      msg`${{ label }} is observed and cannot be reserved exclusively. This key can also open the system's own menu.`,
+    );
   }
   if (modifier === "alt" && platform === "win32") {
-    return `${base} This key can also activate app menu bars.`;
+    return m(
+      msg`${{ label }} is observed and cannot be reserved exclusively. This key can also activate app menu bars.`,
+    );
   }
-  return base;
+  return m(msg`${{ label }} is observed and cannot be reserved exclusively.`);
 }
 
 function probeGlobalShortcut(accelerator: string): DesktopSnapShotShortcutAvailability {
@@ -750,13 +755,13 @@ function probeGlobalShortcut(accelerator: string): DesktopSnapShotShortcutAvaila
     if (!Electron.globalShortcut.register(accelerator, () => undefined)) {
       return {
         available: false,
-        message: "This shortcut is already used by the system or another app.",
+        message: m(msg("This shortcut is already used by the system or another app.")),
       };
     }
     Electron.globalShortcut.unregister(accelerator);
     return { available: true, message: null };
   } catch {
-    return { available: false, message: "The system could not register this shortcut." };
+    return { available: false, message: m(msg("The system could not register this shortcut.")) };
   }
 }
 
@@ -769,7 +774,12 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const settingsRef = yield* Ref.make(DEFAULT_CLIENT_SETTINGS);
-  const stateRef = yield* Ref.make<DesktopSnapShotState>({
+  // Resolve cached shortcut text at read time so changing languages doesn't re-register the shortcut.
+  const stateRef = yield* Ref.make<
+    Omit<DesktopSnapShotState, "shortcutMessage"> & {
+      readonly shortcutMessage: (() => string) | null;
+    }
+  >({
     mode: captureMode(environment.platform),
     shortcut: DEFAULT_CLIENT_SETTINGS.snapShotShortcut,
     shortcutRegistered: false,
@@ -888,7 +898,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
-  const setShortcutFailure = (shortcutMessage: string) =>
+  const setShortcutFailure = (shortcutMessage: () => string) =>
     Effect.sync(() => {
       shortcutVerified = false;
     }).pipe(
@@ -1067,23 +1077,23 @@ export const make = Effect.gen(function* () {
   ) {
     const mode = captureMode(environment.platform);
     if (mode === "unavailable") {
-      return { available: false, message: "SnapShots are not supported on this platform." };
+      return { available: false, message: m(msg("SnapShots are not supported on this platform.")) };
     }
     if (mode === "portal" && niriSocketPath()) {
       return {
         available: false,
-        message: "Configure the capture shortcut in your Niri config, not in T3 Code.",
+        message: m(msg("Configure the capture shortcut in your Niri config, not in T3 Code.")),
       };
     }
     if (mode === "portal" && isHyprlandCaptureSession()) {
       return {
         available: false,
-        message: "Change the capture binding in your Hyprland config, then save it.",
+        message: m(msg("Change the capture binding in your Hyprland config, then save it.")),
       };
     }
     if (isModifierPairShortcut(shortcut)) {
       if (mode === "portal") {
-        return { available: false, message: WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE };
+        return { available: false, message: m(WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE) };
       }
       const available = yield* Effect.tryPromise({
         try: () =>
@@ -1102,10 +1112,10 @@ export const make = Effect.gen(function* () {
         available,
         message: available
           ? observedPairMessage(shortcut, environment.platform)
-          : snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
+          : snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform, m),
       };
     }
-    const systemConflict = snapShotShortcutSystemConflict(shortcut);
+    const systemConflict = snapShotShortcutSystemConflict(shortcut, m);
     if (systemConflict) return { available: false, message: systemConflict };
     if (mode === "portal") {
       return yield* Effect.try({
@@ -1115,11 +1125,12 @@ export const make = Effect.gen(function* () {
         Effect.match({
           onSuccess: () => ({
             available: true,
-            message: "Your desktop will confirm this shortcut when you save it.",
+            message: m(msg("Your desktop will confirm this shortcut when you save it.")),
           }),
           onFailure: (error) => ({
             available: false,
-            message: error.cause instanceof Error ? error.cause.message : "Unsupported shortcut.",
+            message:
+              error.cause instanceof Error ? error.cause.message : m(msg("Unsupported shortcut.")),
           }),
         }),
       );
@@ -1226,7 +1237,9 @@ export const make = Effect.gen(function* () {
           const { startNiriCaptureShortcut } = await import("./NiriCaptureShortcut.ts");
           return startNiriCaptureShortcut(linuxAppId, onCurrentShortcut, () => {
             void runPromise(
-              setShortcutFailure("The Niri capture endpoint disconnected. Restart T3 Code."),
+              setShortcutFailure(() =>
+                m(msg("The Niri capture endpoint disconnected. Restart T3 Code.")),
+              ),
             ).catch(() => undefined);
           });
         },
@@ -1248,9 +1261,14 @@ export const make = Effect.gen(function* () {
         shortcutBinding: niriCaptureBinding(linuxAppId),
         shortcutConfigPath: niriCaptureConfigPath(home),
         shortcutActionRegistered: registered,
-        shortcutMessage: registered
-          ? "Set up the shortcut to add it to your Niri config."
-          : "Could not start the Niri capture endpoint. Another T3 Code instance may be using it.",
+        shortcutMessage: () =>
+          registered
+            ? m(msg("Set up the shortcut to add it to your Niri config."))
+            : m(
+                msg(
+                  "Could not start the Niri capture endpoint. Another T3 Code instance may be using it.",
+                ),
+              ),
         message: null,
       });
       return;
@@ -1261,7 +1279,7 @@ export const make = Effect.gen(function* () {
         mode,
         shortcut,
         shortcutRegistered: false,
-        shortcutMessage: WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE,
+        shortcutMessage: () => m(WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE),
         message: null,
       });
       return;
@@ -1309,10 +1327,10 @@ export const make = Effect.gen(function* () {
         Effect.catch((error) =>
           Ref.update(stateRef, (state) => ({
             ...state,
-            shortcutMessage:
+            shortcutMessage: () =>
               error.cause instanceof Error
                 ? error.cause.message
-                : "Could not connect to your desktop's shortcut service.",
+                : m(msg("Could not connect to your desktop's shortcut service.")),
           })),
         ),
       );
@@ -1327,10 +1345,10 @@ export const make = Effect.gen(function* () {
             snapShotShortcutModifierPair(shortcut),
             onCurrentShortcut,
             () => {
-              void pipe(
-                snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
-                setShortcutFailure,
-                runPromise,
+              void runPromise(
+                setShortcutFailure(() =>
+                  snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform, m),
+                ),
               ).catch(() => undefined);
             },
           ),
@@ -1357,9 +1375,9 @@ export const make = Effect.gen(function* () {
       message: null,
       shortcutMessage: registered
         ? isModifierPairShortcut(shortcut)
-          ? observedPairMessage(shortcut, environment.platform)
+          ? () => observedPairMessage(shortcut, environment.platform)
           : null
-        : snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
+        : () => snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform, m),
     });
   });
 
@@ -1696,6 +1714,7 @@ export const make = Effect.gen(function* () {
               : undefined;
           return {
             ...state,
+            shortcutMessage: state.shortcutMessage?.() ?? null,
             ...portalShortcut?.state,
             ...(linuxDesktop ? { linuxDesktop } : {}),
             ...(gnomeExtension ? { gnomeExtension } : {}),

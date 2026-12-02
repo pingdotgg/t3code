@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ExpoModulesCore
 import UIKit
 
@@ -84,11 +85,16 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     // UIKit's floating row changes with window geometry. Follow its laid-out items
     // instead of estimating their position from a second set of safe-area updates.
     tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
-    composeButton.accessibilityLabel = "New chat"
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
     composeButton.isHidden = true
     addSubview(composeButton)
     configureCompose()
+    NotificationCenter.default.addObserver(self, selector: #selector(updateLabels), name: T3NativeStrings.didChange, object: nil)
+    updateLabels()
+  }
+
+  @objc private func updateLabels() {
+    composeButton.accessibilityLabel = T3NativeStrings.text("New chat")
     prepareItems()
     updateItems()
   }
@@ -121,7 +127,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     for (tab, label) in labels {
       let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
-      item.accessibilityLabel = label
+      item.accessibilityLabel = T3NativeStrings.text(label)
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
       itemsByTab[tab] = item

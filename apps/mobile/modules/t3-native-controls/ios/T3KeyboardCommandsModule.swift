@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ExpoModulesCore
 import UIKit
 
@@ -36,27 +37,27 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var keyCommands: [UIKeyCommand]? {
     let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var commands = [
-      enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
-      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
+      enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: T3NativeStrings.text("New Task")),
+      enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: T3NativeStrings.text("Find")),
       isPad
-        ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: "Command Palette")
-        : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch), title: "Focus Search"),
-      enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
-      enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
-      enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
-      enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
-      enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
-      enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
-      enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: "Open Review"),
+        ? enabledCommand("commandPalette", input: "k", modifiers: .command, action: #selector(openCommandPalette), title: T3NativeStrings.text("Command Palette"))
+        : enabledCommand("focusSearch", input: "k", modifiers: .command, action: #selector(focusSearch), title: T3NativeStrings.text("Focus Search")),
+      enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: T3NativeStrings.text("Next Result")),
+      enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: T3NativeStrings.text("Previous Result")),
+      enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: T3NativeStrings.text("Close Command Palette")),
+      enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: T3NativeStrings.text("Back")),
+      enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: T3NativeStrings.text("Open Files")),
+      enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: T3NativeStrings.text("Open Terminal")),
+      enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: T3NativeStrings.text("Open Review")),
       enabledCommand(
         "copyThreadReference",
         input: "c",
         modifiers: [.command, .shift],
         action: #selector(copyThreadReference),
-        title: "Copy PR Link or Thread"
+        title: T3NativeStrings.text("Copy PR Link or Thread")
       ),
-      enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
-      enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
+      enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: T3NativeStrings.text("Toggle Sidebar")),
+      enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: T3NativeStrings.text("Next Machine")),
     ].compactMap { $0 }
     if isPad {
       commands += (1...9).compactMap { index in
@@ -65,7 +66,7 @@ public final class T3KeyboardCommandsView: ExpoView {
           input: String(index),
           modifiers: .command,
           action: #selector(jumpToThread(_:)),
-          title: "Go to Thread \(index)"
+          title: String.localizedStringWithFormat(T3NativeStrings.text("Go to Thread %ld"), index)
         )
       }
     }

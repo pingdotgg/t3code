@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import ExpoModulesCore
 import UIKit
 import UniformTypeIdentifiers
@@ -97,8 +98,8 @@ private final class ComposerTextView: UITextView {
   var maxInputChars = Int.max
   var enterBehavior: ComposerEnterBehavior = .send
   /// JS supplies the actual send outcomes so the iPad Command-hold HUD names the configured actions.
-  var submitTitle = "Send Message"
-  var alternateSubmitTitle = "Send Message"
+  var submitTitle = T3NativeStrings.text("Send Message")
+  var alternateSubmitTitle = T3NativeStrings.text("Send Message")
   private var bypassTextPasteInterception = false
 
   override var keyCommands: [UIKeyCommand]? {
@@ -128,7 +129,7 @@ private final class ComposerTextView: UITextView {
         modifierFlags: .shift,
         action: #selector(insertNewline(_:))
       )
-      newline.discoverabilityTitle = "New Line"
+      newline.discoverabilityTitle = T3NativeStrings.text("New Line")
       newline.wantsPriorityOverSystemBehavior = true
       commands.append(newline)
     } else {
@@ -156,7 +157,7 @@ private final class ComposerTextView: UITextView {
         modifierFlags: [.command, .shift],
         action: #selector(pasteInline(_:))
       )
-      pasteAsText.discoverabilityTitle = "Paste as Text"
+      pasteAsText.discoverabilityTitle = T3NativeStrings.text("Paste as Text")
       pasteAsText.wantsPriorityOverSystemBehavior = true
       commands.append(pasteAsText)
     }

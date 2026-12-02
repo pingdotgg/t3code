@@ -3,7 +3,7 @@ import { installComposerAttachmentUploads } from "./state/composer-attachment-up
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule, requireOptionalNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
@@ -259,8 +259,16 @@ function SplashScreenCoordinator() {
   return null;
 }
 
-function QuickActionsLanguage() {
+function NativeLanguageSync() {
   const locale = useLocale();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit resolves native copy in the language GT is displaying
+  useEffect(() => {
+    if (Platform.OS === "ios") {
+      requireOptionalNativeModule<{ setDisplayedLocale?: (locale: string) => void }>(
+        "T3NativeControls",
+      )?.setDisplayedLocale?.(locale);
+    }
+  }, [locale]);
   // Shortcuts published before the catalog loaded are English.
   const publishedLocale = useRef(DEFAULT_LOCALE);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the launcher keeps quick action titles from the last publish, so a language switch republishes them
@@ -301,7 +309,7 @@ function AppContent() {
   return (
     <>
       <SplashScreenCoordinator />
-      <QuickActionsLanguage />
+      <NativeLanguageSync />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView

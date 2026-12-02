@@ -6,7 +6,7 @@ export const tr: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Kodlama ajanları için açık kaynaklı kontrol merkezi.",
     socialImageAlt:
-      "T3 Code, Claude Code, Codex, Cursor, OpenCode, Grok ve Antigravity gibi kodlama ajanları için açık kaynaklı bir kontrol merkezi.",
+      "T3 Code, Claude Code, Codex, OpenCode, Grok Build ve Antigravity gibi kodlama ajanları için açık kaynaklı bir kontrol merkezi.",
     homeLabel: "T3 Code ana sayfası",
     download: "İndir",
     starsLabel: "GitHub'da T3 Code'a yıldız verin. Şu anda {stars} yıldızı var.",
@@ -24,7 +24,7 @@ export const tr: Messages = {
     description: "T3 Code. Kodlama ajanları için açık kaynaklı kontrol merkezi.",
     heroTitle: ["Kodlama ajanları için", "açık kaynaklı", "kontrol merkezi."],
     heroSub:
-      "Claude Code, Codex, Antigravity, OpenCode, Cursor ve Grok'u tek bir yerden yönetin. Mevcut aboneliğinizi kullanın. İsterseniz projenin tamamını fork'layın.",
+      "Claude Code, Codex, Antigravity, OpenCode ve Grok Build araçlarını tek bir yerden yönetin. Mevcut aboneliğinizi kullanın. İsterseniz projenin tamamını fork'layın.",
     downloadForMac: "macOS için indir",
     downloadForWindows: "Windows için indir",
     downloadForLinux: "Linux için indir",
@@ -40,7 +40,7 @@ export const tr: Messages = {
     readPost: "{handle} kullanıcısının X'teki gönderisini okuyun",
     harnessTitle: "Mevcut aboneliğinizi kullanın",
     harnessBody:
-      "T3 Code token satmaz. Claude Code, Codex, Antigravity, OpenCode, Cursor veya Grok hesabınızı bağlayın. T3 Code ajanları yönetirken siz kendi aboneliğinizi kullanmaya devam edersiniz.",
+      "T3 Code token satmaz. Claude Code, Codex, Antigravity, OpenCode veya Grok Build hesabınızı bağlayın. T3 Code ajanları yönetirken siz kendi aboneliğinizi kullanmaya devam edersiniz.",
     googleSignIn: "Google ile oturum açma",
     harnessPoints: [
       "API anahtarı satmıyoruz, ek kota koymuyoruz.",

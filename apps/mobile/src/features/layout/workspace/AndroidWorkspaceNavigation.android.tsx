@@ -4,7 +4,7 @@ import {
   visibleNavigationTabs,
 } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import {
   Keyboard,
@@ -37,6 +37,7 @@ import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
 
 interface NativeNavigationProps extends ViewProps {
+  readonly locale: string;
   readonly rail: boolean;
   readonly floating: boolean;
   readonly tabs: readonly string[];
@@ -88,6 +89,7 @@ export function AndroidWorkspaceNavigation(props: {
 }) {
   const workspace = useWorkspaceTabs()!;
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
@@ -133,6 +135,7 @@ export function AndroidWorkspaceNavigation(props: {
       }
     >
       <NativeNavigation
+        locale={locale}
         rail={rail}
         floating={floating}
         tabs={tabs}
