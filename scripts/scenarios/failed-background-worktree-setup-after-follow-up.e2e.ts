@@ -1,9 +1,7 @@
 import * as NodeNet from "node:net";
-import { CommandId, EnvironmentHttpApi, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
-import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -15,21 +13,12 @@ test(
   async ({ t3, app, screen }) => {
     const gate = NodeNet.createServer({ pauseOnConnect: true });
     const connected = Promise.withResolvers<NodeNet.Socket>();
-    let socket: NodeNet.Socket | undefined;
-    gate.once("connection", (accepted) => {
-      socket = accepted;
-      connected.resolve(accepted);
-    });
+    gate.once("connection", connected.resolve);
     await new Promise<void>((resolve, reject) => {
       gate.once("error", reject);
       gate.listen(0, "127.0.0.1", resolve);
     });
-    using _gate = {
-      [Symbol.dispose]: () => {
-        socket?.destroy();
-        gate.close();
-      },
-    };
+    using _gate = { [Symbol.dispose]: () => gate.close() };
     const address = gate.address();
     if (!address || typeof address === "string") throw new Error("Missing setup gate port");
     const project = await t3.project("failing-background-setup", {
@@ -40,24 +29,10 @@ test(
     });
     await runPromise(
       Effect.gen(function* () {
-        const { stdout: token } = yield* makeState(T3_HOME).cli([
-          "auth",
-          "session",
-          "issue",
-          "--token-only",
-        ]);
-        const headers = { authorization: `Bearer ${token.trim()}` };
-        const http = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: app.baseUrl });
-        const { projects } = yield* http.projects.snapshot({ headers });
-        const entry = projects.find(({ workspaceRoot }) => workspaceRoot === project);
-        if (!entry) throw new Error("The scenario project was not registered");
-        yield* http.projects.mutate({
-          headers,
-          payload: {
-            type: "project.update",
-            commandId: CommandId.make(`setup-script-${entry.id}`),
-            projectId: entry.id,
-            scripts: [
+        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        yield* client["server.updateSettings"]({
+          patch: {
+            defaultProjectScripts: [
               {
                 id: "prepare-demo",
                 name: "Prepare demo",
@@ -69,7 +44,6 @@ test(
             ],
           },
         });
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -86,7 +60,7 @@ test(
           }),
           Stream.runHead,
         );
-      }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer), Effect.timeout("30 seconds")),
+      }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
     const { cli } = makeState(T3_HOME);
     const { stdout } = await runPromise(
@@ -105,15 +79,14 @@ test(
         "--json",
       ]),
     );
-    const setup = await runPromise(
-      Effect.promise(() => connected.promise).pipe(Effect.timeout("30 seconds")),
-    );
+    const socket = await connected.promise;
+    using _socket = { [Symbol.dispose]: () => socket.destroy() };
     const thread = JSON.parse(stdout) as { threadId: string };
     await t3.open(thread);
     await runPromise(cli(["thread", "send", thread.threadId, "Check the demo again", "--wait"]));
     await screen.getByText("Check the demo again", { exact: true }).last().waitFor();
 
-    setup.end();
+    socket.end();
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);
