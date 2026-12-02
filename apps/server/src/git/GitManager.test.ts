@@ -8521,6 +8521,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   const closedForkPullRequest = (input: {
     publishRef: boolean;
     reportedHead?: "head" | "other" | undefined;
+    originIsFork?: boolean;
   }) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -8540,6 +8541,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", forkDir, "feature/closed-fork"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       yield* runGit(repoDir, ["branch", "-D", "feature/closed-fork"]);
+      if (input.originIsFork) {
+        const baseUrl = "https://github.com/pingdotgg/codething-mvp.git";
+        const forkUrl = "https://github.com/octocat/codething-mvp.git";
+        yield* runGit(repoDir, ["config", `url.${originDir}.insteadOf`, baseUrl]);
+        yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+        yield* runGit(repoDir, ["remote", "rename", "origin", "upstream"]);
+        yield* runGit(repoDir, ["remote", "set-url", "upstream", baseUrl]);
+        yield* runGit(repoDir, ["remote", "add", "origin", forkUrl]);
+      }
 
       const { manager } = yield* makeManager({
         providerScenario: {
@@ -8573,8 +8583,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("creates a closed fork PR worktree at its recorded head, not the fork tip", () =>
     Effect.gen(function* () {
-      for (const reportedHead of [undefined, "head"] as const) {
-        const { head, result } = yield* closedForkPullRequest({ publishRef: true, reportedHead });
+      for (const input of [
+        { publishRef: true },
+        { publishRef: true, reportedHead: "head" },
+        { publishRef: true, reportedHead: "head", originIsFork: true },
+      ] as const) {
+        const { head, result } = yield* closedForkPullRequest(input);
         const { worktreePath } = Result.getOrThrow(result);
         expect((yield* runGit(worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
           head,

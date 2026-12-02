@@ -1348,20 +1348,65 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Hosts publish a pull request's head ref only in its base repository, which in a fork
+  // checkout is usually a remote other than the primary one.
+  const pullRequestBaseRemoteName = Effect.fn("GitManager.pullRequestBaseRemoteName")(function* (
+    cwd: string,
+    pullRequestUrl: string,
+  ) {
+    const primaryRemoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
+    const pullRequestKey = pullRequestRepositoryKey(pullRequestUrl);
+    if (pullRequestKey === null) {
+      return primaryRemoteName;
+    }
+    const wantedKey = sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey);
+    const remoteNames = (yield* gitCore.execute({
+      operation: "GitManager.pullRequestBaseRemoteName",
+      cwd,
+      args: ["remote"],
+    })).stdout
+      .split("\n")
+      .filter((name) => name.length > 0 && name !== primaryRemoteName);
+    for (const remoteName of [primaryRemoteName, ...remoteNames]) {
+      const remoteUrl = yield* readRemoteUrl(cwd, remoteName);
+      if (
+        remoteUrl !== null &&
+        sourceControlDefinitions.canonicalRepositoryKey(
+          sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
+        ) === wantedKey
+      ) {
+        return remoteName;
+      }
+    }
+    return primaryRemoteName;
+  });
+
   // A closed PR's head branch may have moved past the head recorded at closure, so only the
-  // host's own ref will do, and only when it still names the head the host reported.
+  // host's own ref will do, and only when it still names the head the host reported. The ref is
+  // fetched straight into the branch: FETCH_HEAD is shared with concurrent preparations.
   const fetchRecordedHeadIntoBranch = Effect.fn("GitManager.fetchRecordedHeadIntoBranch")(
     function* (cwd: string, pullRequest: MaterializedPullRequest, branch: string) {
       const ref = yield* changeRequestHeadRef(cwd, pullRequest.number);
-      const { commitSha } = yield* gitCore.fetchRefCommit({ cwd, ref });
+      const remoteName = yield* pullRequestBaseRemoteName(cwd, pullRequest.url);
+      yield* gitCore.execute({
+        operation: "GitManager.fetchRecordedHeadIntoBranch",
+        cwd,
+        args: ["fetch", "--quiet", "--no-tags", "--", remoteName, `${ref}:refs/heads/${branch}`],
+      });
+      const { commitSha } = yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` });
       if (pullRequest.headSha !== undefined && commitSha !== pullRequest.headSha) {
+        yield* gitCore.execute({
+          operation: "GitManager.fetchRecordedHeadIntoBranch.discard",
+          cwd,
+          args: ["branch", "-D", "--", branch],
+          allowNonZeroExit: true,
+        });
         return yield* new GitManagerError({
           operation: "fetchRecordedHeadIntoBranch",
           cwd,
           detail: "The fetched ref does not match the pull request head.",
         });
       }
-      yield* gitCore.createBranch({ cwd, branch, startPoint: commitSha });
     },
   );
 
