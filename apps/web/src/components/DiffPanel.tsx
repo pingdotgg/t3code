@@ -888,9 +888,19 @@ export default function DiffPanel({
       const folder = workspaceRelativeFilePath(gitRepository.cwd, activeCwd);
       // A leading `~` reads as the home folder and a POSIX backslash as a separator.
       const readable = folder !== null && !folder.startsWith("~") && !folder.includes("\\");
+      const threadPath = !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`;
       return {
         path: filePath,
-        threadPath: !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`,
+        // A path the file action would refuse (a POSIX folder named `a:repo`) opens in the editor.
+        threadPath:
+          threadPath !== null &&
+          resolveDiffPathForWorkspace({
+            filePath: threadPath,
+            workspaceRoot: activeCwd,
+            repositoryRoot: undefined,
+          }) !== null
+            ? threadPath
+            : null,
         cwd: gitRepository.cwd,
       };
     }
