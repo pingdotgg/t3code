@@ -4829,7 +4829,7 @@ it("keeps the working header in place across worktree setup handoff", () => {
         endedAt,
         stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
       },
-    }).flatMap((row) =>
+    }).flatMap((row): string[] =>
       row.kind === "message" ? [row.message.id] : row.kind === "worktree-setup" ? [row.kind] : [],
     );
   expect(settledSetupRows("2026-01-01T00:02:00Z")).toEqual([
