@@ -2012,6 +2012,9 @@ it("picking /clear while editing a queued message does not arm a fresh session",
 });
 
 it("highlights the top match when a second @ mention search resolves after kept results", async () => {
+  // Layer 6 keeps panes in the layout store; an earlier case can leave a second composer open.
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const draftId = DraftId.make("draft-mention-second-query");
   using _environment = installFakeEnvironment([]);
   useComposerDraftStore
@@ -2084,6 +2087,9 @@ it("highlights the top match when a second @ mention search resolves after kept 
 });
 
 it("a folder dropped with the caret inside the prompt keeps its path", async () => {
+  // Layer 6 keeps panes in the layout store; an earlier case can leave a second composer open.
+  useLayoutStore.getState().reset();
+  using _layout = { [Symbol.dispose]: () => useLayoutStore.getState().reset() };
   const thread = threadWithHistory("folder-drop", 1);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
