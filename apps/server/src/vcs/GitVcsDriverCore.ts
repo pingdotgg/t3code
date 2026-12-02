@@ -6757,7 +6757,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // Git reports transfer progress to a pipe only when forced.
             ...(onSubmoduleLine ? ["--progress"] : []),
             // A clone left by a failed update already has HEAD at the gitlink, so Git would skip it.
-            ...(paths.length > 0 ? ["--force", "--", ...paths] : []),
+            // Literal, so `lib[1]` cannot also match a populated `lib1` and discard its edits.
+            ...(paths.length > 0
+              ? ["--force", "--", ...paths.map((path) => `:(literal)${path}`)]
+              : []),
           ],
           {
             // Cloning scales with remote size; let it finish or be cancelled, like worktree add.

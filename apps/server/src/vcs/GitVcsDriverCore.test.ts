@@ -8606,10 +8606,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const inner = yield* makeTmpDir("git-submodule-inner-");
         yield* initRepoWithCommit(inner);
-        for (const name of ["stopped", "edited"]) {
-          const repo = yield* makeTmpDir(`git-submodule-${name}-`);
+        for (const name of ["lib[1]", "lib1"]) {
+          const repo = yield* makeTmpDir("git-submodule-");
           yield* initRepoWithCommit(repo);
-          if (name === "edited") {
+          if (name === "lib1") {
             yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(inner).href, "inner"]);
             yield* git(repo, ["commit", "-m", "add nested submodule"]);
           }
@@ -8631,11 +8631,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* fileSystem.remove(pathService.resolve(submoduleDir, index));
             yield* fileSystem.remove(pathService.join(submoduleDir, "README.md"));
           });
-        const stopped = pathService.join(worktreePath, "stopped");
-        const nested = pathService.join(worktreePath, "edited", "inner");
+        const stopped = pathService.join(worktreePath, "lib[1]");
+        const nested = pathService.join(worktreePath, "lib1", "inner");
         yield* stopBeforeCheckout(stopped);
         yield* stopBeforeCheckout(nested);
-        const edit = pathService.join(worktreePath, "edited", "README.md");
+        const edit = pathService.join(worktreePath, "lib1", "README.md");
         yield* fileSystem.writeFileString(edit, "local edit\n");
 
         yield* driver.updateWorktreeSubmodules(worktreePath);
