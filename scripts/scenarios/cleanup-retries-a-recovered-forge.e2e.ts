@@ -12,6 +12,8 @@ test(
   "Retrying merged worktree cleanup reads a forge that has recovered",
   WEB,
   async ({ t3, app, screen }) => {
+    const exists = (path: string) =>
+      runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(path)));
     const project = await t3.project("cleanup-demo");
     const upstream = `${project}-upstream.git`;
     const recovered = `${project}/../forge-recovered.json`;
@@ -31,23 +33,6 @@ test(
     await git("fetch", "origin");
     await git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 
-    writeFakeCli({
-      directory: `${T3_HOME}/bin`,
-      name: "glab",
-      source: `
-        const { existsSync, readFileSync } = await import("node:fs");
-        const [command, subcommand] = process.argv.slice(2);
-        if (command === "mr" && subcommand === "list") {
-          if (!existsSync(${JSON.stringify(recovered)})) {
-            console.error("Temporary forge outage.");
-            process.exit(1);
-          }
-          console.log(readFileSync(${JSON.stringify(recovered)}, "utf8"));
-        } else {
-          console.log("[]");
-        }
-      `,
-    });
     const branch = "merged-review";
     const worktree = `${T3_HOME}/worktrees/cleanup-demo-merged-review`;
     await git("worktree", "add", "-b", branch, worktree);
@@ -102,8 +87,25 @@ test(
         }),
       ).pipe(Effect.scoped),
     );
-    await setCleanup(true);
     try {
+      writeFakeCli({
+        directory: `${T3_HOME}/bin`,
+        name: "glab",
+        source: `
+          const { existsSync, readFileSync } = await import("node:fs");
+          const [command, subcommand] = process.argv.slice(2);
+          if (command === "mr" && subcommand === "list") {
+            if (!existsSync(${JSON.stringify(recovered)})) {
+              console.error("Temporary forge outage.");
+              process.exit(1);
+            }
+            console.log(readFileSync(${JSON.stringify(recovered)}, "utf8"));
+          } else {
+            console.log("[]");
+          }
+        `,
+      });
+      await setCleanup(true);
       await t3.open("/settings/maintenance");
       const deleteNow = screen.getByRole("button", "Delete now", { exact: true });
       await deleteNow.tap();
@@ -128,15 +130,21 @@ test(
         ),
       );
       await deleteNow.tap();
-      await screen.getByRole("button", "Deleting…", { exact: true }).waitFor();
+      await expect.poll(() => exists(worktree), { timeout: 15_000 }).toBe(false);
       await deleteNow.waitFor();
-
       await app.screenshot("merged-worktree-cleanup-after-retry");
-      expect(
-        await runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(worktree))),
-      ).toBe(false);
     } finally {
       await setCleanup(false);
+      // Every scenario shares this server and its PATH, so the failing glab must not outlive this one.
+      await runPromise(
+        Effect.flatMap(FileSystem.FileSystem, (fs) =>
+          Effect.forEach(
+            ["glab", "glab-stub.mjs", "glab-env.json"],
+            (name) => fs.remove(`${T3_HOME}/bin/${name}`, { force: true }),
+            { discard: true },
+          ),
+        ),
+      );
     }
   },
 );
