@@ -1,6 +1,6 @@
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
-export type SvgNode = readonly [
+type SvgNode = readonly [
   tag: string,
   attributes: Readonly<Record<string, string>>,
   children?: ReadonlyArray<SvgNode>,

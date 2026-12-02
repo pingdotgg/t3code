@@ -30,7 +30,7 @@ import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
-import { createSvg, type SvgNode } from "./SvgIcon.ts";
+import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -510,19 +510,6 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
   };
 }
 
-function icon(
-  viewBox: string,
-  size: string,
-  children: ReadonlyArray<SvgNode>,
-  attributes: Readonly<Record<string, string>> = {},
-): SVGElement {
-  return createSvg(document, [
-    "svg",
-    { viewBox, width: size, height: size, "aria-hidden": "true", ...attributes },
-    children,
-  ]);
-}
-
 function createButton(label: string, title: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
@@ -649,16 +636,20 @@ function startAnnotation(
   adjust.className +=
     " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
   adjust.replaceChildren(
-    icon("0 0 20 20", "15", [
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
       [
-        "path",
-        {
-          d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": "1.6",
-          "stroke-linecap": "round",
-        },
+        [
+          "path",
+          {
+            d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+          },
+        ],
       ],
     ]),
   );
@@ -683,22 +674,25 @@ function startAnnotation(
   let voiceSubmissionReady = false;
   const voiceButton = createButton("", "Start voice input");
   voiceButton.replaceChildren(
-    icon(
-      "0 0 24 24",
-      "16",
-      [
-        ["path", { d: "M12 19v3" }],
-        ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
-        ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
-      ],
+    createSvg(document, [
+      "svg",
       {
+        viewBox: "0 0 24 24",
+        width: "16",
+        height: "16",
         fill: "none",
         stroke: "currentColor",
         "stroke-width": "2",
         "stroke-linecap": "round",
         "stroke-linejoin": "round",
+        "aria-hidden": "true",
       },
-    ),
+      [
+        ["path", { d: "M12 19v3" }],
+        ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
+        ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
+      ],
+    ]),
   );
   voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
@@ -710,16 +704,20 @@ function startAnnotation(
   const voicePill = document.createElement("div");
   const voiceCancel = createButton("", "Cancel voice input");
   voiceCancel.replaceChildren(
-    icon("0 0 24 24", "16", [
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
       [
-        "path",
-        {
-          d: "m18 6-12 12M6 6l12 12",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": "2",
-          "stroke-linecap": "round",
-        },
+        [
+          "path",
+          {
+            d: "m18 6-12 12M6 6l12 12",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+          },
+        ],
       ],
     ]),
   );
@@ -900,25 +898,29 @@ function startAnnotation(
     voiceFinish.setAttribute("aria-label", voiceFinish.title);
     if (phaseChanged)
       voiceFinish.replaceChildren(
-        icon("0 0 24 24", "16", [
+        createSvg(document, [
+          "svg",
+          { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
           [
-            "path",
-            recording
-              ? {
-                  d: "m5 12 4 4L19 6",
-                  fill: "none",
-                  stroke: "currentColor",
-                  "stroke-width": "2",
-                  "stroke-linecap": "round",
-                  "stroke-linejoin": "round",
-                }
-              : {
-                  d: "M12 2a10 10 0 1 0 10 10",
-                  fill: "none",
-                  stroke: "currentColor",
-                  "stroke-width": "2",
-                  "stroke-linecap": "round",
-                },
+            [
+              "path",
+              recording
+                ? {
+                    d: "m5 12 4 4L19 6",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "2",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                  }
+                : {
+                    d: "M12 2a10 10 0 1 0 10 10",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "2",
+                    "stroke-linecap": "round",
+                  },
+            ],
           ],
         ]),
       );
@@ -1256,18 +1258,22 @@ function startAnnotation(
   let aspectRatio = 1;
   const refreshAspectButton = (): void => {
     aspectLock.replaceChildren(
-      icon("0 0 20 20", "14", [
+      createSvg(document, [
+        "svg",
+        { viewBox: "0 0 20 20", width: "14", height: "14", "aria-hidden": "true" },
         [
-          "path",
-          {
-            d: aspectLocked
-              ? "M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5"
-              : "m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11",
-            fill: "none",
-            stroke: "currentColor",
-            "stroke-width": "1.7",
-            "stroke-linecap": "round",
-          },
+          [
+            "path",
+            {
+              d: aspectLocked
+                ? "M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5"
+                : "m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          ],
         ],
       ]),
     );
