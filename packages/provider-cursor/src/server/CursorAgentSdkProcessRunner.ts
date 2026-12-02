@@ -56,6 +56,7 @@ interface ActiveWorkerRun {
   readonly queue: Queue.Queue<RunQueueItem>;
   readonly waitDeferred: Deferred.Deferred<RunResult, CursorAgentSdk.CursorAgentSdkRunnerError>;
   readonly onStartupPhase: ((phase: string) => Effect.Effect<void>) | undefined;
+  readonly onMcpSignInNeeded: ((server: string) => Effect.Effect<void>) | undefined;
   doneEnqueued: boolean;
 }
 
@@ -109,6 +110,7 @@ interface SpawnedCursorWorker {
     sessionId: number,
     sendId: number,
     onStartupPhase: ActiveWorkerRun["onStartupPhase"],
+    onMcpSignInNeeded: ActiveWorkerRun["onMcpSignInNeeded"],
   ) => Effect.Effect<ActiveWorkerRun>;
   readonly unregisterRun: (sendId: number) => Effect.Effect<void>;
   readonly failSessionRuns: (sessionId: number) => Effect.Effect<void>;
@@ -368,6 +370,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             }
             case "startupPhase":
               return activeRuns.get(parsed.sendId)?.onStartupPhase?.(parsed.phase) ?? Effect.void;
+            case "mcpSignInNeeded":
+              return (
+                activeRuns.get(parsed.sendId)?.onMcpSignInNeeded?.(parsed.server) ?? Effect.void
+              );
             case "runDone": {
               const run = activeRuns.get(parsed.sendId);
               if (run !== undefined && !run.doneEnqueued) {
@@ -613,6 +619,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           sessionId: number,
           sendId: number,
           onStartupPhase: ActiveWorkerRun["onStartupPhase"],
+          onMcpSignInNeeded: ActiveWorkerRun["onMcpSignInNeeded"],
         ) {
           const queue = yield* Queue.unbounded<RunQueueItem>();
           const waitDeferred = yield* Deferred.make<
@@ -624,6 +631,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             queue,
             waitDeferred,
             onStartupPhase,
+            onMcpSignInNeeded,
             doneEnqueued: false,
           };
           activeRuns.set(sendId, state);
@@ -889,6 +897,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 sessionId,
                 sendId,
                 sendInput.onStartupPhase,
+                sendInput.onMcpSignInNeeded,
               );
               let transmitted = false;
               let acknowledged = false;
@@ -910,6 +919,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                     ...(sendInput.onBackgroundShell === undefined
                       ? {}
                       : { listenBackgroundShells: true }),
+                    ...(sendInput.onMcpSignInNeeded === undefined
+                      ? {}
+                      : { listenMcpSignIns: true }),
                   },
                   sendInput.resume === true ? "run.resume" : "run.start",
                   {
