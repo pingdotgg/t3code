@@ -116,10 +116,14 @@ export const renderCliShim = (input: {
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
     'export APPIMAGE="$app"',
     // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
-    // Ctrl-C to the CLI directly. A signal that lands before `cli=$!` is held and forwarded after.
+    // Ctrl-C to the CLI directly. Signals before `cli=$!` cancel the launch handoff.
+    'mkfifo "$work/start" || exit 1',
+    // Keep both ends open so a group signal cannot strand a write after killing the waiting child.
+    'exec 8<>"$work/start"',
     "cli=",
     "pending=",
-    `on_signal() { if [ -n "$cli" ]; then kill -"$1" "$cli" 2>/dev/null; else pending=$1; fi; }`,
+    "launch=",
+    `on_signal() { pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
     "trap 'on_signal TERM' TERM",
     "trap 'on_signal HUP' HUP",
     "trap 'on_signal INT' INT",
@@ -127,11 +131,13 @@ export const renderCliShim = (input: {
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
     '[ -z "$pending" ] || exit 130',
-    `${run("$mount")} <&9 9<&- &`,
+    // The child cannot exec the CLI until the parent knows its PID and hands off pending cancellation.
+    `(IFS= read -r launch <&8; exec 8>&-; [ "$launch" = run ] || exit 130; exec ${run("$mount")}) <&9 9<&- &`,
     "cli=$!",
     "exec 9<&-",
+    "printf '%s\\n' \"${launch:=${pending:-run}}\" >&8",
+    "exec 8>&-",
     "trap '' INT",
-    '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
     "status=0",
     'wait "$cli" || status=$?',
     // A trapped signal interrupts wait; wait again for the CLI's own exit status.
@@ -139,6 +145,7 @@ export const renderCliShim = (input: {
     "  status=0",
     '  wait "$cli" || status=$?',
     "done",
+    '[ "$launch" = run ] || status=130',
     'exit "$status"',
     "",
   ].join("\n");
