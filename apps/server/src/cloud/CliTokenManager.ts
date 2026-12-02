@@ -29,6 +29,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { withSecretFileLock } from "../auth/secretFileLock.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliOAuthConfig,
@@ -199,6 +200,15 @@ export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliC
 ) {
   override get message(): string {
     return "Could not remove the stored T3 Connect CLI credential.";
+  }
+}
+
+class CloudCliCredentialLockError extends Schema.TaggedError<CloudCliCredentialLockError>()(
+  "CloudCliCredentialLockError",
+  {},
+) {
+  override get message(): string {
+    return "Could not lock the stored T3 Connect CLI credential.";
   }
 }
 
@@ -487,10 +497,20 @@ export const make = Effect.gen(function* () {
     return token;
   });
 
+  // `t3 connect logout` and the running server build separate managers over one
+  // secret store, so removal and refresh persistence also take a file lock.
+  const withCredentialFileLock = <A, E, R>(task: Effect.Effect<A, E, R>) =>
+    withSecretFileLock(
+      secrets.directory,
+      CLOUD_CLI_OAUTH_TOKEN_SECRET,
+      () => new CloudCliCredentialLockError(),
+      task,
+    );
+
   const clear = semaphore.withPermits(1)(
-    secrets
-      .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
-      .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause }))),
+    withCredentialFileLock(secrets.remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)).pipe(
+      Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })),
+    ),
   );
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
@@ -577,9 +597,7 @@ export const make = Effect.gen(function* () {
     return { _tag: "Authorized", token } as const;
   });
 
-  // `t3 connect logout` runs its own manager, so the semaphore cannot order its
-  // removal against this process's refresh. A credential removed or replaced
-  // while we refreshed wins over the refreshed one.
+  // A credential removed or replaced while we refreshed wins over the refreshed one.
   const persistUnlessReplaced = Effect.fn("cloud.cli_token.persist_unless_replaced")(function* (
     refreshedFrom: PersistedToken,
     refreshed: PersistedToken,
@@ -589,7 +607,7 @@ export const make = Effect.gen(function* () {
       return current;
     }
     return Option.some(yield* persist(refreshed));
-  });
+  }, withCredentialFileLock);
 
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
     const token = yield* read();

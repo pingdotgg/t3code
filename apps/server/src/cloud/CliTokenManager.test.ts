@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -117,6 +118,7 @@ const expiredStoredToken = new TextEncoder().encode(
 const provideRefreshManager = (
   httpClient: HttpClient.HttpClient,
   secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+    directory: undefined,
     get: () => Effect.succeedSome(expiredStoredToken),
   }),
 ) =>
@@ -161,6 +163,7 @@ it.effect(
         }),
       );
       const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        directory: undefined,
         get: () =>
           Effect.sync(() => {
             reads++;
@@ -238,6 +241,7 @@ it.effect.each(["this manager", "another process"] as const)(
         }),
       );
       const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        directory: undefined,
         get: () => Effect.sync(() => stored),
         set: (_name, value) =>
           Effect.sync(() => {
@@ -267,6 +271,64 @@ it.effect.each(["this manager", "another process"] as const)(
         provideRefreshManager(httpClient, secrets),
       );
     }),
+);
+
+it.effect("logout from another process waits for a refresh's write instead of being undone", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const directory = yield* fileSystem.makeTempDirectoryScoped();
+    const writeStarted = yield* Deferred.make<void>();
+    const releaseWrite = yield* Deferred.make<void>();
+    let stored = Option.some(expiredStoredToken);
+    const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+      directory,
+      get: () => Effect.sync(() => stored),
+      set: (_name, value) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(writeStarted, undefined);
+          yield* Deferred.await(releaseWrite);
+          stored = Option.some(new Uint8Array(value));
+        }),
+      remove: () =>
+        Effect.sync(() => {
+          stored = Option.none();
+        }),
+    });
+    const httpClient = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            access_token: "rotated-access",
+            refresh_token: "rotated-refresh",
+            expires_in: 3600,
+            token_type: "bearer",
+          }),
+        ),
+      ),
+    );
+    const makeManager = CliTokenManager.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, httpClient),
+          secrets,
+          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+    const server = yield* makeManager;
+    const logout = yield* makeManager;
+
+    const refresh = yield* server.getExisting.pipe(Effect.forkChild);
+    yield* Deferred.await(writeStarted);
+    const clear = yield* logout.clear.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.succeed(releaseWrite, undefined);
+    yield* Fiber.join(refresh);
+    yield* Fiber.join(clear);
+    assert.isTrue(Option.isNone(stored), "refresh resurrected a credential removed by logout");
+  }).pipe(Effect.scoped, provideTestEnv, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each([
