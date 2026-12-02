@@ -617,6 +617,46 @@ describe("ProcessRunner.layer", () => {
       ),
   );
 
+  // A host-wide /tmp cleanup can delete the helper's socket directory while the server runs.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "keeps launching commands after the helper's socket directory is deleted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tmpdir = yield* fs.makeTempDirectoryScoped();
+        const previous = process.env.TMPDIR;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            process.env.TMPDIR = tmpdir;
+          }),
+          () =>
+            Effect.sync(() => {
+              if (previous === undefined) delete process.env.TMPDIR;
+              else process.env.TMPDIR = previous;
+            }),
+        );
+        const runner = Context.get(
+          yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
+          ProcessRunner.ProcessRunner,
+        );
+        const parentPid = runner
+          .run({ command: "sh", args: ["-c", "echo $PPID"] })
+          .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
+        yield* parentPid;
+        const proxyDirectories = (yield* fs.readDirectory(tmpdir)).filter((name) =>
+          name.startsWith("effect-proxy-"),
+        );
+        expect(proxyDirectories).toHaveLength(1);
+        yield* fs.remove(`${tmpdir}/${proxyDirectories[0]}`, { recursive: true });
+
+        // One failed launch while the loss is noticed is acceptable; a permanent outage is not.
+        yield* Effect.ignore(runner.run({ command: "true", args: [] }));
+        const result = yield* runner.run({ command: "echo", args: ["still launching"] });
+
+        expect(result.stdout.trim()).toBe("still launching");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // Under load the server reads the helper's replies late; that is not a hung helper.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "keeps a helper whose replies wait behind a busy server",
