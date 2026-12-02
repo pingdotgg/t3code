@@ -8,6 +8,7 @@ import {
   PreviewAutomationInvalidSelectorError,
   PreviewAutomationStatus,
   PreviewAutomationUploadInput,
+  PreviewAutomationWaitForInput,
 } from "./previewAutomation.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -58,6 +59,22 @@ describe("PreviewAutomationUploadInput", () => {
       "/tmp/t3-upload/report.txt ",
     ]);
     expect(() => decodeUploadInput({ paths: [""] })).toThrow();
+  });
+});
+
+describe("PreviewAutomationWaitForInput", () => {
+  const decode = Schema.decodeUnknownSync(PreviewAutomationWaitForInput);
+  const encode = Schema.encodeSync(PreviewAutomationWaitForInput);
+
+  it("preserves trailing whitespace in wait text", () => {
+    const input = { text: "READY ", timeoutMs: 60 };
+    expect(decode(input)).toEqual(input);
+    expect(encode(input)).toEqual(input);
+  });
+
+  it("rejects blank wait text", () => {
+    expect(() => decode({ text: "" })).toThrow();
+    expect(() => decode({ text: "   " })).toThrow();
   });
 });
 
