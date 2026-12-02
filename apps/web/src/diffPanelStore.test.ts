@@ -152,20 +152,25 @@ describe("diffPanelStore", () => {
     expect(selection()).not.toHaveProperty("repository");
   });
 
-  it("keeps a thread's Git repository until the thread folder is chosen or the thread is removed", () => {
+  it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
     const repository = (threadRef: typeof ref) =>
       selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef);
     const store = useDiffPanelStore.getState();
     store.selectGitRepository(ref, "/work/api");
-    store.selectCommit(ref, "abc123");
     expect(repository(ref)).toBe("/work/api");
     expect(repository(other)).toBeNull();
     store.selectGitRepository(ref, null);
     expect(repository(ref)).toBeNull();
-    store.selectGitRepository(ref, "/work/api");
-    store.removeThread(ref);
+
+    store.selectCommit(ref, "abc123", "/work/web");
+    expect(repository(ref)).toBe("/work/web");
+    store.selectCommit(ref, "def456", null);
     expect(repository(ref)).toBeNull();
+
+    store.selectGitRepository(other, "/work/api");
+    store.removeThread(other);
+    expect(repository(other)).toBeNull();
   });
 });
