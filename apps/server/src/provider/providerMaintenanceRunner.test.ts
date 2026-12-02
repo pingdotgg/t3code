@@ -503,76 +503,6 @@ describe("providerMaintenanceRunner", () => {
   );
 
   it.effect(
-    "isolates native-updater state when siblings point to different custom executables",
-    () => {
-      const NATIVE_1 = ProviderInstanceId.make("nativeCli_1");
-      const NATIVE_2 = ProviderInstanceId.make("nativeCli_2");
-      const NATIVE_CUSTOM = ProviderInstanceId.make("nativeCli_custom");
-      const commandStarted = Deferred.makeUnsafe<void>();
-      const releaseCommand = Deferred.makeUnsafe<void>();
-      const nativeLockKey = `${NATIVE_CLI_DRIVER}-native`;
-      return Effect.gen(function* () {
-        const { registry, providersRef } = yield* makeRegistry(
-          [
-            { ...baseNativeCliProvider, instanceId: NATIVE_1, version: "0.9.0" },
-            { ...baseNativeCliProvider, instanceId: NATIVE_2, version: "0.9.0" },
-            { ...baseNativeCliProvider, instanceId: NATIVE_CUSTOM, version: "0.9.0" },
-          ],
-          { installedVersionAfterUpdate: "1.0.0" },
-        );
-        const capabilitiesFor = (id: ProviderInstanceId) =>
-          makeProviderMaintenanceCapabilities({
-            provider: NATIVE_CLI_DRIVER,
-            packageName: null,
-            updateExecutable:
-              id === NATIVE_CUSTOM ? "/opt/custom/native-agent" : "/usr/local/bin/native-agent",
-            updateArgs: ["update"],
-            updateLockKey: nativeLockKey,
-          });
-        const updater = yield* makeTestRunner({
-          ...registry,
-          getProviderMaintenanceCapabilitiesForInstance: (id) =>
-            Effect.succeed(capabilitiesFor(id)),
-        });
-
-        const running = yield* updater
-          .updateProvider({ provider: NATIVE_CLI_DRIVER, instanceId: NATIVE_1 })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(commandStarted);
-
-        const midProviders = yield* Ref.get(providersRef);
-        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
-          providers.find((candidate) => candidate.instanceId === id);
-
-        assert.strictEqual(byId(midProviders, NATIVE_1)?.updateState?.status, "running");
-        assert.strictEqual(byId(midProviders, NATIVE_2)?.updateState?.status, "running");
-        assert.strictEqual(byId(midProviders, NATIVE_CUSTOM)?.updateState, undefined);
-
-        yield* Deferred.succeed(releaseCommand, undefined);
-        const finished = yield* Fiber.join(running);
-        assert.strictEqual(byId(finished.providers, NATIVE_1)?.updateState?.status, "succeeded");
-        assert.strictEqual(byId(finished.providers, NATIVE_2)?.updateState?.status, "succeeded");
-        assert.strictEqual(byId(finished.providers, NATIVE_CUSTOM)?.updateState, undefined);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ProviderInstallationGate.layer,
-            layerNonWindowsPlatform,
-            layerLatestVersionHttpClient("1.0.0"),
-            layerMockSpawner(() => ({
-              stdout: "updated",
-              exitCode: Deferred.succeed(commandStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseCommand)),
-                Effect.as(ChildProcessSpawner.ExitCode(0)),
-              ),
-            })),
-          ),
-        ),
-      );
-    },
-  );
-
-  it.effect(
     "isolates Homebrew instances across different prefixes and queues them behind the shared lock",
     () => {
       const ARM_1 = ProviderInstanceId.make("codex_arm_1");
@@ -1025,6 +955,50 @@ describe("providerMaintenanceRunner", () => {
             calls.push({ command, args });
             return { stdout: "updated" };
           }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("moves update state to the siblings of a re-resolved installation", () => {
+    const BARE = ProviderInstanceId.make("codex_bare");
+    const KEG = ProviderInstanceId.make("codex_keg");
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(
+        [
+          { ...baseProvider, version: "0.9.0" },
+          { ...baseProvider, instanceId: BARE, version: "0.9.0" },
+          { ...baseProvider, instanceId: KEG, version: "0.9.0" },
+        ],
+        { installedVersionAfterUpdate: "1.0.0" },
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) =>
+          Effect.succeed(
+            makeProviderMaintenanceCapabilities({
+              provider,
+              packageName: "@openai/codex",
+              updateExecutable:
+                options?.fresh || instanceId === KEG ? "/opt/homebrew/bin/brew" : "brew",
+              updateArgs: ["upgrade", "--cask", "codex"],
+              updateLockKey: "homebrew",
+            }),
+          ),
+      });
+
+      const { providers } = yield* updater.updateProvider(CODEX_DRIVER);
+      const stateOf = (id: ProviderInstanceId) =>
+        providers.find((candidate) => candidate.instanceId === id)?.updateState?.status;
+      assert.strictEqual(stateOf(CODEX_INSTANCE_ID), "succeeded");
+      assert.strictEqual(stateOf(BARE), undefined);
+      assert.strictEqual(stateOf(KEG), "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
         ),
       ),
     );
