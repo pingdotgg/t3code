@@ -184,7 +184,6 @@ import {
   type SentImageHandoff,
 } from "../../lib/sentImageHandoff";
 import { messageImageGallery } from "./messageImageGallery";
-import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
@@ -611,10 +610,15 @@ function AssistantShareButton(props: {
   );
 }
 
+const USER_IMAGE =
+  Platform.OS === "android"
+    ? { width: 360, minAspect: 360 / 356, maxAspect: 360 / 140 }
+    : { width: 253, minAspect: 3 / 4, maxAspect: 16 / 9 };
+
 function MessageImage(props: {
   readonly source: ComponentPropsWithRef<typeof ExpoImage>["source"];
   readonly className: string;
-  readonly maxWidth?: number;
+  readonly clampAspect?: boolean;
   readonly height?: number;
   readonly accessibilityLabel: string;
   readonly handoff?: SentImageHandoff;
@@ -623,20 +627,8 @@ function MessageImage(props: {
   readonly onError?: () => void;
 }) {
   const imageStyle = useResolveClassNames(props.className);
-  const [loadedSize, setSize] = useState<{ width: number; height: number } | null>(null);
-  // Until it loads, assume a handed-off image is a photo larger than the bubble's caps.
-  const size =
-    loadedSize ??
-    (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
-  const contentFit = props.maxWidth === undefined ? "cover" : "contain";
-  const displaySize =
-    props.maxWidth !== undefined && size !== null
-      ? resolveMarkdownImageDisplaySize({
-          sourceWidth: size.width,
-          sourceHeight: size.height,
-          availableWidth: props.maxWidth,
-        })
-      : null;
+  const [loadedAspect, setLoadedAspect] = useState<number | null>(null);
+  const aspectRatio = loadedAspect ?? props.handoff?.aspectRatio ?? 1.3;
   return (
     <ZoomableImagePressable
       accessibilityRole="imagebutton"
@@ -645,11 +637,13 @@ function MessageImage(props: {
       style={[
         imageStyle,
         { overflow: "hidden" },
-        props.maxWidth !== undefined
-          ? (displaySize ?? {
-              width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH),
-              aspectRatio: 1.3,
-            })
+        props.clampAspect
+          ? {
+              aspectRatio: Math.min(
+                Math.max(aspectRatio, USER_IMAGE.minAspect),
+                USER_IMAGE.maxAspect,
+              ),
+            }
           : props.height !== undefined
             ? { height: props.height }
             : undefined,
@@ -659,11 +653,11 @@ function MessageImage(props: {
         source={props.source}
         cachePolicy="memory-disk"
         style={{ width: "100%", height: "100%" }}
-        contentFit={contentFit}
+        contentFit="cover"
         placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
-        placeholderContentFit={contentFit}
+        placeholderContentFit="cover"
         onLoad={(event) => {
-          if (props.maxWidth !== undefined) setSize(event.source);
+          if (props.clampAspect) setLoadedAspect(event.source.width / event.source.height);
           props.onLoad?.(event.source);
         }}
         onError={props.onError}
@@ -678,7 +672,7 @@ function MessageAttachmentImage(props: {
   readonly name: string;
   readonly mimeType: string;
   readonly className: string;
-  readonly maxWidth?: number;
+  readonly clampAspect?: boolean;
   readonly height?: number;
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
@@ -705,8 +699,8 @@ function MessageAttachmentImage(props: {
       <View
         className={`${props.className} items-center justify-center`}
         style={
-          props.maxWidth !== undefined
-            ? { width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH), aspectRatio: 1.3 }
+          props.clampAspect
+            ? { aspectRatio: 1.3 }
             : props.height !== undefined
               ? { height: props.height }
               : undefined
@@ -723,7 +717,7 @@ function MessageAttachmentImage(props: {
         key={props.attachmentId}
         source={source}
         className={props.className}
-        maxWidth={props.maxWidth}
+        clampAspect={props.clampAspect}
         height={props.height}
         accessibilityLabel={gt`Open ${{ name: props.name }}`}
         {...handoffProps(handoff)}
@@ -975,7 +969,6 @@ function UserMessageMedia(props: {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
   readonly environmentId: EnvironmentId;
-  readonly maxWidth: number;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
 }) {
@@ -983,7 +976,7 @@ function UserMessageMedia(props: {
   const collage = attachments.length > 1 && attachments.every(isImageAttachment);
   const imageProps = (index: number) => ({
     className: "w-full bg-user-bubble-foreground/15",
-    maxWidth: collage ? undefined : props.maxWidth,
+    clampAspect: !collage,
     height: !collage
       ? undefined
       : attachments.length === 2 || (attachments.length === 3 && index === 0)
@@ -1059,8 +1052,8 @@ function UserMessageMedia(props: {
   ];
   return collage ? (
     <View
-      className="overflow-hidden rounded-[20px] bg-border"
-      style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end", gap: StyleSheet.hairlineWidth }}
+      className="w-full overflow-hidden rounded-[20px] bg-border"
+      style={{ gap: StyleSheet.hairlineWidth }}
     >
       {media.length === 3 ? (
         <View className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
@@ -1093,8 +1086,7 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className="overflow-hidden rounded-[20px]"
-          style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
+          className="w-full overflow-hidden rounded-[20px]"
         >
           {item.content}
           <View
@@ -1110,7 +1102,7 @@ function UserMessageMedia(props: {
 function PendingMessageImage(props: {
   readonly attachment: QueuedThreadMessage["attachments"][number];
   readonly className: string;
-  readonly maxWidth?: number;
+  readonly clampAspect?: boolean;
   readonly height?: number;
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
@@ -1129,7 +1121,7 @@ function PendingMessageImage(props: {
       key={attachment.id}
       source={uri == null ? undefined : { uri }}
       className={props.className}
-      maxWidth={props.maxWidth}
+      clampAspect={props.clampAspect}
       height={props.height}
       accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
       {...handoffProps(handoff)}
@@ -2454,6 +2446,7 @@ function renderFeedEntry(
             context: message.context,
           })
         : null;
+      const userMediaWidth = Math.min(USER_IMAGE.width, props.contentWidth * 0.95);
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
@@ -2476,14 +2469,13 @@ function renderFeedEntry(
           {mediaAttachments.length + pendingMedia.length > 0 ? (
             <View
               className={hasBubble ? "mb-2" : undefined}
-              style={{ width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
+              style={{ width: props.duoColumns ? "85%" : userMediaWidth }}
             >
               <UserMessageMedia
                 messageId={message.id}
                 attachments={mediaAttachments}
                 pendingAttachments={pendingMedia}
                 environmentId={props.environmentId}
-                maxWidth={props.userBubbleMaxWidth}
                 onPressPreview={props.onPressPreview}
                 onPlaybackStart={props.onPlaybackStart}
               />
