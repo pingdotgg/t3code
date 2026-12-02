@@ -1091,7 +1091,8 @@ export const make = Effect.gen(function* () {
         const host = ref.host?.trim().toLowerCase();
         const match = supported.find(
           (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
+            (candidate.repository.toLowerCase() === repository.toLowerCase() ||
+              refRepository(candidate).toLowerCase() === repository.toLowerCase()) &&
             (host === undefined || host === candidate.host),
         );
         if (match !== undefined) return Effect.succeed(match);
@@ -3510,7 +3511,7 @@ export const make = Effect.gen(function* () {
               {
                 projectId: value.projectId,
                 ...(ref.host === undefined ? {} : { host: ref.host.toLowerCase() }),
-                repository: value.repository,
+                repository: ref.repository,
                 number: value.number,
                 additions: value.additions,
                 deletions: value.deletions,

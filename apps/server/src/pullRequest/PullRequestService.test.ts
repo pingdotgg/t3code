@@ -183,6 +183,36 @@ it.effect("rereads an Azure pull request closed through its bare repository name
   }),
 );
 
+it.effect("reads an Azure pull request through the checkout its full path was named from", () =>
+  Effect.gen(function* () {
+    const azure = (id: string, workspaceRoot: string) =>
+      project({
+        id,
+        title: id,
+        workspaceRoot,
+        repository: "org/project/_git/web",
+        provider: "azure-devops",
+        host: "dev.azure.com",
+      });
+    const service = yield* makeService({
+      projects: [azure("p1", "/a"), azure("p2", "/b")],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
+        }),
+      ],
+    });
+    const detail = yield* service.detail({
+      projectId: "p2" as ProjectId,
+      host: "dev.azure.com",
+      repository: "org/project/_git/web",
+      number: 1,
+    });
+    assert.strictEqual(detail.projectId, "p2");
+  }),
+);
+
 it.effect("refuses maintainer edits on a host without the capability", () =>
   Effect.gen(function* () {
     let writes = 0;
