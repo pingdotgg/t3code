@@ -549,21 +549,23 @@ it("keeps an opened resolved conversation open when the right panel remounts the
   try {
     {
       await using screen = await render(value);
-      await userEvent.click(screen.getByRole("button", { name: "Resolved", exact: true }));
+      await userEvent.click(
+        screen.getByRole("button", { name: /Resolved thread on README\.md:1/ }),
+      );
       await userEvent.click(screen.getByRole("button", { name: "Show full comment" }));
       await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
     }
     {
       // Switching to another right-panel tab unmounts the pull request surface.
       await using screen = await render(value);
-      const resolved = screen.getByRole("button", { name: "Resolved", exact: true });
+      const resolved = screen.getByRole("button", { name: /Resolved thread on README\.md:1/ });
       await expect.element(resolved).toBeVisible();
       expect(resolved.element().getAttribute("aria-expanded")).toBe("true");
       await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
       await userEvent.click(resolved);
     }
     await using screen = await render(value);
-    const resolved = screen.getByRole("button", { name: "Resolved", exact: true });
+    const resolved = screen.getByRole("button", { name: /Resolved thread on README\.md:1/ });
     await expect.element(resolved).toBeVisible();
     expect(resolved.element().getAttribute("aria-expanded")).toBe("false");
   } finally {

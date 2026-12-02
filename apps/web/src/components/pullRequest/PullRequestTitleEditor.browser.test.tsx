@@ -117,15 +117,7 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
 
 it("Submitting the title returns focus to Edit title", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
-  await using _screen = await render(
-    <PullRequestTitleEditor
-      environmentId={EnvironmentId.make("environment")}
-      reference={{ projectId: detail.projectId, repository: "owner/repo", number: 1 }}
-      pullRequestKey="owner/repo#1"
-      detail={detail}
-      canWriteSourceControl
-    />,
-  );
+  await using _screen = await render(<ControlledTitleEditor />);
   const editTitleButton = page.getByRole("button", { name: "Edit title" });
   const input = page.getByRole("textbox", { name: "Pull request title" });
 
