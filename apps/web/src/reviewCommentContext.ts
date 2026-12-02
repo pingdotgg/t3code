@@ -1,6 +1,11 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import {
+  type DiffExcerptLine,
+  diffChangeMarker,
+  formatDiffExcerpt,
+} from "@t3tools/shared/diffExcerpt";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
@@ -40,16 +45,6 @@ export interface ReviewCommentContext {
   readonly fenceLanguage?: string | undefined;
   readonly selection?: ReviewCommentSelection | undefined;
   readonly pullRequest?: PullRequestContextMetadata | undefined;
-}
-
-interface DiffReviewLine {
-  readonly change: "context" | "add" | "delete";
-  readonly oldLineNumber: number | null;
-  readonly newLineNumber: number | null;
-  /** Where the row sits on each side, including the side it does not consume. */
-  readonly oldPosition: number;
-  readonly newPosition: number;
-  readonly content: string;
 }
 
 export function formatReviewCommentFence(language: string, contents: string): string {
@@ -109,12 +104,12 @@ function buildDiffReviewLines(
   fileDiff: FileDiffMetadata,
   includeExpandedContext: boolean,
   slice?: { readonly startIndex: number; readonly endIndex: number },
-): ReadonlyArray<DiffReviewLine> {
-  const rows: DiffReviewLine[] = [];
+): ReadonlyArray<DiffExcerptLine> {
+  const rows: DiffExcerptLine[] = [];
   let rowIndex = 0;
   let oldContextStart = 1;
   let newContextStart = 1;
-  const pushRow = (row: DiffReviewLine) => {
+  const pushRow = (row: DiffExcerptLine) => {
     if (!slice || (rowIndex >= slice.startIndex && rowIndex <= slice.endIndex)) {
       rows.push(row);
     }
@@ -219,7 +214,7 @@ function buildDiffReviewLines(
 }
 
 function getDiffReviewSelectionPoint(
-  line: DiffReviewLine,
+  line: DiffExcerptLine,
 ): { lineNumber: number; side: SelectionSide } | null {
   if (line.change === "delete" && line.oldLineNumber !== null) {
     return { lineNumber: line.oldLineNumber, side: "deletions" };
@@ -429,58 +424,7 @@ export function resolveDiffReviewAnchor(
     : { position: last };
 }
 
-function getDiffRange(
-  lines: ReadonlyArray<DiffReviewLine>,
-  side: "old" | "new",
-): { start: number; count: number } {
-  const [numberKey, positionKey] =
-    side === "old"
-      ? (["oldLineNumber", "oldPosition"] as const)
-      : (["newLineNumber", "newPosition"] as const);
-  const count = lines.filter((line) => line[numberKey] !== null).length;
-  const position = lines[0]?.[positionKey] ?? 1;
-  // A side with no lines names the line before the change, as unified diffs do.
-  return { start: count === 0 ? position - 1 : position, count };
-}
-
-// A selection can span hunks whose gap is not loaded, so each run of consecutive lines gets
-// its own header to keep the rendered line numbers.
-function formatDiffReviewExcerpt(lines: ReadonlyArray<DiffReviewLine>): string {
-  const runs: DiffReviewLine[][] = [];
-  let previous: DiffReviewLine | undefined;
-  for (const line of lines) {
-    const run = runs.at(-1);
-    if (
-      !run ||
-      !previous ||
-      line.oldPosition !== previous.oldPosition + (previous.oldLineNumber === null ? 0 : 1) ||
-      line.newPosition !== previous.newPosition + (previous.newLineNumber === null ? 0 : 1)
-    ) {
-      runs.push([line]);
-    } else {
-      run.push(line);
-    }
-    previous = line;
-  }
-  return runs
-    .flatMap((run) => {
-      const oldRange = getDiffRange(run, "old");
-      const newRange = getDiffRange(run, "new");
-      return [
-        `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-        ...run.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
-      ];
-    })
-    .join("\n");
-}
-
-function getDiffChangeMarker(change: DiffReviewLine["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
-
-function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffReviewLine>): string {
+function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): string {
   const firstLine = lines[0];
   const lastLine = lines.at(-1);
   if (!firstLine || !lastLine) return "line";
@@ -490,7 +434,7 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffReviewLine>): strin
     return lines.length === 1 ? "line" : `${lines.length} lines`;
   }
 
-  const firstMarker = getDiffChangeMarker(firstLine.change).trim();
+  const firstMarker = diffChangeMarker(firstLine.change).trim();
   const marker =
     firstMarker.length > 0 && lines.every((line) => line.change === firstLine.change)
       ? firstMarker
@@ -549,7 +493,7 @@ export function buildDiffReviewComment(input: {
     endIndex: normalizedEndIndex,
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
-    diff: formatDiffReviewExcerpt(selectedLines),
+    diff: formatDiffExcerpt(selectedLines),
     fenceLanguage: "diff",
     selection,
   };
