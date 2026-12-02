@@ -379,12 +379,14 @@ function KinTaskCard(props: { readonly task: KinTaskCardView }) {
     <CardFrame eyebrow="Task" label={task.accessibilityLabel}>
       <p className="font-medium text-foreground">{task.title}</p>
       <p className={cn("text-xs font-medium", TONE_CLASSES[task.tone])}>{task.statusLabel}</p>
-      {task.detail === null ? null : (
-        <p className="line-clamp-4 text-xs text-muted-foreground">{task.detail}</p>
-      )}
-      {task.detailNote === null ? null : (
-        <p className="line-clamp-4 text-2xs text-muted-foreground">{task.detailNote}</p>
-      )}
+      {task.lines.map((line) => (
+        <p
+          key={line.role}
+          className={`line-clamp-4 text-muted-foreground ${line.role === "detail" ? "text-xs" : "text-2xs"}`}
+        >
+          {line.text}
+        </p>
+      ))}
       {task.unknownEnvironment ? (
         <p className="text-xs text-muted-foreground">
           {KIN_DEVICE_COPY.unknownEnvironment("browser")}

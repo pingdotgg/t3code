@@ -13,11 +13,6 @@ export const KIN_ONLY_SHARED_ROUTES = [
   "SettingsOpenSourceLicenses",
   "SettingsOpenSourceLicense",
   "SettingsLegal",
-  "SettingsScheduledTasks",
-  "SettingsScheduledTaskEdit",
-  "SettingsScheduledTaskBranch",
-  "SettingsScheduledTaskThread",
-  "SettingsScheduledTaskModel",
   "SettingsEnvironmentNew",
   "ConnectionsNew",
   // A document attached in a Kin chat opens in the shared file viewer.

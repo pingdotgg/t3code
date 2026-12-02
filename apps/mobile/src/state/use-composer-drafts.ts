@@ -73,8 +73,8 @@ import {
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
-import { kinDraftGoesWith } from "@t3tools/client-runtime/kin/kinDraft";
-import { KIN_DRAFT_PREFIX, composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
+import { kinComposerDraftGoesWith } from "@t3tools/client-runtime/kin/kinDraft";
+import { composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
 
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
@@ -2036,10 +2036,7 @@ export function removeComposerDraftsForEnvironment(
     Object.entries(drafts).filter(
       ([draftKey, draft]) =>
         !draftKey.startsWith(environmentPrefix) &&
-        !(
-          draftKey.startsWith(KIN_DRAFT_PREFIX) &&
-          kinDraftGoesWith(draftKey.slice(KIN_DRAFT_PREFIX.length), environmentId)
-        ) &&
+        !kinComposerDraftGoesWith(draftKey, environmentId) &&
         draft.project?.environmentId !== environmentId,
     ),
   );

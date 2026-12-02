@@ -1,6 +1,5 @@
 import { KIN_HOST_OFFLINE } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_CHAT_COPY } from "@t3tools/client-runtime/kin/kinChatFeed";
-import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
 import { KIN_MONEY } from "@t3tools/client-runtime/kin/kinMoney";
 import { useKinWaitingCount } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import {
@@ -29,7 +28,6 @@ import {
   kinWaitingBannerView,
   kinWaitingRowView,
   type KinDirectory,
-  type KinInboxScreenState,
 } from "@t3tools/client-runtime/kin/kinScreenState";
 import {
   KIN_RETIRED_LABEL,
@@ -77,32 +75,15 @@ import { kinWaiting } from "./kinWaiting";
 import { KinWaitsForFolds } from "./KinWaitsFor";
 import { kinWaitingAskView } from "@t3tools/client-runtime/kin/kinWaitingAsk";
 import { KinStandInLine } from "./KinStandInLine";
-import { kinAccessCopy } from "./kinTeammateMark";
+import { kinDeadEndCopy } from "./kinTeammateMark";
 import { useKinInboxShown } from "./useKinAttention";
 import { kinHostKeptTarget, useKinInbox } from "./useKinHost";
 import { useKinOpenAgentChat } from "./useKinOpenChat";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
 
-const STATE_COPY: Record<
-  Exclude<KinInboxScreenState["_tag"], "ready" | "loading" | "error">,
-  { readonly title: string; readonly detail: string }
-> = {
-  offline: {
-    title: KIN_HOST_OFFLINE,
-    detail: "Your chats come back when the connection does.",
-  },
-  noHost: {
-    title: "Kin isn't set up here",
-    detail: "Connect to a server that runs Kin to see your chats.",
-  },
-  unauthorized: {
-    title: KIN_DEVICE_COPY.cantReadChats("browser"),
-    detail: KIN_DEVICE_COPY.pairAgain,
-  },
-  noIdentity: {
-    title: "Kin doesn't know who you are on this server yet",
-    detail: "Ask whoever runs Kin here to add you, then come back.",
-  },
+const OFFLINE_COPY = {
+  title: KIN_HOST_OFFLINE,
+  detail: "Your chats come back when the connection does.",
 };
 
 /** Every Kin chat in one list. It is the sidebar in Kin, and the page itself on a narrow window. */
@@ -143,7 +124,7 @@ export function KinChatList() {
     );
   }
   if (state._tag !== "ready") {
-    const copy = kinAccessCopy(state._tag, STATE_COPY[state._tag]);
+    const copy = state._tag === "offline" ? OFFLINE_COPY : kinDeadEndCopy(state._tag);
     return (
       <Empty size="compact">
         <EmptyHeader>

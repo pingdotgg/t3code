@@ -40,13 +40,12 @@ export function isChunkLoadError(error: unknown): boolean {
   );
 }
 
-// `reload` is replaceable once main loads: Kin carries unsent drafts across it.
-export const chunkLoadState = { reloadScheduled: false, reload: () => window.location.reload() };
+export const chunkLoadState = { reloadScheduled: false };
 
 // Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
 export function handleChunkLoadErrors() {
   window.addEventListener("vite:preloadError", (event) => {
-    if (reloadOnceForChunkLoadError(undefined, () => chunkLoadState.reload())) {
+    if (reloadOnceForChunkLoadError()) {
       chunkLoadState.reloadScheduled = true;
       event.preventDefault();
     }

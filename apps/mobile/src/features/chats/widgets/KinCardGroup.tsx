@@ -177,10 +177,26 @@ const KinTaskRow = memo(function KinTaskRow(props: {
           {task.statusLabel}
         </Text>
       </View>
-      {task.detail === null ? null : (
-        <Text textRole="footnote" numberOfLines={2} className="text-foreground-secondary">
-          {task.detail}
-        </Text>
+      {task.lines.map((line) =>
+        line.role === "detail" ? (
+          <Text
+            key={line.role}
+            textRole="footnote"
+            numberOfLines={2}
+            className="text-foreground-secondary"
+          >
+            {line.text}
+          </Text>
+        ) : (
+          <Text
+            key={line.role}
+            textRole="caption"
+            numberOfLines={4}
+            className="text-foreground-muted"
+          >
+            {line.text}
+          </Text>
+        ),
       )}
       {task.unknownEnvironment ? (
         <Text textRole="footnote" className="text-foreground-muted">

@@ -68,15 +68,26 @@ export const KinTaskCard = memo(function KinTaskCard(props: {
           <View className="h-1 w-1/3 rounded-full bg-primary/60" />
         </View>
       ) : null}
-      {task.detail === null ? null : (
-        <Text textRole="footnote" numberOfLines={4} className="text-foreground-secondary">
-          {task.detail}
-        </Text>
-      )}
-      {task.detailNote === null ? null : (
-        <Text textRole="caption" numberOfLines={4} className="text-foreground-muted">
-          {task.detailNote}
-        </Text>
+      {task.lines.map((line) =>
+        line.role === "detail" ? (
+          <Text
+            key={line.role}
+            textRole="footnote"
+            numberOfLines={4}
+            className="text-foreground-secondary"
+          >
+            {line.text}
+          </Text>
+        ) : (
+          <Text
+            key={line.role}
+            textRole="caption"
+            numberOfLines={4}
+            className="text-foreground-muted"
+          >
+            {line.text}
+          </Text>
+        ),
       )}
       {task.unknownEnvironment ? (
         <Text textRole="footnote" className="text-foreground-muted">

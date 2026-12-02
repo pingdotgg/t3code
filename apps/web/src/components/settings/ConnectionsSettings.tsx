@@ -1855,7 +1855,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       >
         {environmentsView === "map" ? (
           <EnvironmentsMap
-            footerId={searchableSetting("linked-environments").id}
+            {...(kinSettingHidden("linked-environments")
+              ? {}
+              : { footerId: searchableSetting("linked-environments").id })}
             onAddEnvironment={openAddEnvironment}
             renderSavedEnvironment={(environment) =>
               listedEnvironments.some(
@@ -1911,7 +1913,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           }}
         />
       ) : null}
-      {environmentsView === "list"
+      {environmentsView === "list" && !kinSettingHidden("linked-environments")
         ? peerLinkHosts.map((environment, index) => (
             <LinkedEnvironmentsSettings
               key={environment.environmentId}

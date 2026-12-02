@@ -1,4 +1,5 @@
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { KIN_COMPOSER_DRAFT_PREFIX } from "@t3tools/client-runtime/kin/kinDraft";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
 import { msg } from "gt-react-native";
@@ -6,8 +7,6 @@ import { m, type MessageResolver } from "../i18n/messages";
 
 import { parseLegacyNewTaskDraftKey } from "../state/new-task-draft-key";
 import type { DraftComposerAttachment } from "./composerImages";
-
-export const KIN_DRAFT_PREFIX = "kin:";
 
 export interface ComposerAttachmentUploadRequest {
   readonly environmentId: EnvironmentId;
@@ -47,8 +46,8 @@ export function composerDraftEnvironmentId(
     return legacy === null ? null : EnvironmentId.make(legacy.environmentId);
   }
   // A Kin chat's draft: `kin:<environment>:<org>:<chat>`.
-  const key = draftKey.startsWith(KIN_DRAFT_PREFIX)
-    ? draftKey.slice(KIN_DRAFT_PREFIX.length)
+  const key = draftKey.startsWith(KIN_COMPOSER_DRAFT_PREFIX)
+    ? draftKey.slice(KIN_COMPOSER_DRAFT_PREFIX.length)
     : draftKey;
   let match: EnvironmentId | null = null;
   for (const environmentId of environmentIds) {

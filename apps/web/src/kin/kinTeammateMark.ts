@@ -1,4 +1,7 @@
 import { kinAccessEndedCopy } from "@t3tools/client-runtime/kin/kinJoin";
+import { KIN_DEAD_END } from "@t3tools/client-runtime/kin/kinScreenState";
+
+import { m } from "~/i18n/messages";
 
 const KEY = "t3code:kin:teammate";
 
@@ -31,12 +34,9 @@ export function wasKinTeammate() {
 /** Why this browser has no session: they left the team here, or their access ended. */
 export const kinAccessEnded = () => kinAccessEndedCopy("browser", mark() === "left");
 
-/** A screen that can't tell who you are says your access ended, when this was a teammate's. */
-export function kinAccessCopy(
-  tag: string,
-  copy: { readonly title: string; readonly detail: string },
-) {
+/** A chat or the chat list that can't open; a teammate whose session ended reads that instead. */
+export function kinDeadEndCopy(tag: keyof typeof KIN_DEAD_END) {
   return (tag === "noIdentity" || tag === "unauthorized") && wasKinTeammate()
     ? kinAccessEnded()
-    : copy;
+    : { title: m(KIN_DEAD_END[tag].title), detail: m(KIN_DEAD_END[tag].detail) };
 }

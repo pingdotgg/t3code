@@ -18,9 +18,10 @@ import { KinAvatar } from "./KinAvatar";
 import { kinAgentFaceState, kinLiveFaces } from "@t3tools/client-runtime/kin/kinFaces";
 import { useKinDoneFaces, useKinLineSlots } from "@t3tools/client-runtime/kin/react/kinFaceHooks";
 import { kinAgentAvatar } from "@t3tools/client-runtime/kin/kinScreenState";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatWorkingTimer } from "@t3tools/client-runtime/clock";
+import { useMessages } from "gt-react-native";
 import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
-import type { KinMessage, KinPresence } from "@t3tools/contracts";
+import type { EnvironmentId, KinMessage, KinPresence } from "@t3tools/contracts";
 
 import {
   KIN_PRESENCE_TICK_MS,
@@ -61,6 +62,7 @@ export function useKinPresenceNow(active: boolean): number {
  * its height when empty, so a reply landing never shifts the feed.
  */
 export function KinPresenceLines(props: {
+  readonly environmentId: EnvironmentId;
   readonly presence: ReadonlyArray<KinPresence>;
   /** The chat's label hold, shared with the bar's face. */
   readonly held: KinLabelHoldSnapshot;
@@ -112,6 +114,7 @@ export function KinPresenceLines(props: {
         ) : (
           <KinPresenceLine
             key={agentId}
+            environmentId={props.environmentId}
             row={row}
             name={props.agentNames.get(agentId) ?? null}
             showName={props.showName === true}
@@ -132,6 +135,7 @@ export function KinPresenceLines(props: {
 const noStop = () => false;
 
 function KinPresenceLine(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: KinWorkingLine;
   readonly name: string | null;
   readonly showName: boolean;
@@ -190,7 +194,9 @@ function KinPresenceLine(props: {
           </Text>
         </KinBreathing>
       </View>
-      {timerStart === null ? null : <KinWorkingTimer startedAt={timerStart} />}
+      {timerStart === null ? null : (
+        <KinWorkingTimer startedAt={timerStart} environmentId={props.environmentId} />
+      )}
       {stop === "idle" ? null : (
         <Text
           textRole="caption"
@@ -263,9 +269,13 @@ function KinDot(props: { readonly animate: boolean; readonly delayMs: number }) 
   return <Animated.View className="size-1.5 rounded-full bg-primary" style={style} />;
 }
 
-/** T3's working timer, in the presence line's Dynamic Type role. Ticks once a second, no animation. */
-function KinWorkingTimer(props: { readonly startedAt: string }) {
+/** T3's working timer by the host's clock, in the presence line's Dynamic Type role. Ticks once a second. */
+function KinWorkingTimer(props: {
+  readonly startedAt: string;
+  readonly environmentId: EnvironmentId;
+}) {
   const nowMs = useVisibleSecondClock(true);
+  const messages = useMessages();
   return (
     <Text
       textRole="footnote"
@@ -274,26 +284,7 @@ function KinWorkingTimer(props: { readonly startedAt: string }) {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {formatWorkingDuration(props.startedAt, nowMs)}
+      {formatWorkingTimer(props.startedAt, props.environmentId, nowMs, messages)}
     </Text>
   );
-}
-
-function formatWorkingDuration(startedAt: string, nowMs: number): string {
-  const startedAtMs = Date.parse(startedAt);
-  if (!Number.isFinite(startedAtMs) || nowMs <= startedAtMs) {
-    return "0s";
-  }
-
-  const totalSeconds = Math.floor((nowMs - startedAtMs) / 1_000);
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  if (totalSeconds >= 3_600) {
-    return formatDuration(totalSeconds * 1_000);
-  }
-
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = String(totalSeconds % 60).padStart(2, "0");
-  return `${minutes}m ${seconds}s`;
 }

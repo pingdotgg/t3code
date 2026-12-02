@@ -42,6 +42,8 @@ export const KIN_CODING_SETTINGS: ReadonlySet<string> = new Set([
   "/settings/source-control",
   "/settings/worktrees",
   "/settings/archived",
+  // Kin keeps nothing in Labs once linking to other machines is off
+  "/settings/labs",
 ]);
 
 /**
@@ -81,6 +83,9 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "preview-tunnel",
   // Connections: the address outside agents use to reach T3 Code's coding tools
   "mcp-url",
+  // Connections and Labs: linking to other machines, which stays off on Kin
+  "linked-environments",
+  "linked-environments-beta",
   // Maintenance
   "git-fetch-interval",
   // Labs

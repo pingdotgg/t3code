@@ -6,8 +6,6 @@ export const KIN_DEVICE_COPY = {
   leaveTeam: "Leave this team",
   leaveTeamTitle: "Leave this team?",
   pairAgain: "Pair it again with the server that runs Kin.",
-  pairToOpen: "Pair it with the server this chat is on to open it.",
-  cantReadChats: (device: KinDevice) => `This ${device} can't read Kin chats`,
   cantAct: (device: KinDevice, act: "answer" | "confirm") =>
     `This ${device} can't ${act} here. Pair it again with the server that runs Kin.`,
   unknownEnvironment: (device: KinDevice) =>
