@@ -4687,31 +4687,38 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("stops GraphQL reads at the protected reserve until reset", () =>
+  it.effect("stops GraphQL reads at the protected reserve, and reads access over REST", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValue(
+      const graphqlAnswer = output(
+        encodeJson({
+          data: {
+            repository: {
+              mergeCommitAllowed: true,
+              squashMergeAllowed: false,
+              rebaseMergeAllowed: true,
+              autoMergeAllowed: true,
+              viewerPermission: "READ",
+              pullRequest: { viewerCanUpdate: true, viewerDidAuthor: true, headRepository: null },
+            },
+          },
+        }),
+        false,
+        false,
+        graphqlQuota(499),
+      );
+      mockedExecute.mockImplementation((call) =>
         Effect.succeed(
-          output(
-            encodeJson({
-              data: {
-                repository: {
-                  mergeCommitAllowed: true,
-                  squashMergeAllowed: false,
-                  rebaseMergeAllowed: true,
-                  autoMergeAllowed: true,
-                  viewerPermission: "READ",
-                  pullRequest: {
-                    viewerCanUpdate: true,
-                    viewerDidAuthor: true,
-                    headRepository: null,
-                  },
-                },
-              },
-            }),
-            false,
-            false,
-            graphqlQuota(499),
-          ),
+          call.kind === "graphql"
+            ? graphqlAnswer
+            : call.path === "user"
+              ? output(encodeJson({ id: 1, login: "Octo" }))
+              : output(
+                  encodeJson({
+                    user: { login: "octo" },
+                    head: { sha: "abc123", repo: null },
+                    base: { repo: { permissions: { push: false, triage: false } } },
+                  }),
+                ),
         ),
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -4723,14 +4730,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
       } as const;
 
       yield* cli.getViewerAccess(input);
+      const fromRest = yield* cli.getViewerAccess(input);
 
-      const error = yield* Effect.flip(cli.getViewerAccess(input));
-
-      assert.strictEqual(error._tag, "SourceControlRateLimitPausedError");
-      if (error._tag !== "SourceControlRateLimitPausedError") return;
-      assert.strictEqual(error.host, "github.com");
-      assert.strictEqual(error.retryAt, Date.parse("2099-08-13T14:00:00Z"));
-      assert.strictEqual(mockedExecute.mock.calls.length, 1);
+      expect(fromRest).toMatchObject({ canWrite: false, didAuthor: true, canUpdate: true });
+      expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(1);
       yield* TestClock.setTime(Date.parse("2100-01-01T00:00:00Z"));
     }),
   );

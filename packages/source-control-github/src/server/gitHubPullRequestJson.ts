@@ -1831,6 +1831,67 @@ export function toViewerPermissions(
   };
 }
 
+const RestRepositorySchema = Schema.Struct({
+  permissions: Schema.optional(
+    Schema.Struct({
+      admin: Schema.optional(Schema.Boolean),
+      maintain: Schema.optional(Schema.Boolean),
+      push: Schema.optional(Schema.Boolean),
+      triage: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  allow_merge_commit: Schema.optional(Schema.Boolean),
+  allow_squash_merge: Schema.optional(Schema.Boolean),
+  allow_rebase_merge: Schema.optional(Schema.Boolean),
+  allow_auto_merge: Schema.optional(Schema.Boolean),
+});
+
+const RestPullRequestSchema = Schema.Struct({
+  user: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+  head: Schema.Struct({ sha: Schema.String, repo: Schema.NullOr(RestRepositorySchema) }),
+  base: Schema.Struct({ repo: RestRepositorySchema }),
+});
+export type GitHubRestPullRequest = typeof RestPullRequestSchema.Type;
+export const decodeRestPullRequest = decodeJsonResult(RestPullRequestSchema);
+
+/** REST names GraphQL's `viewerPermission` as flags; absent flags are unknown, as GraphQL null is. */
+function restViewerPermission(
+  repository: typeof RestRepositorySchema.Type | null,
+): string | null | undefined {
+  if (repository === null) return undefined;
+  const permissions = repository.permissions;
+  if (permissions === undefined) return null;
+  if (permissions.admin === true) return "ADMIN";
+  if (permissions.maintain === true) return "MAINTAIN";
+  if (permissions.push === true) return "WRITE";
+  if (permissions.triage === true) return "TRIAGE";
+  return "READ";
+}
+
+/** What `ViewerPermissions` answers, read from REST while the GraphQL quota is spent. */
+export function toRestViewerPermissions(
+  pullRequest: GitHubRestPullRequest,
+  viewer: string,
+): GitHubViewerAccess & GitHubRepositoryAccess {
+  const base = pullRequest.base.repo;
+  const permission = restViewerPermission(base);
+  const canWrite = toCanWrite(permission);
+  const didAuthor = pullRequest.user?.login.toLowerCase() === viewer.toLowerCase();
+  return {
+    mergeCapabilities: {
+      merge: base.allow_merge_commit !== false,
+      squash: base.allow_squash_merge !== false,
+      rebase: base.allow_rebase_merge !== false,
+    },
+    autoMergeAllowed: base.allow_auto_merge === true,
+    canWrite,
+    canDeleteBranch: toCanWrite(restViewerPermission(pullRequest.head.repo)),
+    canTriage: toCanTriage(permission),
+    canUpdate: canWrite || didAuthor,
+    didAuthor,
+  };
+}
+
 export interface GitHubPullRequestFilesPatch {
   readonly patch: string;
   readonly truncated: boolean;

@@ -1819,6 +1819,41 @@ it.effect(
     }),
 );
 
+it.effect(
+  "checks expectedHeadSha against the provider's head read instead of the full detail",
+  () =>
+    Effect.gen(function* () {
+      const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+      const reviewed: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () => Effect.die("the head read must answer"),
+            getChangeRequestHead: () => Effect.succeed(head),
+            submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const approval = {
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        verdict: "approve" as const,
+        body: "",
+        comments: [],
+      };
+      const moved = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(moved.message, head);
+      yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
+      assert.deepStrictEqual(reviewed, [head]);
+    }),
+);
+
 it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
   Effect.gen(function* () {
     const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";

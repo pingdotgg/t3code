@@ -473,6 +473,11 @@ export interface PullRequestProviderApi {
     PullRequestProviderError
   >;
 
+  /** The head commit alone, where the host reads it cheaper than `getChangeRequest`. */
+  readonly getChangeRequestHead?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<string, PullRequestProviderError>;
+
   readonly getChangeRequestSummary?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestSummary, PullRequestProviderError>;

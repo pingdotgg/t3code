@@ -673,6 +673,9 @@ export const make = Effect.gen(function* () {
     getReviewThreadComments: (input) =>
       cli.getReviewThreadComments(input).pipe(Effect.mapError(fail("getReviewThreadComments"))),
 
+    getChangeRequestHead: (input) =>
+      cli.getPullRequestHead(input).pipe(Effect.mapError(fail("getChangeRequestHead"))),
+
     getViewerPermissions: (input) => {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })

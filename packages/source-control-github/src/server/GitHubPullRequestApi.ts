@@ -108,6 +108,8 @@ import {
   toReviewThreadPage,
   toStackMembership,
   toViewerPermissions,
+  decodeRestPullRequest,
+  toRestViewerPermissions,
   decodePullRequestFilesJson,
   decodePullRequestStacksJson,
   buildLabelRequest,
@@ -700,6 +702,13 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
       readonly allowReserve?: boolean | undefined;
     }) => Effect.Effect<GitHubViewerAccess & GitHubRepositoryAccess, GitHubPullRequestApiError>;
+
+    readonly getPullRequestHead: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<string, GitHubPullRequestApiError>;
 
     readonly listReviewerCandidates: (input: {
       readonly cwd: string;
@@ -1972,6 +1981,33 @@ export const make = Effect.gen(function* () {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(FILES_VIEWED_PER_REQUEST));
 
+  const readRestPullRequest = (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly host: string;
+    readonly number: number;
+    readonly operation: string;
+  }) => {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    return restRead({
+      ...input,
+      path: `repos/${owner}/${name}/pulls/${input.number}`,
+      decode: decodeRestPullRequest,
+    });
+  };
+  const restViewerAccess = (input: {
+    readonly cwd: string;
+    readonly repository: string;
+    readonly host: string;
+    readonly number: number;
+  }) =>
+    Effect.all([
+      readRestPullRequest({ ...input, operation: "getViewerAccess" }),
+      getRoutingIdentity(input),
+    ]).pipe(
+      Effect.map(([pullRequest, { viewer }]) => toRestViewerPermissions(pullRequest, viewer)),
+    );
+
   return GitHubPullRequestApi.of({
     withVerifiedCredential,
     revalidateChecks,
@@ -2564,13 +2600,22 @@ export const make = Effect.gen(function* () {
     getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
       const operation = "getViewerAccess";
-      return client
-        .ViewerPermissions({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toViewerPermissions),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      return client.ViewerPermissions({ owner, name, number: input.number }).pipe(
+        graphql({ ...input, operation }),
+        Effect.map(toViewerPermissions),
+        Effect.flatMap(found({ ...input, operation })),
+        // Reviews and comments are REST writes; a spent GraphQL quota must not gate them.
+        Effect.catchTags({
+          GitHubApiRateLimitError: () => restViewerAccess(input),
+          SourceControlRateLimitPausedError: () => restViewerAccess(input),
+        }),
+      );
+    }),
+
+    getPullRequestHead: Effect.fn("GitHubPullRequestApi.getPullRequestHead")(function (input) {
+      return readRestPullRequest({ ...input, operation: "getPullRequestHead" }).pipe(
+        Effect.map((pullRequest) => pullRequest.head.sha),
+      );
     }),
 
     listReviewerCandidates: Effect.fn("GitHubPullRequestApi.listReviewerCandidates")(
