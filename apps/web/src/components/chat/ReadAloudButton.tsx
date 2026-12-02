@@ -29,10 +29,10 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
   const reading = action !== "read";
   const label =
     action === "stop" || action === "cancel"
-      ? gt("Stop reading")
+      ? gt`Stop reading`
       : action === "resume"
-        ? gt("Resume reading")
-        : gt("Read aloud");
+        ? gt`Resume reading`
+        : gt`Read aloud`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -46,7 +46,7 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
             aria-pressed={reading}
             onClick={async () => {
               await readAloudController.toggle(id, text, settings);
-              toastReadAloudError(id, gt("Could not read aloud"));
+              toastReadAloudError(id, gt`Could not read aloud`);
             }}
           >
             <Volume2Icon className="size-3" />
@@ -55,7 +55,7 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
       />
       <TooltipPopup>
         {action === "cancel"
-          ? gt("Cancel speech generation")
+          ? gt`Cancel speech generation`
           : state.id === id && state.error
             ? state.error
             : label}

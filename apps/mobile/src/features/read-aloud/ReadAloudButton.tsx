@@ -48,12 +48,12 @@ export function ReadAloudButton({
   const reading = action !== "read";
   const label =
     action === "cancel"
-      ? gt("Cancel speech generation")
+      ? gt`Cancel speech generation`
       : action === "stop"
-        ? gt("Stop reading")
+        ? gt`Stop reading`
         : action === "resume"
-          ? gt("Resume reading")
-          : gt("Read aloud");
+          ? gt`Resume reading`
+          : gt`Read aloud`;
   return (
     <Pressable
       accessibilityRole="button"
@@ -63,7 +63,7 @@ export function ReadAloudButton({
       style={{ width: buttonSize, height: buttonSize }}
       onPress={async () => {
         await readAloudController.toggle(id, text, settings);
-        alertReadAloudError(id, gt("Could not read aloud"));
+        alertReadAloudError(id, gt`Could not read aloud`);
       }}
     >
       {/* The same speaker as web; the player above the composer shows what is being read. */}

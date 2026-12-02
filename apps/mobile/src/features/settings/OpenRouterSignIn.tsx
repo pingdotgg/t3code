@@ -42,7 +42,7 @@ export function OpenRouterSignIn({
     const opened =
       signIn !== null && (await tryOpenExternalUrl(signIn.authorizationUrl, "provider-auth"));
     if (!signIn || !opened) {
-      setError(gt("Couldn’t start signing in with OpenRouter. Try again."));
+      setError(gt`Couldn’t start signing in with OpenRouter. Try again.`);
       setPhase({ kind: "idle" });
       return;
     }
@@ -62,10 +62,10 @@ export function OpenRouterSignIn({
           if (status === "pending") return;
           setError(
             status === "rejected"
-              ? gt("OpenRouter didn’t accept this sign-in. Sign in again.")
+              ? gt`OpenRouter didn’t accept this sign-in. Sign in again.`
               : status === "unavailable"
-                ? gt("Couldn’t reach OpenRouter. Try again.")
-                : gt("This OpenRouter sign-in expired. Sign in again."),
+                ? gt`Couldn’t reach OpenRouter. Try again.`
+                : gt`This OpenRouter sign-in expired. Sign in again.`,
           );
           setPhase({ kind: "idle" });
         },
@@ -86,7 +86,7 @@ export function OpenRouterSignIn({
       setError(
         cause instanceof Error && cause.message
           ? cause.message
-          : gt("OpenRouter didn’t accept this code. Sign in again."),
+          : gt`OpenRouter didn’t accept this code. Sign in again.`,
       );
     }
   };
@@ -96,8 +96,8 @@ export function OpenRouterSignIn({
       {phase.kind === "code" ? (
         <>
           <TextInput
-            accessibilityLabel={gt("Code from OpenRouter")}
-            placeholder={gt("Code from OpenRouter")}
+            accessibilityLabel={gt`Code from OpenRouter`}
+            placeholder={gt`Code from OpenRouter`}
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
@@ -106,7 +106,7 @@ export function OpenRouterSignIn({
             onChangeText={setCode}
           />
           <Button
-            label={gt("Finish")}
+            label={gt`Finish`}
             size="compact"
             disabled={!code.trim()}
             onPress={() => void finish(phase.state)}
@@ -114,7 +114,7 @@ export function OpenRouterSignIn({
         </>
       ) : (
         <Button
-          label={phase.kind === "waiting" ? gt("Sign in again") : gt("Sign in with OpenRouter")}
+          label={phase.kind === "waiting" ? gt`Sign in again` : gt`Sign in with OpenRouter`}
           tone="contrast"
           size="compact"
           leading={<ProviderIcon provider="openrouter" size={16} />}
@@ -124,7 +124,7 @@ export function OpenRouterSignIn({
       )}
       {phase.kind === "waiting" && (
         <Text textRole="footnote" className="text-foreground-muted">
-          {gt("Finish signing in on OpenRouter, then come back here.")}
+          {gt`Finish signing in on OpenRouter, then come back here.`}
         </Text>
       )}
       {error ? (
@@ -136,7 +136,7 @@ export function OpenRouterSignIn({
       <View className="flex-row items-center gap-3">
         <View className="h-px flex-1 bg-border-subtle" />
         <Text textRole="footnote" className="text-foreground-muted">
-          {gt("or paste an API key")}
+          {gt`or paste an API key`}
         </Text>
         <View className="h-px flex-1 bg-border-subtle" />
       </View>

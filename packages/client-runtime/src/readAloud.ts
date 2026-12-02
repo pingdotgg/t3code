@@ -32,8 +32,7 @@ import {
   type SpeakMath,
 } from "@t3tools/shared/read-aloud";
 import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 const WARM_INTERVAL_MS = 4 * 60_000;
 
@@ -369,7 +368,7 @@ export function createReadAloudController(
     signal: AbortSignal,
     from?: number,
   ) => Promise<SpeechPlayback>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
   prepareMath: (markdown: string) => SpeakMath | undefined | Promise<SpeakMath | undefined> = () =>
     undefined,

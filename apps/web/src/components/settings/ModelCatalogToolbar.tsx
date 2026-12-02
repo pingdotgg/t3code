@@ -1,3 +1,4 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
@@ -52,7 +53,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
   );
   const languagesLabel =
     selectedLanguages.length === 0
-      ? gt("All languages")
+      ? gt`All languages`
       : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
   return (
     <div className="mt-3 flex min-w-0 gap-2">
@@ -65,7 +66,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
           type="text"
           role="searchbox"
           aria-label={props.searchLabel}
-          placeholder={gt("Search models")}
+          placeholder={gt`Search models`}
           value={search}
           onChange={(e) => onSearch(e.target.value)}
           onKeyDown={(event) => {
@@ -80,65 +81,72 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
           }}
         />
       </InputGroup>
-      <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
-        <MenuTrigger
-          render={<Button variant="outline" className="max-w-56" />}
-          aria-label={gt("Filter by language: {languagesLabel}", { languagesLabel })}
-        >
-          <LanguagesIcon />
-          <span className="hidden truncate @min-[34rem]/voice-models:inline">{languagesLabel}</span>
-        </MenuTrigger>
-        <MenuPopup align="end">
-          <MenuSearchInput
-            autoFocus
-            aria-label={gt("Search languages", { $context: "spoken languages" })}
-            placeholder={gt("Search languages", { $context: "spoken languages" })}
-            value={languageSearch}
-            onChange={(e) => setLanguageSearch(e.target.value)}
-          />
-          <div
-            role="group"
-            aria-label={gt("Browse models by language")}
-            className="max-h-72 overflow-y-auto"
+      <MenuPrimitive.FilterProvider filter={null}>
+        <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
+          <MenuTrigger
+            render={<Button variant="outline" className="max-w-56" />}
+            aria-label={gt`Filter by language: ${{ languagesLabel }}`}
           >
-            {needle ? null : (
-              <MenuCheckboxItem
-                checked={selectedLanguages.length === 0}
-                onCheckedChange={() => props.onSelectLanguages([])}
+            <LanguagesIcon />
+            <span className="hidden truncate @min-[34rem]/voice-models:inline">
+              {languagesLabel}
+            </span>
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuSearchInput
+              autoFocus
+              render={<MenuPrimitive.Input />}
+              aria-label={gt({ context: "spoken languages" })`Search languages`}
+              placeholder={gt({ context: "spoken languages" })`Search languages`}
+              value={languageSearch}
+              onChange={(e) => setLanguageSearch(e.target.value)}
+            />
+            <MenuPrimitive.List>
+              <div
+                role="group"
+                aria-label={gt`Browse models by language`}
+                className="max-h-72 overflow-y-auto"
               >
-                <T>All languages</T>
-              </MenuCheckboxItem>
-            )}
-            {visibleLanguages.map((code) => (
-              <MenuCheckboxItem
-                key={code}
-                checked={selectedLanguages.includes(code)}
-                onCheckedChange={() =>
-                  props.onSelectLanguages(
-                    selectedLanguages.includes(code)
-                      ? selectedLanguages.filter((language) => language !== code)
-                      : [...selectedLanguages, code],
-                  )
-                }
-              >
-                {languageLabel(code, locale)}
-              </MenuCheckboxItem>
-            ))}
-            {visibleLanguages.length === 0 && (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                <T>No languages match.</T>
-              </p>
-            )}
-          </div>
-        </MenuPopup>
-      </Menu>
+                {needle ? null : (
+                  <MenuCheckboxItem
+                    checked={selectedLanguages.length === 0}
+                    onCheckedChange={() => props.onSelectLanguages([])}
+                  >
+                    <T>All languages</T>
+                  </MenuCheckboxItem>
+                )}
+                {visibleLanguages.map((code) => (
+                  <MenuCheckboxItem
+                    key={code}
+                    checked={selectedLanguages.includes(code)}
+                    onCheckedChange={() =>
+                      props.onSelectLanguages(
+                        selectedLanguages.includes(code)
+                          ? selectedLanguages.filter((language) => language !== code)
+                          : [...selectedLanguages, code],
+                      )
+                    }
+                  >
+                    {languageLabel(code, locale)}
+                  </MenuCheckboxItem>
+                ))}
+                {visibleLanguages.length === 0 && (
+                  <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                    <T>No languages match.</T>
+                  </p>
+                )}
+              </div>
+            </MenuPrimitive.List>
+          </MenuPopup>
+        </Menu>
+      </MenuPrimitive.FilterProvider>
       <Menu>
         <MenuTrigger
           render={<Button variant="outline" />}
           aria-label={
             props.downloadedOnly
-              ? gt("Sort and filter models: {sort}, downloaded only", { sort: sortLabels[sort] })
-              : gt("Sort and filter models: {sort}", { sort: sortLabels[sort] })
+              ? gt`Sort and filter models: ${{ sort: sortLabels[sort] }}, downloaded only`
+              : gt`Sort and filter models: ${{ sort: sortLabels[sort] }}`
           }
         >
           <ArrowDownUpIcon />

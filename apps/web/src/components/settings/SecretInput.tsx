@@ -36,8 +36,8 @@ export function SecretInput({
       props.className,
     ),
     placeholder: configured
-      ? gt("Stored secret, enter a new value to replace")
-      : (placeholder ?? gt("Not set")),
+      ? gt`Stored secret, enter a new value to replace`
+      : (placeholder ?? gt`Not set`),
   };
   if (onCommit) {
     return (

@@ -10,7 +10,7 @@ import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-not
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { m } from "../i18n/messages";
@@ -112,24 +112,24 @@ function NewConnectDeviceToast({
     const [first] = unseen;
     const options = stackedThreadToast({
       type: "warning",
-      title: m(msg("New device signed in to {environmentLabel}", { environmentLabel })),
+      title: m(msg`New device signed in to ${{ environmentLabel }}`),
       description:
         unseen.length === 1 && first
           ? m(
-              msg("{device} connected through {product}. Not you? Review it.", {
-                device: describeConnectDeviceClient(first),
-                product: "T3 Connect",
-              }),
+              msg`${{ device: describeConnectDeviceClient(first) }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
             )
           : m(
-              msg(
-                "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. Not you? Review them.",
-                { count: unseen.length, product: "T3 Connect" },
-              ),
+              msg`${plural(
+                { count: unseen.length },
+                {
+                  one: part`${{ count: unseen.length }} device`,
+                  other: part`${{ count: unseen.length }} devices`,
+                },
+              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
             ),
       timeout: 0,
       actionProps: {
-        children: m(msg("Review", { $context: "verb, opens the device in settings" })),
+        children: m(msg({ context: "verb, opens the device in settings" })`Review`),
         onClick: () => {
           markSeen();
           close();
@@ -239,12 +239,9 @@ function ConnectDeviceRequestToasts({
       };
       const options = stackedThreadToast({
         type: "info",
-        title: m(msg("A device wants to connect to {environmentLabel}", { environmentLabel })),
+        title: m(msg`A device wants to connect to ${{ environmentLabel }}`),
         description: m(
-          msg("{device}. Approve only if it shows code {code}.", {
-            device,
-            code: request.verificationCode,
-          }),
+          msg`${{ device }}. Approve only if it shows code ${{ code: request.verificationCode }}.`,
         ),
         timeout: remainingMs,
         actionProps: {
@@ -277,7 +274,7 @@ function ConnectDeviceRequestToasts({
             {
               id: "review",
               props: {
-                children: m(msg("Review", { $context: "verb, opens the device in settings" })),
+                children: m(msg({ context: "verb, opens the device in settings" })`Review`),
                 onClick: () =>
                   void navigate({ to: "/settings/access", search: { machine: environmentId } }),
               },

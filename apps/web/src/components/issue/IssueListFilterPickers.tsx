@@ -7,7 +7,7 @@ import type {
   ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -84,13 +84,13 @@ export function IssueFiltersMenu(props: {
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
-          label={gt("State", { $context: "issue state filter" })}
+          label={gt({ context: "issue state filter" })`State`}
           value={props.state}
           options={props.stateOptions}
           onChange={props.onState}
         />
         <PullRequestFilterRadioSubmenu
-          label={gt("Involvement")}
+          label={gt`Involvement`}
           value={props.involvement}
           options={props.involvementOptions}
           onChange={props.onInvolvement}
@@ -99,11 +99,11 @@ export function IssueFiltersMenu(props: {
           <MenuSub>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
-              <span className="flex-1">{gt("Projects")}</span>
+              <span className="flex-1">{gt`Projects`}</span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
                 {props.hiddenProjects.size === 0
-                  ? gt("All projects")
-                  : gt("{hidden} hidden", { hidden: props.hiddenProjects.size })}
+                  ? gt`All projects`
+                  : gt`${{ hidden: props.hiddenProjects.size }} hidden`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -125,12 +125,16 @@ export function IssueFiltersMenu(props: {
               </span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
                 {props.labels.length === 0
-                  ? gt("Any", { $context: "no label filter" })
+                  ? gt({ context: "no label filter" })`Any`
                   : props.labels.length === 1
                     ? props.labels[0]
-                    : gt("{count, plural, one {{count} label} other {{count} labels}}", {
-                        count: props.labels.length,
-                      })}
+                    : gt`${plural(
+                        { count: props.labels.length },
+                        {
+                          one: part`${{ count: props.labels.length }} label`,
+                          other: part`${{ count: props.labels.length }} labels`,
+                        },
+                      )}`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -146,7 +150,7 @@ export function IssueFiltersMenu(props: {
                 <T>Assignee</T>
               </span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-                {props.assignee ?? gt("Anyone", { $context: "no assignee filter" })}
+                {props.assignee ?? gt({ context: "no assignee filter" })`Anyone`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -180,8 +184,8 @@ function ProjectChoices(props: {
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt("Search projects")}
-          aria-label={gt("Search projects")}
+          placeholder={gt`Search projects`}
+          aria-label={gt`Search projects`}
         />
       ) : null}
       <MenuCheckboxItem
@@ -194,11 +198,11 @@ function ProjectChoices(props: {
       >
         <span className="flex min-w-0 items-center gap-2">
           <LayersIcon aria-hidden className="size-3.5" />
-          <span className="min-w-0 flex-1 truncate">{gt("Show all")}</span>
+          <span className="min-w-0 flex-1 truncate">{gt`Show all`}</span>
         </span>
       </MenuCheckboxItem>
       <MenuSeparator />
-      {visible.length === 0 ? <MenuItem disabled>{gt("No matching projects.")}</MenuItem> : null}
+      {visible.length === 0 ? <MenuItem disabled>{gt`No matching projects.`}</MenuItem> : null}
       {visible.map((project) => {
         const key = pullRequestProjectKey(project);
         return (
@@ -240,8 +244,8 @@ function LabelChoices(props: {
         busy={known.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search labels")}
-        aria-label={gt("Search labels")}
+        placeholder={gt`Search labels`}
+        aria-label={gt`Search labels`}
       />
       <MenuPrimitive.List>
         {visible.length === 0 && !known.isPending ? (
@@ -301,8 +305,8 @@ function AssigneeChoices(props: {
         busy={known.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder={gt("Search people")}
-        aria-label={gt("Search people")}
+        placeholder={gt`Search people`}
+        aria-label={gt`Search people`}
       />
       <MenuPrimitive.List>
         <MenuRadioGroup

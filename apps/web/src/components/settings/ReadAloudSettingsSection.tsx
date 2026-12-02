@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { T, useGT, useLocale, Var } from "gt-react";
+import { plural, part, T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -101,8 +101,8 @@ function LocalSpeechModel({
   const install = model.install;
   const downloading = install?.state === "downloading" || install?.state === "verifying";
   const removeLabel = install?.linkedFrom
-    ? gt("Stop using your {name} file; the file stays on disk", { name: model.name })
-    : gt("Delete {name}", { name: model.name });
+    ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
+    : gt`Delete ${{ name: model.name }}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !requesting) || refreshing) return;
@@ -127,8 +127,8 @@ function LocalSpeechModel({
     } catch {
       setError(
         action === "download"
-          ? gt("Could not download the model. Check the environment’s connection and disk space.")
-          : gt("Could not change the model. Try again."),
+          ? gt`Could not download the model. Check the environment’s connection and disk space.`
+          : gt`Could not change the model. Try again.`,
       );
     }
     setRequesting(false);
@@ -147,7 +147,7 @@ function LocalSpeechModel({
             {recommended && (
               <Badge variant="outline">
                 <StarIcon className="mr-1 size-3" />
-                {gt("Recommended")}
+                {gt`Recommended`}
               </Badge>
             )}
           </div>
@@ -159,9 +159,7 @@ function LocalSpeechModel({
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
             {languages.length > 1 ? (
               <span>
-                {gt("{count, plural, one {{count} language} other {{count} languages}}", {
-                  count: languages.length,
-                })}
+                {gt`${plural({ count: languages.length }, { one: part`${{ count: languages.length }} language`, other: part`${{ count: languages.length }} languages` })}`}
               </span>
             ) : languages[0] ? (
               <span>{languageLabel(languages[0], locale)}</span>
@@ -179,7 +177,7 @@ function LocalSpeechModel({
             <div className="mt-2">
               <div
                 role="progressbar"
-                aria-label={gt("{name} download progress", { name: model.name })}
+                aria-label={gt`${{ name: model.name }} download progress`}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(progress)}
@@ -192,8 +190,8 @@ function LocalSpeechModel({
               </div>
               <p className="mt-1 text-2xs text-muted-foreground">
                 {install.state === "verifying"
-                  ? gt("Verifying download…")
-                  : gt("{percent}% downloaded", { percent: Math.round(progress) })}
+                  ? gt`Verifying download…`
+                  : gt`${{ percent: Math.round(progress) }}% downloaded`}
               </p>
             </div>
           )}
@@ -208,7 +206,7 @@ function LocalSpeechModel({
             <Button
               size="icon-sm"
               variant="outline"
-              aria-label={gt("Cancel {name} download", { name: model.name })}
+              aria-label={gt`Cancel ${{ name: model.name }} download`}
               disabled={!canManage}
               onClick={() => void run("cancel")}
             >
@@ -294,8 +292,8 @@ function WordTimingRow({
     } catch {
       setError(
         action === "download"
-          ? gt("Could not download the model. Check the environment’s connection and disk space.")
-          : gt("Could not change the model. Try again."),
+          ? gt`Could not download the model. Check the environment’s connection and disk space.`
+          : gt`Could not change the model. Try again.`,
       );
     }
     setRequesting(false);
@@ -307,7 +305,7 @@ function WordTimingRow({
       : Math.min(100, (install.downloaded / install.size) * 100);
   return (
     <SettingsRow
-      title={gt("Word timing")}
+      title={gt`Word timing`}
       description={
         error ? (
           <span role="alert" className="text-destructive">
@@ -315,14 +313,12 @@ function WordTimingRow({
           </span>
         ) : downloading ? (
           install.state === "verifying" ? (
-            gt("Verifying download…")
+            gt`Verifying download…`
           ) : (
-            gt("{percent}% downloaded", { percent: Math.round(progress) })
+            gt`${{ percent: Math.round(progress) }}% downloaded`
           )
         ) : (
-          gt(
-            "Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.",
-          )
+          gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`
         )
       }
       control={
@@ -330,7 +326,7 @@ function WordTimingRow({
           <Button
             size="icon-sm"
             variant="outline"
-            aria-label={gt("Cancel word timing download")}
+            aria-label={gt`Cancel word timing download`}
             disabled={!canManage}
             onClick={() => void run("cancel")}
           >
@@ -343,11 +339,11 @@ function WordTimingRow({
                 size="icon-sm"
                 variant="outline"
                 disabled={!canManage || requesting}
-                aria-label={gt("Delete the word timing model")}
+                aria-label={gt`Delete the word timing model`}
                 onClick={() => void run("remove")}
               />
             }
-            label={gt("Delete the word timing model")}
+            label={gt`Delete the word timing model`}
           >
             <Trash2Icon />
           </SharedTooltipTrigger>
@@ -359,7 +355,7 @@ function WordTimingRow({
             onClick={() => void run("download")}
           >
             <DownloadIcon />
-            {gt("Download {size}", { size: formatSize(install.size) })}
+            {gt`Download ${{ size: formatSize(install.size) }}`}
           </Button>
         )
       }
@@ -392,7 +388,7 @@ function LocalSpeechModelLink({
         void runEnvironmentSpeech(linkSpeechSynthesisModels(prepared, path))
           .then(
             () => setPath(""),
-            () => setError(gt("No speech model file was found at that path.")),
+            () => setError(gt`No speech model file was found at that path.`),
           )
           .finally(() => {
             setLinking(false);
@@ -403,8 +399,8 @@ function LocalSpeechModelLink({
       <div className="w-full min-w-0 flex-1">
         <Input
           size="compact"
-          aria-label={gt("Path to a model file or folder already on this environment")}
-          placeholder={gt("Already downloaded elsewhere? Paste the model file or folder path")}
+          aria-label={gt`Path to a model file or folder already on this environment`}
+          placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
@@ -475,19 +471,17 @@ function LocalSpeechModelBrowser({
   const selected = models.find((entry) => entry.id === selectedModel);
   const rendered = selected && !shown.includes(selected) ? [selected, ...shown] : shown;
   const sortLabels: Record<LocalModelSort, string> = {
-    recommended: gt("Recommended"),
-    size: gt("Smallest"),
+    recommended: gt`Recommended`,
+    size: gt`Smallest`,
   };
   return (
     <SettingsRow
-      title={gt("Models")}
-      description={gt(
-        "Downloaded once to the selected environment, which reads replies without the text leaving it.",
-      )}
+      title={gt`Models`}
+      description={gt`Downloaded once to the selected environment, which reads replies without the text leaving it.`}
       className="@container/voice-models"
     >
       <ModelCatalogToolbar
-        searchLabel={gt("Search speech models")}
+        searchLabel={gt`Search speech models`}
         search={search}
         onSearch={setSearch}
         languages={orderSpeechLanguages(spoken, preferred, locale)}
@@ -502,7 +496,7 @@ function LocalSpeechModelBrowser({
       <div
         className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
         role="region"
-        aria-label={gt("Read-aloud models")}
+        aria-label={gt`Read-aloud models`}
         tabIndex={0}
       >
         {shown.length === 0 && (
@@ -560,9 +554,7 @@ export function ReadAloudSettingsSection() {
   const error =
     catalogState.key === catalogKey && catalogState.version === catalogVersion
       ? catalogState.failed
-        ? gt(
-            "Could not load speech models. Check the selected environment and provider configuration.",
-          )
+        ? gt`Could not load speech models. Check the selected environment and provider configuration.`
         : catalog.error || ""
       : "";
   const model = settings.model || catalog.defaultModel;
@@ -646,28 +638,21 @@ export function ReadAloudSettingsSection() {
     (entry) => entry.environmentId === settings.environmentId,
   );
   return (
-    <SettingsSection id="read-aloud-section" title={gt("Read aloud")}>
+    <SettingsSection id="read-aloud-section" title={gt`Read aloud`}>
       <SettingsSearchTarget id="read-aloud">
         <SettingsRow
-          title={gt("Speech provider")}
+          title={gt`Speech provider`}
           description={
             keyMissing && cloudProvider ? (
               <span className="text-destructive">
                 {selectedEnvironment
-                  ? gt("{environment} has no {company} API key. Add one with the key button.", {
-                      environment: selectedEnvironment.label,
-                      company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider],
-                    })
-                  : gt("This environment has no {company} API key. Add one with the key button.", {
-                      company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider],
-                    })}
+                  ? gt`${{ environment: selectedEnvironment.label }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`
+                  : gt`This environment has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} API key. Add one with the key button.`}
               </span>
             ) : remote && error ? (
               <span className="text-destructive">{error}</span>
             ) : (
-              gt(
-                "Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.",
-              )
+              gt`Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.`
             )
           }
           control={
@@ -701,7 +686,7 @@ export function ReadAloudSettingsSection() {
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Read-aloud provider")}
+                  aria-label={gt`Read-aloud provider`}
                   className="w-auto min-w-0 max-w-72"
                 >
                   <SelectValue>
@@ -713,22 +698,20 @@ export function ReadAloudSettingsSection() {
                       )}
                       <span className="truncate">
                         {settings.provider === "local" ? (
-                          (selectedEnvironment?.label ?? gt("Chosen environment (unavailable)"))
+                          (selectedEnvironment?.label ?? gt`Chosen environment (unavailable)`)
                         ) : remote ? (
                           // The environment is muted, as in the transcription picker.
                           <T>
                             <Var>{READ_ALOUD_LABELS[settings.provider]}</Var>{" "}
                             <span className="text-muted-foreground">
                               via{" "}
-                              <Var>
-                                {selectedEnvironment?.label ?? gt("unavailable environment")}
-                              </Var>
+                              <Var>{selectedEnvironment?.label ?? gt`unavailable environment`}</Var>
                             </span>
                           </T>
                         ) : settings.provider === "system" ? (
-                          gt("System voices")
+                          gt`System voices`
                         ) : (
-                          gt("Off", { $context: "read aloud disabled" })
+                          gt({ context: "read aloud disabled" })`Off`
                         )}
                       </span>
                     </span>
@@ -738,7 +721,7 @@ export function ReadAloudSettingsSection() {
                   <SelectItem value="off">
                     <span className="flex items-center gap-2">
                       <SpeechProviderIcon provider="off" />
-                      {gt("Off", { $context: "read aloud disabled" })}
+                      {gt({ context: "read aloud disabled" })`Off`}
                     </span>
                   </SelectItem>
                   <SelectGroup>
@@ -748,7 +731,7 @@ export function ReadAloudSettingsSection() {
                     <SelectItem value="system">
                       <span className="flex items-center gap-2">
                         <SpeechProviderIcon provider="system" />
-                        {gt("System voices")}
+                        {gt`System voices`}
                       </span>
                     </SelectItem>
                   </SelectGroup>
@@ -781,10 +764,7 @@ export function ReadAloudSettingsSection() {
                         <SelectItem
                           key={provider}
                           value={`${provider}:${environment.environmentId}`}
-                          aria-label={gt("{provider} via {environment}", {
-                            provider: READ_ALOUD_LABELS[provider],
-                            environment: environment.label,
-                          })}
+                          aria-label={gt`${{ provider: READ_ALOUD_LABELS[provider] }} via ${{ environment: environment.label }}`}
                         >
                           <span className="flex items-center gap-2">
                             <SpeechProviderIcon provider={provider} />
@@ -795,7 +775,7 @@ export function ReadAloudSettingsSection() {
                     </SelectGroup>
                   ))}
                   {remote && !selectedEnvironment && (
-                    <SelectItem value={source}>{gt("Chosen environment (unavailable)")}</SelectItem>
+                    <SelectItem value={source}>{gt`Chosen environment (unavailable)`}</SelectItem>
                   )}
                 </SelectPopup>
               </Select>
@@ -807,7 +787,7 @@ export function ReadAloudSettingsSection() {
                         size="icon-sm"
                         type="button"
                         variant="ghost"
-                        aria-label={gt("Manage read-aloud key")}
+                        aria-label={gt`Manage read-aloud key`}
                         onClick={() =>
                           setPendingCloud({
                             provider: cloudProvider,
@@ -865,10 +845,8 @@ export function ReadAloudSettingsSection() {
           )}
           {cloudProvider && catalog.supportsModelSelection && catalog.models.length > 0 && (
             <SettingsRow
-              title={gt("Model", { $context: "text-to-speech model setting" })}
-              description={gt("The {company} model that reads replies aloud.", {
-                company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider],
-              })}
+              title={gt({ context: "text-to-speech model setting" })`Model`}
+              description={gt`The ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} model that reads replies aloud.`}
               control={
                 <div className="w-64 max-w-full">
                   <CatalogCombobox
@@ -877,8 +855,8 @@ export function ReadAloudSettingsSection() {
                     onChange={(next) => {
                       if (next && next !== model) change({ model: next, voice: "" });
                     }}
-                    label={gt("Read-aloud model")}
-                    placeholder={gt("Search speech models")}
+                    label={gt`Read-aloud model`}
+                    placeholder={gt`Search speech models`}
                     empty={<T>No speech model matches.</T>}
                   />
                 </div>
@@ -888,29 +866,29 @@ export function ReadAloudSettingsSection() {
           {(settings.provider === "system" ||
             (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
             <SettingsRow
-              title={gt("Voice", { $context: "the speaker voice used to read text aloud" })}
-              description={gt("An empty value uses the provider’s default voice.")}
+              title={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
+              description={gt`An empty value uses the provider’s default voice.`}
               control={
                 <div className="w-64 max-w-full">
                   {voices.length ? (
                     <CatalogCombobox
                       items={[
-                        { id: "", name: gt("Default", { $context: "default voice" }) },
+                        { id: "", name: gt({ context: "default voice" })`Default` },
                         ...voices,
                       ]}
                       value={settings.voice}
                       onChange={(voice) => {
                         if (voice !== settings.voice) change({ voice });
                       }}
-                      label={gt("Read-aloud voice")}
-                      placeholder={gt("Search voices")}
+                      label={gt`Read-aloud voice`}
+                      placeholder={gt`Search voices`}
                       empty={<T>No voice matches.</T>}
                       showIds={false}
                     />
                   ) : (
                     <Input
-                      aria-label={gt("Read-aloud voice")}
-                      placeholder={gt("Default voice")}
+                      aria-label={gt`Read-aloud voice`}
+                      placeholder={gt`Default voice`}
                       value={settings.voice}
                       onChange={(event) => change({ voice: event.target.value })}
                     />
@@ -920,8 +898,8 @@ export function ReadAloudSettingsSection() {
             />
           )}
           <SettingsRow
-            title={gt("Speed")}
-            description={gt("Playback speed.")}
+            title={gt`Speed`}
+            description={gt`Playback speed.`}
             control={
               <Select
                 value={String(settings.speed)}
@@ -929,7 +907,7 @@ export function ReadAloudSettingsSection() {
                   if (value) change({ speed: Number(value) });
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Read-aloud speed")}>
+                <SelectTrigger size="sm" aria-label={gt`Read-aloud speed`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -951,24 +929,22 @@ export function ReadAloudSettingsSection() {
             />
           )}
           <SettingsRow
-            title={gt("Skip code blocks")}
-            description={gt(
-              "Read the prose and inline identifiers without narrating fenced code blocks.",
-            )}
+            title={gt`Skip code blocks`}
+            description={gt`Read the prose and inline identifiers without narrating fenced code blocks.`}
             control={
               <Switch
-                aria-label={gt("Skip code blocks when reading")}
+                aria-label={gt`Skip code blocks when reading`}
                 checked={settings.skipCodeBlocks}
                 onCheckedChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
               />
             }
           />
           <SettingsRow
-            title={gt("Preview", { $context: "noun, a sample of the voice" })}
+            title={gt({ context: "noun, a sample of the voice" })`Preview`}
             description={
               state.id === "read-aloud-preview" && state.error
                 ? state.error
-                : gt("Play a short sample using the selected speech provider.")
+                : gt`Play a short sample using the selected speech provider.`
             }
             control={
               <Button
@@ -979,14 +955,14 @@ export function ReadAloudSettingsSection() {
                     ? readAloudController.stop()
                     : void readAloudController.start(
                         "read-aloud-preview",
-                        gt("This is T3 Code. Your agent’s response is ready to read aloud."),
+                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
                         settings,
                       )
                 }
               >
                 {state.id === "read-aloud-preview" && state.status !== "error"
-                  ? gt("Stop preview")
-                  : gt("Play preview")}
+                  ? gt`Stop preview`
+                  : gt`Play preview`}
               </Button>
             }
           />

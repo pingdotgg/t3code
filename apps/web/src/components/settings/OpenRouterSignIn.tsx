@@ -46,7 +46,7 @@ export function OpenRouterSignIn({
       await ensureLocalApi().shell.openExternal(signIn.authorizationUrl);
       setPhase({ kind: signIn.pasteCode ? "code" : "waiting", state: signIn.state });
     } catch {
-      setError(gt("Couldn’t start signing in with OpenRouter. Try again."));
+      setError(gt`Couldn’t start signing in with OpenRouter. Try again.`);
       setPhase({ kind: "idle" });
     }
   };
@@ -67,10 +67,10 @@ export function OpenRouterSignIn({
           if (status === "pending") return;
           setError(
             status === "rejected"
-              ? gt("OpenRouter didn’t accept this sign-in. Sign in again.")
+              ? gt`OpenRouter didn’t accept this sign-in. Sign in again.`
               : status === "unavailable"
-                ? gt("Couldn’t reach OpenRouter. Try again.")
-                : gt("This OpenRouter sign-in expired. Sign in again."),
+                ? gt`Couldn’t reach OpenRouter. Try again.`
+                : gt`This OpenRouter sign-in expired. Sign in again.`,
           );
           setPhase({ kind: "idle" });
         },
@@ -97,7 +97,7 @@ export function OpenRouterSignIn({
       setError(
         cause instanceof Error && cause.message
           ? cause.message
-          : gt("OpenRouter didn’t accept this code. Sign in again."),
+          : gt`OpenRouter didn’t accept this code. Sign in again.`,
       );
     }
   };
@@ -111,7 +111,7 @@ export function OpenRouterSignIn({
           if (code.trim()) void finish(phase.state);
         }}
       >
-        <Label htmlFor={codeId}>{gt("Code from OpenRouter")}</Label>
+        <Label htmlFor={codeId}>{gt`Code from OpenRouter`}</Label>
         <div className="flex gap-2">
           <Input
             id={codeId}
@@ -123,7 +123,7 @@ export function OpenRouterSignIn({
             onChange={(event) => setCode(event.target.value)}
           />
           <Button type="submit" variant="outline" disabled={disabled || !code.trim()}>
-            {gt("Finish")}
+            {gt`Finish`}
           </Button>
         </div>
         {error && (
@@ -145,11 +145,11 @@ export function OpenRouterSignIn({
           onClick={() => void start()}
         >
           <OpenRouterIcon aria-hidden />
-          {phase.kind === "waiting" ? gt("Sign in again") : gt("Sign in with OpenRouter")}
+          {phase.kind === "waiting" ? gt`Sign in again` : gt`Sign in with OpenRouter`}
         </Button>
         {phase.kind === "waiting" && (
           <p className="text-sm text-muted-foreground" role="status">
-            {gt("Finish signing in on OpenRouter, then come back here.")}
+            {gt`Finish signing in on OpenRouter, then come back here.`}
           </p>
         )}
       </div>
@@ -168,7 +168,7 @@ function OrPasteKey() {
   const gt = useGT();
   return (
     <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-      {gt("or paste an API key")}
+      {gt`or paste an API key`}
     </p>
   );
 }
