@@ -133,27 +133,24 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
 
-  const pendingSubmodulesMark = (worktreePath: string) =>
-    fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
-      Effect.map((contents) => {
-        const adminDir = parseGitfileTarget(contents);
-        return adminDir === undefined
-          ? null
-          : path.join(path.resolve(worktreePath, adminDir), PENDING_SUBMODULES_MARK);
-      }),
-      Effect.orElseSucceed(() => null),
-    );
-  const findPendingSubmodules = (worktreePath: string) =>
-    pendingSubmodulesMark(worktreePath).pipe(
-      Effect.flatMap((mark) =>
-        mark === null
-          ? Effect.succeed(null)
-          : fileSystem.exists(mark).pipe(
-              Effect.map((pending) => (pending ? mark : null)),
-              Effect.orElseSucceed(() => null),
-            ),
-      ),
-    );
+  const pendingSubmodulesMark = Effect.fn("restoreMissingWorktree.pendingSubmodulesMark")(
+    function* (worktreePath: string) {
+      const adminDir = parseGitfileTarget(
+        yield* fileSystem.readFileString(path.join(worktreePath, ".git")),
+      );
+      return adminDir === undefined
+        ? null
+        : path.join(path.resolve(worktreePath, adminDir), PENDING_SUBMODULES_MARK);
+    },
+    Effect.orElseSucceed(() => null),
+  );
+  const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
+    function* (worktreePath: string) {
+      const mark = yield* pendingSubmodulesMark(worktreePath);
+      return mark !== null && (yield* fileSystem.exists(mark)) ? mark : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
   const finishPendingSubmodules = Effect.fn("restoreMissingWorktree.finishPendingSubmodules")(
     function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
       const mark = yield* findPendingSubmodules(checkout.worktreePath);
