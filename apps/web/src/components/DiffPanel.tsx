@@ -886,9 +886,11 @@ export default function DiffPanel({
     // A Git scope of a repository lists paths from that repository's folder.
     if (isGitSelection && gitRepository !== null) {
       const folder = workspaceRelativeFilePath(gitRepository.cwd, activeCwd);
+      // A leading `~` reads as the home folder and a POSIX backslash as a separator.
+      const readable = folder !== null && !folder.startsWith("~") && !folder.includes("\\");
       return {
         path: filePath,
-        threadPath: folder === null ? null : folder === "." ? filePath : `${folder}/${filePath}`,
+        threadPath: !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`,
         cwd: gitRepository.cwd,
       };
     }
