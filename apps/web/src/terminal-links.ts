@@ -78,12 +78,7 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(
-  rawValue: string,
-  kind: TerminalLinkKind,
-  emphasis: string,
-  enclosingEmphasis = "",
-): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
@@ -105,15 +100,6 @@ function trimClosingDelimiters(
       ] as const
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
-  // `**(see https://example.com)**` closes its emphasis after the bracket, not before it.
-  const inside = output.slice(0, output.length - enclosingEmphasis.length);
-  if (
-    enclosingEmphasis.length > 0 &&
-    output.endsWith(enclosingEmphasis) &&
-    (excess.get(inside.slice(-1)) ?? 0) > 0
-  ) {
-    return trimClosingDelimiters(inside, kind, "");
-  }
   let end = output.length;
   // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
   for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
@@ -134,6 +120,8 @@ function trimClosingDelimiters(
 // after text closes the open run of the same length. Code spans hold no emphasis.
 function openingEmphasisBefore(line: string, start: number): string {
   const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  // A backtick left open before the link and closed after it puts the link in a code span.
+  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
   const open: string[] = [];
   for (const run of text.matchAll(/\*+/gu)) {
     const before = text.charAt(run.index - 1);
@@ -177,8 +165,7 @@ function collectMatches(
         ? trimClosingDelimiters(
             raw,
             kind,
-            emphasis,
-            kind === "url" && emphasis.length === 0 ? openingEmphasisBefore(line, start) : "",
+            emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
           )
         : raw;
     if (trimmed.length === 0) continue;

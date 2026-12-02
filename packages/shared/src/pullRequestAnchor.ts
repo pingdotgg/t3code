@@ -129,7 +129,8 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   }
   const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
-  const gitLab = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname)
+  const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
+  const gitLab = isGitLabMergeRequest
     ? gitLabDiffAnchor(
         anchor,
         /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
@@ -163,7 +164,8 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
     };
   }
   if (
-    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|note_|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
+    (isGitLabMergeRequest && /^note_\d+$/i.test(anchor)) ||
+    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
       anchor,
     )
   ) {
