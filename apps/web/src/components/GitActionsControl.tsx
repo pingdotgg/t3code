@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, select, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
@@ -115,7 +115,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { reviewEnvironment } from "~/state/review";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
@@ -275,10 +275,10 @@ function GitQuickActionIcon({
     return <SourceControlIcon className={className} />;
   }
   // show_hint carries no action, so match the label resolveQuickAction gave it.
-  if (quickAction.label === messages(msg("Commit", { $context: "verb, git action" }))) {
+  if (quickAction.label === messages(msg({ context: "verb, git action" })`Commit`)) {
     return <GitCommitIcon className={className} />;
   }
-  if (quickAction.label === messages(msg("Push", { $context: "verb, git action" }))) {
+  if (quickAction.label === messages(msg({ context: "verb, git action" })`Push`)) {
     return <CloudUploadIcon className={className} />;
   }
   return <InfoIcon className={className} />;
@@ -544,8 +544,8 @@ function CheckoutGitActionsControl({
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseLabel = resolvedChangesTotals
     ? resolvedChangesTotals.baseRef === null
-      ? gt("Uncommitted")
-      : gt("vs {ref}", { ref: resolvedChangesTotals.baseRef })
+      ? gt`Uncommitted`
+      : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
     : null;
 
   const [selectionBranch, setSelectionBranch] = useState(gitStatusForActions?.refName ?? null);
@@ -592,9 +592,9 @@ function CheckoutGitActionsControl({
     messages,
   );
   const quickActionDisabledReason = !canWriteSourceControl
-    ? gt("This connection cannot change source control.")
+    ? gt`This connection cannot change source control.`
     : quickAction.disabled
-      ? (quickAction.hint ?? gt("This action is currently unavailable."))
+      ? (quickAction.hint ?? gt`This action is currently unavailable.`)
       : null;
   const gitActionProgress = resolveGitActionProgressPresentation(vcsActionState, messages);
   // A fresh draft or a thread with no turns hides commit, push, and diff rows until there is work.
@@ -727,10 +727,8 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("{action} failed", {
-            action: gitStackedActionTitle(action, changeRequestTerminology, messages),
-          }),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`${{ action: gitStackedActionTitle(action, changeRequestTerminology, messages) }} failed`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
         }),
@@ -748,9 +746,14 @@ function CheckoutGitActionsControl({
       const createdPullRequest = actionResult.pr.status === "created";
       setInlineSuccess({
         title: createdPullRequest
-          ? gt("Created {term, select, mr {MR} cr {change request} other {PR}}", {
-              term: changeRequestTermKind(changeRequestTerminology),
-            })
+          ? gt`Created ${select(
+              { term: changeRequestTermKind(changeRequestTerminology) },
+              {
+                mr: "MR",
+                cr: "change request",
+                other: "PR",
+              },
+            )}`
           : actionResult.toast.title,
         description: createdPullRequest ? null : (actionResult.toast.description ?? null),
         expiresAtMs: inlineSuccessExpiresAt(),
@@ -844,8 +847,8 @@ function CheckoutGitActionsControl({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Pull failed"),
-            description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            title: gt`Pull failed`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
             timeout: errorToastTiming.timeout,
             ...(threadToastData !== undefined ? { data: threadToastData } : {}),
           }),
@@ -854,16 +857,13 @@ function CheckoutGitActionsControl({
       }
 
       const pullResult = result.value;
-      const title = pullResult.status === "pulled" ? gt("Pulled") : gt("Already up to date");
+      const title = pullResult.status === "pulled" ? gt`Pulled` : gt`Already up to date`;
       const description =
         pullResult.status === "pulled"
           ? pullResult.upstreamRef
-            ? gt("Updated {ref} from {upstream}", {
-                ref: pullResult.refName,
-                upstream: pullResult.upstreamRef,
-              })
-            : gt("Updated {ref} from upstream", { ref: pullResult.refName })
-          : gt("{ref} is already synchronized.", { ref: pullResult.refName });
+            ? gt`Updated ${{ ref: pullResult.refName }} from ${{ upstream: pullResult.upstreamRef }}`
+            : gt`Updated ${{ ref: pullResult.refName }} from upstream`
+          : gt`${{ ref: pullResult.refName }} is already synchronized.`;
       setInlineSuccess({
         title,
         description,
@@ -970,7 +970,7 @@ function CheckoutGitActionsControl({
     if (workingTreeRoot === null) {
       toastManager.add({
         type: "error",
-        title: gt("Editor opening is unavailable."),
+        title: gt`Editor opening is unavailable.`,
         data: threadToastData,
       });
       return;
@@ -985,8 +985,8 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Unable to open file"),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`Unable to open file`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1027,8 +1027,8 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Git initialization failed"),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`Git initialization failed`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1089,9 +1089,13 @@ function CheckoutGitActionsControl({
         ? {
             trailing: (
               <span className="ms-auto ps-3 text-meta text-dim-foreground tabular-nums">
-                {gt("{count, plural, one {{count} file} other {{count} files}}", {
-                  count: changedFileCount,
-                })}
+                {gt`${plural(
+                  { count: changedFileCount },
+                  {
+                    one: part`${{ count: changedFileCount }} file`,
+                    other: part`${{ count: changedFileCount }} files`,
+                  },
+                )}`}
               </span>
             ),
           }
@@ -1146,10 +1150,14 @@ function CheckoutGitActionsControl({
       </MenuGroup>
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-meta text-warning-foreground">
-          {gt(
-            "Detached HEAD: create and check out a branch to enable push and {term, select, mr {merge request} cr {change request} other {pull request}} actions.",
+          {gt`Detached HEAD: create and check out a branch to enable push and ${select(
             { term: changeRequestTermKind(changeRequestTerminology) },
-          )}
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} actions.`}
         </p>
       )}
       {isCleanAndBehind && (
@@ -1259,9 +1267,7 @@ function CheckoutGitActionsControl({
           <div
             className="col-start-2 flex shrink-0 items-center pe-1"
             role="group"
-            aria-label={
-              target ? gt("Git actions for {name}", { name: target.name }) : gt("Git actions")
-            }
+            aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
           >
             {isRepo && showActions ? (
               <Tooltip>
@@ -1269,7 +1275,7 @@ function CheckoutGitActionsControl({
                   render={
                     <ThreadDetailsControl
                       part="icon"
-                      aria-label={gt("Push branch")}
+                      aria-label={gt`Push branch`}
                       disabled={
                         !canWriteSourceControl ||
                         isGitActionRunning ||
@@ -1301,7 +1307,7 @@ function CheckoutGitActionsControl({
                   render={
                     <MenuTrigger
                       render={
-                        <ThreadDetailsControl part="icon" aria-label={gt("Git action options")} />
+                        <ThreadDetailsControl part="icon" aria-label={gt`Git action options`} />
                       }
                     />
                   }
@@ -1336,11 +1342,7 @@ function CheckoutGitActionsControl({
           </div>
         ) : null
       ) : presentation === "toolbar" && isRepo ? (
-        <Group
-          aria-label={
-            target ? gt("Git actions for {name}", { name: target.name }) : gt("Git actions")
-          }
-        >
+        <Group aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}>
           <Button
             size="sm"
             variant="secondary"
@@ -1369,7 +1371,7 @@ function CheckoutGitActionsControl({
                       <Button
                         size="icon-sm"
                         variant="secondary"
-                        aria-label={gt("Git action options")}
+                        aria-label={gt`Git action options`}
                         // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
                         data-toolbar-control=""
                       />
@@ -1403,9 +1405,7 @@ function CheckoutGitActionsControl({
       ) : !showActions && (!showChanges || quietEmptyDraft) ? null : (
         <div
           role="group"
-          aria-label={
-            target ? gt("Git actions for {name}", { name: target.name }) : gt("Git actions")
-          }
+          aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
           onPointerEnter={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
           onFocus={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
         >
@@ -1418,9 +1418,7 @@ function CheckoutGitActionsControl({
             >
               <MenuTrigger
                 disabled={isGitActionRunning || !hasGitMenuContent}
-                render={
-                  <ThreadDetailsControl part="choice" aria-label={gt("Git action options")} />
-                }
+                render={<ThreadDetailsControl part="choice" aria-label={gt`Git action options`} />}
               >
                 <SourceControlIcon />
                 <MenuItemLabel>
@@ -1536,7 +1534,7 @@ function CheckoutGitActionsControl({
         <DialogPopup className="max-w-xl">
           <DialogHeader>
             <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? gt("Run action on default branch?")}
+              {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
             </DialogTitle>
             <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
             {featureBranchUnavailableReason && (
@@ -1559,7 +1557,7 @@ function CheckoutGitActionsControl({
               onClick={() => continuePendingDefaultBranchAction(false)}
               disabled={!canWriteSourceControl}
             >
-              {pendingDefaultBranchActionCopy?.continueLabel ?? gt("Continue")}
+              {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
             </Button>
             <Button
               className="w-full max-w-full sm:w-auto"

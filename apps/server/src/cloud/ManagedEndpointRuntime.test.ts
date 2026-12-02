@@ -558,6 +558,29 @@ describe("CloudManagedEndpointRuntime", () => {
     );
   });
 
+  it.effect("backs off restarting a relay client that ran 30s but never registered", () =>
+    Effect.gen(function* () {
+      // cloudflared retries edge discovery for ~30s on a dead resolver, then exits.
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      // A connector that registered and stayed up is replaced at once (e.g. killed on wake).
+      yield* fixture.observe(runtime, 0);
+      yield* TestClock.adjust(Duration.seconds(31));
+      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(143));
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+
+      yield* TestClock.adjust(Duration.seconds(31));
+      yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(Duration.millis(500));
+      expect(fixture.spawned).toHaveLength(2);
+
+      yield* TestClock.adjust(Duration.millis(600));
+      expect(fixture.spawned).toHaveLength(3);
+    }),
+  );
+
   it.effect("still owns a relay client when activation is interrupted while recording it", () =>
     Effect.gen(function* () {
       const fixture = yield* makeTransportSpawner();

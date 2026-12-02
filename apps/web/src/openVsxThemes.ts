@@ -26,6 +26,7 @@ const MAX_THEMES_PER_EXTENSION = 40;
 const MAX_INCLUDE_DEPTH = 8;
 const MAX_PACKAGE_PATH_LENGTH = 1_024;
 const MAX_COLOR_VALUE_LENGTH = 128;
+const MAX_TOKEN_COLOR_RULES = 2_000;
 const MAX_RESOLVED_THEME_FILES = MAX_THEMES_PER_EXTENSION * MAX_INCLUDE_DEPTH;
 const SUPPORTED_LICENSES = new Set([
   "0BSD",
@@ -329,7 +330,7 @@ function parseJsoncObject(source: string, description: string): Record<string, u
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
   if (errors.length > 0 || !isRecord(value))
-    throw new Error(m(msg("{description} is not valid JSON.", { description })));
+    throw new Error(m(msg`${{ description }} is not valid JSON.`));
   return value;
 }
 
@@ -349,7 +350,47 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
   return {
     ...(typeof value.include === "string" ? { include: value.include } : {}),
     colors,
+    ...(Array.isArray(value.tokenColors)
+      ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
+      : typeof value.tokenColors === "string" && value.tokenColors.trim()
+        ? { tokenColors: value.tokenColors }
+        : {}),
   };
+}
+
+function plistValue(element: Element): unknown {
+  const children = [...element.children];
+  switch (element.tagName) {
+    case "dict": {
+      const entries: Record<string, unknown> = {};
+      for (let index = 0; index + 1 < children.length; index += 2) {
+        const key = children[index]!;
+        if (key.tagName === "key")
+          entries[key.textContent ?? ""] = plistValue(children[index + 1]!);
+      }
+      return entries;
+    }
+    case "array":
+      return children.map(plistValue);
+    case "string":
+      return element.textContent ?? "";
+    default:
+      return undefined;
+  }
+}
+
+function parseTextMateTokenColors(source: string): unknown[] {
+  const document = new DOMParser().parseFromString(source, "application/xml");
+  const root = document.querySelector("parsererror")
+    ? null
+    : document.documentElement.tagName === "plist"
+      ? document.documentElement.firstElementChild
+      : null;
+  const theme = root ? plistValue(root) : null;
+  if (!isRecord(theme) || !Array.isArray(theme.settings)) {
+    throw new Error("not a TextMate theme");
+  }
+  return theme.settings.slice(0, MAX_TOKEN_COLOR_RULES);
 }
 
 function normalizePackagePath(path: string, relativeTo = "extension/"): string {
@@ -490,15 +531,12 @@ async function readZipText(
 ): Promise<string> {
   signal?.throwIfAborted();
   const file = zip.file(path) as InspectableZipObject | null;
-  if (!file)
-    throw new Error(
-      m(msg("{description} is missing from the extension package.", { description })),
-    );
+  if (!file) throw new Error(m(msg`${{ description }} is missing from the extension package.`));
   if (typeof file._data?.uncompressedSize !== "number" || !file.internalStream) {
-    throw new Error(m(msg("{description} has unreadable size metadata.", { description })));
+    throw new Error(m(msg`${{ description }} has unreadable size metadata.`));
   }
   if (file._data.uncompressedSize > MAX_THEME_BYTES) {
-    throw new Error(m(msg("{description} is too large.", { description })));
+    throw new Error(m(msg`${{ description }} is too large.`));
   }
 
   return new Promise((resolve, reject) => {
@@ -523,7 +561,7 @@ async function readZipText(
           settled = true;
           stream.pause();
           cleanup();
-          reject(new Error(m(msg("{description} is too large.", { description }))));
+          reject(new Error(m(msg`${{ description }} is too large.`)));
           return;
         }
         chunks.push(chunk);
@@ -554,6 +592,7 @@ async function loadThemeObject(
   zip: JSZip,
   path: string,
   cache: Map<string, Record<string, unknown>>,
+  textMateCache: Map<string, unknown[]>,
   budget: { files: number },
   ancestors: ReadonlySet<string> = new Set(),
   signal?: AbortSignal,
@@ -572,6 +611,35 @@ async function loadThemeObject(
   const value = sanitizeThemeObject(
     parseJsoncObject(await readZipText(zip, path, path, signal), path),
   );
+  if (typeof value.tokenColors === "string") {
+    const tokenColorsPath = normalizePackagePath(value.tokenColors, path);
+    let tokenColors = textMateCache.get(tokenColorsPath);
+    if (!tokenColors) {
+      budget.files += 1;
+      if (budget.files > MAX_RESOLVED_THEME_FILES) {
+        throw new Error(m(msg("That extension references too many theme files.")));
+      }
+      tokenColors = parseTextMateTokenColors(
+        await readZipText(zip, tokenColorsPath, tokenColorsPath, signal),
+      );
+      textMateCache.set(tokenColorsPath, tokenColors);
+    }
+    value.tokenColors = tokenColors;
+    // VS Code turns a token file's unscoped rule into this file's editor foreground.
+    const defaultForeground = tokenColors.findLast(
+      (rule) => isRecord(rule) && !rule.scope && isRecord(rule.settings),
+    );
+    const foreground =
+      isRecord(defaultForeground) && isRecord(defaultForeground.settings)
+        ? defaultForeground.settings.foreground
+        : undefined;
+    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
+      value.colors = {
+        ...(isRecord(value.colors) ? value.colors : {}),
+        "editor.foreground": foreground,
+      };
+    }
+  }
   if (typeof value.include !== "string") {
     cache.set(path, value);
     return value;
@@ -580,7 +648,15 @@ async function loadThemeObject(
   const includePath = normalizePackagePath(value.include, path);
   const nextAncestors = new Set(ancestors);
   nextAncestors.add(path);
-  const base = await loadThemeObject(zip, includePath, cache, budget, nextAncestors, signal);
+  const base = await loadThemeObject(
+    zip,
+    includePath,
+    cache,
+    textMateCache,
+    budget,
+    nextAncestors,
+    signal,
+  );
   const resolved = {
     ...base,
     ...value,
@@ -588,6 +664,10 @@ async function loadThemeObject(
       ...(isRecord(base.colors) ? base.colors : {}),
       ...(isRecord(value.colors) ? value.colors : {}),
     },
+    // Later rules win ties, so the including theme's rules follow its base's.
+    tokenColors: [base.tokenColors, value.tokenColors].flatMap((rules) =>
+      Array.isArray(rules) ? rules : [],
+    ),
   };
   cache.set(path, resolved);
   return resolved;
@@ -732,6 +812,7 @@ export async function importOpenVsxThemeExtension(
   const parsed: Array<{ theme: ThemeDefinition; sourceName: string; sourcePath: string }> = [];
   const failures: string[] = [];
   const themeCache = new Map<string, Record<string, unknown>>();
+  const textMateCache = new Map<string, unknown[]>();
   const themeBudget = { files: 0 };
   for (const contribution of contributions) {
     signal?.throwIfAborted();
@@ -745,6 +826,7 @@ export async function importOpenVsxThemeExtension(
         zip,
         path,
         themeCache,
+        textMateCache,
         themeBudget,
         new Set(),
         signal,

@@ -331,6 +331,9 @@ it("follows a link to another page and exposes a web link", async () => {
       expect(link).toBeDefined();
       return link!;
     });
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    internal.dispatchEvent(middle);
+    expect(middle.defaultPrevented).toBe(true);
     internal.click();
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
   } finally {

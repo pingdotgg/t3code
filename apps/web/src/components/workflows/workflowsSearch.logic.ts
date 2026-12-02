@@ -2,21 +2,27 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { readWorkflowPane, type WorkflowPaneState } from "./workflowPane.logic";
 
 export interface WorkflowsSearch extends WorkflowPaneState {
-  readonly env?: string;
-  readonly run?: string;
+  readonly env?: string | undefined;
+  readonly run?: string | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
-  readonly file?: string;
+  readonly file?: string | undefined;
 }
 
-const sliceParam = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+const sliceParam = (value: unknown) => {
+  if (typeof value !== "string") return undefined;
+  const sliced = value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+  return sliced.trim() ? sliced : undefined;
+};
 
 export function workflowsSearchFromUrl(raw: Record<string, unknown>): WorkflowsSearch {
   return {
-    ...(typeof raw.env === "string" && raw.env ? { env: sliceParam(raw.env) } : {}),
-    ...(typeof raw.run === "string" && raw.run ? { run: sliceParam(raw.run) } : {}),
+    // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
+    env: sliceParam(raw.env),
+    run: sliceParam(raw.run),
     ...readWorkflowPane(raw.pane, raw.tab),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
-    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),
+    // Kept whole: a cut name would open, and save over, a different file.
+    file: typeof raw.file === "string" && raw.file.trim() ? raw.file : undefined,
   };
 }

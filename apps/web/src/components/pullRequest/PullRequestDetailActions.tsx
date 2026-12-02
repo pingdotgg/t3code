@@ -5,7 +5,7 @@ import {
   type PullRequestUpdateMethod,
 } from "@t3tools/contracts";
 import { CheckIcon, FolderGit2Icon, GitBranchIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, select } from "gt-react";
 import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import {
@@ -91,7 +91,7 @@ export function PullRequestResolveConflictsButton({
       onClick={onResolve}
     >
       <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
-      {handoff === "conflicts" ? gt("Preparing...") : gt("Resolve conflicts")}
+      {handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
     </Button>
   );
 }
@@ -119,9 +119,7 @@ export function PullRequestCheckoutMenuItems({
         <GitBranchIcon className="mt-1 size-3.5 shrink-0 self-start sm:mt-0.5" />
         <span className="flex min-w-0 flex-col">
           <span>
-            {handoff === "checkout:worktree"
-              ? gt("Checking out...")
-              : gt("Check out in a worktree")}
+            {handoff === "checkout:worktree" ? gt`Checking out...` : gt`Check out in a worktree`}
           </span>
           <span className="text-meta text-muted-foreground">
             <T>Its own folder and thread. Nothing you have open moves.</T>
@@ -135,9 +133,7 @@ export function PullRequestCheckoutMenuItems({
         <FolderGit2Icon className="mt-1 size-3.5 shrink-0 self-start sm:mt-0.5" />
         <span className="flex min-w-0 flex-col">
           <span>
-            {handoff === "checkout:local"
-              ? gt("Checking out...")
-              : gt("Check out in this repository")}
+            {handoff === "checkout:local" ? gt`Checking out...` : gt`Check out in this repository`}
           </span>
           <span className="text-meta text-muted-foreground">
             <T>Switches the branch you are working in.</T>
@@ -191,7 +187,7 @@ export function PullRequestPrimaryAction({
         onClick={onResolve}
       >
         <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
-        {handoff === "conflicts" ? gt("Preparing...") : gt("Resolve conflicts")}
+        {handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
       </Button>
     ) : primaryAction === "ready" ? (
       <Button
@@ -223,9 +219,9 @@ export function PullRequestPrimaryAction({
           <PullRequestGlyph.merged aria-hidden className="size-3.5" />
         )}
         {pendingAction === "enable-auto-merge"
-          ? gt("Enabling...")
+          ? gt`Enabling...`
           : inlineConfirm.isArmed("enable-auto-merge")
-            ? gt("Confirm auto-merge?")
+            ? gt`Confirm auto-merge?`
             : pendingAutoMergeLabel}
       </Button>
     ) : primaryAction === "merge" ? (
@@ -245,9 +241,9 @@ export function PullRequestPrimaryAction({
           <PullRequestGlyph.merged aria-hidden className="size-3.5" />
         )}
         {pendingAction === "merge"
-          ? gt("Merging...")
+          ? gt`Merging...`
           : inlineConfirm.isArmed("merge")
-            ? gt("Confirm merge?")
+            ? gt`Confirm merge?`
             : selectedMergeMethodLabel}
       </Button>
     ) : null;
@@ -330,24 +326,26 @@ export function PullRequestFinishedMenuItems({
       {state === "closed" && canReopen ? (
         <MenuItem disabled={actionPending} onClick={() => void perform("reopen")}>
           <PullRequestGlyph.reopen className="size-3.5" />
-          {gt(
-            "Reopen {term, select, mr {merge request} cr {change request} other {pull request}}",
+          {gt`Reopen ${select(
             { term: changeRequestTermKind({ singular }) },
-          )}
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )}`}
         </MenuItem>
       ) : null}
       {state === "merged" && canRevert ? (
         <MenuItem
           closeOnClick={inlineConfirm.isArmed("revert")}
-          aria-label={
-            inlineConfirm.isArmed("revert") ? gt("Confirm revert?") : gt("Revert changes")
-          }
+          aria-label={inlineConfirm.isArmed("revert") ? gt`Confirm revert?` : gt`Revert changes`}
           variant={inlineConfirm.isArmed("revert") ? "destructive" : "default"}
           disabled={actionPending}
           {...inlineConfirm.props("revert", () => void perform("revert"))}
         >
           <RotateCcwIcon className="size-3.5" />
-          {inlineConfirm.isArmed("revert") ? gt("Confirm revert?") : gt("Revert changes")}
+          {inlineConfirm.isArmed("revert") ? gt`Confirm revert?` : gt`Revert changes`}
         </MenuItem>
       ) : null}
       {showsDeleteBranch ? (
@@ -359,10 +357,10 @@ export function PullRequestFinishedMenuItems({
           <Trash2Icon className="mt-1 size-3.5 shrink-0 self-start" />
           <span className="flex min-w-0 flex-col">
             <span>
-              {pendingAction === "delete-branch" ? gt("Deleting branch...") : gt("Delete branch")}
+              {pendingAction === "delete-branch" ? gt`Deleting branch...` : gt`Delete branch`}
             </span>
             <span className="truncate text-caption text-muted-foreground">
-              {environmentConnected ? headBranch : gt("Reconnect to delete this branch")}
+              {environmentConnected ? headBranch : gt`Reconnect to delete this branch`}
             </span>
           </span>
         </MenuItem>
@@ -386,10 +384,15 @@ export function PullRequestCloseMenuItem({
   const gt = useGT();
   const armed = inlineConfirm.isArmed("close");
   const label = armed
-    ? gt("Confirm close?")
-    : gt("Close {term, select, mr {merge request} cr {change request} other {pull request}}", {
-        term: changeRequestTermKind({ singular }),
-      });
+    ? gt`Confirm close?`
+    : gt`Close ${select(
+        { term: changeRequestTermKind({ singular }) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )}`;
   return (
     <MenuItem
       closeOnClick={armed}
@@ -474,12 +477,12 @@ export function PullRequestPrimaryActionMenu({
           {showsMergeNow ? (
             <MenuItem
               closeOnClick={inlineConfirm.isArmed("merge")}
-              aria-label={inlineConfirm.isArmed("merge") ? gt("Confirm merge?") : gt("Merge now")}
+              aria-label={inlineConfirm.isArmed("merge") ? gt`Confirm merge?` : gt`Merge now`}
               disabled={actionPending}
               {...inlineConfirm.props("merge", () => void perform("merge", selectedMergeMethod))}
             >
               <PullRequestGlyph.merged className="size-3.5" />
-              {inlineConfirm.isArmed("merge") ? gt("Confirm merge?") : gt("Merge now")}
+              {inlineConfirm.isArmed("merge") ? gt`Confirm merge?` : gt`Merge now`}
             </MenuItem>
           ) : null}
           {autoMergeArmed && can("disable-auto-merge") ? (
@@ -492,8 +495,8 @@ export function PullRequestPrimaryActionMenu({
               closeOnClick={inlineConfirm.isArmed("enable-auto-merge")}
               aria-label={
                 inlineConfirm.isArmed("enable-auto-merge")
-                  ? gt("Confirm auto-merge?")
-                  : gt("Enable auto-merge")
+                  ? gt`Confirm auto-merge?`
+                  : gt`Enable auto-merge`
               }
               disabled={actionPending}
               {...inlineConfirm.props(
@@ -503,8 +506,8 @@ export function PullRequestPrimaryActionMenu({
             >
               <PullRequestGlyph.merged className="size-3.5" />
               {inlineConfirm.isArmed("enable-auto-merge")
-                ? gt("Confirm auto-merge?")
-                : gt("Enable auto-merge")}
+                ? gt`Confirm auto-merge?`
+                : gt`Enable auto-merge`}
             </MenuItem>
           ) : null}
         </>
@@ -519,7 +522,7 @@ export function PullRequestPrimaryActionMenu({
               onClick={() => void perform("update-branch", undefined, method)}
             >
               <RefreshIcon size="sm" />
-              {method === "rebase" ? gt("Update with rebase") : gt("Update branch")}
+              {method === "rebase" ? gt`Update with rebase` : gt`Update branch`}
             </MenuItem>
           ))}
         </>

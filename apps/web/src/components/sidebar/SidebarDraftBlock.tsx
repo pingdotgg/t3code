@@ -4,7 +4,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
   memo,
@@ -168,12 +168,16 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       ? promptPreview
       : attachmentCount === 0 && props.terminalLabel !== null
         ? props.terminalLabel
-        : gt("{count, plural, one {{count} attachment} other {{count} attachments}}", {
-            count: attachmentCount,
-          });
+        : gt`${plural(
+            { count: attachmentCount },
+            {
+              one: part`${{ count: attachmentCount }} attachment`,
+              other: part`${{ count: attachmentCount }} attachments`,
+            },
+          )}`;
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
-    statusLabel: gt("Unsent draft"),
+    statusLabel: gt`Unsent draft`,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -275,7 +279,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       >
         <div
           className={sidebarCardBodyClassName(shape)}
-          style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
+          style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div className={sidebarCardLineClassName("top", shape)}>
             {/* Unclipped, unlike a thread card's: a draft's items all shrink or stay narrow, and a
@@ -304,7 +308,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                     <Button
                       variant="ghost-muted"
                       size="icon-micro"
-                      aria-label={gt("Discard draft")}
+                      aria-label={gt`Discard draft`}
                       onClick={handleDiscard}
                     />
                   }

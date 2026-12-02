@@ -100,7 +100,7 @@ export function PreviewUnreachable({
               />
             }
           >
-            {gt("{host} isn’t responding", { host })}
+            {gt`${{ host }} isn’t responding`}
           </TooltipTrigger>
           <TooltipPopup side="bottom">
             <span className="flex flex-col gap-0.5">

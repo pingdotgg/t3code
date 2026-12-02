@@ -171,7 +171,7 @@ function UnseenPeekDot({ side, tabId }: { side: "left" | "right"; tabId: string 
     <Button
       variant="ghost"
       size="icon-fixed-xs"
-      aria-label={side === "left" ? gt("New pane to the left") : gt("New pane to the right")}
+      aria-label={side === "left" ? gt`New pane to the left` : gt`New pane to the right`}
       data-layout-unseen-peek={side}
       className={cn(
         "absolute top-1/2 z-30 -translate-y-1/2",
