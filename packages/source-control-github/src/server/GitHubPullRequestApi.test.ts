@@ -4297,6 +4297,15 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("asks a *.ghe.com host for merge-queue removals, as on github.com", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse()))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      yield* cli.getPullRequestDetail({ ...pullRequestInput, host: "acme.ghe.com" });
+      expect(variablesOf("PullRequestCore").map((v) => v["mergeQueue"])).toEqual([true]);
+    }),
+  );
+
   it.effect("fails a missing pull ref beside another error, in GitHub's words", () =>
     Effect.gen(function* () {
       const refusedChecks = {
