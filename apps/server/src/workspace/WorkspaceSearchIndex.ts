@@ -1490,6 +1490,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(
     "WorkspaceSearchIndex.searchContents",
   )(function* (input) {
+    // Path reads subscribe through the symlink scan; content reads never reach it.
+    yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
     if (!(yield* isContentIndexReady())) {
       const gitResult = yield* searchContentsWithGit(input);
