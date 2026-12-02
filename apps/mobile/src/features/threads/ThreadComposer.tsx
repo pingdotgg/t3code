@@ -492,8 +492,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const showsCompactDictation = isVoiceInputPresented;
   const isToolbarVisible = isVoiceInputPresented;
-  const { startRef: dictationStartRef, finishRef: dictationFinishRef } =
-    useDictationAccessibilityFocus(voicePresentation);
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
@@ -1114,6 +1118,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             <ComposerDictationToolbar
               showsDictation={isVoiceInputPresented}
+              onShown={focusFinish}
+              onHidden={focusStart}
               visible={isToolbarVisible}
             >
               <ComposerToolbarRow

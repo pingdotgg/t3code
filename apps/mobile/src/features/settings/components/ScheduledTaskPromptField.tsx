@@ -29,8 +29,12 @@ export function ScheduledTaskPromptField(props: {
   const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
   const showsDictation = presentation.statusKind === "active";
   const showsIdleTrigger = voice.isAvailable && !showsDictation;
-  const { startRef: dictationStartRef, finishRef: dictationFinishRef } =
-    useDictationAccessibilityFocus(presentation);
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
 
   return (
     <View className="gap-2 border-t border-border-subtle px-4 py-3">
@@ -68,7 +72,7 @@ export function ScheduledTaskPromptField(props: {
         onDismiss={voice.cancel}
       />
       {showsDictation ? (
-        <ComposerDictationToolbar showsDictation>
+        <ComposerDictationToolbar showsDictation onShown={focusFinish} onHidden={focusStart}>
           <View className="h-11 flex-row items-center">
             <ComposerDictationCancelAction presentation={presentation} onCancel={voice.cancel} />
             <ComposerDictationStatus

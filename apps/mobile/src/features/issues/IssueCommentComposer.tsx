@@ -102,8 +102,12 @@ export function IssueCommentComposer(props: {
     voiceInput.elapsedSeconds,
   );
   const dictating = voicePresentation.statusKind === "active";
-  const { startRef: dictationStartRef, finishRef: dictationFinishRef } =
-    useDictationAccessibilityFocus(voicePresentation);
+  const {
+    startRef: dictationStartRef,
+    finishRef: dictationFinishRef,
+    focusStart,
+    focusFinish,
+  } = useDictationAccessibilityFocus();
   const locked = posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
@@ -315,7 +319,12 @@ export function IssueCommentComposer(props: {
                 pointerEvents={dictating ? "auto" : "none"}
                 style={{ position: "absolute", bottom: chrome.paddingVertical, left: 0, right: 0 }}
               >
-                <ComposerDictationToolbar showsDictation={dictating} visible={dictating}>
+                <ComposerDictationToolbar
+                  showsDictation={dictating}
+                  onShown={focusFinish}
+                  onHidden={focusStart}
+                  visible={dictating}
+                >
                   <ComposerToolbarRow
                     paddingBottom={0}
                     paddingHorizontal={0}

@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState, type ReactNode, type Ref } from "rea
 import {
   AccessibilityInfo,
   Linking,
+  Platform,
   Pressable,
   Text as SystemText,
   View,
@@ -18,8 +19,10 @@ import Animated, {
   useReducedMotion,
   withTiming,
   type EntryExitAnimationFunction,
+  type LayoutAnimation,
   type SharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -42,7 +45,7 @@ const TOOLBAR_FLIP_TIMING = {
 const TOOLBAR_HALF_HEIGHT = 22;
 const TOOLBAR_PERSPECTIVE = 600;
 
-function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimationFunction {
+function toolbarFlip(fromDegrees: number, toDegrees: number): () => LayoutAnimation {
   return () => {
     "worklet";
     const fromRadians = (fromDegrees * Math.PI) / 180;
@@ -79,6 +82,24 @@ function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimation
   };
 }
 
+function settled(
+  animation: () => LayoutAnimation,
+  onFinished: (() => void) | undefined,
+): EntryExitAnimationFunction {
+  if (!onFinished) return animation;
+  return () => {
+    "worklet";
+    return {
+      ...animation(),
+      // A layout change, such as an error row appearing, can cut the flip short; report it anyway.
+      callback: () => {
+        "worklet";
+        scheduleOnRN(onFinished);
+      },
+    };
+  };
+}
+
 const DRAFT_TOOLBAR_ENTERING = toolbarFlip(90, 0);
 const DRAFT_TOOLBAR_EXITING = toolbarFlip(0, 90);
 const DICTATION_TOOLBAR_ENTERING = toolbarFlip(-90, 0);
@@ -92,36 +113,28 @@ const WAVEFORM_TIMING = {
   reduceMotion: ReduceMotion.System,
 } as const;
 
-// TalkBack re-homes focus to the header a few hundred ms after the focused control is hidden; this
-// outlasts that and the toolbar flip, during which the edge-on control can't take focus.
-const SCREEN_READER_FOCUS_DELAY_MS = 600;
+function focusForScreenReader(view: ViewInstance | null) {
+  if (!view) return;
+  // TalkBack ignores a focus event while it has focus elsewhere; it always follows a hover.
+  AccessibilityInfo.sendAccessibilityEvent(
+    view,
+    Platform.OS === "android" ? "viewHoverEnter" : "focus",
+  );
+}
 
 /**
- * Hiding the draft row and swapping in the dictation toolbar drops screen reader focus onto the
- * header, so move it to the control that replaced the one the user just activated.
+ * Hiding the draft row and swapping in the dictation toolbar drops screen reader focus, and TalkBack
+ * then moves it to the header. Hand it to the control that replaced the one the user activated.
  */
-export function useDictationAccessibilityFocus(presentation: VoiceComposerPresentation) {
-  // Finish is disabled while preparing, and TalkBack won't move focus to a disabled control.
-  const target =
-    presentation.statusKind !== "active"
-      ? "start"
-      : presentation.confirmationEnabled
-        ? "finish"
-        : null;
+export function useDictationAccessibilityFocus() {
   const startRef = useRef<ViewInstance>(null);
   const finishRef = useRef<ViewInstance>(null);
-  const focused = useRef(target);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- screen reader focus is native state the swapped controls would otherwise lose
-  useEffect(() => {
-    if (target === null || focused.current === target) return;
-    focused.current = target;
-    const timeout = setTimeout(() => {
-      const view = (target === "finish" ? finishRef : startRef).current;
-      if (view) AccessibilityInfo.sendAccessibilityEvent(view, "focus");
-    }, SCREEN_READER_FOCUS_DELAY_MS);
-    return () => clearTimeout(timeout);
-  }, [target]);
-  return { startRef, finishRef };
+  return {
+    startRef,
+    finishRef,
+    focusStart: () => focusForScreenReader(startRef.current),
+    focusFinish: () => focusForScreenReader(finishRef.current),
+  };
 }
 
 export function ComposerDictationDraftContent(props: {
@@ -162,11 +175,29 @@ export function ComposerDictationToolbar(props: {
   readonly children: ReactNode;
   readonly showsDictation: boolean;
   readonly visible?: boolean;
+  /** Called once the toolbar has flipped in, when its controls can take screen reader focus. */
+  readonly onShown?: () => void;
+  /** Called once the toolbar has flipped out and the draft row is back. */
+  readonly onHidden?: () => void;
 }) {
   // Android can drop the reduced-motion flip's final frame, leaving the toolbar invisible.
   const reducedMotion = useReducedMotion();
-  const entering = props.showsDictation ? DICTATION_TOOLBAR_ENTERING : DRAFT_TOOLBAR_ENTERING;
-  const exiting = props.showsDictation ? DICTATION_TOOLBAR_EXITING : DRAFT_TOOLBAR_EXITING;
+  const entering = settled(
+    props.showsDictation ? DICTATION_TOOLBAR_ENTERING : DRAFT_TOOLBAR_ENTERING,
+    props.onShown,
+  );
+  const exiting = settled(
+    props.showsDictation ? DICTATION_TOOLBAR_EXITING : DRAFT_TOOLBAR_EXITING,
+    props.onHidden,
+  );
+  const shown = props.visible !== false;
+  const wasShown = useRef(shown);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- without the flip there is no animation end to report, so report the change itself
+  useEffect(() => {
+    if (wasShown.current === shown) return;
+    wasShown.current = shown;
+    if (reducedMotion) (shown ? props.onShown : props.onHidden)?.();
+  }, [props.onHidden, props.onShown, reducedMotion, shown]);
 
   return (
     <View className="relative h-[44px] overflow-hidden">
@@ -321,10 +352,14 @@ function VoiceActionButton({
       ref={ref}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
-      accessibilityState={{ busy: props.loading, disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-      disabled={props.disabled}
-      onPress={props.onPress}
+      accessibilityState={{ busy: props.loading, disabled: props.disabled && !loading }}
+      className={cn(
+        "size-[44px] shrink-0 items-center justify-center",
+        !props.disabled && "active:opacity-70",
+      )}
+      // A busy control stays enabled for screen readers so focus can rest on it; presses still no-op.
+      disabled={props.disabled && !loading}
+      onPress={props.disabled ? undefined : props.onPress}
       style={{
         opacity: props.disabled && !props.loading ? 0.4 : 1,
         // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
