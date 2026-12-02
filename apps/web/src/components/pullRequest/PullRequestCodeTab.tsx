@@ -109,7 +109,6 @@ import {
 } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
-import { retryOnceReconnected } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ChatMarkdownAssetImage } from "../chat/ChatMarkdownMedia";
@@ -693,17 +692,12 @@ function PullRequestCodeTab({
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
 
-  const loadFileContents = createPullRequestDiffFileContentsLoader(getDiffFileContents, {
+  const loadDiffFiles = createPullRequestDiffFileContentsLoader(getDiffFileContents, {
     environmentId,
     reference,
     commit,
     cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
   });
-  // The viewer keeps a failed load, so a line link waiting on it would never open.
-  const loadDiffFiles = (fileDiff: FileDiffMetadata) =>
-    loadFileContents(fileDiff).catch((error: unknown) =>
-      retryOnceReconnected(environmentId, error, () => loadFileContents(fileDiff)),
-    );
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
   const hostReview = detail.capabilities.review;
   const review = {
