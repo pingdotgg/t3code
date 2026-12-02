@@ -91,6 +91,7 @@ export default defineRule({
   create(context) {
     if (!TEST_FILE_PATTERN.test(context.filename)) return {};
     const checkTimeouts = !LIVE_TEST_FILE_PATTERN.test(context.filename);
+    const viAliases = new Set(["vi"]);
 
     const reportUnlessQuarantined = (node: ESTree.Node) => {
       const comments = context.sourceCode.getCommentsBefore(enclosingStatement(node));
@@ -99,13 +100,26 @@ export default defineRule({
     };
 
     return {
+      VariableDeclarator(node) {
+        const id = unwrapExpression(node.id);
+        const init = unwrapExpression(node.init);
+        if (
+          Option.isSome(id) &&
+          id.value.type === "Identifier" &&
+          Option.isSome(init) &&
+          init.value.type === "Identifier" &&
+          viAliases.has(init.value.name)
+        ) {
+          viAliases.add(id.value.name);
+        }
+      },
       CallExpression(node) {
         const callee = unwrapExpression(node.callee);
         if (Option.isNone(callee)) return;
 
         if (
           callee.value.type === "MemberExpression" &&
-          Option.exists(chainRoot(callee.value.object), (name) => name === "vi") &&
+          Option.exists(chainRoot(callee.value.object), (name) => viAliases.has(name)) &&
           Option.exists(getPropertyName(callee.value.property), (name) => name === "setConfig")
         ) {
           if (checkTimeouts && hasOption(node.arguments[0], SET_CONFIG_OPTIONS)) {
