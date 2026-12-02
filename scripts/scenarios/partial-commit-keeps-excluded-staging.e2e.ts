@@ -15,12 +15,7 @@ test(
     await git("checkout", "-b", "feature/partial");
     await git("config", "user.name", "Scenario");
     await git("config", "user.email", "scenario@example.invalid");
-    const input = { project, title: "Partial commit", messages: ["Start"] };
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-      if (!String(error).includes("Model default is not advertised by provider devReplay."))
-        throw error;
-      return t3.thread(input);
-    });
+    const thread = await t3.thread({ project, title: "Partial commit", messages: ["Start"] });
     const laterFile = `${project}/later.txt`;
     const write = (file: string, text: string) =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString(file, text)));
