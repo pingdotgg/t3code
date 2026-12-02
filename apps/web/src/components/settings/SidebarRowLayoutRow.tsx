@@ -3,7 +3,6 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
   DragOverlay,
-  PointerSensor,
   useDraggable,
   useSensor,
   useSensors,
@@ -27,7 +26,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  useEffect,
+  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
@@ -51,6 +50,7 @@ import {
 } from "../../state/environments";
 import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import { previewThreads } from "./sidebarRowPreviewThreads";
 
@@ -121,20 +121,26 @@ export function SidebarRowLayoutRow() {
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
-      description={gt("Choose what sidebar thread cards show, and where.")}
+      description={gt`Choose what sidebar thread cards show, and where.`}
       resetAction={
         isDefault ? null : (
           <SettingResetButton
-            ariaLabel={gt("Reset sidebar thread rows to default")}
+            ariaLabel={gt`Reset sidebar thread rows to default`}
             onClick={reset}
           />
         )
       }
       control={
-        <Dialog>
+        <Dialog
+          onOpenChange={(open) => {
+            // The editor stays mounted during the exit transition.
+            if (!open) sensorRef.current?.cancel();
+          }}
+        >
           <DialogTrigger
             render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
           >
@@ -150,7 +156,7 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor />
+              <SidebarRowLayoutEditor sensorRef={sensorRef} />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
@@ -178,7 +184,11 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor() {
+function SidebarRowLayoutEditor({
+  sensorRef,
+}: {
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+}) {
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
@@ -187,7 +197,6 @@ function SidebarRowLayoutEditor() {
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
-  // The drop reads the latest target, which a release in the same frame as a move has not rendered.
   const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -195,8 +204,34 @@ function SidebarRowLayoutEditor() {
   const [announcement, setAnnouncement] = useState("");
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const sensors = useSensors(
+    useSensor(SidebarPointerSensor, {
+      distance: 4,
+      onAttach: (sensor) => {
+        sensorRef.current = sensor;
+      },
+      onFinish: () => {
+        sensorRef.current = null;
+      },
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
+  useLayoutEffect(() => {
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      const sensor = sensorRef.current;
+      if (event.key !== "Escape" || dragRef.current === null || sensor === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      sensor.cancel();
+    };
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => {
+      window.removeEventListener("keydown", cancelOnEscape, true);
+      sensorRef.current?.cancel();
+    };
+  }, [sensorRef]);
   const updateDrag = (next: Drag | null) => {
+    // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
     setDrag(next);
   };
@@ -234,18 +269,6 @@ function SidebarRowLayoutEditor() {
       );
     endDrag();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape must cancel the drag before the dialog's own Escape handler closes the dialog.
-  useEffect(() => {
-    if (drag === null) return;
-    const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      endDrag();
-    };
-    window.addEventListener("keydown", cancelOnEscape, true);
-    return () => window.removeEventListener("keydown", cancelOnEscape, true);
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
@@ -286,29 +309,24 @@ function SidebarRowLayoutEditor() {
       // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
       const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
       focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
-      setAnnouncement(gt("Removed {item}.", { item }));
+      setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       // Saving renumbers spacers by position, so focus the token now at the moved one's place.
       const moved = findSidebarRowToken(next, key)!;
       focusKeyRef.current =
         resolveSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
       setAnnouncement(
-        gt("{item} moved to {line}, position {position} of {count}.", {
-          item,
-          line: lineLabels[target.line],
-          position: (findSidebarRowToken(next, key)?.index ?? 0) + 1,
-          count: next[target.line].length,
-        }),
+        gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
     saveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const lineLabels: Record<SidebarRowLine, string> = {
-    top: gt("Top", { $context: "sidebar row line" }),
-    middle: gt("Middle", { $context: "sidebar row line" }),
-    bottom: gt("Bottom", { $context: "sidebar row line" }),
-    hidden: gt("Hidden", { $context: "sidebar row items that are not shown" }),
+    top: gt({ context: "sidebar row line" })`Top`,
+    middle: gt({ context: "sidebar row line" })`Middle`,
+    bottom: gt({ context: "sidebar row line" })`Bottom`,
+    hidden: gt({ context: "sidebar row items that are not shown" })`Hidden`,
   };
 
   return (
@@ -318,21 +336,19 @@ function SidebarRowLayoutEditor() {
       autoScroll={false}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt(
-            "Use the arrow keys to move this item: left and right within its line, up and down to another line.",
-          ),
+          draggable: gt`Use the arrow keys to move this item: left and right within its line, up and down to another line.`,
         },
         announcements: {
           onDragStart: ({ active }) =>
-            gt("Picked up {item}.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Picked up ${{ item: label(tokenIdOf(layout, active.id)) }}.`,
           onDragOver: () => undefined,
           onDragMove: () => undefined,
           onDragEnd: ({ active }) =>
             dragRef.current?.target
-              ? gt("Dropped {item}.", { item: label(tokenIdOf(layout, active.id)) })
-              : gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+              ? gt`Dropped ${{ item: label(tokenIdOf(layout, active.id)) }}.`
+              : gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
           onDragCancel: ({ active }) =>
-            gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
         },
       }}
       onDragStart={handleDragStart}
@@ -390,9 +406,10 @@ function SidebarRowLayoutEditor() {
         </p>
         <RowHeightChoice layout={layout} />
       </div>
-      {/* The dialog animates with a transform, which would offset a fixed overlay inside it. */}
+      {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
+          Outside it, the overlay must let the release through, or the next click closes the dialog. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100}>
+        <DragOverlay className="pointer-events-none" dropAnimation={null} zIndex={100}>
           {draggedToken ? <ItemChip token={draggedToken} lifted /> : null}
         </DragOverlay>,
         document.body,
@@ -478,7 +495,7 @@ function DraggableChip(props: {
       onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
       data-layout-key={props.token.key}
       data-layout-item-line={props.line}
-      aria-label={gt("Move {item}", { item: name })}
+      aria-label={gt`Move ${{ item: name }}`}
       className={cn(
         "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
         props.token.id === "spacer" && "min-w-16 flex-1",
@@ -514,12 +531,12 @@ function useFormLabel() {
   const gt = useGT();
   return (form: SidebarRowItemForm) =>
     form === "compact"
-      ? gt("Icon only")
+      ? gt`Icon only`
       : form === "wide"
-        ? gt("Icon and name")
+        ? gt`Icon and name`
         : form === "truncate"
-          ? gt("One line", { $context: "thread title stays on one line" })
-          : gt("Wrap to two lines", { $context: "thread title may wrap" });
+          ? gt({ context: "thread title stays on one line" })`One line`
+          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -534,7 +551,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
             type="button"
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Show {item} as", { item: props.name })}
+            aria-label={gt`Show ${{ item: props.name }} as`}
           />
         }
       >
@@ -542,7 +559,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuGroup>
-          <MenuGroupLabel>{gt("Show {item} as", { item: props.name })}</MenuGroupLabel>
+          <MenuGroupLabel>{gt`Show ${{ item: props.name }} as`}</MenuGroupLabel>
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
@@ -637,7 +654,7 @@ function PreviewWidthHandle(props: {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={gt("Preview width")}
+      aria-label={gt`Preview width`}
       aria-valuenow={props.width}
       tabIndex={0}
       className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary"
@@ -711,7 +728,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               aria-pressed={showsEnvironments === value}
               onClick={() => setSeveral(value)}
             >
-              {value ? gt("Multiple environments") : gt("One environment")}
+              {value ? gt`Multiple environments` : gt`One environment`}
             </Button>
           ))}
           <Button
@@ -775,7 +792,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 jumpLabel={null}
                 environmentLabel={
                   showsEnvironments && sample.remote
-                    ? gt("Studio Mac", { $context: "sample computer name" })
+                    ? gt({ context: "sample computer name" })`Studio Mac`
                     : localLabel
                 }
                 environmentMachine={
@@ -801,7 +818,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 onUnsettle={noop}
                 onSnooze={noop}
                 onUnsnooze={noop}
-                onPin={noop}
                 onUnpin={noop}
                 onAcknowledgeWoke={noop}
               />
@@ -877,7 +893,7 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
           >
             <HeightSketch same={choice === "same"} />
             <Radio value={choice} />
-            {choice === "same" ? gt("Same height") : gt("Fit each thread")}
+            {choice === "same" ? gt`Same height` : gt`Fit each thread`}
           </label>
         ))}
       </RadioGroup>

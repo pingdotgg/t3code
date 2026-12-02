@@ -13,7 +13,7 @@ import {
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
-import { requestWorkspaceFocus } from "../lib/workspaceFocus";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
@@ -39,9 +39,10 @@ export function AppRouteModal({
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
+  const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, return focus to the opener only after a keyboard close; after a pointer close it
-  // would paint a focus ring.
+  // On close, return focus to the opener only after a keyboard close (Esc, or a shortcut that
+  // closes through `actionsRef`); after a pointer close it would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   const [opener] = useState(
     () =>
@@ -96,6 +97,7 @@ export function AppRouteModal({
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
+        closeReasonRef.current = eventDetails.reason;
         setOpen(false);
       }}
       onOpenChangeComplete={(nextOpen) => {
@@ -131,7 +133,14 @@ export function AppRouteModal({
             ref={popupRef}
             initialFocus={popupRef}
             finalFocus={(closeType) => {
-              if (closeType !== "keyboard" || !opener?.isConnected) return false;
+              const keyboardClose =
+                closeType === "keyboard" || closeReasonRef.current === "imperative-action";
+              if (!keyboardClose) return false;
+              if (!opener?.isConnected || opener === document.body) {
+                // Dismissing a popup on open can remove its focused control.
+                requestWorkspaceContentFocus();
+                return false;
+              }
               if (!opener.closest("[inert]")) return opener;
               // The thread behind the modal stays inert until the route closes, so its area
               // takes focus once it is usable again.
@@ -170,7 +179,7 @@ export function AppRouteModalClose() {
     <SharedTooltipTrigger
       render={
         <DialogPrimitive.Close
-          aria-label={gt("Close")}
+          aria-label={gt`Close`}
           render={<Button size="icon-sm" variant="ghost" />}
         />
       }

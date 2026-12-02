@@ -50,7 +50,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg } from "gt-react";
+import { msg, select } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -259,13 +259,13 @@ export function pullRequestHandoffLabels(inThisThread: boolean, resolve: Message
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
-        fixFinding: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixFinding: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixCheck: resolve(msg("Fix in this thread")),
         fixFindings: resolve(msg("Fix findings in this thread")),
       }
     : {
         fixFinding: resolve(msg("Fix in a thread")),
-        fixCheck: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixCheck: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixFindings: resolve(msg("Fix findings in a thread")),
       };
 }
@@ -350,23 +350,21 @@ export function describePullRequestChecks(
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (pending > 0) parts.push(resolve(msg("{pending} of {total} running", { pending, total })));
+  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
   if (actionRequired > 0) {
-    parts.push(
-      resolve(msg("{actionRequired} of {total} awaiting action", { actionRequired, total })),
-    );
+    parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
   if (failed > 0) {
     parts.push(
       parts.length > 0
-        ? resolve(msg("{failed} failed", { failed }))
-        : resolve(msg("{failed} of {total} failing", { failed, total })),
+        ? resolve(msg`${{ failed }} failed`)
+        : resolve(msg`${{ failed }} of ${{ total }} failing`),
     );
   }
   if (parts.length === 0) {
     return passed === total
       ? resolve(msg("All checks passed"))
-      : resolve(msg("{passed} of {total} passing", { passed, total }));
+      : resolve(msg`${{ passed }} of ${{ total }} passing`);
   }
   return parts.join(" · ");
 }
@@ -735,6 +733,8 @@ function markdownExcerpt(body: string): string | null {
   const words: string[] = [];
   const visit = (node: Nodes) => {
     if (node.type === "text") words.push(node.value);
+    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
+      words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
@@ -755,7 +755,7 @@ function markdownExcerpt(body: string): string | null {
     if ("children" in node) for (const child of node.children) visit(child);
   };
   visit(markdownTree(body, { skipHtml: true }));
-  const text = words.join(" ").replace(/\s+/gu, " ").trim();
+  const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
   let end = LINK_EXCERPT_LENGTH - 1;
@@ -824,10 +824,14 @@ export function buildPullRequestTimeline(
       at: detail.createdAt,
       kind: "opened" as const,
       title: resolve(
-        msg(
-          "opened this {term, select, mr {merge request} cr {change request} other {pull request}}",
+        msg`opened this ${select(
           { term },
-        ),
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )}`,
       ),
       body: null,
       markdown: false,
@@ -844,7 +848,7 @@ export function buildPullRequestTimeline(
       id: commit.oid,
       at: commit.committedDate,
       kind: "commit" as const,
-      title: resolve(msg("Commit {sha}", { sha: commit.oid.slice(0, 7) })),
+      title: resolve(msg`Commit ${{ sha: commit.oid.slice(0, 7) }}`),
       body: commit.messageHeadline || null,
       markdown: false,
       url: null,
@@ -884,10 +888,14 @@ export function buildPullRequestTimeline(
             at: detail.mergedAt,
             kind: "merged" as const,
             title: resolve(
-              msg(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
+              msg`${select(
                 { term },
-              ),
+                {
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
+                },
+              )} merged`,
             ),
             body: null,
             markdown: false,
@@ -909,10 +917,14 @@ export function buildPullRequestTimeline(
             at: detail.closedAt,
             kind: "closed" as const,
             title: resolve(
-              msg(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+              msg`${select(
                 { term },
-              ),
+                {
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
+                },
+              )} closed`,
             ),
             body: null,
             markdown: false,

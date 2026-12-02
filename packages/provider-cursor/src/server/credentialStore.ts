@@ -80,7 +80,7 @@ export const makeCursorCredentialStore = Effect.fn("makeCursorCredentialStore")(
               new ProviderSetupError({
                 instanceId,
                 operation: "credentials",
-                detail: "Cursor returned an unsupported credential format.",
+                detail: "Grok Build returned an unsupported credential format.",
               }),
           ),
           Effect.flatMap((encoded) => credentials.set(new TextEncoder().encode(encoded))),
