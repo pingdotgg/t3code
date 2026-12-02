@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import { vi } from "vite-plus/test";
 
@@ -645,6 +646,39 @@ describe("DesktopShellEnvironment", () => {
       assert.equal(env.DO_NOT_TRACK, "1");
       assert.isTrue(prepared);
     }),
+  );
+
+  it.effect("selects the shell agent over Apple's default socket on macOS", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-ssh-" });
+      const socket = directory + "/agent.sock";
+      const agent = yield* Effect.acquireDisposable(Effect.sync(() => NodeNet.createServer()));
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            agent.once("error", reject);
+            agent.listen(socket, resolve);
+          }),
+      );
+      const launchd = "/private/tmp/com.apple.launchd.Example/Listeners";
+      const forwarded = "/tmp/ssh-example/agent.1234";
+      for (const [inherited, shell, expected] of [
+        [launchd, socket, socket],
+        ["/var/run/com.apple.launchd.Example/Listeners", socket, socket],
+        [launchd, directory + "/missing", launchd],
+        [forwarded, socket, forwarded],
+      ] as const) {
+        const env = { SHELL: "/bin/zsh", PATH: "/usr/bin", SSH_AUTH_SOCK: inherited };
+        yield* runShellEnvironment({
+          env,
+          platform: "darwin",
+          handler: () => envOutput({ PATH: "/usr/bin", SSH_AUTH_SOCK: shell }),
+        });
+        assert.equal(env.SSH_AUTH_SOCK, expected);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("keeps login-shell PATH entries that contain the capture end marker", () =>

@@ -140,6 +140,8 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "T3CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
 ] as const;
+const MACOS_LAUNCHD_AGENT_SOCKET =
+  /^\/(?:private\/)?(?:tmp|var\/run)\/com\.apple\.launchd\.[^/]+\/Listeners$/u;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -534,8 +536,20 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     if (Option.isSome(mergedPath)) {
       config.env.PATH = mergedPath.value;
     }
-    if (!config.env.SSH_AUTH_SOCK && shellEnvironment.SSH_AUTH_SOCK) {
-      config.env.SSH_AUTH_SOCK = shellEnvironment.SSH_AUTH_SOCK;
+    const inheritedAgent = config.env.SSH_AUTH_SOCK;
+    const shellAgent = shellEnvironment.SSH_AUTH_SOCK;
+    if (
+      shellAgent &&
+      (!inheritedAgent ||
+        (config.platform === "darwin" &&
+          inheritedAgent !== shellAgent &&
+          MACOS_LAUNCHD_AGENT_SOCKET.test(inheritedAgent) &&
+          (yield* fileSystem.stat(shellAgent).pipe(
+            Effect.map((info) => info.type === "Socket"),
+            Effect.orElseSucceed(() => false),
+          ))))
+    ) {
+      config.env.SSH_AUTH_SOCK = shellAgent;
     }
 
     const shellPreferredEnvNames = [
