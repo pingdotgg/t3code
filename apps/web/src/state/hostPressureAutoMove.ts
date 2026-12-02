@@ -118,11 +118,13 @@ async function moveThread(
     return;
   }
   const weightOf = (id: string) => context.weights[id] ?? 50;
+  const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
   const movable = listed.value.options.filter(
     (option) =>
       option.reason === null &&
       option.projectSelectionRequired !== true &&
-      weightOf(option.environmentId) > 0,
+      weightOf(option.environmentId) > 0 &&
+      !severe(configs.get(option.environmentId)?.hostPressure),
   );
   const candidates = await Promise.all(
     movable.map(async ({ environmentId: candidate }) => {
