@@ -114,7 +114,7 @@ export function ModelMentionChip(props: {
         />
       }
       label={presentation.label}
-      accessibleLabel={gt("Model {label}", { label: presentation.label })}
+      accessibleLabel={gt`Model ${{ label: presentation.label }}`}
       copyMarkdown={props.source}
     >
       <div className="space-y-1 p-2 text-sm">
