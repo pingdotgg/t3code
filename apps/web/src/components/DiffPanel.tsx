@@ -1786,7 +1786,7 @@ export default function DiffPanel({
                       (node): node is HTMLElement =>
                         node instanceof HTMLElement && node.hasAttribute("data-title"),
                     );
-                    const filePath = title?.textContent?.trim();
+                    const filePath = title?.textContent;
                     if (!filePath) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);
