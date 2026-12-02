@@ -206,7 +206,8 @@ export function buildChart(
   loadingProviders: ReadonlySet<UsageProviderKind>,
 ) {
   const columns = buildPeriodColumns(periods, byPeriod, metric);
-  const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0);
+  // Labels show whole tokens or whole cents, so finer steps would repeat a label.
+  const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const paths = providers.map((provider) => {
     const slot = PROVIDER_ORDER.indexOf(provider);
@@ -545,15 +546,15 @@ export function UsageProviderChart({
           <caption>
             {resolution === "hour"
               ? metric === "tokens"
-                ? gt("Hourly processed tokens by provider")
-                : gt("Hourly cost by provider")
+                ? gt`Hourly processed tokens by provider`
+                : gt`Hourly cost by provider`
               : metric === "tokens"
-                ? gt("Daily processed tokens by provider")
-                : gt("Daily cost by provider")}
+                ? gt`Daily processed tokens by provider`
+                : gt`Daily cost by provider`}
           </caption>
           <thead>
             <tr>
-              <th scope="col">{resolution === "hour" ? gt("Hour") : gt("Day")}</th>
+              <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
               {providers.map((provider) => (
                 <th key={provider} scope="col">
                   {PROVIDER_PRESENTATION[provider].label}

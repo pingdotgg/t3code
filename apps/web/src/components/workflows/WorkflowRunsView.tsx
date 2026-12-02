@@ -1,15 +1,30 @@
-import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  type EnvironmentId,
+  type WorkflowRunsSnapshot,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { isElectron } from "../../env";
+import { isTerminalFocused } from "../../lib/terminalFocus";
+import {
+  closeWorkflowRunTab,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
+} from "../../rightPanelStore";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { RightPanelTabs } from "../RightPanelTabs";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -40,18 +55,38 @@ import {
   workflowRunInvolves,
 } from "@t3tools/client-runtime/workflows";
 
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_RECORD = {} as const;
+const EMPTY_MAP = new Map<string, string>();
+const EMPTY_SNAPSHOT: WorkflowRunsSnapshot = { runs: [], workflows: [], questions: [] };
+
+const runRowFocusOrigin = (origin: HTMLElement | null) =>
+  origin?.hasAttribute("data-workflow-run-row") ? origin : null;
+
+export function getWorkflowsShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
+
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
 const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
-const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
+const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string | Msg }> = [
   {
     value: "needs-you",
-    label: msg("Needs you", { $context: "tab: workflow runs that wait on the user" }),
+    label: msg({ context: "tab: workflow runs that wait on the user" })`Needs you`,
   },
-  { value: "running", label: msg("Running", { $context: "tab: workflow runs under way" }) },
-  { value: "all", label: msg("All", { $context: "tab: every workflow run" }) },
+  { value: "running", label: msg({ context: "tab: workflow runs under way" })`Running` },
+  { value: "all", label: msg({ context: "tab: every workflow run" })`All` },
 ];
 const NOTHING: Record<WorkflowListTab, string> = {
   "needs-you": msg("Nothing waits on you."),
@@ -100,27 +135,36 @@ export function WorkflowRunsView({
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
-  readonly onOpenReference: (runId: string, reference: WorkflowRunSubject) => void;
+  readonly onOpenReference: (
+    runId: string,
+    reference: WorkflowRunSubject,
+    opener: HTMLButtonElement,
+  ) => void;
   readonly onOpenDefinitions: () => void;
 }) {
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+  const snapshot = live.data ?? EMPTY_SNAPSHOT;
   const [pickedTab, setPickedTab] = useState<WorkflowListTab | null>(null);
   const [workflow, setWorkflow] = useState(EVERY_WORKFLOW);
   const [pickedKind, setPickedKind] = useLocalStorage(QUESTION_KIND_KEY, EVERY_KIND, Schema.String);
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
-  const snapshot = live.data;
-  if (live.error) {
-    return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
-  }
-  if (!snapshot) {
-    return (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow runs…</T>
-      </p>
-    );
-  }
+  const wide = useMediaQuery("md");
+  // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
+  const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
+  );
+  const panelOpen = panel.isOpen;
+  const surface = panel.surfaces[0];
+  const panelRun =
+    surface?.kind === "workflow-run" && surface.environmentId === environmentId ? surface : null;
+  const panelRunExists =
+    panelRun !== null && snapshot.runs.some((run) => run.runId === panelRun.runId);
+  const rememberedRunId =
+    !panelOpen && selectedRunId === null && panelRunExists ? panelRun.runId : null;
+  const staleSurfaceId = selectedRunId === null && !panelRunExists ? panelRun?.id : undefined;
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
     snapshot.definition?.problem == null ? null : (
@@ -152,7 +196,7 @@ export function WorkflowRunsView({
     );
   const notHere = (
     <WorkflowsEmpty
-      title={gt("This run is not here")}
+      title={gt`This run is not here`}
       description={
         <T>
           This environment has no run with that link.{" "}
@@ -167,39 +211,6 @@ export function WorkflowRunsView({
       }
     />
   );
-  // A link to a run says it is not here, even where nothing has run at all.
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
-    return withProblem(notHere);
-  }
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
-    return withProblem(
-      <WorkflowsEmpty
-        title={gt("No workflow runs yet")}
-        description={
-          <T>
-            A workflow ties agents, code, schedules and questions to you into one run that survives
-            restarts. Write one under{" "}
-            <button
-              type="button"
-              className="underline underline-offset-2 hover:text-foreground"
-              onClick={onOpenDefinitions}
-            >
-              Definitions
-            </button>
-            , or ask an agent to.{" "}
-            <a
-              href={WORKFLOWS_GUIDE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Read the guide
-            </a>
-          </T>
-        }
-      />,
-    );
-  }
   // A skipped run opened by its link is shown all the same.
   const openedSkipped = snapshot.runs.some(
     (run) => run.runId === selectedRunId && run.status === "skipped",
@@ -243,7 +254,7 @@ export function WorkflowRunsView({
         )
       : [];
   const kindLabel = (candidate: (typeof kinds)[number]) =>
-    candidate.label ?? gt("Other", { $context: "workflow questions that have no kind" });
+    candidate.label ?? gt({ context: "workflow questions that have no kind" })`Other`;
   // The first run among these that itself asks a question listed under the kind.
   const askingKind = (nodes: ReadonlyArray<WorkflowRunNode>, asked: string) =>
     workflowRunAskingKind(snapshot.workflows, nodes, asked);
@@ -286,7 +297,73 @@ export function WorkflowRunsView({
     const row = kind === EVERY_KIND ? undefined : listed.find((node) => node.run.runId === runId);
     onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
   };
-  const currentRunId = listedFor(shown);
+  const empty = snapshot.runs.length === 0 && snapshot.workflows.length === 0;
+  const targetRunId =
+    empty || (selectedRunId === null && !wide) ? null : (shown?.run.runId ?? selectedRunId);
+  const targetTitle = shown?.run.title ?? gt`Workflow run`;
+  const ready = Boolean(live.data && !live.error);
+  const named = selectedRunId !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
+  useEffect(() => {
+    if (!ready || rememberedRunId !== null) return;
+    const panels = useRightPanelStore.getState();
+    if (targetRunId !== null) {
+      panels.openWorkflowRun(WORKFLOWS_PANEL_REF, {
+        environmentId,
+        runId: targetRunId,
+        title: targetTitle,
+      });
+      if (named) panels.show(WORKFLOWS_PANEL_REF);
+    } else if (staleSurfaceId !== undefined) {
+      panels.closeSurface(WORKFLOWS_PANEL_REF, staleSurfaceId);
+    }
+  }, [environmentId, named, ready, rememberedRunId, staleSurfaceId, targetRunId, targetTitle]);
+  if (live.error) {
+    return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
+  }
+  if (!live.data) {
+    return (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading workflow runs…</T>
+      </p>
+    );
+  }
+  // A link to a run says it is not here, even where nothing has run at all.
+  if (empty && selectedRunId !== null) {
+    return withProblem(notHere);
+  }
+  if (empty) {
+    return withProblem(
+      <WorkflowsEmpty
+        title={gt`No workflow runs yet`}
+        description={
+          <T>
+            A workflow ties agents, code, schedules and questions to you into one run that survives
+            restarts. Write one under{" "}
+            <button
+              type="button"
+              className="underline underline-offset-2 hover:text-foreground"
+              onClick={onOpenDefinitions}
+            >
+              Definitions
+            </button>
+            , or ask an agent to.{" "}
+            <a
+              href={WORKFLOWS_GUIDE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Read the guide
+            </a>
+          </T>
+        }
+      />,
+    );
+  }
+  const currentRunId = listedFor(
+    panelOpen || named ? shown : (all.find((node) => node.run.runId === rememberedRunId) ?? null),
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
@@ -294,14 +371,14 @@ export function WorkflowRunsView({
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
-            "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e",
-            selectedRunId === null ? "flex" : "hidden",
+            "min-h-0 min-w-0 flex-1 flex-col",
+            selectedRunId === null || !panelOpen ? "flex" : "hidden",
             paneOpen ? "xl:flex" : "md:flex",
           )}
         >
           <div className="space-y-2 p-2 pb-1">
             <ToggleGroup
-              aria-label={gt("Which runs")}
+              aria-label={gt`Which runs`}
               className="w-full *:flex-1"
               value={[tab]}
               onValueChange={(next) => {
@@ -322,11 +399,11 @@ export function WorkflowRunsView({
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Workflow", { $context: "picker that filters runs by workflow" })}
+                  aria-label={gt({ context: "picker that filters runs by workflow" })`Workflow`}
                 >
                   <SelectValue>
                     {section === null
-                      ? gt("All {count} workflows", { count: groups.workflows.length })
+                      ? gt`All ${{ count: groups.workflows.length }} workflows`
                       : section.name}
                   </SelectValue>
                 </SelectTrigger>
@@ -349,13 +426,13 @@ export function WorkflowRunsView({
               <Select value={kind} onValueChange={(value) => pickKind(value ?? EVERY_KIND)}>
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Kind of question", {
-                    $context: "picker that filters workflow runs by the kind of question they ask",
-                  })}
+                  aria-label={gt({
+                    context: "picker that filters workflow runs by the kind of question they ask",
+                  })`Kind of question`}
                 >
                   <SelectValue>
                     {kind === EVERY_KIND
-                      ? gt("All kinds")
+                      ? gt`All kinds`
                       : kinds
                           .filter((candidate) => candidate.kind === kind)
                           .map((candidate) => `${kindLabel(candidate)} ${candidate.count}`)}
@@ -378,11 +455,6 @@ export function WorkflowRunsView({
                 </SelectPopup>
               </Select>
             )}
-            {kinds.length === 0 || kind !== EVERY_KIND ? null : (
-              <p className="px-1 text-xs text-muted-foreground">
-                {kinds.map((candidate) => `${kindLabel(candidate)} ${candidate.count}`).join(" · ")}
-              </p>
-            )}
             {section === null ? null : (
               <p className="px-1 text-xs text-muted-foreground">
                 {workflowTriggerLine(section, m)}
@@ -390,14 +462,14 @@ export function WorkflowRunsView({
             )}
           </div>
           <ScrollArea className="min-h-0 flex-1">
-            <nav aria-label={gt("Workflow runs")} className="p-2 pt-1">
+            <nav aria-label={gt`Workflow runs`} className="p-2 pt-1">
               {listed.length === 0 ? (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">
                   {section?.neverRan
-                    ? gt("Has not run yet.")
+                    ? gt`Has not run yet.`
                     : kind === EVERY_KIND
                       ? m(NOTHING[tab])
-                      : gt("No questions of this kind wait on you.")}
+                      : gt`No questions of this kind wait on you.`}
                 </p>
               ) : (
                 <ul className="space-y-0.5">
@@ -410,7 +482,9 @@ export function WorkflowRunsView({
                         node.run.runId === selectedRunId && subjectShows(node.run.subject, shownTab)
                       }
                       onSelect={openListed}
-                      onOpenSubject={(subject) => onOpenReference(node.run.runId, subject)}
+                      onOpenSubject={(subject, opener) =>
+                        onOpenReference(node.run.runId, subject, opener)
+                      }
                     />
                   ))}
                 </ul>
@@ -418,40 +492,106 @@ export function WorkflowRunsView({
               {tab === "all" && skipped > 0 && !openedSkipped ? (
                 <div className="flex justify-center pt-2">
                   <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
-                    {showSkipped
-                      ? gt("Hide skipped")
-                      : gt("Show {count} skipped", { count: skipped })}
+                    {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: skipped }} skipped`}
                   </Button>
                 </div>
               ) : null}
             </nav>
           </ScrollArea>
         </div>
-        <ScrollArea
-          className={cn(
-            "@container/feed min-h-0 min-w-0 flex-1",
-            selectedRunId === null ? "hidden md:block" : "block",
-          )}
-        >
-          {shown === null ? (
-            selectedRunId === null ? null : (
-              notHere
-            )
-          ) : (
-            <WorkflowRunFeed
-              key={shown.run.runId}
-              environmentId={environmentId}
-              node={shown}
-              parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
-              shownTab={shownTab}
-              onSelect={onSelect}
-              onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
-              onOpenReference={(reference) => onOpenReference(shown.run.runId, reference)}
-            />
-          )}
-        </ScrollArea>
+        {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
+          <WorkflowRunPanel
+            environmentId={environmentId}
+            mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
+            onClose={() => onSelect(null)}
+          >
+            <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
+              {shown === null ? (
+                notHere
+              ) : (
+                <WorkflowRunFeed
+                  key={shown.run.runId}
+                  environmentId={environmentId}
+                  node={shown}
+                  parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
+                  shownTab={shownTab}
+                  onSelect={onSelect}
+                  onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
+                  onOpenReference={(reference, opener) =>
+                    onOpenReference(shown.run.runId, reference, opener)
+                  }
+                />
+              )}
+            </ScrollArea>
+          </WorkflowRunPanel>
+        )}
       </div>
     </div>
+  );
+}
+
+/** The app's right panel, holding the run shown as its one tab. */
+function WorkflowRunPanel({
+  environmentId,
+  mode,
+  onClose,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly mode: "inline" | "embedded";
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
+  );
+  const surface = panel.surfaces[0];
+  if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
+  const close = () => {
+    closeWorkflowRunTab();
+    onClose();
+  };
+  return (
+    <RightPanelTabs
+      mode={mode}
+      restoreFocusOnUnmount={runRowFocusOrigin}
+      keybindings={keybindings}
+      getShortcutContext={getWorkflowsShortcutContext}
+      widthStorageKey="t3code:workflow-run-panel-width"
+      defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+      surfaces={panel.surfaces}
+      environmentId={environmentId}
+      activeSurfaceId={surface.id}
+      pendingSurfaceIds={EMPTY_SET}
+      previewSessions={EMPTY_RECORD}
+      desktopByTabId={EMPTY_RECORD}
+      terminalLabelsById={EMPTY_MAP}
+      onActivate={() => undefined}
+      onCloseSurface={close}
+      onCloseSelectedSurfaces={close}
+      onCloseOtherSurfaces={() => undefined}
+      onCloseSurfacesToRight={() => undefined}
+      onCloseAllSurfaces={close}
+      onCopyFilePath={() => undefined}
+      onAddBrowser={() => undefined}
+      onAddBrowserInProfile={() => undefined}
+      onAddTerminal={() => undefined}
+      onAddDiff={() => undefined}
+      onAddFiles={() => undefined}
+      onAddPullRequest={() => undefined}
+      onAddPullRequests={() => undefined}
+      onAddDevice={() => undefined}
+      browserAvailable={false}
+      terminalAvailable={false}
+      diffAvailable={false}
+      filesAvailable={false}
+      pullRequestAvailable={false}
+      pullRequestsAvailable={false}
+      deviceAvailable={false}
+    >
+      {children}
+    </RightPanelTabs>
   );
 }
 
@@ -476,7 +616,7 @@ function WorkflowRunListItem({
   /** The run's subject shows beside it now. */
   readonly subjectOpen: boolean;
   readonly onSelect: (runId: string | null) => void;
-  readonly onOpenSubject: (subject: WorkflowRunSubject) => void;
+  readonly onOpenSubject: (subject: WorkflowRunSubject, opener: HTMLButtonElement) => void;
 }) {
   const { run } = node;
   const about = run.subject;
@@ -485,6 +625,7 @@ function WorkflowRunListItem({
     <li className={cn("rounded-lg", current ? "bg-accent" : undefined)}>
       <button
         type="button"
+        data-workflow-run-row
         aria-current={current ? "true" : undefined}
         className={cn(
           "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none focus-visible:ring-inset",
@@ -511,7 +652,7 @@ function WorkflowRunListItem({
             reference={about}
             small
             open={subjectOpen}
-            onOpen={() => onOpenSubject(about)}
+            onOpen={(opener) => onOpenSubject(about, opener)}
           />
         </div>
       )}

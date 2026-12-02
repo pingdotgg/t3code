@@ -10,7 +10,7 @@ import {
   type PullRequestListResult,
   type PullRequestListStatsInput,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 import type { PullRequestListControls } from "../../persistence/mobile-preferences";
 import { compareTimestamps } from "../../lib/time";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -405,7 +405,7 @@ export function pullRequestListFacets(entries: readonly PullRequestListEntry[]) 
 export function pullRequestLabelColors(
   labels: readonly { readonly name: string; readonly color: string | null }[],
 ): Readonly<Record<string, string>> {
-  const colors: Record<string, string> = {};
+  const colors: Record<string, string> = Object.create(null);
   for (const label of labels) {
     const key = label.name.toLowerCase();
     const color = pullRequestLabelColor(label.color);
@@ -426,7 +426,7 @@ export function filterPullRequestList<
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
-  const words = parsed.text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = parsed.text.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   const filters = { ...controls.filters, ...parsed.filters };
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
@@ -457,7 +457,9 @@ export function filterPullRequestList<
     if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
     if (words.length && localSearchHosts.has(viewerKey)) {
       const text =
-        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`.toLowerCase();
+        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`
+          .normalize("NFC")
+          .toLowerCase();
       if (!words.every((word) => text.includes(word))) return false;
     }
     return true;
@@ -486,14 +488,14 @@ export function pullRequestListReviewStatus(
 ) {
   if (entry.reviewDecision === "changes-requested")
     return {
-      label: resolve(msg("Changes", { $context: "review status badge: changes requested" })),
+      label: resolve(msg({ context: "review status badge: changes requested" })`Changes`),
       accessibleLabel: resolve(msg("Changes requested")),
       icon: "person.fill.xmark",
       tint: "accent-danger-foreground",
     } as const;
   if (entry.reviewDecision === "approved")
     return {
-      label: resolve(msg("Approved", { $context: "review status badge" })),
+      label: resolve(msg({ context: "review status badge" })`Approved`),
       accessibleLabel: resolve(msg("Reviews approved")),
       icon: "person.fill.checkmark",
       tint: "accent-adaptive-emerald-600-400",
@@ -507,7 +509,7 @@ export function pullRequestListReviewStatus(
     } as const;
   if (entry.reviewDecision === "review-required")
     return {
-      label: resolve(msg("Review", { $context: "review status badge: review required" })),
+      label: resolve(msg({ context: "review status badge: review required" })`Review`),
       accessibleLabel: resolve(msg("Review required")),
       icon: "person.badge.clock",
       tint: "accent-icon-muted",
@@ -520,10 +522,19 @@ export function pullRequestListDiffStatsLabel(
   resolve: MessageResolver = m,
 ) {
   return resolve(
-    msg(
-      "{additions, plural, one {{additions} addition} other {{additions} additions}}, {deletions, plural, one {{deletions} deletion} other {{deletions} deletions}}",
-      { additions: entry.additions, deletions: entry.deletions },
-    ),
+    msg`${plural(
+      { additions: entry.additions },
+      {
+        one: part`${{ additions: entry.additions }} addition`,
+        other: part`${{ additions: entry.additions }} additions`,
+      },
+    )}, ${plural(
+      { deletions: entry.deletions },
+      {
+        one: part`${{ deletions: entry.deletions }} deletion`,
+        other: part`${{ deletions: entry.deletions }} deletions`,
+      },
+    )}`,
   );
 }
 

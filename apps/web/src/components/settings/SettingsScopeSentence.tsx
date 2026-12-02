@@ -310,7 +310,7 @@ function EnvironmentScopeMenu({
     : environments;
   return (
     <ScopeMenu
-      ariaLabel={gt("Environment scope")}
+      ariaLabel={gt`Environment scope`}
       icon={
         selected ? (
           <EnvironmentMachineIcon
@@ -324,20 +324,20 @@ function EnvironmentScopeMenu({
         selected
           ? settingsScopeEnvironmentLabel(selected, environments)
           : environmentValue !== ALL_ENVIRONMENTS_VALUE
-            ? gt("Unavailable environment")
+            ? gt`Unavailable environment`
             : singleEnvironment
-              ? gt("No environments")
-              : gt("All environments")
+              ? gt`No environments`
+              : gt`All environments`
       }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
-      searchLabel={gt("Search environments")}
+      searchLabel={gt`Search environments`}
       allOption={
         singleEnvironment
           ? null
           : {
               value: ALL_ENVIRONMENTS_VALUE,
-              label: gt("All environments"),
+              label: gt`All environments`,
               icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
             }
       }
@@ -372,14 +372,14 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   const selected = checkouts.find((member) => member.physicalProjectKey === value.checkout);
   return (
     <ScopeMenu
-      ariaLabel={gt("Checkout scope")}
+      ariaLabel={gt`Checkout scope`}
       icon={<FolderIcon aria-hidden className="size-3.5 shrink-0" />}
       label={
         selected
           ? settingsScopeCheckoutLabel(selected, checkouts)
           : value.checkout
-            ? gt("Unavailable checkout")
-            : gt("All checkouts")
+            ? gt`Unavailable checkout`
+            : gt`All checkouts`
       }
       value={value.checkout ?? ALL_CHECKOUTS_VALUE}
       onChange={(next) =>
@@ -390,8 +390,8 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
           ),
         )
       }
-      searchLabel={gt("Search checkouts")}
-      allOption={{ value: ALL_CHECKOUTS_VALUE, label: gt("All checkouts") }}
+      searchLabel={gt`Search checkouts`}
+      allOption={{ value: ALL_CHECKOUTS_VALUE, label: gt`All checkouts` }}
       options={checkouts.map((member) => ({
         value: member.physicalProjectKey,
         label: fileDisplayName(member.workspaceRoot),
@@ -410,15 +410,13 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   }));
   return (
     <ScopeMenu
-      ariaLabel={gt("Project scope")}
+      ariaLabel={gt`Project scope`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
-      label={
-        selected?.displayName ?? (value.project ? gt("Unavailable project") : gt("All projects"))
-      }
+      label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
       value={projectAxisValue(value)}
       onChange={(next) => onChange(selectProjectAxis(value, next))}
-      searchLabel={gt("Search projects")}
-      allOption={{ value: ALL_PROJECTS_VALUE, label: gt("All projects") }}
+      searchLabel={gt`Search projects`}
+      allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
       options={projects.map(({ group, machines }) => {
         const sameName = projects.filter(
           (other) =>
@@ -437,7 +435,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
           value: group.projectKey,
           label: group.displayName,
           secondary: group.archived
-            ? [gt("Archived", { $context: "project state" }), location].filter(Boolean).join(" · ")
+            ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join(" · ")
             : location,
           icon: <ProjectFavicon project={group} className="size-3.5 shrink-0" />,
         };

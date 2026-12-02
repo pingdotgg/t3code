@@ -74,11 +74,9 @@ export function EnvironmentRoutesList({
     const address = connectionRouteAddress(route);
     const confirmed = await requestConfirmDialog(
       address === null
-        ? gt("Remove {route} route?", { route: connectionRouteLabelText(route, messages) })
-        : gt("Remove {route} route?\n{address}", {
-            route: connectionRouteLabelText(route, messages),
-            address,
-          }),
+        ? gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?`
+        : gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?
+${{ address }}`,
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
@@ -110,11 +108,7 @@ export function EnvironmentRoutesList({
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
-          <ol
-            aria-label={gt("Routes to {environment}, preferred first", {
-              environment: environment.label,
-            })}
-          >
+          <ol aria-label={gt`Routes to ${{ environment: environment.label }}, preferred first`}>
             {routes.map((route, index) => (
               <SortableRouteRow
                 key={connectionRouteId(route.target)}
@@ -195,7 +189,7 @@ function SortableRouteRow({
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
             {address}
-            {isLearned(route) ? ` · ${gt("found automatically")}` : ""}
+            {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
           </p>
         ) : null}
         {refused && address !== null ? (
@@ -209,7 +203,7 @@ function SortableRouteRow({
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        aria-label={gt("Reorder {route}, position {position}", { route: label, position })}
+        aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
         className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-3.5" />
@@ -221,7 +215,7 @@ function SortableRouteRow({
               type="button"
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt("Remove {route} route", { route: label })}
+              aria-label={gt`Remove ${{ route: label }} route`}
               onClick={onRemove}
             />
           }

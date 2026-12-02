@@ -181,20 +181,15 @@ const refuseOwnedHome = Effect.fn("desktop.bootstrap.refuseOwnedHome")(function*
     return yield* electronApp.quit;
   }
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const home = hostShellWord(environment.platform, environment.baseDir);
   const { response } = yield* electronDialog.showMessageBox({
     type: "warning",
     title,
     message: title,
     detail: `${DesktopHomeOwner.homeOwnedMessage(owner)}\n\n${m(
-      msg(
-        "To keep that server running, choose Use the running server. T3 Code restarts without its own server. Then run `t3 pair --base-dir {home}` and open the link it prints to connect.",
-      ),
-      { home: hostShellWord(environment.platform, environment.baseDir) },
+      msg`To keep that server running, choose Use the running server. T3 Code restarts without its own server. Then run \`t3 pair --base-dir ${{ home }}\` and open the link it prints to connect.`,
     )}`,
-    buttons: [
-      m(msg("Quit", { $context: "button, quits the app" })),
-      m(msg("Use the running server")),
-    ],
+    buttons: [m(msg({ context: "button, quits the app" })`Quit`), m(msg("Use the running server"))],
     defaultId: 0,
     cancelId: 0,
   });

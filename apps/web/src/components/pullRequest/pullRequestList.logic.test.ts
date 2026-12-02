@@ -233,6 +233,8 @@ describe("ranking what a search found", () => {
   it.each([
     ["welcome wizard", "Add the welcome wizard"],
     ["24", "Upgrade Node to 24"],
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
   ])(
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
@@ -247,6 +249,14 @@ describe("ranking what a search found", () => {
       ).toEqual([1, 2]);
     },
   );
+
+  it.each([
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["caf\u00e9", "Fix cafe\u0301"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
+  ])("matches a pull request title for query %s", (query, title) => {
+    expect(matchesPullRequestQuery(row({ title }), query)).toBe(true);
+  });
 
   it("keeps loaded partial-word matches the host's whole-word search missed, after its answer", () => {
     const bilal = { login: "bilal", name: null, avatarUrl: null };
