@@ -90,6 +90,61 @@ describe("TraceDiagnostics", () => {
     assert.equal(diagnostics.latestFailures[0]?.cause, "Interrupted");
   });
 
+  it("does not count an open subscription's lifetime as a slow span", () => {
+    // Shapes recorded from a real server trace: a subscription span lasts as long as the client watches.
+    const subscriptionLifetimeMs = 90_000;
+    const diagnostics = aggregateLines([
+      record({
+        name: "git.status",
+        traceId: "trace-git",
+        spanId: "span-git",
+        startMs: 0,
+        durationMs: 1_500,
+      }),
+      JSON.stringify({
+        type: "effect-span",
+        name: "ws.rpc.subscribeVcsStatus",
+        traceId: "trace-sub",
+        spanId: "span-ws",
+        kind: "internal",
+        startTimeUnixNano: ns(0),
+        endTimeUnixNano: ns(subscriptionLifetimeMs),
+        durationMs: subscriptionLifetimeMs,
+        attributes: { "rpc.system": "effect-rpc", "rpc.method": "subscribeVcsStatus" },
+        exit: {
+          _tag: "Interrupted",
+          cause: "InterruptError: All fibers interrupted without error",
+        },
+      }),
+      JSON.stringify({
+        type: "otlp-span",
+        name: "subscribeVcsStatus",
+        traceId: "trace-sub",
+        spanId: "span-client",
+        kind: "client",
+        startTimeUnixNano: ns(0),
+        endTimeUnixNano: ns(subscriptionLifetimeMs),
+        durationMs: subscriptionLifetimeMs,
+        attributes: { "rpc.method": "subscribeVcsStatus", "effect.fiber.interrupted": true },
+        status: { code: "0" },
+      }),
+      JSON.stringify({
+        type: "otlp-span",
+        name: "EnvironmentRpc.subscribe",
+        traceId: "trace-sub",
+        spanId: "span-env",
+        kind: "internal",
+        startTimeUnixNano: ns(0),
+        endTimeUnixNano: ns(subscriptionLifetimeMs),
+        durationMs: subscriptionLifetimeMs,
+        attributes: { "rpc.method": "subscribeVcsStatus", "effect.fiber.interrupted": true },
+        status: { code: "0" },
+      }),
+    ]);
+
+    assert.equal(diagnostics.slowSpanCount, 1);
+  });
+
   it.effect("aggregates failures, slow spans, log levels, and parse errors", () =>
     Effect.sync(() => {
       const diagnostics = aggregateLines([
