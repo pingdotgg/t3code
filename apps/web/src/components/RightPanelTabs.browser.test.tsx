@@ -220,6 +220,8 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
       mode="inline"
+      // An inline panel keeps its own width; this one follows the container.
+      defaultWidth={4000}
       surfaces={[DIFF_SURFACE, ...files]}
     >
       {null}
