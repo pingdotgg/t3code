@@ -636,6 +636,7 @@ it.layer(
               Layer.mergeAll(
                 Layer.mock(ServerConfig.ServerConfig)({
                   worktreesDir,
+                  stateDir: path.join(baseDir, "state"),
                 } as ServerConfig.ServerConfig["Service"]),
                 ServerSettings.layerTest(),
                 Layer.mock(ProjectService.ProjectService)({
@@ -685,7 +686,9 @@ it.layer(
         yield* launch;
         yield* Fiber.join(yield* Deferred.await(cleanupQueued));
         assert.equal(creations, 1);
-        expect(yield* takeRecreated(ThreadId.make("thread-1"))).toMatchObject({ worktreePath });
+        expect(
+          yield* takeRecreated({ projectId: ProjectId.make("project-1"), worktreePath }),
+        ).toMatchObject({ worktreePath });
         assert.equal(ptyAdapter.spawnInputs.length, 1);
         assert.isTrue(yield* fs.exists(cwd));
       }),

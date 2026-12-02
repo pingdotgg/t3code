@@ -5,6 +5,8 @@ import {
   type ProjectId,
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -269,8 +271,10 @@ export class ThreadWorktreeRestore extends Context.Service<
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
-    /** A checkout this service recreated for the thread whose setup has not run yet. */
-    readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
+    /** Claims a checkout this service recreated whose setup has not run yet. */
+    readonly takeRecreated: (
+      thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
+    ) => Effect.Effect<RecreatedWorktree | undefined>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -278,16 +282,38 @@ export class ThreadWorktreeRestore extends Context.Service<
 export const layerThreadWorktreeRestore = Layer.effect(
   ThreadWorktreeRestore,
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const projects = yield* ProjectService.ProjectService;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
-    // Sends and terminals restore before dispatch, so turn start finds the checkout present and runs setup from here.
-    const recreated = new Map<ThreadId, RecreatedWorktree>();
-    const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(function* (
-      thread: WorktreeThread,
-    ) {
-      const result = yield* restore(thread);
-      if (result !== undefined) recreated.set(thread.id, result);
-    });
+    // Sends and terminals restore before dispatch, so turn start finds the checkout present and
+    // runs setup from this marker. It lives on disk and is keyed by checkout, so a restarted
+    // server or a fork sharing the checkout still runs setup, once.
+    const pendingSetupDir = path.join(stateDir, "pending-worktree-setup");
+    const pendingSetupMarker = (worktreePath: string) =>
+      path.join(
+        pendingSetupDir,
+        NodeCrypto.createHash("sha256").update(path.resolve(worktreePath)).digest("hex"),
+      );
+    const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
+      function* (thread: WorktreeThread) {
+        const result = yield* restore(thread);
+        if (result === undefined) return;
+        yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
+          Effect.andThen(fileSystem.writeFileString(pendingSetupMarker(result.worktreePath), "")),
+          Effect.catch((cause) =>
+            Effect.logWarning("failed to record pending worktree setup", {
+              threadId: thread.id,
+              worktreePath: result.worktreePath,
+              cause,
+            }),
+          ),
+        );
+      },
+      // A cancelled request must not leave a recreated checkout without its pending setup.
+      Effect.uninterruptible,
+    );
     return {
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
@@ -295,12 +321,21 @@ export const layerThreadWorktreeRestore = Layer.effect(
           : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
       ),
       restoreLeased,
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (
-        threadId: ThreadId,
-      ) {
-        const result = recreated.get(threadId);
-        recreated.delete(threadId);
-        return result;
+      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* ({
+        projectId,
+        worktreePath,
+      }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
+        if (worktreePath === null) return undefined;
+        const claimed = yield* fileSystem.remove(pendingSetupMarker(worktreePath)).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!claimed) return undefined;
+        const project = yield* projects.getById(projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        return project === undefined ? undefined : { project, worktreePath };
       }),
     };
   }),
