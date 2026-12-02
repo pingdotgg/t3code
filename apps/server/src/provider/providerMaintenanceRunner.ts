@@ -233,10 +233,10 @@ function installationTargetKey(
   if (lockKey === null) {
     return null;
   }
-  const executable = capabilities.update?.executable ?? null;
-  return lockKey === `${provider}-native` && executable !== null
-    ? `installation:${provider}:${lockKey}:${executable}`
-    : `installation:${provider}:${lockKey}`;
+  const update = capabilities.update;
+  return update !== null
+    ? ["installation", provider, lockKey, update.executable, ...update.args].join("\0")
+    : ["installation", provider, lockKey].join("\0");
 }
 
 const MANAGED_UPDATE_SUCCEEDED: ProviderMaintenanceCommandResult = {
@@ -510,7 +510,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               provider,
               { fresh: true },
             );
-            if (installationTargetKey(provider, fresh) !== targetKey) {
+            if (updateLockKey(fresh) !== lockKey) {
               return yield* finish(
                 makeUpdateState({
                   status: "failed",
@@ -599,9 +599,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               }
             }
 
+            const freshTargetKey = installationTargetKey(provider, fresh) ?? targetKey;
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
-                  Effect.andThen(instancesSharingInstallation(instanceId, provider, targetKey)),
+                  Effect.andThen(
+                    instancesSharingInstallation(instanceId, provider, freshTargetKey),
+                  ),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
                       sharingInstances,

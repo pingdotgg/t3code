@@ -572,6 +572,106 @@ describe("providerMaintenanceRunner", () => {
     },
   );
 
+  it.effect(
+    "isolates Homebrew instances across different prefixes and queues them behind the shared lock",
+    () => {
+      const ARM_1 = ProviderInstanceId.make("codex_arm_1");
+      const ARM_2 = ProviderInstanceId.make("codex_arm_2");
+      const INTEL = ProviderInstanceId.make("codex_intel");
+      const armStarted = Deferred.makeUnsafe<void>();
+      const releaseArm = Deferred.makeUnsafe<void>();
+      const intelQueued = Deferred.makeUnsafe<void>();
+      const spawnedExecutables: Array<string> = [];
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            { ...baseProvider, instanceId: ARM_1, version: "0.9.0" },
+            { ...baseProvider, instanceId: ARM_2, version: "0.9.0" },
+            { ...baseProvider, instanceId: INTEL, version: "0.9.0" },
+          ],
+          { installedVersionAfterUpdate: "1.0.0" },
+        );
+        const capabilitiesFor = (id: ProviderInstanceId) =>
+          makeProviderMaintenanceCapabilities({
+            provider: CODEX_DRIVER,
+            packageName: "@openai/codex",
+            updateExecutable: id === INTEL ? "/usr/local/bin/brew" : "/opt/homebrew/bin/brew",
+            updateArgs: ["upgrade", "--cask", "codex"],
+            updateLockKey: "homebrew",
+          });
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(capabilitiesFor(id)),
+          setProviderMaintenanceActionState: Effect.fn(
+            "providerMaintenanceRunner.test.trackIntelQueued",
+          )(function* (input) {
+            const providers = yield* registry.setProviderMaintenanceActionState(input);
+            if (input.instanceIds.includes(INTEL) && input.state?.status === "queued") {
+              yield* Deferred.succeed(intelQueued, undefined);
+            }
+            return providers;
+          }),
+        });
+
+        const armRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: ARM_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(armStarted);
+
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+        const midProviders = yield* Ref.get(providersRef);
+        assert.strictEqual(byId(midProviders, ARM_1)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, ARM_2)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, INTEL)?.updateState, undefined);
+
+        const intelRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: INTEL })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(intelQueued);
+        assert.strictEqual(
+          byId(yield* Ref.get(providersRef), INTEL)?.updateState?.status,
+          "queued",
+        );
+
+        yield* Deferred.succeed(releaseArm, undefined);
+        const [armResult, intelResult] = yield* Effect.all([
+          Fiber.join(armRun),
+          Fiber.join(intelRun),
+        ]);
+        assert.strictEqual(byId(armResult.providers, ARM_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(armResult.providers, ARM_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(intelResult.providers, INTEL)?.updateState?.status, "succeeded");
+        assert.deepStrictEqual(spawnedExecutables, [
+          "/opt/homebrew/bin/brew",
+          "/usr/local/bin/brew",
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner((command) => {
+              spawnedExecutables.push(command);
+              if (command === "/opt/homebrew/bin/brew") {
+                return {
+                  stdout: "updated",
+                  exitCode: Deferred.succeed(armStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseArm)),
+                    Effect.as(ChildProcessSpawner.ExitCode(0)),
+                  ),
+                };
+              }
+              return { stdout: "updated" };
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect.each([
     { name: "current", probe: {}, skip: true },
     { name: "failed", probe: { status: "error" }, skip: false },
