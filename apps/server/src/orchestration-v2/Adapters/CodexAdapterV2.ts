@@ -2191,18 +2191,26 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     ),
   );
 
+  const { T3CODE_CODEX_LAUNCH_ARGS, ...processEnv } = yield* mergeProviderInstanceEnvironment(
+    environment,
+    hostEnvironment,
+  );
   const settings = {
     ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+    launchArgs: codexHomeLaunchArgs(
+      yield* Path.Path,
+      homeLayout,
+      resolveCodexLaunchArgs(config.launchArgs, { T3CODE_CODEX_LAUNCH_ARGS }),
+    ),
   } satisfies CodexSettings;
 
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
-    environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    environment: processEnv,
     clientFactory,
     digest,
     fileSystem,
