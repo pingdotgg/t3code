@@ -783,6 +783,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return ignored;
   });
   let ignoredPaths = yield* loadIgnoredPaths();
+  let ignoredPathsStale = false;
+  const reloadIgnoredPathsIfStale = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPathsIfStale")(
+    function* () {
+      if (!ignoredPathsStale) return;
+      ignoredPaths = yield* loadIgnoredPaths();
+      ignoredPathsStale = false;
+    },
+  );
   if (variant === "paths") {
     yield* waitForIndexReady(
       cwd,
@@ -1193,6 +1201,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
+    if (events.some((event) => /(^|[\\/])\.(git)?ignore$/.test(event.path))) {
+      ignoredPathsStale = true;
+    }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
     const editsOnly = events.every(
       (event) =>
@@ -1243,6 +1254,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return done;
   });
   const listSymlinkEntries = Effect.fn("WorkspaceSearchIndex.listSymlinkEntries")(function* () {
+    yield* reloadIgnoredPathsIfStale();
     if (
       lastSymlinkScanExpiresAt !== undefined &&
       (yield* Clock.currentTimeMillis) >= lastSymlinkScanExpiresAt
@@ -1278,6 +1290,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     execute: (pageSize: number) => Promise<Result<SearchPage<I> & Metadata>>,
     pathOf: (item: I) => string,
   ): Effect.fn.Return<SearchPage<I> & Metadata, WorkspaceSearchIndexSearchFailed> {
+    yield* reloadIgnoredPathsIfStale();
     let size = pageSize;
     while (true) {
       const fetchSize = size;
@@ -1348,6 +1361,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           }),
       ).pipe(Effect.catchTags({ WorkspaceSearchIndexScanTimedOut: () => Effect.void }));
       ignoredPaths = yield* loadIgnoredPaths();
+      ignoredPathsStale = false;
       invalidateSymlinkScan();
     },
     (effect, mode) =>
@@ -1470,6 +1484,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(
     "WorkspaceSearchIndex.searchContents",
   )(function* (input) {
+    yield* reloadIgnoredPathsIfStale();
     if (!(yield* isContentIndexReady())) {
       const gitResult = yield* searchContentsWithGit(input);
       if (Option.isSome(gitResult)) return gitResult.value;

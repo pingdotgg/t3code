@@ -778,6 +778,46 @@ function fakeSymlinkFinder(
 const listedPaths = (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) =>
   searchIndex.list().pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
 
+it.live("reloads ignore paths after the watcher reports an ignore-file change", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ignore-watch-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "ignored.ts"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "");
+      const { notifyWatchers } = fakeSymlinkFinder([], {
+        indexed: [
+          { path: "ignored.ts", kind: "file" },
+          { path: "visible.ts", kind: "file" },
+        ],
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
+      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".gitignore") }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!ignored.ts\n");
+      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".ignore") }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "");
+      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".ignore") }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".gitignore") }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+    }),
+  ).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("reads symlinks again after the watcher reports a change", () =>
   Effect.scoped(
     Effect.gen(function* () {
