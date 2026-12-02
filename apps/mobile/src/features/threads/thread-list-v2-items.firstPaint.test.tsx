@@ -143,6 +143,9 @@ vi.mock("./turnThreadIntoProject", () => ({
   canTurnThreadIntoProject: () => false,
   turnThreadIntoProject: vi.fn(),
 }));
+vi.mock("./useThreadWorkspace", () => ({
+  useCanMoveThreadWorkspace: () => false,
+}));
 vi.mock("./use-new-task-project-defaults", () => ({
   useNewTaskProjectDefaults: () => ({
     isScratch: false,

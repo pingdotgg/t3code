@@ -6,11 +6,12 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { msg, type useGT } from "gt-react-native";
 import { Pressable } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { hostPressureAgentUsage } from "../home/hostPressureAgentUsage";
@@ -58,25 +59,36 @@ export const hostPressureCulpritsByThreadAtom = Atom.make((get) => {
   return culprits ?? EMPTY_CULPRITS;
 }).pipe(Atom.withLabel("mobile:host-pressure-culprits-by-thread"));
 
+const resolveHostPressureText = ((
+  strings: TemplateStringsArray,
+  ...values: ReadonlyArray<unknown>
+) =>
+  m(
+    (msg as (...args: ReadonlyArray<unknown>) => Parameters<typeof m>[0])(strings, ...values),
+  )) as unknown as ReturnType<typeof useGT>;
+
 /** Set while the thread's agent is among the heaviest on a connected machine short on memory or CPU. */
 export function useThreadHostPressureNote(
   environmentId: EnvironmentId,
   threadId: ThreadId,
 ): ThreadHostPressureNote | null {
-  const gt = useGT();
   const culprit = useAtomValue(hostPressureCulpritsByThreadAtom, (map) =>
     map.size === 0 ? null : (map.get(`${environmentId}\0${threadId}`) ?? null),
   );
   if (culprit === null) return null;
-  const usage = hostPressureAgentUsage(gt, culprit.agent, culprit.rankedBy);
+  const usage = hostPressureAgentUsage(resolveHostPressureText, culprit.agent, culprit.rankedBy);
   return culprit.rankedBy === "memory"
     ? {
-        title: gt`Memory is slowing agents down`,
-        detail: gt`Using ${{ usage }} while memory is slowing agents down. Stopping it helps the rest.`,
+        title: m(msg`Memory is slowing agents down`),
+        detail: m(
+          msg`Using ${{ usage }} while memory is slowing agents down. Stopping it helps the rest.`,
+        ),
       }
     : {
-        title: gt`Machine overloaded`,
-        detail: gt`Using ${{ usage }} while this machine is overloaded. Stopping it helps the rest.`,
+        title: m(msg`Machine overloaded`),
+        detail: m(
+          msg`Using ${{ usage }} while this machine is overloaded. Stopping it helps the rest.`,
+        ),
       };
 }
 

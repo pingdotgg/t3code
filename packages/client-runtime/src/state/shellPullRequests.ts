@@ -4,7 +4,6 @@ import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -113,8 +112,8 @@ const OPTIONAL_NULLABLE_SHELL_DATE_KEYS = [
 
 function parseUtcDateTime(value: unknown): DateTime.Utc | undefined {
   if (typeof value !== "string") return undefined;
-  const parsed = DateTime.make(value);
-  return Option.isSome(parsed) ? parsed.value : undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? DateTime.makeUnsafe(ms) : undefined;
 }
 
 function hydrateRequiredDate(record: Record<string, unknown>, key: string): boolean {
@@ -131,11 +130,6 @@ function hydrateNullableDate(record: Record<string, unknown>, key: string): bool
   if (parsed === undefined) return false;
   record[key] = parsed;
   return true;
-}
-
-function hydrateOptionalNullableDate(record: Record<string, unknown>, key: string): boolean {
-  if (!(key in record) || record[key] === undefined) return true;
-  return hydrateNullableDate(record, key);
 }
 
 function hydrateTrustedThreadShell(raw: unknown): boolean {
@@ -172,8 +166,14 @@ function hydrateTrustedThreadShell(raw: unknown): boolean {
   ) {
     return false;
   }
-  for (const key of OPTIONAL_NULLABLE_SHELL_DATE_KEYS) {
-    if (!hydrateOptionalNullableDate(row, key)) return false;
+  for (let i = 0; i < OPTIONAL_NULLABLE_SHELL_DATE_KEYS.length; i += 1) {
+    const key = OPTIONAL_NULLABLE_SHELL_DATE_KEYS[i]!;
+    const value = row[key];
+    if (value !== undefined && value !== null) {
+      const parsed = parseUtcDateTime(value);
+      if (parsed === undefined) return false;
+      row[key] = parsed;
+    }
   }
   if (row.pendingRuntimeRequest !== null) {
     if (

@@ -50,6 +50,25 @@ export const shellCachesReadAtom = Atom.make((get) => {
   return allRead;
 }).pipe(Atom.withLabel("mobile-shell-caches-read"));
 
+/**
+ * True once launch has either no enabled environments, at least one live synchronized shell,
+ * or an environment shell error, allowing Android cold launch to finish initial sync before
+ * React mounts and blocks the JS thread.
+ */
+export const launchShellSyncSettledAtom = Atom.make((get) => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return false;
+  let hasEnabled = false;
+  let allErrored = true;
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    hasEnabled = true;
+    const state = get(environmentShell.stateValueAtom(environmentId));
+    if (state.status === "live") return true;
+    if (Option.isNone(state.error)) allErrored = false;
+  }
+  return !hasEnabled || allErrored;
+}).pipe(Atom.withLabel("mobile-launch-shell-sync-settled"));
+
 export function useEnvironmentShellReadiness(environmentId: EnvironmentId | null) {
   const atom =
     environmentId === null
