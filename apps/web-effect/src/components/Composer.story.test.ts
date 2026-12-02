@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { ComposerMessage, ComposerNoDeps } from "./Composer.ts";
+import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
 import type { ProviderStatusNotice } from "./composer/composerSchemas.ts";
 
@@ -52,5 +52,16 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
     // The dismissals live in the shared Atom, so a new composer has no copy of its own to drift.
     const next = Story.start(ComposerNoDeps, props);
     assert.notProperty(next.current.model, "dismissedProviderStatus");
+  }),
+);
+
+it.effect("a parent's ask edits the draft once and is acknowledged by its seq", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.ReceivedInsert({ seq: 3, text: "Review this" }));
+    assert.strictEqual(s.current.model.draft, "Review this");
+    // The parent clears its ask on this, so a remounted composer has nothing to insert again.
+    s.emitted(ComposerEvents.HandledRequest({ seq: 3 }));
   }),
 );

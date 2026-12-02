@@ -386,6 +386,78 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+/** The primary environment's "Try Effect UI" and a second environment's "Remote work", at `url`. */
+const twoEnvironmentLayer = (url: string) =>
+  Layer.mergeAll(
+    Layers.makeMemory(
+      [
+        Layers.PRIMARY_MEMORY_ENVIRONMENT,
+        {
+          environmentId: EnvironmentId.make("remote-env"),
+          label: "Build box",
+          primary: false,
+          phase: "connected",
+          error: null,
+          address: "https://build-box.example",
+        },
+      ],
+      {
+        "remote-env": {
+          shell: {
+            projects: [
+              {
+                id: ProjectId.make("proj-1"),
+                environmentId: EnvironmentId.make("remote-env"),
+                title: "build-box-app",
+                workspaceRoot: "/srv/build-box-app",
+                defaultProvider: ProviderInstanceId.make("devReplay"),
+                defaultModel: "showcase",
+              },
+            ],
+            threads: [
+              {
+                id: ThreadId.make("thread-1"),
+                environmentId: EnvironmentId.make("remote-env"),
+                projectId: ProjectId.make("proj-1"),
+                title: "Remote work",
+                status: "idle",
+                provider: ProviderInstanceId.make("devReplay"),
+                model: "showcase",
+                interactionMode: "default",
+                runtimeMode: "full-access",
+                branch: "main",
+                updatedAt: "2026-11-25T21:00:00.000Z",
+                latestMessagePreview: null,
+                hasPendingApproval: false,
+                lastError: null,
+              },
+            ],
+          },
+          threads: {
+            "thread-1": {
+              threadId: ThreadId.make("thread-1"),
+              title: "Remote work",
+              status: "idle",
+              provider: ProviderInstanceId.make("devReplay"),
+              model: "showcase",
+              interactionMode: "default",
+              runtimeMode: "full-access",
+              branch: "main",
+              items: [
+                TimelineItem.UserMessage({
+                  id: TurnItemId.make("r-1"),
+                  text: "Hello from the build box",
+                  createdAt: "2026-11-25T21:00:00.000Z",
+                }),
+              ],
+            },
+          },
+        },
+      },
+    ).pipe(Layer.provideMerge(T3Server.makeMemory())),
+    Router.memory({ routes: AppRoute, url }),
+  ).pipe(Layer.provideMerge(TestHost.layer()));
+
 it.effect(
   "keeps two environments' threads apart, even with equal ids, and starts threads in either",
   () =>
@@ -413,79 +485,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Ship it remotely"));
       yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
       assert.match(router.location().url, /^\/remote-env\//);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layers.makeMemory(
-            [
-              Layers.PRIMARY_MEMORY_ENVIRONMENT,
-              {
-                environmentId: EnvironmentId.make("remote-env"),
-                label: "Build box",
-                primary: false,
-                phase: "connected",
-                error: null,
-                address: "https://build-box.example",
-              },
-            ],
-            {
-              "remote-env": {
-                shell: {
-                  projects: [
-                    {
-                      id: ProjectId.make("proj-1"),
-                      environmentId: EnvironmentId.make("remote-env"),
-                      title: "build-box-app",
-                      workspaceRoot: "/srv/build-box-app",
-                      defaultProvider: ProviderInstanceId.make("devReplay"),
-                      defaultModel: "showcase",
-                    },
-                  ],
-                  threads: [
-                    {
-                      id: ThreadId.make("thread-1"),
-                      environmentId: EnvironmentId.make("remote-env"),
-                      projectId: ProjectId.make("proj-1"),
-                      title: "Remote work",
-                      status: "idle",
-                      provider: ProviderInstanceId.make("devReplay"),
-                      model: "showcase",
-                      interactionMode: "default",
-                      runtimeMode: "full-access",
-                      branch: "main",
-                      updatedAt: "2026-11-25T21:00:00.000Z",
-                      latestMessagePreview: null,
-                      hasPendingApproval: false,
-                      lastError: null,
-                    },
-                  ],
-                },
-                threads: {
-                  "thread-1": {
-                    threadId: ThreadId.make("thread-1"),
-                    title: "Remote work",
-                    status: "idle",
-                    provider: ProviderInstanceId.make("devReplay"),
-                    model: "showcase",
-                    interactionMode: "default",
-                    runtimeMode: "full-access",
-                    branch: "main",
-                    items: [
-                      TimelineItem.UserMessage({
-                        id: TurnItemId.make("r-1"),
-                        text: "Hello from the build box",
-                        createdAt: "2026-11-25T21:00:00.000Z",
-                      }),
-                    ],
-                  },
-                },
-              },
-            },
-          ).pipe(Layer.provideMerge(T3Server.makeMemory())),
-          Router.memory({ routes: AppRoute, url: "/remote-env/thread-1" }),
-        ).pipe(Layer.provideMerge(TestHost.layer())),
-      ),
-    ),
+    }).pipe(Effect.provide(twoEnvironmentLayer("/remote-env/thread-1"))),
 );
 
 it("toasts a newly completed run on another thread, not a thread marked unread", () => {
@@ -544,4 +544,55 @@ it.effect(
       assert.isTrue(panelOpen());
       assert.isNull(play.root.model()?.request);
     }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("a thread shown again keeps its state and does not repeat a handled ask", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const local = HtmlLocator.role("button", { name: /^Try Effect UI/ });
+    const remote = HtmlLocator.role("button", { name: /^Remote work/ });
+    const findBox = HtmlLocator.role("searchbox", { name: "Find in thread" });
+
+    yield* play.click(local);
+    yield* play.press("f", { meta: true });
+    yield* play.expect(findBox).toExist();
+    assert.isNull(play.root.model()?.request);
+
+    // The thread stays bound while another shows, so its find bar is still open on return.
+    yield* play.click(remote);
+    yield* play.expect(Locator.text("Hello from the build box")).toExist();
+    yield* play.expect(findBox).toBeAbsent();
+    yield* play.click(local);
+    yield* play.expect(findBox).toExist();
+
+    // Closed, it stays closed through another round trip: the find ask was handled once.
+    yield* play.click(HtmlLocator.role("button", { name: "Close find" }));
+    yield* play.click(remote);
+    yield* play.click(local);
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    yield* play.expect(findBox).toBeAbsent();
+  }).pipe(Effect.provide(twoEnvironmentLayer("/"))),
+);
+
+it.effect("a right panel opened again does not reopen a file tab its ask opened before", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const readme = HtmlLocator.role("tab", { name: /README\.md/ });
+    const togglePanel = HtmlLocator.role("button", { name: "Toggle right panel" });
+
+    yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+    play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
+    yield* play.expect(readme).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close README.md" }));
+    yield* play.expect(readme).toBeAbsent();
+
+    // Closing and reopening the panel mounts it anew; the handled ask is not run again.
+    const panelOpen = () =>
+      Object.values(play.root.model()?.rightPanelOpenByThread ?? {}).some((open) => open);
+    if (panelOpen()) yield* play.click(togglePanel);
+    assert.isFalse(panelOpen());
+    yield* play.click(togglePanel);
+    yield* play.expect(HtmlLocator.role("complementary", { name: "Workspace panel" })).toExist();
+    yield* play.expect(readme).toBeAbsent();
+  }).pipe(Effect.provide(makeTestLayer())),
 );
