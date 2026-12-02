@@ -2061,6 +2061,42 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a terminal git init and checkout update a plain folder's subscribers", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-git-init-" });
+      const gitDir = path.join(cwd, ".git");
+      const headPath = path.join(gitDir, "HEAD");
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd }));
+        assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
+
+        // `git init` creates .git, then HEAD, before the watch on it can be ready.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+        yield* fs.makeDirectory(gitDir);
+        yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "topic" };
+        const lockPath = path.join(gitDir, "HEAD.lock");
+        yield* fs.writeFileString(lockPath, "ref: refs/heads/topic\n");
+        yield* fs.rename(lockPath, headPath);
+        assert.deepEqual(yield* branches, [{ refName: "topic", isRepo: true }]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

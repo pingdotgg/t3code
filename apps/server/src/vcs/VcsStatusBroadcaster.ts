@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -1153,10 +1154,40 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
+  // Git writes HEAD after creating the directory, so a new `.git` directory is enough to watch.
+  const awaitInitializedHead = (cwd: string, ready: Deferred.Deferred<void>) => {
+    const gitPath = path.join(cwd, ".git");
+    return fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+      Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
+      Stream.mapEffect(() =>
+        fs.stat(gitPath).pipe(
+          Effect.flatMap((info) =>
+            info.type === "Directory"
+              ? Effect.succeed<string | null>(path.join(gitPath, "HEAD"))
+              : workflow.headPath(cwd),
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+      ),
+      Stream.filter((headPath) => headPath !== null),
+      Stream.runHead,
+      Effect.map(Option.getOrNull),
+      // A folder that is gone, such as a removed worktree, has nothing to watch.
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+  };
+
   // Runs for the subscription lifetime, so tracing would leave a span open indefinitely.
   const watchHead = Effect.fnUntraced(function* (cwd: string, ready: Deferred.Deferred<void>) {
-    const headPath = yield* workflow.headPath(cwd);
+    const existingHead = yield* workflow.headPath(cwd);
+    const headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
     if (headPath === null) return;
+    // A new repository may have moved HEAD before its watch was ready, so it reads once then.
+    const watching = existingHead === null ? yield* Deferred.make<void>() : ready;
     const headDirectory = path.dirname(headPath);
     const isDir = (dir: string) =>
       fs.stat(dir).pipe(
@@ -1176,7 +1207,7 @@ export const make = Effect.gen(function* () {
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
       readyDirs.add(dir);
-      if (readyDirs.size >= 1 + reftableDirs.length) Deferred.doneUnsafe(ready, Exit.void);
+      if (readyDirs.size >= 1 + reftableDirs.length) Deferred.doneUnsafe(watching, Exit.void);
     };
     const watchReftable = (dir: string) =>
       fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
@@ -1230,6 +1261,10 @@ export const make = Effect.gen(function* () {
             (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
             headEvents,
           ),
+        (headEvents) =>
+          existingHead === null
+            ? Stream.merge(headEvents, Stream.fromEffect(Deferred.await(watching)))
+            : headEvents,
         // On arrival: the cache keeps the old branch until reads below land, and they can retry.
         Stream.tap(() =>
           Effect.sync(() => {
