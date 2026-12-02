@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - runs the real tar command on a real sparse file.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import JSZip from "jszip";
@@ -530,5 +535,41 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
     expect(await open(blankChecksum)).toMatchObject({ type: "error", code: "tar-header-damaged" });
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("lists a GNU sparse TAR member under its real name and length", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sparse-tar-"));
+  try {
+    // A few bytes then a long truncate leaves a hole that tar can see (data written at the very
+    // end makes some filesystems, APFS among them, allocate the whole file).
+    const source = NodePath.join(directory, "disk.img");
+    NodeFS.writeFileSync(source, "start");
+    NodeFS.truncateSync(source, 4 * 1024 * 1024);
+    const archive = NodePath.join(directory, "sparse.tar");
+    // GNU tar needs --sparse; bsdtar stores holes itself.
+    const gnu = NodeChildProcess.execFileSync("tar", ["--version"]).toString().includes("GNU");
+    const flags = gnu ? ["--format=pax", "--sparse", "--sparse-version=1.0"] : ["--format=pax"];
+    NodeChildProcess.execFileSync("tar", [...flags, "-cf", archive, "-C", directory, "disk.img"], {
+      env: { ...process.env, COPYFILE_DISABLE: "1" },
+    });
+    const bytes = NodeFS.readFileSync(archive);
+    // Without sparse records the test would pass on any build, so check tar really wrote them.
+    expect(bytes.includes("GNU.sparse.name")).toBe(true);
+    expect(bytes.includes("GNU.sparse.realsize")).toBe(true);
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "sparse.tar",
+      bytes: new Uint8Array(bytes).buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path, size }) => ({ path, size }))).toEqual([
+      { path: "disk.img", size: 4 * 1024 * 1024 },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 });
