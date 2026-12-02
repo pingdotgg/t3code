@@ -122,7 +122,7 @@ describe("AzureDevOpsCli.layer", () => {
         ],
         cwd: "/repo",
         notFoundDetail: "Pull request not found.",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
       assert.strictEqual(result.isCrossRepository, false);
     }).pipe(Effect.provide(layer)),
