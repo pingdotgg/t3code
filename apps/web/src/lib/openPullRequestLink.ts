@@ -189,7 +189,7 @@ export function useOpenChangeRequestLink(
       event.preventDefault();
       event.stopPropagation();
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
-      const isLatestOpen = takeLatestDeferredLinkOpen();
+      const isCurrentOpen = startDeferredChangeRequestLinkOpen();
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
@@ -206,7 +206,7 @@ export function useOpenChangeRequestLink(
       })
         .then((result) => {
           if (
-            !isLatestOpen() ||
+            !isCurrentOpen() ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
