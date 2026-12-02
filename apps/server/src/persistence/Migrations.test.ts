@@ -79,6 +79,25 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect(
+    "runs upstream's 120 on a database where the fork recorded UnifiedPushRegistrations",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 119 });
+        yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (120, 'UnifiedPushRegistrations')
+      `;
+
+        yield* runMigrations();
+
+        assert.deepStrictEqual(
+          (yield* history).filter(([id]) => id >= 120),
+          migrationManifest.filter(([id]) => id >= 120),
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

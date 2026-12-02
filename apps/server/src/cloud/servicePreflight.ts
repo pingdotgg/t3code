@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { BUILD_MIGRATION_HEAD, recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { skippedV2Migrations } from "../persistence/Migrations.ts";
+import { skippedV2Migrations, withoutRetiredForkMigrations } from "../persistence/Migrations.ts";
 import { reconciledV2PreviewHistory } from "../persistence/reconcileV2PreviewMigration.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
@@ -58,7 +58,8 @@ export function runServicePreflight(input: {
     };
   }
 
-  const recorded = recordedMigrations(input.databasePath);
+  const recordedRows = recordedMigrations(input.databasePath);
+  const recorded = recordedRows === null ? null : withoutRetiredForkMigrations(recordedRows);
   if (recorded === null) {
     return {
       status: "blocked",

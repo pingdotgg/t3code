@@ -99,6 +99,18 @@ const storageError = (detail: string) => (cause: unknown) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // Not a numbered migration: fork ids collide with upstream's as upstream adds migrations.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS unified_push_registrations (
+      device_id TEXT PRIMARY KEY,
+      endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      preferences_json TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const sessions = yield* SessionStore.SessionStore;
   const httpClient = yield* HttpClient.HttpClient;

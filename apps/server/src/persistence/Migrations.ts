@@ -279,6 +279,24 @@ const makeMigrationLoader = (throughId?: number) =>
 
 const FIRST_V2_MIGRATION_ID = 55;
 
+// Fork builds recorded UnifiedPushRegistrations as 120 before upstream took that id. Its table
+// now comes from UnifiedPushNotifier, so the row goes and upstream's 120 runs.
+export const withoutRetiredForkMigrations = <
+  Row extends { readonly id: number; readonly name: string },
+>(
+  recorded: ReadonlyArray<Row>,
+): ReadonlyArray<Row> =>
+  recorded.filter((row) => !(row.id === 120 && row.name === "UnifiedPushRegistrations"));
+
+const dropRetiredForkMigrations = Effect.fn("dropRetiredForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return;
+  yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 120 AND name = 'UnifiedPushRegistrations'`;
+});
+
 export function skippedV2Migrations(
   recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
   throughId?: number,
@@ -356,6 +374,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
+  if (hasPending) yield* dropRetiredForkMigrations();
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
