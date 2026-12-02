@@ -31,7 +31,7 @@ function prepareSrcdoc(html: string) {
         headEnd ||= end;
         break;
       case "base":
-        hasBase = true;
+        hasBase ||= /\shref\s*=/i.test(tag[0]);
         break;
     }
   }

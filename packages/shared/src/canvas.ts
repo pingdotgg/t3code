@@ -14,7 +14,7 @@ const MAX_CANVAS_FRAME_HEIGHT = 8192;
 const MAX_FRAME_OFFSET = 1_000_000;
 const FRAME_GAP = 120;
 
-/** Frames past this count are left off the board; the index reports how many. */
+/** Frames past this count are left off the board. */
 export const MAX_CANVAS_FRAMES = 200;
 
 export interface CanvasFramePlacement {

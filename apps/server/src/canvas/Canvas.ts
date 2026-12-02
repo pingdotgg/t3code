@@ -31,7 +31,8 @@ const GUIDE = [
   `Optional ${CANVAS_INDEX_FILE}: {"frames":{"home.html":{"name":"Home","x":0,"y":0,"width":${DEFAULT_CANVAS_FRAME_WIDTH},"height":${DEFAULT_CANVAS_FRAME_HEIGHT}}}}. Positions and sizes are CSS pixels.`,
   `Frames default to ${DEFAULT_CANVAS_FRAME_WIDTH} × ${DEFAULT_CANVAS_FRAME_HEIGHT} and lay out in a row when unplaced.`,
 ].join(" ");
-const MAX_INDEX_BYTES = 512_000;
+// What clients can read through projects.readFile, so tools and boards agree on which index counts.
+const MAX_INDEX_BYTES = 1024 * 1024;
 
 class CanvasWorkingFolderError extends Schema.TaggedError<CanvasWorkingFolderError>()(
   "CanvasWorkingFolderError",

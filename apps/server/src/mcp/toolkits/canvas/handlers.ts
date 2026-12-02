@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { isRuntimeModeAbove, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Canvas from "../../../canvas/Canvas.ts";
@@ -21,7 +21,10 @@ const callerThread = Effect.fn("CanvasToolkit.callerThread")(function* () {
       message: "Canvas tools require a thread started on this environment.",
     });
   }
-  if (caller.limits.runtimeMode !== "full-access") {
+  if (
+    caller.limits.runtimeMode !== "full-access" ||
+    isRuntimeModeAbove("full-access", caller.scope.runtimeModeCeiling)
+  ) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message:

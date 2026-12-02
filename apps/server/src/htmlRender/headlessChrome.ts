@@ -590,12 +590,14 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       noSandbox: input.noSandbox,
       profileDirectory: path.join(directory, "profile"),
     });
-    const frameHeight =
-      input.frameHeight === undefined ? undefined : Math.min(input.frameHeight, MAX_CAPTURE_HEIGHT);
-    const page = yield* browser.openPage(input.width, input.appearance, frameHeight);
+    // The viewport keeps the frame's own height so viewport-relative layout matches the board; only the image is cropped.
+    const page = yield* browser.openPage(input.width, input.appearance, input.frameHeight);
     const measuredHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const contentHeight = Math.max(measuredHeight, input.frameHeight ?? 0);
-    const capturedHeight = Math.max(1, frameHeight ?? Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
+    const capturedHeight = Math.max(
+      1,
+      Math.min(input.frameHeight ?? contentHeight, MAX_CAPTURE_HEIGHT),
+    );
     const png = yield* page.screenshot(capturedHeight);
     return {
       png,
