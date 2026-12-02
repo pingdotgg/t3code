@@ -11358,6 +11358,7 @@
   "6dc6e15aee107fc5": ["De ", ["origin"]],
   "41205c2f80ac7c09": "No se pudo reanudar el hilo",
   "d775066d1e25943a": "No se pudo restaurar el borrador",
+  "a34a93b8df05edb6": "La configuración ya no se puede cancelar porque el agente ya se ha iniciado.",
   "aaefb2f83f151149": "Predeterminado",
   "0487e070e5500e83": "Antiguo",
   "d034ec1ac1e1d7ae": "Oculto",

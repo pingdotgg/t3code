@@ -1143,6 +1143,12 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id },
     });
   };
+  const alertCancelDeclined = () =>
+    Dialog.alert(gt`Setup can no longer be cancelled because the agent has started.`);
+  const handleCancelWorktreeSetupFromSheet = async () => {
+    const result = await handleCancelWorktreeSetup();
+    if (result?._tag === "Success" && !result.value.cancelled) alertCancelDeclined();
+  };
   const stopTarget =
     selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
       ? JSON.stringify([
@@ -1190,6 +1196,7 @@ function ThreadRouteContent(
     });
     if (result._tag !== "Success" || !result.value.cancelled) {
       localResendBusy.current = false;
+      if (result._tag === "Success") alertCancelDeclined();
       return;
     }
     // V2 accepts launch before setup; cancellation cannot reject that delivery, so reuse server-owned prompt and uploads.
@@ -1373,7 +1380,7 @@ function ThreadRouteContent(
             ? {
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
-                onCancel: () => void handleCancelWorktreeSetup(),
+                onCancel: () => void handleCancelWorktreeSetupFromSheet(),
                 onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
               }
             : null

@@ -11319,6 +11319,7 @@
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
+  "a34a93b8df05edb6": "Konfigurationen kan inte längre avbrytas eftersom agenten har startat.",
   "4640f697bfdc6447": "godkännanden",
   "cba84391fe8c5d31": "inmatningsbegäranden",
   "ff97ee611373f57a": "slutföranden",

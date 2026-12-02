@@ -21,3 +21,11 @@ export function resolveVisibleWorktreeSetup(input: {
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }
+
+/** The server stops honouring cancellation once the agent stage begins. */
+export function worktreeSetupCancellable(snapshot: WorktreeSetupSnapshot): boolean {
+  return (
+    snapshot.phase === "running" &&
+    !snapshot.stages.some((stage) => stage.id === "agent" && stage.status !== "pending")
+  );
+}

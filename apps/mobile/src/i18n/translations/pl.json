@@ -12365,6 +12365,7 @@
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "41205c2f80ac7c09": "Nie udało się wznowić wątku",
   "d775066d1e25943a": "Nie udało się przywrócić szkicu",
+  "a34a93b8df05edb6": "Nie można już anulować konfiguracji, ponieważ agent został uruchomiony.",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
   "d034ec1ac1e1d7ae": "Ukryty",
