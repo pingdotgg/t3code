@@ -1,3 +1,4 @@
+import * as Handler from "../handler/KinHandler.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -84,7 +85,7 @@ const harness = (
   };
   const workers = new Map<string, Effect.Effect<void>>();
   const kinTicks = new Map<string, Effect.Effect<void>>();
-  const layer = ScheduledTasks.layer.pipe(
+  const layer = Layer.merge(ScheduledTasks.layer, Handler.layer).pipe(
     Layer.provideMerge(TriggerService.layer),
     Layer.provideMerge(LeadDelivery.layer),
     Layer.provideMerge(Budget.layer.pipe(Layer.provide(MemoryCache.layer))),
@@ -118,6 +119,7 @@ const tick = Effect.fn("test.scheduledTick")(function* (at: number) {
   yield* TestClock.setTime(at);
   yield* (yield* TriggerScheduler.KinTriggerScheduler).runDue();
   yield* (yield* ScheduledTasks.KinScheduledTasks).drain(orgId);
+  yield* (yield* Handler.KinHandler).drain(orgId);
 });
 
 const card = Effect.fn("test.scheduledCard")(function* () {
@@ -324,7 +326,7 @@ it.effect(
       yield* setup();
       // Another live agent, in a chat of its own: it must not answer the retired one's timer.
       yield* addLead(orgId, "lead-growth", "growth", "2026-11-09T00:00:00.000Z");
-      const tasks = yield* ScheduledTasks.KinScheduledTasks;
+      const tasks = yield* Handler.KinHandler;
       yield* TestClock.setTime(tuesday);
       yield* (yield* TriggerScheduler.KinTriggerScheduler).runDue();
       yield* retirement("lead-a", tuesday, true);
@@ -351,7 +353,7 @@ it.effect(
     Effect.gen(function* () {
       yield* setup();
       const sql = yield* SqlClient.SqlClient;
-      const tasks = yield* ScheduledTasks.KinScheduledTasks;
+      const tasks = yield* Handler.KinHandler;
       yield* TestClock.setTime(tuesday);
       yield* (yield* TriggerScheduler.KinTriggerScheduler).runDue();
       yield* retirement("lead-a", tuesday, true);

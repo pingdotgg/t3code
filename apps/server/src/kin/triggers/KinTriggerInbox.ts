@@ -47,7 +47,10 @@ const PendingRequest = Schema.Struct({
   orgId: KinOrgId,
   limit: Schema.Int.check(Schema.isGreaterThan(0)),
   routines: Schema.optional(
-    Schema.Union([Schema.Array(KinRoutine), Schema.Literals(["deferral", "scheduled_task"])]),
+    Schema.Union([
+      Schema.Array(KinRoutine),
+      Schema.Literals(["deferral", "decision_deferral", "scheduled_task", "native_scheduled_task"]),
+    ]),
   ),
   kinds: Schema.optional(Schema.Array(FireKind)),
   after: Schema.optional(KinTriggerFireId),
@@ -57,7 +60,7 @@ const PendingRequest = Schema.Struct({
  * A pending fire whose timer retiring an agent held (`Retirement.retire`): it stays in the inbox,
  * unconsumed and unread, until the restore lifts the hold. `inbox` names the inbox row's table.
  */
-const retirementHeld = (sql: SqlClient.SqlClient, inbox: Statement.Fragment) =>
+export const retirementHeld = (sql: SqlClient.SqlClient, inbox: Statement.Fragment) =>
   sql`EXISTS (SELECT 1 FROM kin_retirement_holds h WHERE h.org_id = ${inbox}.org_id
     AND h.kind = 'trigger' AND h.target_id = json_extract(${inbox}.payload_json, '$.payload.triggerId'))`;
 
@@ -82,7 +85,12 @@ export class KinTriggerInbox extends Context.Service<
     readonly listPending: (
       orgId: KinOrgId,
       limit?: number,
-      subjects?: ReadonlyArray<KinRoutine> | "deferral" | "scheduled_task",
+      subjects?:
+        | ReadonlyArray<KinRoutine>
+        | "deferral"
+        | "decision_deferral"
+        | "scheduled_task"
+        | "native_scheduled_task",
       kinds?: ReadonlyArray<FireKind>,
       after?: KinTriggerFireId,
     ) => Effect.Effect<ReadonlyArray<KinTriggerFired>, InboxError>;
@@ -115,9 +123,21 @@ const make = Effect.gen(function* () {
         ${
           routines === undefined
             ? sql``
-            : routines === "deferral" || routines === "scheduled_task"
-              ? sql`AND json_extract(payload_json, '$.payload.subject.type') = ${routines}`
-              : sql`AND json_extract(payload_json, '$.payload.subject.routine') IN (${sql.join(",", false)(routines.map((routine) => sql`${routine}`))})`
+            : routines === "decision_deferral"
+              ? sql`AND json_extract(payload_json, '$.payload.subject.type') = 'deferral'
+                AND NOT EXISTS (SELECT 1 FROM kin_deferral_runs d
+                  WHERE d.org_id = kin_trigger_inbox.org_id AND d.on_due = 'remind'
+                    AND d.item_id = json_extract(payload_json, '$.payload.subject.itemId'))`
+              : routines === "native_scheduled_task"
+                ? sql`AND json_extract(payload_json, '$.payload.subject.type') = 'scheduled_task'
+                  AND fire_id <> (json_extract(payload_json, '$.payload.triggerId') || ':now:' || received_at)
+                  AND (json_extract(payload_json, '$.payload.triggerId') LIKE 'native:%'
+                    OR EXISTS (SELECT 1 FROM kin_schedules s
+                      WHERE s.org_id = kin_trigger_inbox.org_id
+                        AND s.schedule_id = json_extract(payload_json, '$.payload.subject.itemId')))`
+                : routines === "deferral" || routines === "scheduled_task"
+                  ? sql`AND json_extract(payload_json, '$.payload.subject.type') = ${routines}`
+                  : sql`AND json_extract(payload_json, '$.payload.subject.routine') IN (${sql.join(",", false)(routines.map((routine) => sql`${routine}`))})`
         }
         ${
           kinds === undefined

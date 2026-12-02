@@ -1,3 +1,4 @@
+import * as Handler from "../handler/KinHandler.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -98,7 +99,7 @@ const layerFor = <E = never>(
   items: ReadonlyArray<MemoryItemHead>,
   options: Parameters<typeof fixture<E>>[1] = {},
 ) =>
-  Layer.merge(DeferralFlow.layer, attachItems).pipe(
+  Layer.mergeAll(DeferralFlow.layer, Handler.layer, attachItems).pipe(
     Layer.provideMerge(TriggerService.layer),
     Layer.provideMerge(LeadDelivery.layer),
     Layer.provideMerge(Budget.layer.pipe(Layer.provide(MemoryCache.layer))),
@@ -131,6 +132,7 @@ const tick = Effect.fn("test.deferralTick")(function* (at: number) {
   yield* TestClock.setTime(at);
   yield* (yield* TriggerScheduler.KinTriggerScheduler).runDue();
   yield* (yield* DeferralFlow.KinDeferralFlow).drain(orgId);
+  yield* (yield* Handler.KinHandler).drain(orgId);
 });
 
 const runOf = Effect.fn("test.deferralRun")(function* (itemId: string) {
@@ -1326,6 +1328,7 @@ it.effect("drops queued fires for disarmed or moved deferrals", () => {
     items[1] = moved;
     assert.equal(yield* service.syncItem(moved), "armed");
     yield* (yield* DeferralFlow.KinDeferralFlow).drain(orgId);
+    yield* (yield* Handler.KinHandler).drain(orgId);
     assert.lengthOf(yield* pendingFires(), 0);
     assert.equal((yield* runOf("def-1"))?.state, "disarmed");
     assert.equal((yield* runOf("def-2"))?.state, "armed");

@@ -134,6 +134,7 @@ export const deliverPending = Effect.fn("KinOfflineCatchUp.deliverPending")(func
 const catchUpSources = new Set([
   "kin-triggers",
   "kin-deferrals",
+  "kin-handler",
   "kin-scheduled-tasks",
   "kin-arrivals",
 ]);
