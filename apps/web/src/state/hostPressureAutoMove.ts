@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   autoMoveCandidate,
+  canAutoMove,
   chooseLoadBalancedEnvironment,
   overloadStamps,
 } from "@t3tools/client-runtime/load-balancing";
@@ -112,15 +113,15 @@ export function startHostPressureAutoMove(): void {
             source: config.environment.label,
             thread: shellOf(threadId)?.title ?? "",
             weights: settings.loadBalancingWeights,
-            // The overload can clear, or auto move turn off, while the machines are asked.
+            // The overload can clear, or the thread start a turn or a move, while machines are asked.
             current: () => {
               const now = appAtomRegistry
                 .get(environmentPresentations.serverConfigsAtom)
                 .get(environmentId)?.hostPressure;
               return (
                 now !== undefined &&
-                severe(now) &&
-                overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp))
+                overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp)) &&
+                canAutoMove(shellOf(threadId))
               );
             },
           }),

@@ -56,14 +56,14 @@ export function autoMoveCandidate(
 ): ThreadId | null {
   if (pressure?.memory !== "severe" && pressure?.cpu !== "severe") return null;
   for (const { threadId } of pressure.heaviestAgents) {
-    const shell = threadId === null ? null : shellOf(threadId);
-    // A failed move waits for the user, so a reload does not retry it.
-    if (shell && shell.handoff == null && !BUSY.has(shell.runtime?.status ?? "idle")) {
-      return threadId;
-    }
+    if (threadId !== null && canAutoMove(shellOf(threadId))) return threadId;
   }
   return null;
 }
+
+/** Idle with no move of its own; a failed move waits for the user, so a reload does not retry it. */
+export const canAutoMove = (shell: Pick<EnvironmentThreadShell, "handoff" | "runtime"> | null) =>
+  shell !== null && shell.handoff == null && !BUSY.has(shell.runtime?.status ?? "idle");
 
 /**
  * The server stamps each severe kind with when it began. An overload is handled once any of
