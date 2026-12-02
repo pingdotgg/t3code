@@ -12,9 +12,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -143,7 +143,8 @@ const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const random = yield* SecureRandom.SecureRandom;
-  const scope = yield* Scope.Scope;
+  // Watches that outlive their command: each forgets an accepted update once the shell has it.
+  const confirmations = yield* FiberSet.make();
   const lanes = new Map<string, { readonly semaphore: Semaphore.Semaphore; users: number }>();
   const pendingByEnvironment = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, ReadonlyArray<PendingThreadUpdate>>
@@ -199,7 +200,7 @@ const make = Effect.gen(function* () {
             shell = state;
           }).pipe(Effect.andThen(Deferred.succeed(followed, undefined))),
         ),
-        Effect.forkIn(scope),
+        Effect.forkChild,
       );
       return yield* Deferred.await(followed).pipe(
         Effect.andThen(
@@ -243,7 +244,7 @@ const make = Effect.gen(function* () {
         }),
         Stream.runHead,
         Effect.andThen(remove(accepted)),
-        Effect.forkIn(scope),
+        FiberSet.run(confirmations),
       );
     });
     return yield* sendFollowingShell.pipe(

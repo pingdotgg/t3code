@@ -8,6 +8,7 @@ import {
 import type { RpcSession, WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
@@ -112,6 +113,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
           Environments.makeMemory([]),
           Layer.mock(EnvironmentShells.EnvironmentShells, {}),
           Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
+          ThreadOpens.layer,
         ]),
       ),
     ),

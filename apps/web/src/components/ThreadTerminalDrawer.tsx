@@ -61,6 +61,7 @@ import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
 } from "~/terminal/ghostty/surface";
+import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
@@ -762,6 +763,7 @@ function TerminalSessionViewport({
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
       const terminalOptions = withLiveVisibility(visibleRef, {
+        host: webGhosttyHost,
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
         onData: (data) => handleData(data),

@@ -42,6 +42,7 @@ import {
 } from "@t3tools/client-runtime/composerThreadItems";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
+import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
 import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
@@ -713,6 +714,7 @@ const make = Effect.gen(function* () {
   const environments = yield* Environments.Environments;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
+  const threadOpens = yield* ThreadOpens;
   const scope = yield* Effect.scope;
 
   // A closing tab keeps the last keys typed; the finalizer covers a closing environment.
@@ -967,6 +969,7 @@ const make = Effect.gen(function* () {
       excludeThreadId: excludeThreadId === undefined ? null : excludeThreadId,
       query,
       now,
+      threadOpens,
     }).map((item) => ({ threadId: item.thread.threadId, title: item.label }));
   });
 

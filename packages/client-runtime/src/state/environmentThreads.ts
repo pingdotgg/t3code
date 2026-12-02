@@ -73,6 +73,8 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
+  THREAD_SYNC_ERROR,
+  ThreadSyncError,
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
@@ -83,7 +85,6 @@ function statusWithoutLiveData(
   return Option.isSome(data) ? "cached" : "empty";
 }
 
-const THREAD_SYNC_ERROR = msg("Could not synchronize the thread.");
 const HISTORY_LOAD_ERROR = msg("Could not load earlier activity.");
 const WORK_HISTORY_CHANGED_ERROR = msg("Work history changed. Retry loading it.");
 const THREAD_ERRORS: ReadonlySet<string> = new Set([
@@ -97,15 +98,16 @@ const THREAD_ERRORS: ReadonlySet<string> = new Set([
  * messages from the server or another error stay as they are.
  * @public
  */
-export function threadErrorText(error: string, resolve: M = mFallback): string {
+export function threadErrorText(error: string | ThreadSyncError, resolve: M = mFallback): string {
+  if (typeof error !== "string") return error.detail ?? resolve(THREAD_SYNC_ERROR);
   return THREAD_ERRORS.has(error) ? resolve(error) : error;
 }
 
-function formatThreadError(cause: Cause.Cause<unknown>): string {
+function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
   const error = Cause.squash(cause);
   return error instanceof Error && error.message.trim().length > 0
-    ? error.message
-    : THREAD_SYNC_ERROR;
+    ? new ThreadSyncError({ detail: error.message })
+    : new ThreadSyncError();
 }
 
 function formatHistoryError(error: unknown): string {
@@ -461,14 +463,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
   });
-  const setStreamError = (message: string) =>
+  const setStreamError = (error: ThreadSyncError) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
           ...current,
           status:
             current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
-          error: Option.some(message),
+          error: Option.some(error),
         })),
       ),
     );
@@ -1122,7 +1124,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const backOffAfterDefect = Effect.suspend(() => {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
-    return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
+    return setStreamError(new ThreadSyncError()).pipe(Effect.andThen(Effect.sleep(retryDelay)));
   });
   const followThread = (): Effect.Effect<
     void,
@@ -1242,7 +1244,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return yield* Queue.offer(resubscribes, undefined);
           }
           if (!Cause.hasDies(cause)) {
-            return yield* setStreamError(THREAD_SYNC_ERROR);
+            return yield* setStreamError(new ThreadSyncError());
           }
           yield* Ref.set(forceSnapshot, true);
           if (yield* Ref.getAndSet(resuming, false)) {
@@ -1253,7 +1255,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
-          if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
+          if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),

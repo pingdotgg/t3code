@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "../../lib/syntaxTheme.ts";
 import { fileTypeIconStyle, LucideIcon, Skeleton } from "../../ui/index.ts";
+import { makeTerminalHost } from "../terminal/terminalHost.ts";
 
 // apps/web's SettingsFontPreviews: a prompt, a diff and a terminal transcript drawn in the fonts
 // the typography rows choose, so a change shows before the user leaves the page.
@@ -211,6 +212,7 @@ const DrawTerminalPreview = Mount.make(
         const surface: GhosttyTerminalSurface = yield* Effect.acquireRelease(
           Effect.promise(() =>
             GhosttyTerminalSurface.create(node, {
+              host: makeTerminalHost(undefined).host,
               theme: previewTheme(node, initial.theme),
               font: terminalFont(initial.family, initial.size),
               onData: (data) => {

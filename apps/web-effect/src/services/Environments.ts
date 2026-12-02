@@ -50,6 +50,7 @@ import {
   type DeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { fetchEnvironmentSessionState } from "@t3tools/client-runtime/state/session";
+import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { type AuthEnvironmentScope, EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
@@ -710,6 +711,8 @@ export const layer = Layer.merge(
         VcsStatuses.layer,
         PullRequestRefreshes.layer,
         ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
+        // One ledger for the client: the visit tracker records opens that composer search ranks by.
+        ThreadOpens.layer,
       ),
     ),
     Layer.provide(

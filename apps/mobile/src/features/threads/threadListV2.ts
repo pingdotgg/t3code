@@ -18,10 +18,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadProviderStack,
 } from "@t3tools/client-runtime/state/models";
-import {
-  threadSearchMatchKey,
-  threadSearchSubject,
-} from "@t3tools/client-runtime/state/thread-search";
+import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
   createInboxReturnTracker,
@@ -52,6 +49,7 @@ import {
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
 } from "./threadOrder";
+import { threadOpens } from "../../state/threadOpens";
 
 export const threadListInboxReturns = createInboxReturnTracker();
 
@@ -824,7 +822,7 @@ export function buildThreadListV2Items(input: {
   const rankedMatches =
     query.length > 0
       ? rankSearchItems(listedThreads, (thread, options) =>
-          scoreThreadSearch(query, threadSearchSubject(thread, null), nowMs, {
+          scoreThreadSearch(query, threadOpens.subject(thread, null), nowMs, {
             ...options,
             picks: false,
           }),

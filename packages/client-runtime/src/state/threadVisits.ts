@@ -1,9 +1,11 @@
-// @effect-diagnostics globalTimers:off globalDate:off - The tracker core runs in atom subscriptions and stream callbacks, outside an Effect runtime.
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -16,7 +18,7 @@ import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { selectThreadShell } from "./threadShell.ts";
-import { claimThreadOpen, releaseThreadOpen } from "./threadSearch.ts";
+import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
 // second, and every server-side visit is a full command dispatch plus a
@@ -44,6 +46,7 @@ interface VisitedShell {
 }
 
 export interface ThreadVisitTrackerOptions {
+  readonly threadOpens: ThreadOpenLedger;
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<VisitedShell | null>;
   readonly sessionGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
   readonly visit: AtomCommand<
@@ -65,6 +68,10 @@ export interface ThreadVisitTrackerOptions {
 
 interface ThreadVisitTrackerHooks {
   readonly ref: ScopedThreadRef;
+  readonly threadOpens: ThreadOpenLedger;
+  readonly now: () => number;
+  /** Runs `run` after `delayMs`; the returned function cancels it. */
+  readonly schedule: (delayMs: number, run: () => void) => () => void;
   readonly shell: () => VisitedShell | null;
   readonly sessionGeneration: () => number;
   readonly viewing: () => boolean;
@@ -86,7 +93,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   // the shell only decides when the server hears about it.
   // Recorded even when the server cannot take opens, so recents follow
   // it. A palette pick already sent the open with its query.
-  let openPending = claimThreadOpen(ref.environmentId, ref.threadId, Date.now());
+  let openPending = hooks.threadOpens.claim(ref.environmentId, ref.threadId, hooks.now());
   // Dedupe per watermark: the shell updates again before the command's echo
   // lands. It also keeps a mark-unread on the open thread sticky, since the
   // rewind leaves updatedAt untouched.
@@ -100,11 +107,11 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   let lastDispatchGeneration = hooks.sessionGeneration();
   let active = true;
   let lastDispatchAt = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelTimer: (() => void) | undefined;
   const clearTimer = () => {
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timer = undefined;
+    if (cancelTimer === undefined) return;
+    cancelTimer();
+    cancelTimer = undefined;
   };
 
   const accept = (visitedAt: string) => {
@@ -159,7 +166,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
         (shell.lastVisitedAt != null && Date.parse(shell.lastVisitedAt) >= visitedAtMs));
     const openedAtBefore = shell.opens?.openedAt ?? null;
     lastDispatchedUpdatedAt = visitedAt;
-    lastDispatchAt = Date.now();
+    lastDispatchAt = hooks.now();
     lastDispatchGeneration = hooks.sessionGeneration();
     hooks.send(
       {
@@ -240,9 +247,11 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     }
     // A rejected visit waits for a new session, even if streaming changes the shell.
     if (retryPending && hooks.sessionGeneration() === lastDispatchGeneration) return;
-    const elapsed = Date.now() - lastDispatchAt;
+    const elapsed = hooks.now() - lastDispatchAt;
     if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
-      timer = setTimeout(() => onShell(hooks.shell()), VISIT_DISPATCH_THROTTLE_MS - elapsed);
+      cancelTimer = hooks.schedule(VISIT_DISPATCH_THROTTLE_MS - elapsed, () =>
+        onShell(hooks.shell()),
+      );
       return;
     }
     // The open rides on the first visit the server hears, however late
@@ -287,9 +296,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       dispatch(shell, visitedAt, false);
       return;
     }
-    timer = setTimeout(
-      () => dispatch(shell, visitedAt, false),
-      VISIT_DISPATCH_THROTTLE_MS - elapsed,
+    cancelTimer = hooks.schedule(VISIT_DISPATCH_THROTTLE_MS - elapsed, () =>
+      dispatch(shell, visitedAt, false),
     );
   };
 
@@ -298,7 +306,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     stop: () => {
       active = false;
       clearTimer();
-      releaseThreadOpen(ref.environmentId, ref.threadId);
+      hooks.threadOpens.release(ref.environmentId, ref.threadId);
     },
   };
 }
@@ -318,6 +326,15 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const { viewingAtom } = options;
       const tracker = startThreadVisitTracker({
         ref,
+        threadOpens: options.threadOpens,
+        // Atom subscriptions run outside an Effect runtime, so this form keeps the host clock.
+        // @effect-diagnostics-next-line globalDate:off
+        now: () => Date.now(),
+        schedule: (delayMs, run) => {
+          // @effect-diagnostics-next-line globalTimers:off
+          const timer = setTimeout(run, delayMs);
+          return () => clearTimeout(timer);
+        },
         shell: () => registry.get(shellAtom),
         sessionGeneration: () => registry.get(sessionGenerationAtom),
         viewing: () => viewingAtom === undefined || registry.get(viewingAtom),
@@ -369,13 +386,16 @@ const sameValue = <A>(left: A, right: A) => left === right;
 const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const threadOpens = yield* ThreadOpens;
   const viewing = yield* Effect.serviceOption(ThreadViewing);
-  const context = yield* Effect.context<
-    EnvironmentRegistry.EnvironmentRegistry | SecureRandom.SecureRandom
-  >();
-  const registry = Context.get(context, EnvironmentRegistry.EnvironmentRegistry);
+  // Visits already sent belong to the service, not the thread: leaving it does not cancel one.
+  const runSent = yield* FiberSet.makeRuntime<SecureRandom.SecureRandom>();
   return ThreadVisits.of({
     track: Effect.fn("ThreadVisits.track")(function* (ref) {
+      const clock = yield* Clock.Clock;
+      // Timers and visits waiting for the socket end with the tracking.
+      const runTracked = yield* FiberSet.makeRuntime();
       const latest = {
         shell: null as VisitedShell | null,
         generation: 0,
@@ -383,22 +403,38 @@ const make = Effect.gen(function* () {
       };
       const tracker = startThreadVisitTracker({
         ref,
+        threadOpens,
         shell: () => latest.shell,
         sessionGeneration: () => latest.generation,
         viewing: () => latest.viewing,
-        // Detached like the atom command: leaving the thread does not cancel a visit in flight.
+        now: () => clock.currentTimeMillisUnsafe(),
+        schedule: (delayMs, run) => {
+          const timer = runTracked(
+            Effect.sleep(Duration.millis(delayMs)).pipe(Effect.andThen(Effect.sync(run))),
+          );
+          return () => {
+            timer.interruptUnsafe();
+          };
+        },
         // A cached shell can arrive before the socket does. Sending then would fail and park the
         // open until the throttle passes, so the visit waits for the environment's session.
         send: (target, done) => {
-          Effect.runForkWith(context)(
-            sessions
-              .transportSession(target.environmentId)
-              .pipe(
-                Stream.filter(Option.isSome),
-                Stream.runHead,
-                Effect.andThen(registry.run(target.environmentId, visitThread(target.input))),
+          runTracked(
+            sessions.transportSession(target.environmentId).pipe(
+              Stream.filter(Option.isSome),
+              Stream.runHead,
+              Effect.andThen(
+                Effect.sync(() =>
+                  runSent(
+                    registry.run(target.environmentId, visitThread(target.input)).pipe(
+                      Effect.exit,
+                      Effect.map((exit) => done(Exit.isSuccess(exit))),
+                    ),
+                  ),
+                ),
               ),
-          ).addObserver((exit) => done(Exit.isSuccess(exit)));
+            ),
+          );
         },
       });
       const follow = <A>(stream: Stream.Stream<A>, set: (value: A) => void) =>
@@ -436,7 +472,7 @@ const make = Effect.gen(function* () {
         ],
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.andThen(Effect.never), Effect.ensuring(Effect.sync(tracker.stop)));
-    }),
+    }, Effect.scoped),
   });
 });
 

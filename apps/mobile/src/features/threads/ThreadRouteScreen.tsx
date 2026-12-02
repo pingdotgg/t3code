@@ -106,7 +106,7 @@ import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import {
@@ -451,7 +451,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const selectedThreadDetailState = useSelectedThreadDetailState();
   const detailError = selectedThreadDetailState.error;
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
-    routeConnectionState === "connected" ? Option.none<string>() : detailError,
+    routeConnectionState === "connected" ? Option.none<ThreadSyncError>() : detailError,
   );
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
@@ -1256,7 +1256,7 @@ function ThreadRouteContent(
       ? THREAD_CONTENT_READY
       : projectThreadContentPresentation({
           hasDetail: selectedThreadDetail !== null,
-          detailError: Option.getOrNull(selectedThreadDetailState.error),
+          detailError: Option.getOrNull(selectedThreadDetailState.error)?.message ?? null,
           detailDeleted: selectedThreadDetailState.status === "deleted",
           connectionState: routeConnectionState,
           resolve: m,

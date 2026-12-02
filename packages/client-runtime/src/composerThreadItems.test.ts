@@ -8,6 +8,7 @@ import {
   type ComposerProjectCandidate,
   type ComposerThreadCandidate,
 } from "./composerThreadItems.ts";
+import { makeThreadOpenLedger } from "./state/threadSearch.ts";
 
 const environmentId = EnvironmentId.make("env-composer");
 
@@ -63,6 +64,7 @@ function shell(
 
 it("ranks thread mentions like the palette and leaves out subagent threads", () => {
   const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("newer-mid-word", "Remodel the settings page", {
         updatedAt: "2026-10-20T00:00:00.000Z",
@@ -95,6 +97,7 @@ it("offers the composer thread's own used side chats, but not other threads' sid
   });
   const latestUserMessageAt = "2026-10-22T00:00:00.000Z";
   const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("mine", "Why is the build slow?", { lineage: sideChatOf("main"), latestUserMessageAt }),
       shell("unused", "Slow side chat", { lineage: sideChatOf("main") }),
@@ -117,6 +120,7 @@ it("offers the composer thread's own used side chats, but not other threads' sid
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
   const vps = EnvironmentId.make("env-vps");
   const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("here", "Deploy script"),
       shell("there", "Deploy script", { environmentId: vps }),
@@ -138,6 +142,7 @@ it("also offers threads on linked machines, naming the machine, but no other mac
   ]);
 
   const sameIdItems = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("same", "Deploy script"),
       shell("same", "Deploy script", { environmentId: vps }),

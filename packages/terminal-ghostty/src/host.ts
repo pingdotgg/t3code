@@ -1,6 +1,6 @@
 /**
- * What the surface needs from the app it runs in. Apps without their own versions get the
- * defaults: a plain ResizeObserver, English labels and no monospace probe.
+ * What the surface needs from the app it runs in, passed as the surface's `host` option. Fields an
+ * app leaves out get the defaults: a plain ResizeObserver, English labels and no monospace probe.
  */
 export interface GhosttyHost {
   readonly observeResize: (element: Element, callback: () => void) => () => void;
@@ -14,7 +14,7 @@ export interface GhosttyHost {
   readonly primaryPasteEnabled: () => boolean;
 }
 
-const defaultHost: GhosttyHost = {
+export const defaultGhosttyHost: GhosttyHost = {
   observeResize: (element, callback) => {
     const observer = new ResizeObserver(() => callback());
     observer.observe(element);
@@ -27,13 +27,5 @@ const defaultHost: GhosttyHost = {
   primaryPasteEnabled: () => true,
 };
 
-let host: GhosttyHost = defaultHost;
-
-/** Sets the app's host functions once, before the first surface is created. */
-export function configureGhosttyHost(overrides: Partial<GhosttyHost>): void {
-  host = { ...host, ...overrides };
-}
-
-export function ghosttyHost(): GhosttyHost {
-  return host;
-}
+export const resolveGhosttyHost = (overrides: Partial<GhosttyHost> | undefined): GhosttyHost =>
+  overrides === undefined ? defaultGhosttyHost : { ...defaultGhosttyHost, ...overrides };

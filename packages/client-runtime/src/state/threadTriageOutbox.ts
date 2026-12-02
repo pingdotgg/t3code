@@ -113,7 +113,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const random = yield* SecureRandom.SecureRandom;
   const entries = yield* SubscriptionRef.make<PendingThreadTriages>([]);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
-  const order = Semaphore.makeUnsafe(1);
+  const order = yield* Semaphore.make(1);
   const update = (change: (stored: PendingThreadTriages) => PendingThreadTriages) =>
     store.update(change).pipe(
       Effect.tap((stored) =>

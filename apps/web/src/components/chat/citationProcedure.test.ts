@@ -1,3 +1,4 @@
+import { ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { MessageId, PlanId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
@@ -122,7 +123,10 @@ describe("citedThreadSnapshot", () => {
   });
 
   it("fails the citation when the thread could not load at all", async () => {
-    const snapshot = citedThreadSnapshot({ ...unloaded, error: "Thread not found." });
+    const snapshot = citedThreadSnapshot({
+      ...unloaded,
+      error: new ThreadSyncError({ detail: "Thread not found." }),
+    });
     expect(snapshot).not.toBeNull();
     await expect(scriptedHistory([snapshot]).run()).resolves.toMatchObject({
       _tag: "failed",

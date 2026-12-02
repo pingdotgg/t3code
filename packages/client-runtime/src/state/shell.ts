@@ -59,7 +59,7 @@ export function createEnvironmentShellSummaryAtom(input: {
       const state = get(input.shellStateValueAtom(environmentId));
       hasSynchronizingShell ||= state.status === "synchronizing";
       if (firstError === null) {
-        firstError = Option.getOrNull(state.error);
+        firstError = Option.getOrNull(state.error)?.message ?? null;
       }
       if (Option.isNone(state.snapshot)) {
         continue;
@@ -160,6 +160,7 @@ export {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
   type ShellCommandReceipt,
+  ShellSyncError,
 } from "./environmentShells.ts";
 export * as EnvironmentShells from "./environmentShells.ts";
 export * from "./models.ts";

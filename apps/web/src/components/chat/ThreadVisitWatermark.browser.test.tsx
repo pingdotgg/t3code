@@ -1,4 +1,3 @@
-import { claimThreadOpen } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -29,6 +28,7 @@ vi.mock(import("../../state/threads"), async (original) => {
 });
 
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
+import { threadOpens } from "~/state/threadOpens";
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
@@ -71,7 +71,7 @@ it("records the visit of the next thread at once after switching threads", async
   expect(visitedThreadIds()).toEqual(["a"]);
 
   // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
-  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
+  threadOpens.claim(threadB.environmentId, threadB.threadId, NOW);
   await screen.rerender(
     <AppAtomRegistryProvider>
       <ThreadVisitWatermark threadRef={threadB} />

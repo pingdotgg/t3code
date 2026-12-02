@@ -2,7 +2,6 @@ import { ContextMenuSource, ThreadId } from "@t3tools/contracts";
 import { Mount, UiSchema } from "@effect/ui";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
-import { configureGhosttyHost } from "@t3tools/terminal-ghostty/host";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,30 +12,8 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
-import { desktopBridge } from "../../lib/desktop.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
-
-// The surface's accessible names follow the newest locale any mounted terminal was given.
-let labelsLocale: string | undefined;
-const labelListeners = new Set<() => void>();
-configureGhosttyHost({
-  labels: () => {
-    const m = messagesFor(labelsLocale);
-    return { input: m(msg("Terminal input")), scrollback: m(msg("Terminal scrollback")) };
-  },
-  subscribeLabels: (listener) => {
-    labelListeners.add(listener);
-    return () => labelListeners.delete(listener);
-  },
-  // Linux can turn off middle-click PRIMARY paste; only the desktop app can read that setting.
-  primaryPasteEnabled: () => desktopBridge?.getPrimaryPasteEnabled?.() !== false,
-});
-
-const applyLabelsLocale = (locale: string) => {
-  if (locale === labelsLocale) return;
-  labelsLocale = locale;
-  for (const listener of labelListeners) listener();
-};
+import { makeTerminalHost } from "./terminalHost.ts";
 
 /** What a mounted terminal reports to its drawer; output itself never leaves the mount. */
 export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
@@ -142,7 +119,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
         return Stream.callback<GhosttyTerminalEvent>((events) =>
           Effect.gen(function* () {
             if (typeof window === "undefined") return;
-            applyLabelsLocale(initial.locale);
+            const terminalHost = makeTerminalHost(initial.locale);
             const { threadId, terminalId, cwd } = initial;
             const input = yield* Queue.unbounded<string>();
             const resizes = yield* Queue.sliding<{ readonly cols: number; readonly rows: number }>(
@@ -190,6 +167,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             const surface = yield* Effect.acquireRelease(
               Effect.promise(() =>
                 GhosttyTerminalSurface.create(node, {
+                  host: terminalHost.host,
                   theme: themeFor(node, initial.theme),
                   font: { family: initial.fontFamily, size: initial.fontSize },
                   onData: (data) => Queue.offerUnsafe(input, data),
@@ -337,7 +315,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   if (!clipboardAvailable("writeText")) {
                     writeSystemMessage(
                       surface,
-                      messagesFor(labelsLocale)(
+                      messagesFor(terminalHost.locale())(
                         msg("Clipboard API is unavailable while copying terminal selection."),
                       ),
                     );
@@ -353,7 +331,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       if (!copied && current()) {
                         writeSystemMessage(
                           surface,
-                          messagesFor(labelsLocale)(
+                          messagesFor(terminalHost.locale())(
                             msg("Failed to copy terminal selection to the clipboard."),
                           ),
                         );
@@ -366,7 +344,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   if (!clipboardAvailable("readText")) {
                     writeSystemMessage(
                       surface,
-                      messagesFor(labelsLocale)(
+                      messagesFor(terminalHost.locale())(
                         msg("Clipboard API is unavailable while reading terminal input."),
                       ),
                     );
@@ -386,7 +364,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       if (!current()) return;
                       writeSystemMessage(
                         surface,
-                        messagesFor(labelsLocale)(
+                        messagesFor(terminalHost.locale())(
                           msg("Failed to read terminal input from the clipboard."),
                         ),
                       );
@@ -413,7 +391,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             surface.focus();
             yield* Stream.runForEach(changes, (next) =>
               Effect.gen(function* () {
-                applyLabelsLocale(next.locale);
+                terminalHost.setLocale(next.locale);
                 if (next.theme !== scheme) {
                   scheme = next.theme;
                   surface.setTheme(themeFor(node, scheme));

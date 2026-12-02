@@ -11,13 +11,11 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
 import {
-  claimThreadOpen,
   createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
   makeThreadSearchKey,
   nextShownOrder,
-  releaseThreadOpen,
   threadSearchMatchKey,
-  threadSearchSubject,
   visibleThreadSearch,
 } from "./threadSearch.ts";
 
@@ -186,6 +184,7 @@ it("keeps the previous results visible only while a refined or widened query is 
 });
 
 it("ranks recent threads by this client's own latest open", () => {
+  const opens = makeThreadOpenLedger();
   const thread = {
     environmentId: envA,
     id: ThreadId.make("thread-local"),
@@ -196,26 +195,26 @@ it("ranks recent threads by this client's own latest open", () => {
     latestUserMessageAt: null,
     opens: { openedAt: 1_000, score: 1, picks: [] },
   };
-  claimThreadOpen(envA, "thread-local", 5_000);
-  expect(threadSearchSubject(thread, null).opens).toEqual({
+  opens.claim(envA, "thread-local", 5_000);
+  expect(opens.subject(thread, null).opens).toEqual({
     openedAt: 5_000,
     scoredAt: 1_000,
     score: 1,
     picks: [],
   });
   // Also when the server has no record of opens, as an older server would not.
-  claimThreadOpen(envA, "thread-unrecorded", 6_000);
+  opens.claim(envA, "thread-unrecorded", 6_000);
   expect(
-    threadSearchSubject({ ...thread, id: ThreadId.make("thread-unrecorded"), opens: null }, null)
-      .opens,
+    opens.subject({ ...thread, id: ThreadId.make("thread-unrecorded"), opens: null }, null).opens,
   ).toEqual({ openedAt: 6_000, score: 1, picks: [] });
   // A subject built before the open does not hide it.
-  claimThreadOpen(envA, "thread-local", 7_000);
-  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(7_000);
-  expect(threadSearchSubject(thread, "Project").projectTitle).toBe("Project");
+  opens.claim(envA, "thread-local", 7_000);
+  expect(opens.subject(thread, null).opens?.openedAt).toBe(7_000);
+  expect(opens.subject(thread, "Project").projectTitle).toBe("Project");
 });
 
 it("counts recency from what the user wrote, else from when the thread began", () => {
+  const opens = makeThreadOpenLedger();
   const thread = {
     environmentId: envA,
     id: ThreadId.make("thread-agent"),
@@ -226,17 +225,15 @@ it("counts recency from what the user wrote, else from when the thread began", (
     latestUserMessageAt: "2026-10-20T00:00:00.000Z",
     opens: null,
   };
+  expect(opens.subject({ ...thread, latestUserAuthoredMessageAt: null }, null).activityAt).toBe(
+    Date.parse("2026-10-01T00:00:00.000Z"),
+  );
   expect(
-    threadSearchSubject({ ...thread, latestUserAuthoredMessageAt: null }, null).activityAt,
-  ).toBe(Date.parse("2026-10-01T00:00:00.000Z"));
-  expect(
-    threadSearchSubject(
-      { ...thread, latestUserAuthoredMessageAt: "2026-10-05T00:00:00.000Z" },
-      null,
-    ).activityAt,
+    opens.subject({ ...thread, latestUserAuthoredMessageAt: "2026-10-05T00:00:00.000Z" }, null)
+      .activityAt,
   ).toBe(Date.parse("2026-10-05T00:00:00.000Z"));
   // An older server omits the field.
-  expect(threadSearchSubject(thread, null).activityAt).toBe(Date.parse("2026-10-20T00:00:00.000Z"));
+  expect(opens.subject(thread, null).activityAt).toBe(Date.parse("2026-10-20T00:00:00.000Z"));
 });
 
 it("keeps shown message rows in place and leaves room for a slower environment", () => {
@@ -259,12 +256,13 @@ it("keeps shown message rows in place and leaves room for a slower environment",
 });
 
 it("dedupes repeated opens of the open thread but sends a switch back within ten minutes", () => {
+  const opens = makeThreadOpenLedger();
   const minute = 60_000;
-  expect(claimThreadOpen(envA, "thread-open", 0)).toBe(true);
-  expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
-  expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
-  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
-  releaseThreadOpen(envA, "thread-open");
-  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
-  expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
+  expect(opens.claim(envA, "thread-open", 0)).toBe(true);
+  expect(opens.claim(envA, "thread-open", 9 * minute)).toBe(false);
+  expect(opens.claim(envB, "thread-open", 9 * minute)).toBe(true);
+  expect(opens.claim(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
+  opens.release(envA, "thread-open");
+  expect(opens.claim(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
+  expect(opens.claim(envA, "thread-open", 20 * minute)).toBe(true);
 });

@@ -1,13 +1,13 @@
 import {
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { useMemo, useState } from "react";
+import { threadOpens } from "../../state/threadOpens";
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 
@@ -31,7 +31,7 @@ export function useThreadListSearchMatches(
     const subjectByKey = new Map(
       threads.map((thread) => [
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        threadSearchSubject(thread, null),
+        threadOpens.subject(thread, null),
       ]),
     );
     return rankMessageMatches(

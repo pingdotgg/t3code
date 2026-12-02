@@ -1753,10 +1753,7 @@ describe("environment shell cold start", () => {
           Effect.andThen(
             SubscriptionRef.changes(h.shellState).pipe(
               Stream.filter((state) =>
-                Option.exists(
-                  state.error,
-                  (error) => error === "Could not synchronize environment data.",
-                ),
+                Option.exists(state.error, (error) => error._tag === "ShellSyncError"),
               ),
               Stream.runHead,
             ),

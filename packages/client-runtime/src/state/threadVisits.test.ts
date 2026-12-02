@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,7 +26,7 @@ import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { claimThreadOpen } from "./threadSearch.ts";
+import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
   layer,
@@ -50,7 +51,6 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-// claimThreadOpen dedupes per thread in module state, so each test opens its own thread.
 function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
@@ -65,7 +65,9 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
+    threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
@@ -86,6 +88,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const registry = AtomRegistry.make();
   return {
     ref,
+    threadOpens,
     visits,
     localVisits,
     attempts,
@@ -145,7 +148,7 @@ it("sends an unseen completion without waiting for the throttle", () => {
 
 it("does not resend the open a palette pick already sent", () => {
   using t = setup("thread-palette", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
-  claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
+  t.threadOpens.claim(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
   t.mount();
   expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10) }]);
 });
@@ -168,7 +171,7 @@ it("keeps a mark-unread on a read thread reopened within the open dedupe window"
     lastVisitedAt: at(10),
     latestRun: { completedAt: at(9) },
   });
-  claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
+  t.threadOpens.claim(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
   t.mount();
   t.update({ lastVisitedAt: at(8) });
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
@@ -221,7 +224,7 @@ it("drops a pending visit when the thread is no longer viewed", () => {
 it("sends the open with the first visit when the shell arrives after the thread is shown", () => {
   using t = setup("thread-shell-missing", null);
   t.mount();
-  expect(claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1))).toBe(false);
+  expect(t.threadOpens.claim(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1))).toBe(false);
   expect(t.visits).toEqual([]);
 
   t.update({ updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
@@ -528,36 +531,37 @@ effectIt.effect("tracks a thread as a service only while it is viewed", () =>
       status: "live",
       snapshot: Option.some({ ...v2ShellSnapshot, threads: [thread] }),
     };
-    const visits = yield* ThreadVisits.pipe(
-      Effect.provide(
-        layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(EnvironmentShells.EnvironmentShells, {
-                changes: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
-              }),
-              Layer.succeed(EnvironmentSessions.EnvironmentSessions, {
-                sessionGeneration: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),
-                transportSession: () => SubscriptionRef.changes(transport),
-              } as unknown as EnvironmentSessions.EnvironmentSessions["Service"]),
-              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-                run: (_environmentId, effect) =>
-                  Effect.provideService(
-                    effect,
-                    EnvironmentSupervisor.EnvironmentSupervisor,
-                    supervisor,
-                  ),
-              } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-              Layer.succeed(
-                SecureRandom.SecureRandom,
-                SecureRandom.make((size) => new Uint8Array(size).fill(7)),
-              ),
-              Layer.succeed(ThreadViewing, { changes: SubscriptionRef.changes(viewing) }),
+    // Built in the test's scope: visits already sent belong to the service's lifetime.
+    const services = yield* Layer.build(
+      layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentShells.EnvironmentShells, {
+              changes: () => Stream.succeed(shell).pipe(Stream.concat(Stream.never)),
+            }),
+            Layer.succeed(EnvironmentSessions.EnvironmentSessions, {
+              sessionGeneration: () => Stream.succeed(1).pipe(Stream.concat(Stream.never)),
+              transportSession: () => SubscriptionRef.changes(transport),
+            } as unknown as EnvironmentSessions.EnvironmentSessions["Service"]),
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+              run: (_environmentId, effect) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+            } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            Layer.succeed(
+              SecureRandom.SecureRandom,
+              SecureRandom.make((size) => new Uint8Array(size).fill(7)),
             ),
+            Layer.succeed(ThreadViewing, { changes: SubscriptionRef.changes(viewing) }),
+            ThreadOpens.layer,
           ),
         ),
       ),
     );
+    const visits = Context.get(services, ThreadVisits);
     yield* visits.track({ environmentId, threadId: thread.id }).pipe(Effect.forkScoped);
     yield* Effect.yieldNow;
     expect(yield* Queue.size(commands)).toBe(0);

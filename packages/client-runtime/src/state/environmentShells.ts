@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -53,7 +54,7 @@ export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "liv
 export interface EnvironmentShellState {
   readonly snapshot: Option.Option<OrchestrationV2ShellSnapshot>;
   readonly status: EnvironmentShellStatus;
-  readonly error: Option.Option<string>;
+  readonly error: Option.Option<ShellSyncError>;
   /**
    * Changes with each authoritative snapshot (not enrichment refreshes); 0 until the first one.
    * Thread families read for an older generation may miss changes from before the latest snapshot,
@@ -125,9 +126,16 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
 
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = msg("Could not synchronize environment data.");
 
-/** @public The shell's sync error in the active language; other messages stay as they are. */
-export function shellErrorText(error: string, resolve: M = mFallback): string {
-  return error === SHELL_SYNCHRONIZATION_ERROR_MESSAGE ? resolve(error) : error;
+/** The shell stream failed; the rows it already holds stay on screen. */
+export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellSyncError", {}) {
+  override get message(): string {
+    return SHELL_SYNCHRONIZATION_ERROR_MESSAGE;
+  }
+}
+
+/** @public The shell's sync error in the active language. */
+export function shellErrorText(_error: ShellSyncError, resolve: M = mFallback): string {
+  return resolve(SHELL_SYNCHRONIZATION_ERROR_MESSAGE);
 }
 
 /**
@@ -355,7 +363,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         SubscriptionRef.update(state, (current) => ({
           ...current,
           status: shellStatusForSnapshot(current.snapshot),
-          error: Option.some(SHELL_SYNCHRONIZATION_ERROR_MESSAGE),
+          error: Option.some(new ShellSyncError()),
         })),
       ),
     );
@@ -449,9 +457,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         continue;
       }
       const authoritative = item.resolvedRepositoryIdentityRoots === undefined;
+      const previousSnapshot = Option.getOrNull(next.snapshot);
+      // The HTTP path already reused rows. A socket snapshot reuses only settled rows, so the
+      // rows it sends replace any still waiting on an HTTP link fill.
       const nextSnapshot = mergeShellSnapshotProjects(
-        Option.getOrNull(next.snapshot),
-        item.snapshot,
+        previousSnapshot,
+        authoritative && !fromHttp
+          ? reuseUnchangedThreadShells(
+              previousSnapshot === null || pendingLinkRows.size === 0
+                ? previousSnapshot
+                : {
+                    ...previousSnapshot,
+                    threads: previousSnapshot.threads.filter(
+                      (thread) => !pendingLinkRows.has(thread),
+                    ),
+                  },
+              item.snapshot,
+              { keepPendingLinks: false },
+            )
+          : item.snapshot,
         item.resolvedRepositoryIdentityRoots === undefined
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },

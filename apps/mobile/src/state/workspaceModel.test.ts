@@ -1,6 +1,7 @@
 import {
   EMPTY_SHELL_STATE,
   type EnvironmentShellSummary,
+  ShellSyncError,
 } from "@t3tools/client-runtime/state/shell";
 import {
   BearerConnectionProfile,
@@ -85,7 +86,7 @@ describe("mobile workspace projection", () => {
     expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, status: "synchronizing" })).toBe(true);
     expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, status: "cached" })).toBe(false);
     expect(
-      isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, error: Option.some("Cache failed.") }),
+      isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, error: Option.some(new ShellSyncError()) }),
     ).toBe(false);
   });
 

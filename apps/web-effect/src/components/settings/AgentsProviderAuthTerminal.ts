@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { makeTerminalHost } from "../terminal/terminalHost.ts";
 
 // apps/web's ProviderAuthTerminal: the provider's sign-in CLI in a real Ghostty terminal.
 
@@ -95,6 +96,7 @@ export const MountProviderAuthTerminal = Mount.makeStream(
               Effect.tryPromise({
                 try: () =>
                   GhosttyTerminalSurface.create(node, {
+                    host: makeTerminalHost(undefined).host,
                     theme: themeFor(node),
                     font: { size: 13 },
                     onData: (data) => respond({ type: "terminal", data }),

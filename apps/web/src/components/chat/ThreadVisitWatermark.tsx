@@ -9,6 +9,7 @@ import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useUiStateStore } from "../../uiStateStore";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { threadOpens } from "~/state/threadOpens";
 
 const isDocumentViewed = () => {
   const activity = getDocumentActivity();
@@ -21,6 +22,7 @@ const documentViewedAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("document-viewed"));
 
 const threadVisitTracker = createThreadVisitTracker({
+  threadOpens,
   threadShellAtom: environmentThreadShells.threadShellAtom,
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
