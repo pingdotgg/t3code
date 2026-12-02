@@ -338,7 +338,8 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
-import { ComposerControlsBar, ComposerPinnedModelsRow } from "./ComposerControlsBar";
+import { ComposerControlsBar } from "./ComposerControlsBar";
+import { ComposerPinnedModelsRow } from "./ComposerPinnedModelsRow";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -4483,120 +4484,117 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ) : null}
 
             {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
-              <>
+              <div
+                data-chat-composer-footer="true"
+                className={cn(
+                  "relative flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  pendingUserInputs.length > 0 && "pt-2",
+                  showMobilePendingAnswerActions &&
+                    speechInput.state.phase === "idle" &&
+                    "hidden sm:flex",
+                )}
+              >
+                {composerFooterLeftActions}
                 <div
-                  data-chat-composer-footer="true"
-                  className={cn(
-                    "relative flex min-w-0 items-center overflow-visible px-2 pb-2",
-                    "flex-nowrap",
-                    pendingUserInputs.length > 0 && "pt-2",
-                    showMobilePendingAnswerActions &&
-                      speechInput.state.phase === "idle" &&
-                      "hidden sm:flex",
-                  )}
+                  data-chat-composer-actions="right"
+                  data-chat-composer-transition-actions="true"
+                  data-chat-composer-primary-actions-compact={
+                    isComposerPrimaryActionsCompact ? "true" : "false"
+                  }
+                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
                 >
-                  {composerFooterLeftActions}
-                  <div
-                    data-chat-composer-actions="right"
-                    data-chat-composer-transition-actions="true"
-                    data-chat-composer-primary-actions-compact={
-                      isComposerPrimaryActionsCompact ? "true" : "false"
-                    }
-                    className={cn("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")}
-                  >
-                    {composerFooterModelControls}
-                    <ComposerFooterPrimaryActions
-                      // Stop state belongs to one thread; the composer stays mounted across threads.
-                      key={`${environmentId}:${activeThreadId ?? "new"}`}
-                      compact={isComposerPrimaryActionsCompact}
-                      canOperateThread={canOperateThread}
-                      pendingAction={pendingPrimaryAction}
-                      isRunning={
-                        (phase === "running" || phase === "connecting") && !draftRunsLocally
-                      }
-                      canInterrupt={canInterrupt}
-                      runId={activeThread?.runtime?.activeRunId ?? null}
-                      followUpBehavior={followUpBehavior}
-                      canSteer={canSteer}
-                      alternateShortcutLabel={shortcutLabelForCommand(
-                        keybindings,
-                        "composer.sendAlternate",
-                        {
-                          context: {
-                            composerFocus: true,
-                            draftThreadRoute: routeKind === "draft",
-                            turnRunning: true,
-                            composerRequiresModifier: composerRequiresModifier(
-                              settings.sendShortcut,
-                              prompt,
-                            ),
-                          },
+                  {composerFooterModelControls}
+                  <ComposerFooterPrimaryActions
+                    // Stop state belongs to one thread; the composer stays mounted across threads.
+                    key={`${environmentId}:${activeThreadId ?? "new"}`}
+                    compact={isComposerPrimaryActionsCompact}
+                    canOperateThread={canOperateThread}
+                    pendingAction={pendingPrimaryAction}
+                    isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+                    canInterrupt={canInterrupt}
+                    runId={activeThread?.runtime?.activeRunId ?? null}
+                    followUpBehavior={followUpBehavior}
+                    canSteer={canSteer}
+                    alternateShortcutLabel={shortcutLabelForCommand(
+                      keybindings,
+                      "composer.sendAlternate",
+                      {
+                        context: {
+                          composerFocus: true,
+                          draftThreadRoute: routeKind === "draft",
+                          turnRunning: true,
+                          composerRequiresModifier: composerRequiresModifier(
+                            settings.sendShortcut,
+                            prompt,
+                          ),
                         },
-                      )}
-                      voiceInputActive={voiceInputActive}
-                      isSendBusy={isSendBusy}
-                      isSendHeld={composerSendHeld}
-                      sendDisabledReason={primaryActionSendDisabledReason}
-                      isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
-                      isPreparingWorktree={isPreparingWorktree}
-                      hasSendableContent={hasMessageToSend || voiceInputActive}
-                      canResume={showResumeAction}
-                      preserveComposerFocusOnPointerDown={isMobileViewport}
-                      isEditingQueuedMessage={isEditingQueuedMessage}
-                      onSubmitMessage={handleSubmitMessageStable}
-                      onResume={onResume}
-                      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
-                      onInterrupt={handleInterruptPrimaryActionStable}
-                      compactBeforeSendTokens={props.resumeCompactionTokens}
-                      hideCompactToggle={dictationTakesFooter}
-                      keepFullHistory={props.keepFullHistory}
-                      onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    >
-                      <VoiceInputSetup
-                        environmentId={speechInput.transcriptionEnvironmentId}
-                        open={speechInput.setup.open}
-                        step={speechInput.setup.step}
-                        status={speechInput.status}
-                        model={speechInput.setup.model}
-                        language={speechInput.setup.language}
-                        downloading={speechInput.setup.downloading}
-                        error={speechInput.setup.error}
-                        onOpenChange={speechInput.setup.setOpen}
-                        onRetryCatalog={speechInput.setup.retryCatalog}
-                        onDownload={() => void speechInput.setup.download()}
-                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                        onStartRecording={() => void speechInput.setup.startRecording()}
-                      />
-                    </ComposerFooterPrimaryActions>
-                  </div>
-                </div>
-                {showBothComposerRows && !dictationTakesFooter ? (
-                  <div
-                    data-chat-composer-pins-row="true"
-                    className={cn(
-                      "border-t border-border/65 px-2 py-2",
-                      showMobilePendingAnswerActions &&
-                        speechInput.state.phase === "idle" &&
-                        "hidden sm:block",
+                      },
                     )}
+                    voiceInputActive={voiceInputActive}
+                    isSendBusy={isSendBusy}
+                    isSendHeld={composerSendHeld}
+                    sendDisabledReason={primaryActionSendDisabledReason}
+                    isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                    isPreparingWorktree={isPreparingWorktree}
+                    hasSendableContent={hasMessageToSend || voiceInputActive}
+                    canResume={showResumeAction}
+                    preserveComposerFocusOnPointerDown={isMobileViewport}
+                    isEditingQueuedMessage={isEditingQueuedMessage}
+                    onSubmitMessage={handleSubmitMessageStable}
+                    onResume={onResume}
+                    onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
+                    onInterrupt={handleInterruptPrimaryActionStable}
+                    compactBeforeSendTokens={props.resumeCompactionTokens}
+                    hideCompactToggle={dictationTakesFooter}
+                    keepFullHistory={props.keepFullHistory}
+                    onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    <ComposerPinnedModelsRow
-                      className="justify-center"
-                      environmentId={environmentId}
-                      showProviderUnavailable={showProviderUnavailable}
-                      providerCatalogPending={providerCatalogPending}
-                      disabled={!canOperateThread}
-                      providerInstanceEntries={providerInstanceEntries}
-                      modelOptionsByInstance={modelOptionsByInstance}
-                      getModelDisabledReason={getModelDisabledReason}
-                      onSelectPin={handleSelectPinnedModelStable}
-                      pendingPinnedModel={pendingPinnedModel}
-                      onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
+                    <VoiceInputSetup
+                      environmentId={speechInput.transcriptionEnvironmentId}
+                      open={speechInput.setup.open}
+                      step={speechInput.setup.step}
+                      status={speechInput.status}
+                      model={speechInput.setup.model}
+                      language={speechInput.setup.language}
+                      downloading={speechInput.setup.downloading}
+                      error={speechInput.setup.error}
+                      onOpenChange={speechInput.setup.setOpen}
+                      onRetryCatalog={speechInput.setup.retryCatalog}
+                      onDownload={() => void speechInput.setup.download()}
+                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                      onStartRecording={() => void speechInput.setup.startRecording()}
                     />
-                  </div>
-                ) : null}
-              </>
+                  </ComposerFooterPrimaryActions>
+                </div>
+              </div>
             )}
+            {!(isComposerCollapsedMobile && speechInput.state.phase === "idle") &&
+            showBothComposerRows &&
+            !dictationTakesFooter ? (
+              <div
+                data-chat-composer-pins-row="true"
+                className={cn(
+                  "border-t border-border/65 px-2 py-2",
+                  showMobilePendingAnswerActions &&
+                    speechInput.state.phase === "idle" &&
+                    "hidden sm:block",
+                )}
+              >
+                <ComposerPinnedModelsRow
+                  className="justify-center"
+                  environmentId={environmentId}
+                  showProviderUnavailable={showProviderUnavailable}
+                  providerCatalogPending={providerCatalogPending}
+                  disabled={!canOperateThread}
+                  providerInstanceEntries={providerInstanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  getModelDisabledReason={getModelDisabledReason}
+                  onSelectPin={handleSelectPinnedModelStable}
+                  pendingPinnedModel={pendingPinnedModel}
+                  onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
+                />
+              </div>
+            ) : null}
             {showInlineRestingControls ? (
               <div className="h-8">
                 <div

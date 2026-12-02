@@ -17,7 +17,7 @@ import {
   getComposerReasoningStep,
   resolveComposerBottomRowMode,
 } from "./composerProviderState";
-import { resolveVisiblePinnedModels } from "./ComposerControlsBar";
+import { resolveVisiblePinnedModels } from "./ComposerPinnedModelsRow";
 import { readPromptUltrathink } from "./TraitsPicker";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
