@@ -56,6 +56,7 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
+  samePullRequestListCursors,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -686,6 +687,10 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    if (canContinue && samePullRequestListCursors(nextCursors, sentCursors)) {
+      listQuery.refresh(listTargets);
+      return;
+    }
     if (canContinue) {
       setPage({
         key: filterKey,
