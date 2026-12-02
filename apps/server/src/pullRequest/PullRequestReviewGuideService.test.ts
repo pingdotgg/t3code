@@ -163,6 +163,7 @@ const makeLayer = (input: {
   readonly currentHead?: Ref.Ref<string>;
   readonly identity?: typeof ACME_APP & { readonly origin?: RepositoryOrigin };
   readonly locator?: typeof ACME_APP.locator;
+  readonly baseSha?: string;
 }) =>
   PullRequestReviewGuideService.layer.pipe(
     Layer.provide(
@@ -186,7 +187,12 @@ const makeLayer = (input: {
           (input.currentHead === undefined
             ? Effect.succeed(input.headSha)
             : Ref.get(input.currentHead)
-          ).pipe(Effect.map((head) => detail(input.workspace, head))),
+          ).pipe(
+            Effect.map((head) => ({
+              ...detail(input.workspace, head),
+              ...(input.baseSha === undefined ? {} : { baseSha: input.baseSha }),
+            })),
+          ),
         activity: () => Effect.succeed(activity),
         invalidate: () => Effect.void,
         stack: () => Effect.succeed(stack(input)),
@@ -502,6 +508,47 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         assert.strictEqual(result.guide?.headSha, repositories.headSha);
         assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
       }),
+  );
+
+  it.effect.each([
+    { name: "falls back to the recorded base commit", withBaseSha: true },
+    { name: "names the missing base branch without a recorded commit", withBaseSha: false },
+  ])("$name when the base branch was deleted", ({ withBaseSha }) =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      yield* git(repositories.remote, ["branch", "--quiet", "-D", "stack-base"]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const changed: Array<string> = [];
+      const stored = yield* Deferred.make<void>();
+      const context = yield* Layer.build(
+        makeLayer({
+          ...repositories,
+          ...(withBaseSha ? { baseSha: repositories.lowerSha } : {}),
+          stored,
+          generate: (input) =>
+            git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
+              Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+              Effect.orDie,
+              Effect.map((names) => changed.push(names)),
+              Effect.as({ stops: [] }),
+            ),
+        }),
+      );
+      const service = Context.get(
+        context,
+        PullRequestReviewGuideService.PullRequestReviewGuideService,
+      );
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      const result = yield* runs.settled(service, reference);
+      if (withBaseSha) {
+        assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+        assert.deepStrictEqual(changed, ["feature.txt"]);
+      } else {
+        assert.strictEqual(result.run?._tag, "Failed");
+        assert.include(result.run?._tag === "Failed" ? result.run.detail : "", "stack-base");
+      }
+    }),
   );
 
   it.effect("keeps excerpts despite the checkout's diff driver and a failing hook", () =>

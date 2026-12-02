@@ -2012,6 +2012,7 @@ export const make = Effect.gen(function* () {
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
             ...(changeRequest.headSha ? { headSha: changeRequest.headSha } : {}),
             baseBranch: changeRequest.baseBranch,
+            ...(changeRequest.baseSha ? { baseSha: changeRequest.baseSha } : {}),
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
             observedAt,

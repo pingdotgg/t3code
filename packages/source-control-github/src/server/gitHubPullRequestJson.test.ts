@@ -406,6 +406,7 @@ describe("pull request detail decoding", () => {
             closedAt: null,
             headRefName: "feat/detail",
             baseRefName: "main",
+            baseRefOid: "def456",
             headRefOid: "abc123",
             isCrossRepository: false,
             maintainerCanModify: true,
@@ -559,6 +560,10 @@ describe("pull request detail decoding", () => {
 
     expect(detail.checks.map((check) => check.status)).toEqual(["success", "action-required"]);
     expect(detail.checksState).toBe("pending");
+  });
+
+  it("reads the base commit GitHub recorded", () => {
+    expect(detailOf([]).baseSha).toBe("def456");
   });
 
   it("reads a merged pull request's merge commit and who merged it", () => {

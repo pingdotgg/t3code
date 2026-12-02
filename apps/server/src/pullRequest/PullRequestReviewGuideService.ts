@@ -213,7 +213,27 @@ const make = Effect.gen(function* () {
       );
     // FETCH_HEAD is workspace-global; isolate this run's base from concurrent fetches.
     const baseRef = `refs/t3/review-guide/${runId}/base`;
-    yield* fetch([`+refs/heads/${detail.baseBranch}:${baseRef}`]);
+    // Merged pull requests often lose their base branch; the host's recorded base commit outlives it.
+    const baseSha = detail.baseSha?.toLowerCase();
+    yield* fetch([`+refs/heads/${detail.baseBranch}:${baseRef}`]).pipe(
+      Effect.catch(() =>
+        baseSha !== undefined &&
+        COMMIT_HASH_PATTERN.test(baseSha) &&
+        (baseSha.length === 40 || baseSha.length === 64)
+          ? fetch([`+${baseSha}:${baseRef}`])
+          : Effect.fail(null),
+      ),
+      Effect.mapError(
+        () =>
+          new PullRequestOperationError({
+            operation: "generateReviewGuide",
+            detail:
+              baseSha === undefined
+                ? `Could not fetch base branch ${detail.baseBranch}. It may have been deleted.`
+                : `Could not fetch base branch ${detail.baseBranch} or its last known commit ${baseSha}.`,
+          }),
+      ),
+    );
     yield* Effect.addFinalizer(() =>
       git
         .execute({

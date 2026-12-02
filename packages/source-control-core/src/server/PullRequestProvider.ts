@@ -271,6 +271,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
+  /** The base branch's tip as the host last recorded it; outlives a deleted base branch. */
+  readonly baseSha?: string | null;
   readonly mergeCommitSha?: string | null;
   readonly mergedBy?: PullRequestActor | null;
   readonly closedAt: string | null;
