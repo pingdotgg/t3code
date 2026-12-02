@@ -11,6 +11,14 @@ function noteCaptureShortcut() {
   return shortcut;
 }
 
+function attachNoteShortcut() {
+  const rule = DEFAULT_KEYBINDINGS.find(({ command }) => command === "composer.attachNote");
+  assert(rule);
+  const shortcut = parseKeybindingShortcut(rule.key);
+  assert(shortcut);
+  return shortcut;
+}
+
 it("parses the default note capture shortcut as Option+N", () => {
   expect(noteCaptureShortcut()).toEqual({
     key: "n",
@@ -51,5 +59,45 @@ describe.each([
         matches,
       );
     });
+  });
+});
+
+it("parses the default attach-note shortcut as Option+Shift+N", () => {
+  expect(attachNoteShortcut()).toEqual({
+    key: "n",
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    modKey: false,
+    shiftKey: true,
+  });
+});
+
+describe.each([
+  { layout: "a layout map", map: new Map([["KeyN", "n"]]) },
+  { layout: "no layout map", map: undefined },
+])("matches the attach-note shortcut with $layout", ({ map }) => {
+  const optionShiftN = {
+    key: "˜",
+    code: "KeyN",
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: true,
+  };
+
+  it.each([
+    { name: "Option+Shift+N", overrides: {}, matches: true },
+    { name: "Command+Option+Shift+N", overrides: { metaKey: true }, matches: false },
+    { name: "Control+Option+Shift+N", overrides: { ctrlKey: true }, matches: false },
+    { name: "Option+N", overrides: { shiftKey: false }, matches: false },
+    { name: "Shift+N without Option", overrides: { altKey: false }, matches: false },
+    { name: "Option+Shift+M", overrides: { code: "KeyM" }, matches: false },
+    { name: "no key code", overrides: { code: undefined }, matches: false },
+    { name: "an invalid key code", overrides: { code: "KeyNN" }, matches: false },
+  ])("checks $name", ({ overrides, matches }) => {
+    const { code, ...modifiers } = { ...optionShiftN, ...overrides };
+    const event = { ...modifiers, ...(code === undefined ? {} : { code }) };
+    expect(matchesKeybindingShortcut(event, attachNoteShortcut(), "MacIntel", map)).toBe(matches);
   });
 });
