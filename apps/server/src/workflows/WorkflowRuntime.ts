@@ -611,6 +611,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
+  // Its subfolders too, where shared helpers live, so a helper edit alone reaches the rescan.
   // A watch that fails ends; `watchDirectoryPath` opens it again, and its first event rescans
   // for edits made while nothing was watching.
   const watchFolder = Stream.unwrap(
@@ -618,7 +619,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const watching = yield* Deferred.make<void>();
       const onReady = () => Deferred.doneUnsafe(watching, Exit.void);
       return Stream.merge(
-        fileSystem.watch(directory, { onReady }).pipe(Stream.as(undefined)),
+        fileSystem.watch(directory, { onReady, recursive: !single }).pipe(Stream.as(undefined)),
         Stream.fromEffect(Deferred.await(watching)),
         { haltStrategy: "left" },
       );
