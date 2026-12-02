@@ -60,7 +60,10 @@ export async function boundedZip(
       decodeFileName,
     });
   }
+  const { signal } = limits;
+  signal?.throwIfAborted();
   const zip = await JSZip.loadAsync(bytes, { decodeFileName });
+  signal?.throwIfAborted();
   const entries = Object.values(zip.files);
   if (entries.length > maxEntries) throw new ZipError({ code: "archive-too-many-entries" });
   const files = new Map<
@@ -80,6 +83,17 @@ export async function boundedZip(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      const fail = (cause: unknown) => {
+        cleanup();
+        reject(cause);
+      };
+      const stop = (cause: unknown) => {
+        stream.pause();
+        fail(cause);
+      };
+      const onAbort = () => stop(signal?.reason);
+      signal?.addEventListener("abort", onAbort);
       stream
         .on("data", (chunk) => {
           total += chunk.length;
@@ -95,14 +109,17 @@ export async function boundedZip(
             length > entryLimit ||
             (isXmlEntry && length > (limits.xmlLimit ?? 8 * 1024 * 1024))
           ) {
-            stream.pause();
-            reject(new ZipError({ code: "archive-expanded-too-large" }));
+            stop(new ZipError({ code: "archive-expanded-too-large" }));
           } else chunks.push(chunk);
         })
-        .on("error", reject)
-        .on("end", resolve)
+        .on("error", fail)
+        .on("end", () => {
+          cleanup();
+          resolve();
+        })
         .resume();
     });
+    signal?.throwIfAborted();
     const content = new Uint8Array(length);
     let offset = 0;
     for (const chunk of chunks) {
