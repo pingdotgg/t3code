@@ -47,12 +47,12 @@ tokio-tungstenite = "0.29"
 # through rustls with ring and webpki roots, already in the tree.
 yawc = { version = "0.5", default-features = false, features = ["rustls-ring"] }
 tracing = "=0.1.44"
-# Orbit Relay (Slice 2b): Orbit `EVENTS` over NATS on a WebSocket when `GET /api/v1/realtime`
-# names a `relay_url`. Pinned to the Orbit commit whose Gateway serves it; the same pin as
+# Orbit NATS (Slice 2b): Orbit `EVENTS` over NATS on a WebSocket when `GET /api/v1/realtime`
+# names a `nats_url`. Pinned to the Orbit commit whose Gateway serves it; the same pin as
 # apps/server. `async-nats` is direct so conn-orbit builds the `ConnectOptions` (platform TLS);
-# the same git pin as orbit-relay (past 0.53.0 for upstream b8f5af176f: `native-certs` off, and
+# the same git pin as orbit-nats (past 0.53.0 for upstream b8f5af176f: `native-certs` off, and
 # a supplied `tls_client_config` reads no system roots). Back to crates.io at 0.54.0.
-orbit-relay = { git = "https://github.com/hardimpactdev/orbit", rev = "15b8ac2b34c4b4280fa8cf1a6fea1d5621be190a", default-features = false, features = ["ws"] }
+orbit-nats = { git = "https://github.com/hardimpactdev/orbit", rev = "f9f06d2cb1917ed750371897a5805e0af5b797fe", default-features = false, features = ["ws"] }
 async-nats = { git = "https://github.com/nats-io/nats.rs", rev = "5e7011dcf1afc1062b19fa4e0495506a00eb3eea", default-features = false, features = ["ring", "jetstream", "kv", "nuid", "server_2_14", "websockets"] }
 url = "2"
 

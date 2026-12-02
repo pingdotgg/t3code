@@ -79,9 +79,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 yawc = { version = "0.5", default-features = false, features = ["axum"] }
 # Application foundation (`app.sqlite`, migrations, models, encryption, HTTP routing).
 laravel-rust = { version = "0.1.2", default-features = false, features = ["database-sqlite"] }
-# Orbit Relay: when the Gateway's `/realtime` names a `relay_url`, the managed notices come
+# Orbit NATS: when the Gateway's `/realtime` names a `nats_url`, the managed notices come
 # from NATS `TARGET_NOTICES` over WSS instead of Reverb (`managed/notices.rs`).
-orbit-relay.workspace = true
+orbit-nats.workspace = true
 async-nats.workspace = true
 
 [dev-dependencies]

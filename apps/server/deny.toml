@@ -80,7 +80,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
-  # Orbit's relay contract crate, pinned by commit in Cargo.toml; no crates.io release.
+  # Orbit's NATS contract crate (orbit-nats), pinned by commit in Cargo.toml; no crates.io release.
   "https://github.com/hardimpactdev/orbit",
   # async-nats, pinned past 0.53.0 for upstream b8f5af176f (optional `native-certs`, and a
   # supplied `tls_client_config` without system-root I/O). Back to crates.io at 0.54.0.

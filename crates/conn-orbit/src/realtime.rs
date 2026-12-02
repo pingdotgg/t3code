@@ -1,22 +1,22 @@
-//! Live Tasks updates: Orbit Relay (NATS `EVENTS` over WSS) or Orbit's Reverb (Pusher protocol
+//! Live Tasks updates: Orbit NATS (NATS `EVENTS` over WSS) or Orbit's Reverb (Pusher protocol
 //! 7), plus a 30 s poll.
 //!
 //! Port of `packages/client-runtime/src/orbitGateway/tasksRealtime.ts` and
 //! `realtimeSubscription.ts`. The flow:
 //!
-//! 1. `GET /api/v1/realtime` (root call) gives `{ url, key, relay_url? }`.
-//! 2. With a `relay_url` (`wss://` only), record events come from this connection's `EVENTS`
-//!    consumer (`orbit_relay::client::RelayClient::events`) over NATS on a WebSocket, with the
+//! 1. `GET /api/v1/realtime` (root call) gives `{ url, key, nats_url? }`.
+//! 2. With a `nats_url` (`wss://` only), record events come from this connection's `EVENTS`
+//!    consumer (`orbit_nats::client::NatsClient::events`) over NATS on a WebSocket, with the
 //!    platform TLS verifier. The Gateway knows the caller by its WireGuard peer, so no
 //!    credential is sent. The Reverb socket still opens, for the private profile channel only.
 //! 3. Without one, the socket opens at `{url}/app/{key}?protocol=7&client=conn&version=1`. On
 //!    `pusher:connection_established`, `POST /api/v1/broadcasting/auth` signs
 //!    `{ socket_id, channel_name: "private-orbit" }`; the socket then sends `pusher:subscribe`.
-//! 4. Once the relay consumer opens or `pusher_internal:subscription_succeeded` arrives the
+//! 4. Once the NATS consumer opens or `pusher_internal:subscription_succeeded` arrives the
 //!    follower is `Live`, and task notices become [`TasksInvalidation`]s, coalesced over 250 ms.
 //!
 //! `private-conn-profile.<key>` (from `GET /api/v1/conn/me`) stays on Reverb in both modes, as
-//! Orbit's relay slice keeps it there.
+//! Orbit's NATS slice keeps it there.
 //!
 //! Notices only invalidate: the read that follows is authoritative. A full list refresh also runs
 //! every 30 s, live or not, because metric-only changes emit no event. While not live, every
@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::{SinkExt, StreamExt};
-use orbit_relay::client::{EventSubscription, RelayClient};
-use orbit_relay::events::{EventEnvelope, RecordEventType, RecordId};
+use orbit_nats::client::{EventSubscription, NatsClient};
+use orbit_nats::events::{EventEnvelope, RecordEventType, RecordId};
 use serde_json::{Map, Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -49,9 +49,9 @@ const BATCH: Duration = Duration::from_millis(250);
 const HANDSHAKE: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CHANNEL: &str = "private-orbit";
-/// Relay events buffered between the subscription task and the follower: bounded, so a slow
+/// NATS events buffered between the subscription task and the follower: bounded, so a slow
 /// follower slows the pulls instead of growing a queue.
-const RELAY_BUFFER: usize = 64;
+const NATS_BUFFER: usize = 64;
 /// The first wait before the profile channel's authorization or subscription is tried again;
 /// each failure doubles it, up to [`PROFILE_RETRY_MAX`].
 const PROFILE_RETRY_MIN: Duration = Duration::from_secs(2);
@@ -142,10 +142,10 @@ pub fn orbit_task_notice(event: &str, data: &Value) -> Option<TasksInvalidation>
     Some(TasksInvalidation::Task(id))
 }
 
-/// The invalidation a relay record event asks for, if any: the same rules as the Reverb
+/// The invalidation a NATS record event asks for, if any: the same rules as the Reverb
 /// event of the same name, read from the envelope's `data`. A task group's own record ID
 /// stands in when its `data` has none.
-pub fn relay_task_notice(event: &EventEnvelope) -> Option<TasksInvalidation> {
+pub fn nats_task_notice(event: &EventEnvelope) -> Option<TasksInvalidation> {
     let name = event.event_type.as_str();
     orbit_task_notice(name, &event.data).or_else(|| match (event.event_type, &event.id) {
         (
@@ -156,61 +156,80 @@ pub fn relay_task_notice(event: &EventEnvelope) -> Option<TasksInvalidation> {
     })
 }
 
-/// The app-wide notice a relay record event asks for, if any.
-pub fn relay_realtime_event(event: &EventEnvelope) -> Option<OrbitRealtimeEvent> {
+/// The app-wide notice a NATS record event asks for, if any.
+pub fn nats_realtime_event(event: &EventEnvelope) -> Option<OrbitRealtimeEvent> {
     orbit_realtime_event(event.event_type.as_str())
 }
 
-/// The relay URL that `GET /realtime` names. `Ok(None)` when it names none (absent or
-/// `null`): Reverb then carries the events. Any other value must be a `wss://` URL with a host,
+/// The `nats_url` that `GET /realtime` names. `Ok(None)` when it names none (absent or
+/// `null`): Reverb then carries the events. Only `nats_url` is read, never the legacy
+/// `relay_url`: a Gateway that names only `relay_url` serves only the old `relay.*` subjects,
+/// which orbit-nats does not speak, so the follower stays on Reverb there. Any other value must be a `wss://` URL with a host,
 /// no user info, no query and no fragment, or it is refused (`Err`): never a plain socket.
 /// async-nats logs its server address with the query, so a token there would leak.
-pub fn relay_endpoint(config: &Map<String, Value>) -> Result<Option<Url>, RelayUrlError> {
-    let raw = match config.get("relay_url") {
+pub fn nats_endpoint(config: &Map<String, Value>) -> Result<Option<Url>, NatsUrlError> {
+    let raw = match config.get("nats_url") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(raw)) => raw,
-        Some(_) => return Err(RelayUrlError),
+        Some(_) => return Err(NatsUrlError),
     };
-    let url = Url::parse(raw.trim()).map_err(|_| RelayUrlError)?;
+    let raw = raw.trim();
+    let url = Url::parse(raw).map_err(|_| NatsUrlError)?;
     if url.scheme() != "wss"
+        || !explicit_wss_authority(raw)
         || url.host_str().is_none_or(str::is_empty)
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err(RelayUrlError);
+        return Err(NatsUrlError);
     }
     Ok(Some(url))
 }
 
-/// A `relay_url` that is present but not a usable `wss://` URL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("relay_url is not a wss:// URL")]
-pub struct RelayUrlError;
+/// Whether `raw` starts with an explicit `wss://` authority: the prefix (any ASCII case)
+/// followed by a host, not `/` or `\`, and no ASCII control character anywhere. URL parsing
+/// normalizes `wss:///host`, `wss://\host` and `wss:host` to `wss://host/`, and strips tabs and
+/// newlines before it reads the authority, so the parsed URL alone cannot tell them apart.
+fn explicit_wss_authority(raw: &str) -> bool {
+    !raw.bytes().any(|byte| byte.is_ascii_control())
+        && raw
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
+        && raw
+            .as_bytes()
+            .get(6)
+            .is_some_and(|next| *next != b'/' && *next != b'\\')
+}
 
-/// The record events of one relay subscription.
-pub trait RelayEvents: Send {
+/// A `nats_url` that is present but not a usable `wss://` URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("nats_url is not a wss:// URL")]
+pub struct NatsUrlError;
+
+/// The record events of one NATS subscription.
+pub trait NatsEvents: Send {
     /// The next event; `Ok(None)` or `Err` end the subscription.
     fn next_event(&mut self) -> BoxFuture<'_, Result<Option<EventEnvelope>, String>>;
 }
 
-/// Opens a relay subscription at a `wss://` URL. Tests swap in a scripted one.
-pub type RelayOpener =
-    Arc<dyn Fn(Url) -> BoxFuture<'static, Result<Box<dyn RelayEvents>, String>> + Send + Sync>;
+/// Opens a NATS subscription at a `wss://` URL. Tests swap in a scripted one.
+pub type NatsOpener =
+    Arc<dyn Fn(Url) -> BoxFuture<'static, Result<Box<dyn NatsEvents>, String>> + Send + Sync>;
 
-/// The live relay: the `EVENTS` consumer and the flag async-nats raises when the socket drops.
-struct NatsEvents {
+/// The live NATS link: the `EVENTS` consumer and the flag async-nats raises when the socket drops.
+struct LiveNatsEvents {
     subscription: EventSubscription,
     lost: watch::Receiver<bool>,
 }
 
-impl RelayEvents for NatsEvents {
+impl NatsEvents for LiveNatsEvents {
     fn next_event(&mut self) -> BoxFuture<'_, Result<Option<EventEnvelope>, String>> {
         Box::pin(async move {
             loop {
                 tokio::select! {
-                    _ = self.lost.wait_for(|lost| *lost) => return Err("relay disconnected".into()),
+                    _ = self.lost.wait_for(|lost| *lost) => return Err("NATS disconnected".into()),
                     next = self.subscription.next() => match next {
                         Ok(Some((sequenced, _))) => return Ok(Some(sequenced.event)),
                         Ok(None) => return Ok(None),
@@ -229,25 +248,25 @@ impl RelayEvents for NatsEvents {
 /// client at the first `Disconnected`, but async-nats's connection task keeps reconnecting
 /// without reading its command channel, so a dropped client cannot stop it: only this bound
 /// does. Its count restarts at each successful connect. `0` would mean unlimited.
-const RELAY_MAX_RECONNECTS: usize = 1;
+const NATS_MAX_RECONNECTS: usize = 1;
 
-/// The connect options of a relay client: `tls` for `wss://` (async-nats uses it as given,
+/// The connect options of a NATS client: `tls` for `wss://` (async-nats uses it as given,
 /// reads no system roots, and refuses a server that does not offer TLS), on top of
-/// [`relay_policy`].
-fn relay_connect_options(
+/// [`nats_policy`].
+fn nats_connect_options(
     tls: rustls::ClientConfig,
     lost: watch::Sender<bool>,
 ) -> async_nats::ConnectOptions {
-    relay_policy(lost).tls_client_config(tls)
+    nats_policy(lost).tls_client_config(tls)
 }
 
 /// Everything but TLS: only the URL the Gateway named (a server the broker advertises could be
 /// `ws://`), the reconnect bound, and `lost` raised when the socket drops or the client closes.
-fn relay_policy(lost: watch::Sender<bool>) -> async_nats::ConnectOptions {
+fn nats_policy(lost: watch::Sender<bool>) -> async_nats::ConnectOptions {
     async_nats::ConnectOptions::new()
         .ignore_discovered_servers()
         .connection_timeout(HANDSHAKE)
-        .max_reconnects(RELAY_MAX_RECONNECTS)
+        .max_reconnects(NATS_MAX_RECONNECTS)
         .name("conn")
         .event_callback(move |event| {
             if matches!(
@@ -260,57 +279,57 @@ fn relay_policy(lost: watch::Sender<bool>) -> async_nats::ConnectOptions {
         })
 }
 
-/// Connects to the relay with the platform TLS verifier and opens this connection's `EVENTS`
+/// Connects to Orbit NATS with the platform TLS verifier and opens this connection's `EVENTS`
 /// consumer. The Gateway admits the caller by its WireGuard peer: no credential.
-fn open_nats_relay(url: Url) -> BoxFuture<'static, Result<Box<dyn RelayEvents>, String>> {
+fn open_nats(url: Url) -> BoxFuture<'static, Result<Box<dyn NatsEvents>, String>> {
     Box::pin(async move {
         let tls = platform_tls_config().map_err(|e| e.to_string())?;
         let (lost_tx, lost) = watch::channel(false);
-        let client = relay_connect_options(tls, lost_tx)
+        let client = nats_connect_options(tls, lost_tx)
             .connect(url.as_str())
             .await
             .map_err(|e| e.to_string())?;
-        let subscription = RelayClient::new(client)
+        let subscription = NatsClient::new(client)
             .events()
             .await
             .map_err(|e| e.to_string())?;
-        Ok(Box::new(NatsEvents { subscription, lost }) as Box<dyn RelayEvents>)
+        Ok(Box::new(LiveNatsEvents { subscription, lost }) as Box<dyn NatsEvents>)
     })
 }
 
-/// What the relay task tells the follower.
+/// What the NATS task tells the follower.
 #[derive(Debug)]
-enum RelayItem {
+enum NatsItem {
     Open,
     Event(EventEnvelope),
 }
 
-/// A running relay subscription. Its own task pulls, so the follower's `select!` never drops a
+/// A running NATS subscription. Its own task pulls, so the follower's `select!` never drops a
 /// pull half way (the consumer does not redeliver). Dropping it stops the task and the client.
-struct RelayFeed {
-    items: mpsc::Receiver<RelayItem>,
+struct NatsFeed {
+    items: mpsc::Receiver<NatsItem>,
     task: JoinHandle<()>,
 }
 
-impl Drop for RelayFeed {
+impl Drop for NatsFeed {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-impl RelayFeed {
-    fn spawn(opener: &RelayOpener, url: Url) -> Self {
-        let (sender, items) = mpsc::channel(RELAY_BUFFER);
+impl NatsFeed {
+    fn spawn(opener: &NatsOpener, url: Url) -> Self {
+        let (sender, items) = mpsc::channel(NATS_BUFFER);
         let open = opener(url);
         let task = tokio::spawn(async move {
             let Ok(Ok(mut events)) = timeout(HANDSHAKE, open).await else {
                 return;
             };
-            if sender.send(RelayItem::Open).await.is_err() {
+            if sender.send(NatsItem::Open).await.is_err() {
                 return;
             }
             while let Ok(Some(event)) = events.next_event().await {
-                if sender.send(RelayItem::Event(event)).await.is_err() {
+                if sender.send(NatsItem::Event(event)).await.is_err() {
                     return;
                 }
             }
@@ -364,14 +383,14 @@ pub fn follow_orbit_tasks(
     runtime: &tokio::runtime::Handle,
     client: OrbitTasksClient,
 ) -> TasksFollower {
-    follow_with_relay(runtime, client, Arc::new(open_nats_relay), Timing::LIVE)
+    follow_with_nats(runtime, client, Arc::new(open_nats), Timing::LIVE)
 }
 
-/// [`follow_orbit_tasks`] with the relay connection and the clock supplied, for tests.
-fn follow_with_relay(
+/// [`follow_orbit_tasks`] with the NATS connection and the clock supplied, for tests.
+fn follow_with_nats(
     runtime: &tokio::runtime::Handle,
     client: OrbitTasksClient,
-    relay_opener: RelayOpener,
+    nats_opener: NatsOpener,
     timing: Timing,
 ) -> TasksFollower {
     let (sender, status) = watch::channel(TasksLiveStatus::Connecting);
@@ -382,7 +401,7 @@ fn follow_with_relay(
         sender,
         events.clone(),
         profile_channel_rx,
-        relay_opener,
+        nats_opener,
         timing,
     ));
     TasksFollower {
@@ -499,9 +518,9 @@ async fn open_reverb(config: &Map<String, Value>) -> Option<Socket> {
     Some(socket)
 }
 
-async fn next_relay(relay: &mut Option<RelayFeed>) -> Option<RelayItem> {
-    match relay {
-        Some(relay) => relay.items.recv().await,
+async fn next_nats(nats: &mut Option<NatsFeed>) -> Option<NatsItem> {
+    match nats {
+        Some(nats) => nats.items.recv().await,
         None => std::future::pending().await,
     }
 }
@@ -525,12 +544,12 @@ struct Follow {
     transport: Arc<dyn GatewayTransport>,
     status: watch::Sender<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
-    relay_opener: RelayOpener,
+    nats_opener: NatsOpener,
     timing: Timing,
-    /// Whether the Gateway named a relay at the last `GET /realtime`: record events then come
-    /// from `relay`, and the Reverb socket carries the profile channel only.
-    relay_mode: bool,
-    relay: Option<RelayFeed>,
+    /// Whether the Gateway named a `nats_url` at the last `GET /realtime`: record events then come
+    /// from `nats`, and the Reverb socket carries the profile channel only.
+    nats_mode: bool,
+    nats: Option<NatsFeed>,
     socket: Option<Socket>,
     socket_id: Option<String>,
     desired_profile_channel: Option<String>,
@@ -545,10 +564,10 @@ struct Follow {
     profile_retry_at: Option<Instant>,
     /// The wait before the next profile retry; doubles per failure, resets on success.
     profile_backoff: Duration,
-    /// Record events flow: the relay consumer is open, or `private-orbit` is subscribed.
+    /// Record events flow: the NATS consumer is open, or `private-orbit` is subscribed.
     live: bool,
     /// The Reverb socket can carry the profile channel: `private-orbit` is subscribed, or in
-    /// relay mode the connection is established.
+    /// NATS mode the connection is established.
     reverb_ready: bool,
     handshake: Option<Instant>,
     batch: Option<TasksInvalidation>,
@@ -636,27 +655,27 @@ impl Follow {
     /// No realtime at all: poll until the next attempt.
     fn fallback(&mut self) {
         self.drop_socket();
-        self.relay = None;
+        self.nats = None;
         self.live = false;
         self.publish(TasksLiveStatus::Polling);
     }
 
-    /// The Reverb socket failed. In relay mode only the profile channel goes with it; the
-    /// relay keeps the record events live.
+    /// The Reverb socket failed. In NATS mode only the profile channel goes with it; the
+    /// NATS link keeps the record events live.
     fn socket_failed(&mut self) {
-        if self.relay_mode {
+        if self.nats_mode {
             self.drop_socket();
         } else {
             self.fallback();
         }
     }
 
-    /// The relay failed or refused: record events wait for the next attempt. The Reverb
+    /// The NATS link failed or refused: record events wait for the next attempt. The Reverb
     /// socket stays for the profile channel; it never takes over `private-orbit` while the
-    /// Gateway names a relay.
-    fn relay_failed(&mut self) {
-        self.relay = None;
-        if self.relay_mode {
+    /// Gateway names a `nats_url`.
+    fn nats_failed(&mut self) {
+        self.nats = None;
+        if self.nats_mode {
             self.live = false;
             self.publish(TasksLiveStatus::Polling);
         }
@@ -715,50 +734,50 @@ impl Follow {
             self.send(subscribe).await;
         } else {
             // The Gateway did not sign it (unreachable, or the key is rotating): the socket
-            // and the relay stay, and the profile channel is tried again.
+            // and the NATS link stay, and the profile channel is tried again.
             self.retry_profile_later();
         }
     }
 
-    /// Whether [`Follow::connect`] has anything to open: the Reverb socket, or in relay mode a
-    /// relay that is neither live nor opening. A Reverb socket that is still subscribing is
+    /// Whether [`Follow::connect`] has anything to open: the Reverb socket, or in NATS mode a
+    /// NATS link that is neither live nor opening. A Reverb socket that is still subscribing is
     /// left to its handshake deadline.
     fn needs_connect(&self) -> bool {
-        self.socket.is_none() || (self.relay_mode && !self.live && self.relay.is_none())
+        self.socket.is_none() || (self.nats_mode && !self.live && self.nats.is_none())
     }
 
-    /// Reads `GET /realtime` and opens what is missing: the relay (when it names one) or
+    /// Reads `GET /realtime` and opens what is missing: the NATS link (when it names one) or
     /// `private-orbit` on Reverb, and the Reverb socket.
     async fn connect(&mut self) {
         if !self.needs_connect() {
             return;
         }
         let Some(config) = request(&*self.transport, "/realtime", None).await else {
-            // Discovery failed. A Reverb socket that still works stays: in relay mode it is the
+            // Discovery failed. A Reverb socket that still works stays: in NATS mode it is the
             // profile channel's only path. Record events wait for the next attempt.
             if !self.live {
-                self.relay = None;
+                self.nats = None;
                 self.publish(TasksLiveStatus::Polling);
             }
             return;
         };
-        let relay = relay_endpoint(&config);
-        let relay_mode = relay != Ok(None);
-        if relay_mode != self.relay_mode {
+        let nats = nats_endpoint(&config);
+        let nats_mode = nats != Ok(None);
+        if nats_mode != self.nats_mode {
             // The transport for record events changed: start over on it. A Reverb socket
             // opened for the other mode subscribed other channels.
-            self.relay_mode = relay_mode;
-            self.relay = None;
+            self.nats_mode = nats_mode;
+            self.nats = None;
             self.live = false;
             self.drop_socket();
         }
-        match relay {
+        match nats {
             Ok(Some(url)) => {
-                if !self.live && self.relay.is_none() {
-                    self.relay = Some(RelayFeed::spawn(&self.relay_opener, url));
+                if !self.live && self.nats.is_none() {
+                    self.nats = Some(NatsFeed::spawn(&self.nats_opener, url));
                 }
             }
-            Err(RelayUrlError) => self.relay_failed(),
+            Err(NatsUrlError) => self.nats_failed(),
             Ok(None) => {}
         }
         if self.socket.is_none() {
@@ -787,19 +806,19 @@ impl Follow {
         }
     }
 
-    /// The relay consumer opened, or brought a record event.
-    fn handle_relay(&mut self, item: RelayItem) {
+    /// The NATS consumer opened, or brought a record event.
+    fn handle_nats(&mut self, item: NatsItem) {
         match item {
-            RelayItem::Open => {
+            NatsItem::Open => {
                 self.live = true;
                 self.publish(TasksLiveStatus::Live);
                 self.enqueue(TasksInvalidation::List);
             }
-            RelayItem::Event(event) => {
-                if let Some(target) = relay_task_notice(&event) {
+            NatsItem::Event(event) => {
+                if let Some(target) = nats_task_notice(&event) {
                     self.enqueue(target);
                 }
-                if let Some(orbit_event) = relay_realtime_event(&event) {
+                if let Some(orbit_event) = nats_realtime_event(&event) {
                     self.enqueue_orbit_event(orbit_event);
                 }
             }
@@ -832,8 +851,8 @@ impl Follow {
                     return;
                 };
                 self.socket_id = Some(socket_id.clone());
-                if self.relay_mode {
-                    // Record events come from the relay: this socket carries the profile
+                if self.nats_mode {
+                    // Record events come from the NATS link: this socket carries the profile
                     // channel only.
                     self.handshake = None;
                     self.reverb_ready = true;
@@ -858,7 +877,7 @@ impl Follow {
                 }
             }
             "pusher_internal:subscription_succeeded"
-                if !self.relay_mode && channel == Some(CHANNEL) =>
+                if !self.nats_mode && channel == Some(CHANNEL) =>
             {
                 self.handshake = None;
                 self.live = true;
@@ -890,7 +909,7 @@ impl Follow {
                 self.retry_profile_later();
             }
             "pusher:error" | "pusher:subscription_error" => self.socket_failed(),
-            _ if !self.relay_mode && self.live && channel == Some(CHANNEL) && !event.is_empty() => {
+            _ if !self.nats_mode && self.live && channel == Some(CHANNEL) && !event.is_empty() => {
                 if let Some(target) = orbit_task_notice(event, &raw_data) {
                     self.enqueue(target);
                 }
@@ -917,7 +936,7 @@ async fn run(
     status: watch::Sender<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
     mut profile_channel_rx: watch::Receiver<Option<String>>,
-    relay_opener: RelayOpener,
+    nats_opener: NatsOpener,
     timing: Timing,
 ) {
     let transport = client.transport();
@@ -927,10 +946,10 @@ async fn run(
         transport,
         status,
         events,
-        relay_opener,
+        nats_opener,
         timing,
-        relay_mode: false,
-        relay: None,
+        nats_mode: false,
+        nats: None,
         socket: None,
         socket_id: None,
         desired_profile_channel: initial_profile_channel,
@@ -958,9 +977,9 @@ async fn run(
                 Some(Ok(Message::Close(_)) | Err(())) | None => follow.socket_failed(),
                 Some(Ok(_)) => {}
             },
-            item = next_relay(&mut follow.relay) => match item {
-                Some(item) => follow.handle_relay(item),
-                None => follow.relay_failed(),
+            item = next_nats(&mut follow.nats) => match item {
+                Some(item) => follow.handle_nats(item),
+                None => follow.nats_failed(),
             },
             changed = profile_channel_rx.changed() => {
                 if changed.is_ok() {
@@ -1077,7 +1096,7 @@ mod tests {
     struct Reverb {
         url: String,
         seen: Mutex<Vec<GatewayRequest>>,
-        relay_url: Option<Value>,
+        nats_url: Option<Value>,
         /// `GET /realtime` answers 503 while set.
         fail_realtime: AtomicBool,
         realtime_calls: AtomicUsize,
@@ -1086,11 +1105,11 @@ mod tests {
     }
 
     impl Reverb {
-        fn new(url: String, relay_url: Option<Value>) -> Self {
+        fn new(url: String, nats_url: Option<Value>) -> Self {
             Self {
                 url,
                 seen: Mutex::new(Vec::new()),
-                relay_url,
+                nats_url,
                 fail_realtime: AtomicBool::new(false),
                 realtime_calls: AtomicUsize::new(0),
                 profile_auth_failures: AtomicUsize::new(0),
@@ -1137,8 +1156,8 @@ mod tests {
             }
             let body = if request.path == "/realtime" {
                 let mut data = json!({ "url": self.url, "key": "test", "channel": "orbit" });
-                if let Some(relay_url) = &self.relay_url {
-                    data["relay_url"] = relay_url.clone();
+                if let Some(nats_url) = &self.nats_url {
+                    data["nats_url"] = nats_url.clone();
                 }
                 json!({ "data": data })
             } else {
@@ -1384,38 +1403,38 @@ mod tests {
         .unwrap_or_else(|error| panic!("envelope {kind}: {error}"))
     }
 
-    /// The relay's `EventEnvelope` (Orbit's `RecordBroadcast`) maps as the Reverb event of the
+    /// The NATS link's `EventEnvelope` (Orbit's `RecordBroadcast`) maps as the Reverb event of the
     /// same name.
     #[test]
-    fn maps_relay_record_events_as_reverb_events() {
+    fn maps_nats_record_events_as_reverb_events() {
         use TasksInvalidation::{List, Task};
         let created = envelope(
             "task_group.created",
             json!(5),
             json!({ "id": 5, "status": "open" }),
         );
-        assert_eq!(relay_task_notice(&created), Some(Task(5)));
+        assert_eq!(nats_task_notice(&created), Some(Task(5)));
         // The record ID stands in when `data` has none.
         let updated = envelope("task_group.updated", json!(6), json!({ "status": "done" }));
-        assert_eq!(relay_task_notice(&updated), Some(Task(6)));
+        assert_eq!(nats_task_notice(&updated), Some(Task(6)));
         let thread = envelope(
             "agent_thread.updated",
             json!(99),
             json!({ "id": 99, "task_group_id": 3, "task_id": 4, "state": "working" }),
         );
-        assert_eq!(relay_task_notice(&thread), Some(Task(3)));
+        assert_eq!(nats_task_notice(&thread), Some(Task(3)));
         let toggled = envelope("tasks.updated", json!(0), json!({ "enabled": true }));
-        assert_eq!(relay_task_notice(&toggled), Some(List));
+        assert_eq!(nats_task_notice(&toggled), Some(List));
         let string_id = envelope("task_group.updated", json!("6"), json!({}));
-        assert_eq!(relay_task_notice(&string_id), None);
+        assert_eq!(nats_task_notice(&string_id), None);
         let comment = envelope(
             "task_comment.created",
             json!(1),
             json!({ "task_group_id": 3 }),
         );
-        assert_eq!(relay_task_notice(&comment), None);
+        assert_eq!(nats_task_notice(&comment), None);
         for task_event in [&created, &updated, &thread, &toggled] {
-            assert_eq!(relay_realtime_event(task_event), None);
+            assert_eq!(nats_realtime_event(task_event), None);
         }
 
         for kind in [
@@ -1429,23 +1448,23 @@ mod tests {
         ] {
             let event = envelope(kind, json!(1), json!({}));
             assert_eq!(
-                relay_realtime_event(&event),
+                nats_realtime_event(&event),
                 Some(OrbitRealtimeEvent::FleetChanged),
                 "{kind}"
             );
-            assert_eq!(relay_task_notice(&event), None, "{kind}");
+            assert_eq!(nats_task_notice(&event), None, "{kind}");
         }
         let profile = envelope("conn.profile.updated", json!(1), json!({ "version": 2 }));
         assert_eq!(
-            relay_realtime_event(&profile),
+            nats_realtime_event(&profile),
             Some(OrbitRealtimeEvent::ProfileChanged)
         );
         let process = envelope("process.status", json!(1), json!({}));
-        assert_eq!(relay_realtime_event(&process), None);
-        assert_eq!(relay_task_notice(&process), None);
+        assert_eq!(nats_realtime_event(&process), None);
+        assert_eq!(nats_task_notice(&process), None);
     }
 
-    /// Every record type orbit-relay knows decodes: the follower reads `type` through it.
+    /// Every record type orbit-nats knows decodes: the follower reads `type` through it.
     #[test]
     fn record_event_types_round_trip() {
         for kind in [
@@ -1462,24 +1481,40 @@ mod tests {
         }));
         assert!(
             unknown.is_err(),
-            "an unknown type is a decode error the relay skips"
+            "an unknown type is a decode error the NATS link skips"
         );
     }
 
-    fn config(relay_url: Value) -> Map<String, Value> {
+    fn config(nats_url: Value) -> Map<String, Value> {
         let mut config = json!({ "url": "wss://reverb.orbit", "key": "k" });
-        config["relay_url"] = relay_url;
+        config["nats_url"] = nats_url;
         realtime_object(&config).unwrap_or_default()
     }
 
+    /// An older Gateway names only the legacy `relay_url` and serves only `relay.*`, which
+    /// orbit-nats does not speak: the follower ignores it and stays on Reverb, whatever its
+    /// value, instead of connecting and failing on NATS permissions.
     #[test]
-    fn reads_the_relay_url() {
+    fn a_legacy_relay_url_only_stays_on_reverb() {
+        for legacy in [
+            json!("wss://10.44.0.1:4223"),
+            json!("ws://10.44.0.1:4223"),
+            json!(42),
+        ] {
+            let answer = json!({ "url": "wss://reverb.orbit", "key": "k", "relay_url": legacy });
+            let config = realtime_object(&answer).unwrap_or_default();
+            assert_eq!(nats_endpoint(&config), Ok(None), "{legacy}");
+        }
+    }
+
+    #[test]
+    fn reads_the_nats_url() {
         let without = realtime_object(&json!({ "url": "wss://reverb.orbit", "key": "k" }))
             .unwrap_or_default();
-        assert_eq!(relay_endpoint(&without), Ok(None));
-        assert_eq!(relay_endpoint(&config(json!(null))), Ok(None));
+        assert_eq!(nats_endpoint(&without), Ok(None));
+        assert_eq!(nats_endpoint(&config(json!(null))), Ok(None));
         assert_eq!(
-            relay_endpoint(&config(json!("wss://10.44.0.1:4223")))
+            nats_endpoint(&config(json!("wss://10.44.0.1:4223")))
                 .ok()
                 .flatten()
                 .map(|u| u.to_string())
@@ -1493,26 +1528,36 @@ mod tests {
             json!(""),
             json!("wss://"),
             json!("wss://conn-client:x@10.44.0.1:4223"),
+            // URL parsing would quietly normalize these to `wss://broker.example/`: the Gateway
+            // must name an explicit authority.
+            json!("wss:///broker.example"),
+            json!("wss://\\broker.example"),
+            json!("wss:broker.example"),
+            // URL parsing strips tabs and newlines anywhere, so these too would normalize to
+            // a host that is not the one the Gateway wrote.
+            json!("wss://\t/broker.example"),
+            json!("wss://\r\n/broker.example"),
+            json!("wss://broker\t.example"),
             // async-nats logs the server address with its query: a token there would leak.
-            json!("wss://relay.example.test/?token=secret-sentinel"),
-            json!("wss://relay.example.test/?"),
-            json!("wss://relay.example.test/#frag"),
-            json!("wss://relay.example.test/#token=secret-sentinel"),
+            json!("wss://nats.example.test/?token=secret-sentinel"),
+            json!("wss://nats.example.test/?"),
+            json!("wss://nats.example.test/#frag"),
+            json!("wss://nats.example.test/#token=secret-sentinel"),
             json!(4223),
             json!(["wss://10.44.0.1:4223"]),
         ] {
             assert_eq!(
-                relay_endpoint(&config(bad.clone())),
-                Err(RelayUrlError),
+                nats_endpoint(&config(bad.clone())),
+                Err(NatsUrlError),
                 "{bad}"
             );
         }
     }
 
-    /// A scripted relay: the URLs it was asked to open, and the events each opened
+    /// A scripted NATS link: the URLs it was asked to open, and the events each opened
     /// subscription yields (a closed script waits, as a quiet subscription does).
     #[derive(Clone, Default)]
-    struct ScriptedRelay {
+    struct ScriptedNats {
         opened: Arc<Mutex<Vec<String>>>,
         feeds: Arc<Mutex<Vec<mpsc::UnboundedReceiver<Result<Option<EventEnvelope>, String>>>>>,
         refuse: bool,
@@ -1520,7 +1565,7 @@ mod tests {
 
     struct Scripted(mpsc::UnboundedReceiver<Result<Option<EventEnvelope>, String>>);
 
-    impl RelayEvents for Scripted {
+    impl NatsEvents for Scripted {
         fn next_event(&mut self) -> BoxFuture<'_, Result<Option<EventEnvelope>, String>> {
             Box::pin(async move {
                 match self.0.recv().await {
@@ -1531,7 +1576,7 @@ mod tests {
         }
     }
 
-    impl ScriptedRelay {
+    impl ScriptedNats {
         /// Queues one subscription; returns its event sender.
         fn feed(&self) -> mpsc::UnboundedSender<Result<Option<EventEnvelope>, String>> {
             let (sender, receiver) = mpsc::unbounded_channel();
@@ -1541,24 +1586,24 @@ mod tests {
             sender
         }
 
-        fn opener(&self) -> RelayOpener {
-            let relay = self.clone();
+        fn opener(&self) -> NatsOpener {
+            let nats = self.clone();
             Arc::new(move |url: Url| {
-                let relay = relay.clone();
+                let nats = nats.clone();
                 Box::pin(async move {
-                    if let Ok(mut opened) = relay.opened.lock() {
+                    if let Ok(mut opened) = nats.opened.lock() {
                         opened.push(url.to_string());
                     }
-                    if relay.refuse {
+                    if nats.refuse {
                         return Err("refused".to_owned());
                     }
-                    let feed = relay
+                    let feed = nats
                         .feeds
                         .lock()
                         .ok()
                         .and_then(|mut f| (!f.is_empty()).then(|| f.remove(0)));
                     match feed {
-                        Some(feed) => Ok(Box::new(Scripted(feed)) as Box<dyn RelayEvents>),
+                        Some(feed) => Ok(Box::new(Scripted(feed)) as Box<dyn NatsEvents>),
                         None => Err("no scripted subscription".to_owned()),
                     }
                 })
@@ -1683,8 +1728,8 @@ mod tests {
         (address, frames, control)
     }
 
-    fn relay_transport(address: std::net::SocketAddr, relay_url: Value) -> Arc<Reverb> {
-        Arc::new(Reverb::new(format!("ws://{address}"), Some(relay_url)))
+    fn nats_transport(address: std::net::SocketAddr, nats_url: Value) -> Arc<Reverb> {
+        Arc::new(Reverb::new(format!("ws://{address}"), Some(nats_url)))
     }
 
     async fn wait_status(follower: &TasksFollower, wanted: TasksLiveStatus) {
@@ -1693,20 +1738,20 @@ mod tests {
         assert!(reached.is_ok_and(|r| r.is_ok()), "never {wanted:?}");
     }
 
-    /// With a `relay_url`, record events come from the relay, `private-orbit` is never
+    /// With a `nats_url`, record events come from the NATS link, `private-orbit` is never
     /// subscribed on Reverb, and the profile channel still is.
     #[tokio::test]
-    async fn follows_events_over_the_relay_and_keeps_the_profile_channel_on_reverb() {
+    async fn follows_events_over_the_nats_and_keeps_the_profile_channel_on_reverb() {
         let (address, mut frames, _) = reverb_server().await;
-        let transport = relay_transport(address, json!("wss://10.44.0.1:4223"));
-        let relay = ScriptedRelay::default();
-        let events_tx = relay.feed();
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
         let mut invalidations = client.subscribe();
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             Timing::LIVE,
         );
         let mut events = follower.subscribe_events();
@@ -1714,8 +1759,8 @@ mod tests {
         follower.set_profile_channel(Some(profile_channel.to_owned()));
 
         wait_status(&follower, TasksLiveStatus::Live).await;
-        assert_eq!(relay.opened(), vec!["wss://10.44.0.1:4223/".to_owned()]);
-        // The relay's own list refresh.
+        assert_eq!(nats.opened(), vec!["wss://10.44.0.1:4223/".to_owned()]);
+        // The NATS link's own list refresh.
         let first = timeout(Duration::from_secs(2), invalidations.recv()).await;
         assert_eq!(
             first.ok().and_then(Result::ok),
@@ -1761,31 +1806,31 @@ mod tests {
             assert_ne!(frame["data"]["channel"], CHANNEL, "{frame}");
         }
 
-        // The relay ends: record events wait for the next attempt; the profile channel stays.
-        let _ = events_tx.send(Err("relay pull refused".to_owned()));
+        // The NATS link ends: record events wait for the next attempt; the profile channel stays.
+        let _ = events_tx.send(Err("NATS pull refused".to_owned()));
         wait_status(&follower, TasksLiveStatus::Polling).await;
         drop(follower);
     }
 
-    /// A relay that refuses leaves the follower polling, and never moves record events back
+    /// A NATS link that refuses leaves the follower polling, and never moves record events back
     /// onto `private-orbit`.
     #[tokio::test]
-    async fn a_refused_relay_polls_without_falling_back_to_private_orbit() {
+    async fn a_refused_nats_polls_without_falling_back_to_private_orbit() {
         let (address, mut frames, _) = reverb_server().await;
-        let transport = relay_transport(address, json!("wss://10.44.0.1:4223"));
-        let relay = ScriptedRelay {
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats {
             refuse: true,
-            ..ScriptedRelay::default()
+            ..ScriptedNats::default()
         };
         let client = OrbitTasksClient::new(transport.clone());
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             Timing::LIVE,
         );
         wait_status(&follower, TasksLiveStatus::Polling).await;
-        assert_eq!(relay.opened().len(), 1);
+        assert_eq!(nats.opened().len(), 1);
         tokio::time::sleep(Duration::from_millis(300)).await;
         while let Ok(frame) = frames.try_recv() {
             assert_ne!(frame["data"]["channel"], CHANNEL, "{frame}");
@@ -1795,44 +1840,44 @@ mod tests {
         drop(follower);
     }
 
-    /// A plaintext `relay_url` is refused before any relay connection.
+    /// A plaintext `nats_url` is refused before any NATS connection.
     #[tokio::test]
-    async fn refuses_a_plaintext_relay_url() {
+    async fn refuses_a_plaintext_nats_url() {
         let (address, _frames, _) = reverb_server().await;
-        let transport = relay_transport(address, json!("ws://10.44.0.1:4223"));
-        let relay = ScriptedRelay::default();
-        let _events_tx = relay.feed();
+        let transport = nats_transport(address, json!("ws://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let _events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport);
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             Timing::LIVE,
         );
         wait_status(&follower, TasksLiveStatus::Polling).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(relay.opened().is_empty());
+        assert!(nats.opened().is_empty());
         drop(follower);
     }
 
-    /// Without a `relay_url` the relay is never opened, and Reverb carries `private-orbit`.
+    /// Without a `nats_url` the NATS link is never opened, and Reverb carries `private-orbit`.
     #[tokio::test]
-    async fn without_a_relay_url_reverb_carries_private_orbit() {
+    async fn without_a_nats_url_reverb_carries_private_orbit() {
         let (address, mut frames, _) = reverb_server().await;
         let transport = Arc::new(Reverb::new(format!("ws://{address}"), None));
-        let relay = ScriptedRelay::default();
+        let nats = ScriptedNats::default();
         let client = OrbitTasksClient::new(transport);
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             Timing::LIVE,
         );
         wait_status(&follower, TasksLiveStatus::Live).await;
         let subscribe = timeout(Duration::from_secs(5), frames.recv()).await;
         let subscribe = subscribe.ok().flatten().unwrap_or_default();
         assert_eq!(subscribe["data"]["channel"], CHANNEL);
-        assert!(relay.opened().is_empty());
+        assert!(nats.opened().is_empty());
         drop(follower);
     }
 
@@ -1866,19 +1911,19 @@ mod tests {
         assert!(found.is_ok_and(|found| found), "no ProfileChanged");
     }
 
-    /// The relay fails and the next `/realtime` discovery fails too: the Reverb socket that
+    /// The NATS link fails and the next `/realtime` discovery fails too: the Reverb socket that
     /// carries the profile channel stays open and keeps delivering profile changes.
     #[tokio::test]
     async fn keeps_the_profile_socket_across_a_failed_rediscovery() {
         let (address, _frames, control) = reverb_server().await;
-        let transport = relay_transport(address, json!("wss://10.44.0.1:4223"));
-        let relay = ScriptedRelay::default();
-        let events_tx = relay.feed();
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             FAST,
         );
         let mut events = follower.subscribe_events();
@@ -1889,7 +1934,7 @@ mod tests {
 
         transport.fail_realtime.store(true, Ordering::SeqCst);
         let discoveries = transport.realtime_calls.load(Ordering::SeqCst);
-        let _ = events_tx.send(Err("relay pull refused".to_owned()));
+        let _ = events_tx.send(Err("NATS pull refused".to_owned()));
         wait_status(&follower, TasksLiveStatus::Polling).await;
         wait_until("a failed rediscovery", || {
             transport.realtime_calls.load(Ordering::SeqCst) > discoveries
@@ -1913,19 +1958,19 @@ mod tests {
     }
 
     /// The profile channel's authorization fails twice: it is tried again with backoff, while
-    /// the relay and the socket stay up, and then profile changes arrive.
+    /// the NATS link and the socket stay up, and then profile changes arrive.
     #[tokio::test]
     async fn retries_the_profile_channel_after_a_transient_authorization_failure() {
         let (address, mut frames, _control) = reverb_server().await;
-        let transport = relay_transport(address, json!("wss://10.44.0.1:4223"));
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
         transport.profile_auth_failures.store(2, Ordering::SeqCst);
-        let relay = ScriptedRelay::default();
-        let _events_tx = relay.feed();
+        let nats = ScriptedNats::default();
+        let _events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             FAST,
         );
         let mut events = follower.subscribe_events();
@@ -2030,11 +2075,11 @@ mod tests {
 
     /// With the platform TLS config, async-nats refuses a server that does not offer TLS.
     #[tokio::test]
-    async fn the_relay_client_refuses_a_plaintext_server() {
+    async fn the_nats_client_refuses_a_plaintext_server() {
         let (_close, close_rx) = tokio::sync::oneshot::channel();
         let (port, _) = fake_nats(close_rx).await;
         let (lost_tx, _lost) = watch::channel(false);
-        let connected = relay_connect_options(no_roots(), lost_tx)
+        let connected = nats_connect_options(no_roots(), lost_tx)
             .connect(format!("nats://127.0.0.1:{port}"))
             .await;
         assert_eq!(
@@ -2043,16 +2088,16 @@ mod tests {
         );
     }
 
-    /// A relay client dropped while disconnected stops reconnecting: async-nats's connection
+    /// A NATS client dropped while disconnected stops reconnecting: async-nats's connection
     /// task does not see the drop, so only `max_reconnects` ends it. Without the bound
     /// (async-nats's default) the same scenario keeps reconnecting. The stand-in speaks plain
-    /// NATS, so this runs the relay policy without its TLS config.
+    /// NATS, so this runs the NATS policy without its TLS config.
     #[tokio::test]
-    async fn a_dropped_relay_client_stops_reconnecting() {
+    async fn a_dropped_nats_client_stops_reconnecting() {
         let (lost_tx, mut lost) = watch::channel(false);
-        let bounded = reconnects_after_drop(relay_policy(lost_tx), &mut lost).await;
+        let bounded = reconnects_after_drop(nats_policy(lost_tx), &mut lost).await;
         assert!(
-            bounded <= RELAY_MAX_RECONNECTS,
+            bounded <= NATS_MAX_RECONNECTS,
             "{bounded} reconnects after the drop"
         );
 
@@ -2067,20 +2112,20 @@ mod tests {
         assert!(runaway > 3, "the default keeps reconnecting: {runaway}");
     }
 
-    /// Reverb never acknowledges the first profile subscribe, and the socket and the relay
+    /// Reverb never acknowledges the first profile subscribe, and the socket and the NATS
     /// stay up: the acknowledgement deadline ends that attempt, the subscribe goes out again,
     /// and once acknowledged the profile change arrives.
     #[tokio::test]
     async fn retries_a_profile_subscription_that_is_never_acknowledged() {
         let (address, mut frames, control) = reverb_server_with(1).await;
-        let transport = relay_transport(address, json!("wss://10.44.0.1:4223"));
-        let relay = ScriptedRelay::default();
-        let _events_tx = relay.feed();
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let _events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
-        let follower = follow_with_relay(
+        let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
             client,
-            relay.opener(),
+            nats.opener(),
             FAST,
         );
         let mut events = follower.subscribe_events();

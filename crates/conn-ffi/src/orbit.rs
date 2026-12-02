@@ -2590,7 +2590,7 @@ impl OrbitCore {
         .await
     }
 
-    /// Starts Orbit's realtime follower (`conn_orbit::realtime`: Orbit Relay or Reverb, plus a
+    /// Starts Orbit's realtime follower (`conn_orbit::realtime`: Orbit NATS or Reverb, plus a
     /// 30 s fallback poll) and forwards task/fleet/profile invalidations to `listener`. Binds
     /// the private profile channel from `GET /api/v1/conn/me` and renews it every 5 minutes.
     /// Replaces any active follower.

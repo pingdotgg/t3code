@@ -25,9 +25,9 @@ tokio.workspace = true
 # passes a `Connector::Rustls` configured with `rustls-platform-verifier`.
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 url.workspace = true
-# Orbit Relay: `EVENTS` over NATS WSS with the platform TLS config (`realtime.rs`); Reverb
-# stays for the private profile channel and as the path when the Gateway names no relay.
-orbit-relay.workspace = true
+# Orbit NATS: `EVENTS` over NATS WSS with the platform TLS config (`realtime.rs`); Reverb
+# stays for the private profile channel and as the path when the Gateway names no `nats_url`.
+orbit-nats.workspace = true
 async-nats.workspace = true
 
 [lints]

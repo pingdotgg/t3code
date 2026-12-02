@@ -546,7 +546,7 @@ version = "0.1.0"
 dependencies = [
  "async-nats",
  "futures",
- "orbit-relay",
+ "orbit-nats",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
@@ -1624,9 +1624,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "orbit-relay"
+name = "orbit-nats"
 version = "0.1.0"
-source = "git+https://github.com/hardimpactdev/orbit?rev=15b8ac2b34c4b4280fa8cf1a6fea1d5621be190a#15b8ac2b34c4b4280fa8cf1a6fea1d5621be190a"
+source = "git+https://github.com/hardimpactdev/orbit?rev=f9f06d2cb1917ed750371897a5805e0af5b797fe#f9f06d2cb1917ed750371897a5805e0af5b797fe"
 dependencies = [
  "async-nats",
  "futures-util",

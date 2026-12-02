@@ -1,10 +1,10 @@
 //! The link that wakes the target on a removal. The Gateway's `POST /realtime` picks the
 //! transport:
 //!
-//! - With a `relay_url`, Orbit Relay: NATS over a TLS WebSocket that trusts the lab Orbit CA
+//! - With a `nats_url`, Orbit NATS: NATS over a TLS WebSocket that trusts the lab Orbit CA
 //!   only, as `conn-target:{environment}:{generation}` with the service credential, reading
-//!   this target's `TARGET_NOTICES` consumer (`orbit_relay::client::RelayClient::revocations`).
-//!   A `relay_url` that is not `wss://` is refused, and the link stays down: it never falls
+//!   this target's `TARGET_NOTICES` consumer (`orbit_nats::client::NatsClient::revocations`).
+//!   A `nats_url` that is not `wss://` is refused, and the link stays down: it never falls
 //!   back to Reverb or to a plain socket.
 //! - Without one, Reverb: the Pusher protocol over a TLS WebSocket with the same CA, on the
 //!   private channel of the current generation, signed through the Gateway's target-only
@@ -19,8 +19,8 @@ use std::{sync::Arc, time::Duration};
 
 use futures_core::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
-use orbit_relay::{
-    client::{RelayClient, RevocationSubscription},
+use orbit_nats::{
+    client::{NatsClient, RevocationSubscription},
     events::AuthorityRevokedNotice,
     ids::EnvironmentId,
 };
@@ -41,7 +41,7 @@ const SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const EVENT: &str = "conn.authority.revoked";
 
 /// Runs the link for the life of the process. `credential` is the target's service
-/// credential: the relay password. It is never logged.
+/// credential: the NATS password. It is never logged.
 pub async fn run(
     shared: Arc<Shared>,
     gateway: Arc<dyn Gateway>,
@@ -79,43 +79,64 @@ fn data(message: &Value) -> Option<Value> {
     }
 }
 
-/// The relay URL that `/realtime` names. `None` when it names none (absent or `null`): Reverb
-/// then carries the notices. Any other value must be a `wss://` URL with a host, no user
+/// The `nats_url` that `/realtime` names. `None` when it names none (absent or `null`): Reverb
+/// then carries the notices. Only `nats_url` is read, never the legacy `relay_url`: a Gateway
+/// that names only `relay_url` serves only the old `relay.*` subjects, which orbit-nats does not
+/// speak, so the link stays on Reverb there. Any other value must be a `wss://` URL with a host, no user
 /// info, no query and no fragment; everything else is an error, so the link stays down
 /// instead of falling back. async-nats logs its server address with the query, so a token
 /// there would leak.
-pub fn relay_url(realtime: &Value) -> Result<Option<url::Url>, String> {
-    let raw = match realtime.get("relay_url") {
+pub fn nats_url(realtime: &Value) -> Result<Option<url::Url>, String> {
+    let raw = match realtime.get("nats_url") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(raw)) => raw,
-        Some(_) => return Err("relay_url is not text".into()),
+        Some(_) => return Err("nats_url is not text".into()),
     };
-    let url = url::Url::parse(raw.trim()).map_err(|_| "relay_url is not a URL".to_owned())?;
+    let raw = raw.trim();
+    let url = url::Url::parse(raw).map_err(|_| "nats_url is not a URL".to_owned())?;
     if url.scheme() != "wss" {
-        return Err("relay_url must be wss".into());
+        return Err("nats_url must be wss".into());
+    }
+    if !explicit_wss_authority(raw) {
+        return Err("nats_url must name its host right after wss://".into());
     }
     if url.host_str().is_none_or(str::is_empty) {
-        return Err("relay_url has no host".into());
+        return Err("nats_url has no host".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("relay_url must not carry credentials".into());
+        return Err("nats_url must not carry credentials".into());
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err("relay_url must not carry a query or fragment".into());
+        return Err("nats_url must not carry a query or fragment".into());
     }
     Ok(Some(url))
+}
+
+/// Whether `raw` starts with an explicit `wss://` authority: the prefix (any ASCII case)
+/// followed by a host, not `/` or `\`, and no ASCII control character anywhere. URL parsing
+/// normalizes `wss:///host`, `wss://\host` and `wss:host` to `wss://host/`, and strips tabs and
+/// newlines before it reads the authority, so the parsed URL alone cannot tell them apart.
+fn explicit_wss_authority(raw: &str) -> bool {
+    !raw.bytes().any(|byte| byte.is_ascii_control())
+        && raw
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
+        && raw
+            .as_bytes()
+            .get(6)
+            .is_some_and(|next| *next != b'/' && *next != b'\\')
 }
 
 /// How often async-nats may reconnect on its own after a disconnect. The link drops the
 /// client at the first `Disconnected`, but async-nats's connection task keeps reconnecting
 /// without reading its command channel, so a dropped client cannot stop it: only this bound
 /// does. Its count restarts at each successful connect. `0` would mean unlimited.
-pub const RELAY_MAX_RECONNECTS: usize = 1;
+pub const NATS_MAX_RECONNECTS: usize = 1;
 
-/// The connect options of the target's relay client: `tls` (the lab CA) for `wss://`, the
-/// target's relay user and credential, and `lost` raised when the socket drops or the client
+/// The connect options of the target's NATS client: `tls` (the lab CA) for `wss://`, the
+/// target's NATS user and credential, and `lost` raised when the socket drops or the client
 /// closes, so the link fails closed at once instead of waiting for the next pull to time out.
-pub fn relay_connect_options(
+pub fn nats_connect_options(
     tls: &rustls::ClientConfig,
     user: String,
     credential: String,
@@ -128,7 +149,7 @@ pub fn relay_connect_options(
         // Only the URL the Gateway named: a server the broker advertises could be plain `ws://`.
         .ignore_discovered_servers()
         .connection_timeout(SUBSCRIBE_TIMEOUT)
-        .max_reconnects(RELAY_MAX_RECONNECTS)
+        .max_reconnects(NATS_MAX_RECONNECTS)
         .name("conn-server")
         .event_callback(move |event| {
             if matches!(
@@ -141,15 +162,15 @@ pub fn relay_connect_options(
         })
 }
 
-/// The relay user of this target: the Gateway binds it to the serving peer, the credential
+/// The NATS user of this target: the Gateway binds it to the serving peer, the credential
 /// and the generation.
-pub fn relay_user(environment: &EnvironmentId, generation: u64) -> String {
+pub fn nats_user(environment: &EnvironmentId, generation: u64) -> String {
     format!("conn-target:{environment}:{generation}")
 }
 
-/// A relay notice as the authority reads it: the same fields as Reverb's
+/// A NATS notice as the authority reads it: the same fields as Reverb's
 /// `conn.authority.revoked` data.
-pub fn notice_from_relay(notice: AuthorityRevokedNotice) -> Notice {
+pub fn notice_from_nats(notice: AuthorityRevokedNotice) -> Notice {
     Notice {
         environment_id: notice.environment_id.as_str().to_owned(),
         generation: notice.generation,
@@ -166,13 +187,13 @@ async fn link(
     credential: &Arc<str>,
 ) -> Result<(), String> {
     let realtime = gateway.realtime().await.map_err(|e| e.to_string())?;
-    match relay_url(&realtime)? {
-        Some(url) => relay_link(shared, &url, tls, generation, credential).await,
+    match nats_url(&realtime)? {
+        Some(url) => nats_link(shared, &url, tls, generation, credential).await,
         None => reverb_link(shared, gateway, tls, generation, &realtime).await,
     }
 }
 
-/// The notices of one relay subscription. Tests feed [`follow`] through it without NATS.
+/// The notices of one NATS subscription. Tests feed [`follow`] through it without NATS.
 pub trait NoticeSource: Send {
     /// The next notice; `Ok(None)` when the subscription ended.
     fn next_notice(&mut self) -> BoxFuture<'_, Result<Option<AuthorityRevokedNotice>, String>>;
@@ -189,8 +210,8 @@ impl NoticeSource for RevocationSubscription {
     }
 }
 
-/// Connects to the relay and follows this target's notices until the link fails.
-async fn relay_link(
+/// Connects to Orbit NATS and follows this target's notices until the link fails.
+async fn nats_link(
     shared: &Arc<Shared>,
     url: &url::Url,
     tls: &Arc<rustls::ClientConfig>,
@@ -199,11 +220,11 @@ async fn relay_link(
 ) -> Result<(), String> {
     let environment: EnvironmentId = shared
         .read(|a| a.environment_id().parse())
-        .map_err(|_| "the environment ID is not a relay ID".to_owned())?;
+        .map_err(|_| "the environment ID is not a NATS ID".to_owned())?;
     let (lost_tx, lost) = watch::channel(false);
-    let options = relay_connect_options(
+    let options = nats_connect_options(
         tls,
-        relay_user(&environment, generation),
+        nats_user(&environment, generation),
         credential.to_string(),
         lost_tx,
     );
@@ -211,14 +232,14 @@ async fn relay_link(
         let client = options
             .connect(url.as_str())
             .await
-            .map_err(|e| format!("relay connect: {e}"))?;
-        RelayClient::new(client)
+            .map_err(|e| format!("NATS connect: {e}"))?;
+        NatsClient::new(client)
             .revocations(&environment, generation)
             .await
-            .map_err(|e| format!("relay subscribe: {e}"))
+            .map_err(|e| format!("NATS subscribe: {e}"))
     })
     .await
-    .map_err(|_| "relay subscribe timeout".to_owned())??;
+    .map_err(|_| "NATS subscribe timeout".to_owned())??;
     follow(shared, subscription, lost).await
 }
 
@@ -230,7 +251,7 @@ pub async fn follow(
     mut lost: watch::Receiver<bool>,
 ) -> Result<(), String> {
     if *lost.borrow_and_update() {
-        return Err("relay disconnected".into());
+        return Err("NATS disconnected".into());
     }
     shared.set_notice_link(true);
     loop {
@@ -238,11 +259,11 @@ pub async fn follow(
             changed = lost.wait_for(|lost| *lost) => {
                 // A dropped sender means the client is gone as well.
                 let _ = changed;
-                return Err("relay disconnected".into());
+                return Err("NATS disconnected".into());
             }
             next = source.next_notice() => match next? {
-                Some(notice) => shared.notice(&notice_from_relay(notice)),
-                None => return Err("relay subscription ended".into()),
+                Some(notice) => shared.notice(&notice_from_nats(notice)),
+                None => return Err("NATS subscription ended".into()),
             },
         }
     }
@@ -407,21 +428,36 @@ mod tests {
     }
 
     #[test]
-    fn no_relay_url_means_reverb() {
+    fn no_nats_url_means_reverb() {
         let reverb = json!({"url": "wss://reverb.lab", "key": "k", "channel": "c"});
-        assert_eq!(relay_url(&reverb), Ok(None));
-        let null = json!({"url": "wss://reverb.lab", "relay_url": null});
-        assert_eq!(relay_url(&null), Ok(None));
+        assert_eq!(nats_url(&reverb), Ok(None));
+        let null = json!({"url": "wss://reverb.lab", "nats_url": null});
+        assert_eq!(nats_url(&null), Ok(None));
+    }
+
+    /// An older Gateway names only the legacy `relay_url` and serves only `relay.*`, which
+    /// orbit-nats does not speak: the link ignores it and stays on Reverb, whatever its value,
+    /// instead of connecting and failing on NATS permissions.
+    #[test]
+    fn a_legacy_relay_url_only_stays_on_reverb() {
+        for legacy in [
+            json!("wss://10.44.0.2:4223"),
+            json!("ws://10.44.0.2:4223"),
+            json!(42),
+        ] {
+            let answer = json!({"url": "wss://reverb.lab", "key": "k", "relay_url": legacy});
+            assert_eq!(nats_url(&answer), Ok(None), "{legacy}");
+        }
     }
 
     #[test]
-    fn a_relay_url_must_be_wss() {
-        let url = relay_url(&json!({"relay_url": "wss://10.44.0.2:4223"}));
+    fn a_nats_url_must_be_wss() {
+        let url = nats_url(&json!({"nats_url": "wss://10.44.0.2:4223"}));
         assert_eq!(
             url.ok().flatten().map(|u| u.to_string()).as_deref(),
             Some("wss://10.44.0.2:4223/")
         );
-        let host = relay_url(&json!({"relay_url": "wss://relay.lab"}));
+        let host = nats_url(&json!({"nats_url": "wss://nats.lab"}));
         assert!(host.is_ok_and(|u| u.is_some()));
         // Present but unusable: an error, never Reverb and never a plain socket.
         for bad in [
@@ -435,17 +471,27 @@ mod tests {
             json!("not a url"),
             json!("wss://user:secret@10.44.0.2:4223"),
             json!("wss://user@10.44.0.2:4223"),
+            // URL parsing would quietly normalize these to `wss://broker.example/`: the Gateway
+            // must name an explicit authority.
+            json!("wss:///broker.example"),
+            json!("wss://\\broker.example"),
+            json!("wss:broker.example"),
+            // URL parsing strips tabs and newlines anywhere, so these too would normalize to
+            // a host that is not the one the Gateway wrote.
+            json!("wss://\t/broker.example"),
+            json!("wss://\r\n/broker.example"),
+            json!("wss://broker\t.example"),
             // async-nats logs the server address with its query: a token there would leak.
-            json!("wss://relay.example.test/?token=secret-sentinel"),
-            json!("wss://relay.example.test/?"),
-            json!("wss://relay.example.test/#frag"),
-            json!("wss://relay.example.test/#token=secret-sentinel"),
+            json!("wss://nats.example.test/?token=secret-sentinel"),
+            json!("wss://nats.example.test/?"),
+            json!("wss://nats.example.test/#frag"),
+            json!("wss://nats.example.test/#token=secret-sentinel"),
             json!(4223),
             json!({"url": "wss://10.44.0.2:4223"}),
             json!(true),
         ] {
-            let answer = json!({"url": "wss://reverb.lab", "relay_url": bad.clone()});
-            let refused = relay_url(&answer);
+            let answer = json!({"url": "wss://reverb.lab", "nats_url": bad.clone()});
+            let refused = nats_url(&answer);
             assert!(refused.is_err(), "{bad} was accepted");
             // The reason is logged: it never repeats the URL or its token.
             assert!(
@@ -456,20 +502,20 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_user_names_environment_and_generation() {
+    fn the_nats_user_names_environment_and_generation() {
         let environment: EnvironmentId = ENV.parse().unwrap();
-        assert_eq!(relay_user(&environment, 3), format!("conn-target:{ENV}:3"));
+        assert_eq!(nats_user(&environment, 3), format!("conn-target:{ENV}:3"));
     }
 
-    /// The relay notice and the Reverb `conn.authority.revoked` data are the same JSON, and
+    /// The NATS notice and the Reverb `conn.authority.revoked` data are the same JSON, and
     /// map to the same authority notice.
     #[test]
-    fn relay_notices_map_as_reverb_notices() {
+    fn nats_notices_map_as_reverb_notices() {
         let wire =
             json!({"environment_id": ENV, "generation": 2, "revision": 7, "edge_ids": [11, 12]});
-        let relay: AuthorityRevokedNotice = serde_json::from_value(wire.clone()).unwrap();
+        let nats: AuthorityRevokedNotice = serde_json::from_value(wire.clone()).unwrap();
         let reverb: Notice = serde_json::from_value(wire).unwrap();
-        let mapped = notice_from_relay(relay);
+        let mapped = notice_from_nats(nats);
         assert_eq!(mapped, reverb);
         assert_eq!(
             mapped,
@@ -530,12 +576,9 @@ mod tests {
         items.send(Ok(Some(revoked(1, vec![11])))).unwrap();
         until("edge 11 fenced", || shared.read(|a| a.is_fenced(11))).await;
         assert!(!shared.read(|a| a.is_fenced(12)));
-        items.send(Err("relay pull refused".into())).unwrap();
+        items.send(Err("NATS pull refused".into())).unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(3), task).await;
-        assert_eq!(
-            ended.unwrap().unwrap(),
-            Err("relay pull refused".to_owned())
-        );
+        assert_eq!(ended.unwrap().unwrap(), Err("NATS pull refused".to_owned()));
     }
 
     #[tokio::test]
@@ -545,7 +588,7 @@ mod tests {
         let (_lost_tx, lost) = watch::channel(false);
         items.send(Ok(None)).unwrap();
         let ended = follow(&shared, Script(source), lost).await;
-        assert_eq!(ended, Err("relay subscription ended".to_owned()));
+        assert_eq!(ended, Err("NATS subscription ended".to_owned()));
     }
 
     /// Opens `shared` as a probe with a snapshot does (edges 11 and 12, revision 0), and
@@ -585,11 +628,11 @@ mod tests {
         })
     }
 
-    /// With the link up, an open authority and an admitted handler, a relay notice for another
+    /// With the link up, an open authority and an admitted handler, a NATS notice for another
     /// environment or generation fails everything closed: the authority closes with
     /// `WrongIdentity` and the handler is closed.
     #[tokio::test]
-    async fn a_foreign_relay_notice_closes_an_open_authority_and_its_handlers() {
+    async fn a_foreign_nats_notice_closes_an_open_authority_and_its_handlers() {
         use super::super::authority::Loss;
         for (environment, generation) in [("another", 1), (ENV, 2)] {
             let shared = Shared::new(ENV.into(), 1);
@@ -625,7 +668,7 @@ mod tests {
         }
     }
 
-    /// What the stand-in answers to a connection's first `relay.MSG.NEXT` pull. Later pulls
+    /// What the stand-in answers to a connection's first `nats.MSG.NEXT` pull. Later pulls
     /// are never answered (an idle consumer).
     #[derive(Clone)]
     enum FirstPull {
@@ -639,9 +682,9 @@ mod tests {
 
     /// How the NATS stand-in behaves.
     #[derive(Clone)]
-    struct RelayScript {
-        /// Serve `wss://` with the test CA's server certificate (`testdata/relay-tls`), as the
-        /// Gateway's relay does; otherwise plain `nats://`.
+    struct NatsScript {
+        /// Serve `wss://` with the test CA's server certificate (`testdata/nats-tls`), as the
+        /// Gateway's NATS server does; otherwise plain `nats://`.
         tls: bool,
         first_pull: FirstPull,
         /// Hold the first connection's first pull answer until `release` fires.
@@ -659,18 +702,18 @@ mod tests {
         release: Arc<tokio::sync::Notify>,
     }
 
-    const RELAY_CA: &[u8] = include_bytes!("testdata/relay-tls/ca.pem");
-    const RELAY_CERT: &[u8] = include_bytes!("testdata/relay-tls/server.pem");
-    const RELAY_KEY: &[u8] = include_bytes!("testdata/relay-tls/server.key.der");
+    const NATS_CA: &[u8] = include_bytes!("testdata/nats-tls/ca.pem");
+    const NATS_CERT: &[u8] = include_bytes!("testdata/nats-tls/server.pem");
+    const NATS_KEY: &[u8] = include_bytes!("testdata/nats-tls/server.key.der");
 
-    fn relay_tls_acceptor() -> tokio_rustls::TlsAcceptor {
+    fn nats_tls_acceptor() -> tokio_rustls::TlsAcceptor {
         use rustls::pki_types::{
             CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject,
         };
-        let certs = CertificateDer::pem_slice_iter(RELAY_CERT)
+        let certs = CertificateDer::pem_slice_iter(NATS_CERT)
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(RELAY_KEY));
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(NATS_KEY));
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -681,10 +724,10 @@ mod tests {
         tokio_rustls::TlsAcceptor::from(Arc::new(config))
     }
 
-    /// A NATS server stand-in on loopback for the relay protocol `orbit_relay` speaks: it
-    /// answers `relay.open.*` with the consumer name, and pulls as `script` says. It counts
+    /// A NATS server stand-in on loopback for the NATS protocol `orbit_nats` speaks: it
+    /// answers `nats.open.*` with the consumer name, and pulls as `script` says. It counts
     /// the connections it accepted.
-    async fn relay_stand_in(script: RelayScript) -> StandIn {
+    async fn nats_stand_in(script: NatsScript) -> StandIn {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let accepts = Arc::new(AtomicUsize::new(0));
@@ -730,7 +773,7 @@ mod tests {
     /// the NATS protocol, as NATS's WebSocket listener does.
     async fn websocket_pipe(stream: tokio::net::TcpStream) -> Option<tokio::io::DuplexStream> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let tls = relay_tls_acceptor().accept(stream).await.ok()?;
+        let tls = nats_tls_acceptor().accept(stream).await.ok()?;
         let socket = tokio_tungstenite::accept_async(tls).await.ok()?;
         let (mut to_client, mut from_client) = socket.split();
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
@@ -819,11 +862,11 @@ mod tests {
                     let Some(sid) = subscriptions.get(reply) else {
                         continue;
                     };
-                    let message = if subject.starts_with("relay.open.") {
+                    let message = if subject.starts_with("nats.open.") {
                         let name = subject.split('.').nth(3).unwrap_or_default();
                         let body = json!({ "name": name }).to_string();
                         Some(format!("MSG {reply} {sid} {}\r\n{body}\r\n", body.len()))
-                    } else if subject.starts_with("relay.MSG.NEXT.") {
+                    } else if subject.starts_with("nats.MSG.NEXT.") {
                         pulls += 1;
                         if pulls == 1
                             && let Some(hold) = &hold
@@ -856,10 +899,10 @@ mod tests {
 
     /// The `wss://` stand-in: `notice` answers the first pull; the first connection lives
     /// until `close` fires and later ones are closed at once.
-    async fn fake_relay(
+    async fn fake_nats(
         notice: Option<Value>,
     ) -> (u16, Arc<AtomicUsize>, tokio::sync::oneshot::Sender<()>) {
-        let stand_in = relay_stand_in(RelayScript {
+        let stand_in = nats_stand_in(NatsScript {
             tls: true,
             first_pull: notice.map_or(FirstPull::Nothing, FirstPull::Notice),
             hold_first_pull: false,
@@ -869,24 +912,24 @@ mod tests {
         (stand_in.port, stand_in.accepts, stand_in.close)
     }
 
-    /// The realtime answer that names the stand-in as the relay.
-    fn relay_realtime(port: u16) -> Value {
+    /// The realtime answer that names the stand-in as the NATS server.
+    fn nats_realtime(port: u16) -> Value {
         json!({
             "url": "wss://127.0.0.1:1", "key": "k", "channel": "private-conn-target.7.1",
-            "relay_url": format!("wss://127.0.0.1:{port}"),
+            "nats_url": format!("wss://127.0.0.1:{port}"),
         })
     }
 
-    /// Blocking #1 of the relay review: the production `run` loop over real `wss://`, an open
+    /// Blocking #1 of the Slice 2b review: the production `run` loop over real `wss://`, an open
     /// authority with an admitted handler, then the revocation consumer is lost (`404`, `409`,
-    /// or `503` no responders). `orbit_relay` ends the subscription instead of quietly making
+    /// or `503` no responders). `orbit_nats` ends the subscription instead of quietly making
     /// a new consumer, so the link goes down, the handler closes, and managed access stays
     /// closed even after the link is back, until a fresh snapshot.
     #[tokio::test]
     async fn losing_the_revocation_consumer_fails_closed_until_a_fresh_snapshot() {
         use super::super::gateway::lab_tls;
         for status in [404, 409, 503] {
-            let stand_in = relay_stand_in(RelayScript {
+            let stand_in = nats_stand_in(NatsScript {
                 tls: true,
                 first_pull: FirstPull::Status(status),
                 hold_first_pull: true,
@@ -895,13 +938,13 @@ mod tests {
             .await;
             let shared = Shared::new(ENV.into(), 1);
             let gateway = Arc::new(RealtimeGateway {
-                realtime: relay_realtime(stand_in.port),
+                realtime: nats_realtime(stand_in.port),
                 auths: AtomicUsize::new(0),
             });
             let task = tokio::spawn(run(
                 shared.clone(),
                 gateway,
-                lab_tls(RELAY_CA).unwrap(),
+                lab_tls(NATS_CA).unwrap(),
                 1,
                 Arc::from("conn_ms_secret"),
             ));
@@ -938,13 +981,13 @@ mod tests {
     }
 
     /// The marker of the child run of
-    /// [`relay_over_wss_with_an_unusable_ssl_cert_file`].
-    const SSL_CHILD: &str = "CONN_RELAY_TEST_SSL_CHILD";
-    const MISSING_CERTS: &str = "/nonexistent/conn-relay-test/certs";
+    /// [`nats_over_wss_with_an_unusable_ssl_cert_file`].
+    const SSL_CHILD: &str = "CONN_NATS_TEST_SSL_CHILD";
+    const MISSING_CERTS: &str = "/nonexistent/conn-nats-test/certs";
 
-    /// Blocking #2 of the relay review: with a supplied `rustls::ClientConfig`, async-nats
+    /// Blocking #2 of the Slice 2b review: with a supplied `rustls::ClientConfig`, async-nats
     /// never reads the system roots, so `SSL_CERT_FILE` and `SSL_CERT_DIR` that point nowhere
-    /// do not break the relay. async-nats 0.51 loaded them anyway and failed the connect.
+    /// do not break the NATS link. async-nats 0.51 loaded them anyway and failed the connect.
     /// The variables are set only in a child run of this test binary: changing the process
     /// environment would race the other tests, and `set_var` is `unsafe`.
     #[test]
@@ -952,7 +995,7 @@ mod tests {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "managed::notices::tests::relay_over_wss_with_an_unusable_ssl_cert_file",
+                "managed::notices::tests::nats_over_wss_with_an_unusable_ssl_cert_file",
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
@@ -966,12 +1009,12 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stdout}\n{stderr}");
         assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
-        assert!(stdout.contains("relay over wss: edge fenced"), "{stdout}");
+        assert!(stdout.contains("NATS over wss: edge fenced"), "{stdout}");
     }
 
     #[tokio::test]
     #[ignore = "the child run of a_supplied_tls_config_ignores_an_unusable_ssl_cert_file"]
-    async fn relay_over_wss_with_an_unusable_ssl_cert_file() {
+    async fn nats_over_wss_with_an_unusable_ssl_cert_file() {
         use super::super::gateway::lab_tls;
         if std::env::var_os(SSL_CHILD).is_none() {
             return;
@@ -983,7 +1026,7 @@ mod tests {
         assert!(!std::path::Path::new(MISSING_CERTS).exists());
         let notice =
             json!({"environment_id": ENV, "generation": 1, "revision": 1, "edge_ids": [11]});
-        let stand_in = relay_stand_in(RelayScript {
+        let stand_in = nats_stand_in(NatsScript {
             tls: true,
             first_pull: FirstPull::Notice(notice),
             hold_first_pull: false,
@@ -992,13 +1035,13 @@ mod tests {
         .await;
         let shared = Shared::new(ENV.into(), 1);
         let gateway = Arc::new(RealtimeGateway {
-            realtime: relay_realtime(stand_in.port),
+            realtime: nats_realtime(stand_in.port),
             auths: AtomicUsize::new(0),
         });
         let task = tokio::spawn(run(
             shared.clone(),
             gateway,
-            lab_tls(RELAY_CA).unwrap(),
+            lab_tls(NATS_CA).unwrap(),
             1,
             Arc::from("conn_ms_secret"),
         ));
@@ -1007,13 +1050,13 @@ mod tests {
         })
         .await;
         assert!(link_up(&shared));
-        println!("relay over wss: edge fenced");
+        println!("NATS over wss: edge fenced");
         task.abort();
     }
 
     /// The lab-CA config that trusts the stand-in's test certificate.
-    fn relay_ca() -> rustls::ClientConfig {
-        rustls::ClientConfig::clone(&super::super::gateway::lab_tls(RELAY_CA).unwrap())
+    fn nats_ca() -> rustls::ClientConfig {
+        rustls::ClientConfig::clone(&super::super::gateway::lab_tls(NATS_CA).unwrap())
     }
 
     /// The real `RevocationSubscription` over a real async-nats client. Returns the
@@ -1027,29 +1070,29 @@ mod tests {
     ) {
         let environment: EnvironmentId = ENV.parse().unwrap();
         let (lost_tx, lost) = watch::channel(false);
-        let client = relay_connect_options(
-            &relay_ca(),
-            relay_user(&environment, 1),
+        let client = nats_connect_options(
+            &nats_ca(),
+            nats_user(&environment, 1),
             "conn_ms_secret".into(),
             lost_tx,
         )
         .connect(format!("wss://127.0.0.1:{port}"))
         .await
         .unwrap();
-        let subscription = RelayClient::new(client.clone())
+        let subscription = NatsClient::new(client.clone())
             .revocations(&environment, 1)
             .await
             .unwrap();
         (subscription, lost, client)
     }
 
-    /// The real relay stack end to end: a matching notice from `TARGET_NOTICES` fences its
+    /// The real NATS stack end to end: a matching notice from `TARGET_NOTICES` fences its
     /// edge.
     #[tokio::test]
-    async fn a_relay_notice_through_orbit_relay_fences_its_edge() {
+    async fn a_nats_notice_through_orbit_nats_fences_its_edge() {
         let notice =
             json!({"environment_id": ENV, "generation": 1, "revision": 1, "edge_ids": [11]});
-        let (port, _, _close) = fake_relay(Some(notice)).await;
+        let (port, _, _close) = fake_nats(Some(notice)).await;
         let (subscription, lost, _client) = subscribe_through(port).await;
         let shared = Shared::new(ENV.into(), 1);
         let task = tokio::spawn({
@@ -1066,11 +1109,11 @@ mod tests {
     /// open authority is not touched by the notice (no `WrongIdentity`, no fence) and is
     /// closed only by the link going down.
     #[tokio::test]
-    async fn orbit_relay_refuses_a_foreign_notice_before_the_authority() {
+    async fn orbit_nats_refuses_a_foreign_notice_before_the_authority() {
         use super::super::authority::Loss;
         let foreign =
             json!({"environment_id": "another", "generation": 1, "revision": 1, "edge_ids": [11]});
-        let (port, _, _close) = fake_relay(Some(foreign)).await;
+        let (port, _, _close) = fake_nats(Some(foreign)).await;
         let (subscription, lost, _client) = subscribe_through(port).await;
         let shared = Shared::new(ENV.into(), 1);
         shared.set_notice_link(true);
@@ -1100,7 +1143,7 @@ mod tests {
         options: async_nats::ConnectOptions,
         lost: &mut watch::Receiver<bool>,
     ) -> usize {
-        let (port, accepts, close) = fake_relay(None).await;
+        let (port, accepts, close) = fake_nats(None).await;
         let client = tokio::time::timeout(
             Duration::from_secs(5),
             options.connect(format!("wss://127.0.0.1:{port}")),
@@ -1118,22 +1161,22 @@ mod tests {
         accepts.load(Ordering::SeqCst).saturating_sub(1)
     }
 
-    /// A relay client dropped while disconnected stops reconnecting: async-nats's connection
+    /// A NATS client dropped while disconnected stops reconnecting: async-nats's connection
     /// task does not see the drop, so only `max_reconnects` ends it. Without the bound
     /// (async-nats's default) the same scenario keeps reconnecting.
     #[tokio::test]
-    async fn a_dropped_relay_client_stops_reconnecting() {
+    async fn a_dropped_nats_client_stops_reconnecting() {
         let (lost_tx, mut lost) = watch::channel(false);
-        let options = relay_connect_options(&relay_ca(), "u".into(), "p".into(), lost_tx);
+        let options = nats_connect_options(&nats_ca(), "u".into(), "p".into(), lost_tx);
         let bounded = reconnects_after_drop(options, &mut lost).await;
         assert!(
-            bounded <= RELAY_MAX_RECONNECTS,
+            bounded <= NATS_MAX_RECONNECTS,
             "{bounded} reconnects after the drop"
         );
 
         let (lost_tx, mut lost) = watch::channel(false);
         let unbounded = async_nats::ConnectOptions::new()
-            .tls_client_config(relay_ca())
+            .tls_client_config(nats_ca())
             .event_callback(move |event| {
                 if matches!(event, async_nats::Event::Disconnected) {
                     lost_tx.send_replace(true);
@@ -1157,10 +1200,7 @@ mod tests {
         // The subscription is quiet; only the disconnect event can end it.
         lost_tx.send_replace(true);
         let ended = tokio::time::timeout(Duration::from_millis(500), task).await;
-        assert_eq!(
-            ended.unwrap().unwrap(),
-            Err("relay disconnected".to_owned())
-        );
+        assert_eq!(ended.unwrap().unwrap(), Err("NATS disconnected".to_owned()));
     }
 
     #[tokio::test]
@@ -1170,16 +1210,16 @@ mod tests {
         let (_lost_tx, lost) = watch::channel(true);
         items.send(Ok(Some(revoked(1, vec![11])))).unwrap();
         let ended = follow(&shared, Script(source), lost).await;
-        assert_eq!(ended, Err("relay disconnected".to_owned()));
+        assert_eq!(ended, Err("NATS disconnected".to_owned()));
         assert!(!link_up(&shared));
         assert!(!shared.read(|a| a.is_fenced(11)));
     }
 
-    /// Defense in depth below `relay_url`'s own check: with a TLS config, async-nats refuses a
+    /// Defense in depth below `nats_url`'s own check: with a TLS config, async-nats refuses a
     /// server that does not offer TLS, so the credential never goes out in plain text.
     #[tokio::test]
-    async fn the_relay_client_refuses_a_plaintext_server() {
-        let stand_in = relay_stand_in(RelayScript {
+    async fn the_nats_client_refuses_a_plaintext_server() {
+        let stand_in = nats_stand_in(NatsScript {
             tls: false,
             first_pull: FirstPull::Nothing,
             hold_first_pull: false,
@@ -1187,7 +1227,7 @@ mod tests {
         })
         .await;
         let (lost_tx, _lost) = watch::channel(false);
-        let connected = relay_connect_options(&relay_ca(), "u".into(), "secret".into(), lost_tx)
+        let connected = nats_connect_options(&nats_ca(), "u".into(), "secret".into(), lost_tx)
             .connect(format!("nats://127.0.0.1:{}", stand_in.port))
             .await;
         let refused = connected.err().map(|e| e.kind());
@@ -1321,38 +1361,38 @@ mod tests {
         }
     }
 
-    /// A `ws://` relay is refused before any connection: no relay socket, no Reverb socket,
+    /// A `ws://` `nats_url` is refused before any connection: no NATS socket, no Reverb socket,
     /// and the link stays down.
     #[tokio::test]
-    async fn a_plaintext_relay_url_fails_closed_without_falling_back() {
-        let (relay, relay_hits) = listener(b"INFO {}\r\n").await;
+    async fn a_plaintext_nats_url_fails_closed_without_falling_back() {
+        let (nats, nats_hits) = listener(b"INFO {}\r\n").await;
         let (reverb, reverb_hits) = listener(b"").await;
         let run = start(json!({
             "url": format!("wss://127.0.0.1:{}", reverb.port()), "key": "k",
             "channel": "private-conn-target.7.1",
-            "relay_url": format!("ws://127.0.0.1:{}", relay.port()),
+            "nats_url": format!("ws://127.0.0.1:{}", nats.port()),
         }));
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert_eq!(relay_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(nats_hits.load(Ordering::SeqCst), 0);
         assert_eq!(reverb_hits.load(Ordering::SeqCst), 0);
         assert_eq!(run.gateway.auths.load(Ordering::SeqCst), 0);
         assert!(!link_up(&run.shared));
         assert!(run.ups.lock().unwrap().iter().all(|up| !up));
     }
 
-    /// A `wss://` relay whose TLS fails (here: not TLS at all) keeps the link down and is
+    /// A `wss://` NATS server whose TLS fails (here: not TLS at all) keeps the link down and is
     /// retried; Reverb is never tried in its place.
     #[tokio::test]
-    async fn a_relay_tls_failure_fails_closed_and_retries_the_relay() {
-        let (relay, relay_hits) = listener(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+    async fn a_nats_tls_failure_fails_closed_and_retries_the_nats() {
+        let (nats, nats_hits) = listener(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
         let (reverb, reverb_hits) = listener(b"").await;
         let run = start(json!({
             "url": format!("wss://127.0.0.1:{}", reverb.port()), "key": "k",
             "channel": "private-conn-target.7.1",
-            "relay_url": format!("wss://127.0.0.1:{}", relay.port()),
+            "nats_url": format!("wss://127.0.0.1:{}", nats.port()),
         }));
-        until("two relay attempts", || {
-            relay_hits.load(Ordering::SeqCst) >= 2
+        until("two NATS attempts", || {
+            nats_hits.load(Ordering::SeqCst) >= 2
         })
         .await;
         assert_eq!(reverb_hits.load(Ordering::SeqCst), 0);
@@ -1361,11 +1401,11 @@ mod tests {
         assert!(run.ups.lock().unwrap().iter().all(|up| !up));
     }
 
-    /// Without `relay_url` the Reverb link runs as before: it connects to the Reverb URL and
-    /// never to the relay.
+    /// Without `nats_url` the Reverb link runs as before: it connects to the Reverb URL and
+    /// never to NATS.
     #[tokio::test]
-    async fn without_a_relay_url_reverb_carries_the_notices() {
-        let (relay, relay_hits) = listener(b"").await;
+    async fn without_a_nats_url_reverb_carries_the_notices() {
+        let (nats, nats_hits) = listener(b"").await;
         let (reverb, reverb_hits) = listener(b"").await;
         let run = start(json!({
             "url": format!("wss://127.0.0.1:{}", reverb.port()), "key": "k",
@@ -1375,8 +1415,8 @@ mod tests {
             reverb_hits.load(Ordering::SeqCst) >= 1
         })
         .await;
-        let _ = relay;
-        assert_eq!(relay_hits.load(Ordering::SeqCst), 0);
+        let _ = nats;
+        assert_eq!(nats_hits.load(Ordering::SeqCst), 0);
         assert!(!link_up(&run.shared));
     }
 }
