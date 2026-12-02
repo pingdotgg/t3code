@@ -122,3 +122,19 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
         status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
       ])
     : undefined;
+
+/**
+ * A `detail` for a branch-range diff read: a checkout or pull outside a turn changes Git status
+ * but not the workspace mutation id. Every reader of that query passes the same detail.
+ */
+export const branchChangesStatusRevision = (status: VcsStatusResult | null | undefined) =>
+  status
+    ? JSON.stringify([
+        status.refName,
+        status.workingTree.insertions,
+        status.workingTree.deletions,
+        status.branchChanges?.baseRef,
+        status.branchChanges?.insertions,
+        status.branchChanges?.deletions,
+      ])
+    : undefined;
