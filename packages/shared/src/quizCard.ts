@@ -149,7 +149,7 @@ export function hasUnrenderedPictureMath(html: string): boolean {
     .replace(/<!--[^]*?(?:-->|$)/gu, " ")
     .replace(/<(script|style|pre|code|title)\b[^]*?(?:<\/\1\s*>|$)/giu, " ")
     .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*(?:>|$)/gu, " ")
-    .replace(/\S+:\/\/\S+/gu, " ");
+    .replace(/(?<!\S)[a-z][a-z0-9+.-]{0,31}:\/\/\S*/giu, " ");
   if (TEX_COMMAND.test(text)) return true;
   if (/(?<![\p{L}\p{N}_])[a-z]_(?:[a-z0-9]{1,2}|\{[^{}]+\})(?![\p{L}\p{N}_])/iu.test(text))
     return true;
