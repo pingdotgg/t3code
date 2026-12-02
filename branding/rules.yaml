@@ -814,7 +814,25 @@ leaks:
     - reason: The git identity of a benchmark's throwaway scratch repository; never shown or sent.
       leak: t3-domain
       text: "bench@t3\\.codes"
-      files: [scripts/server-metrics.ts]
+      files: [scripts/metrics/**]
+    - reason: >-
+        Demo rows for upstream's thread-row layout preview in Settings, named after the T3 Code
+        repository; the page is hidden on a Kin host and the rows link nowhere.
+      leak: scheme-name
+      text: "^t3code$"
+      files:
+        - apps/web/src/components/settings/sidebarRowPreviewThreads.ts
+        - apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
+    - reason: The same demo rows' pull request and issue links.
+      leak: expo-owner
+      text: "pingdotgg/t3code"
+      files: [apps/web/src/components/settings/sidebarRowPreviewThreads.ts]
+    - reason: >-
+        `t3 update` messages about upstream's preview releases; the cli.update.run guard
+        (kinBrandGuards.ts) stops the command before either can show.
+      leak: expo-owner
+      text: "pingdotgg/t3code\\.$"
+      files: [apps/server/src/cli/update.ts]
     - reason: Demo data for upstream's store screenshots; the project is named after the T3 Code repo.
       leak: scheme-name
       text: "^t3code$"

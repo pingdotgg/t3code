@@ -13009,12 +13009,10 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "T3 Code peut lire votre historique de sessions ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+  "9a104df0a71d6dd8": [
+    { "i": 1, "v": "v" },
+    " peut lire votre historique de sessions ",
+    { "i": 2, "v": "v" },
     " pour trouver les dossiers dans lesquels vous avez travaillé et leurs remotes git."
   ],
   "f38cfff76578bff1": "Trouver mes projets",

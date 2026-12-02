@@ -12731,10 +12731,14 @@
   "41c978af6006ea19": "More agents in the ACP Registry",
   "2e2db5059c528f47": "Browse",
   "53d6f3510e1d2505": "Bring in your projects",
-  "01c6bbc1f4d6794d": [
-    "T3 Code can read your ",
+  "9a104df0a71d6dd8": [
     {
       "i": 1,
+      "v": "v"
+    },
+    " can read your ",
+    {
+      "i": 2,
       "v": "v"
     },
     " session history to find the folders you worked in, and their git remotes."

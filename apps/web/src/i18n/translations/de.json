@@ -13070,12 +13070,10 @@
   "41c978af6006ea19": "Weitere Agenten in der ACP Registry",
   "2e2db5059c528f47": "Durchsuchen",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kann deinen ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+  "9a104df0a71d6dd8": [
+    { "i": 1, "v": "v" },
+    " kann deinen ",
+    { "i": 2, "v": "v" },
     " Sitzungsverlauf lesen, um die Ordner zu finden, in denen du gearbeitet hast, und ihre Git-Remotes."
   ],
   "f38cfff76578bff1": "Meine Projekte finden",

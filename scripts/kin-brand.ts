@@ -387,12 +387,8 @@ const ONBOARDING_T3_NAMES: ReadonlyMap<string, string> = new Map([
   ["Use T3 Code on your phone", "the Phone row installs T3 Code's own phone app"],
   ["T3 Code app for iPhone and Android", "the Phone row's QR code opens T3 Code's own phone app"],
   [
-    "T3 Code collects anonymous usage data to improve the app.",
+    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
     "the server's usage data goes to T3 Code under T3's privacy policy, which the line links",
-  ],
-  [
-    "T3 Code collects anonymous usage data to improve the app. To opt out, see the",
-    "the same notice, translated as one sentence with its privacy link",
   ],
 ]);
 

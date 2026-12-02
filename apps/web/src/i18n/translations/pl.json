@@ -14031,12 +14031,10 @@
   "41c978af6006ea19": "Więcej agentów w rejestrze ACP",
   "2e2db5059c528f47": "Przeglądaj",
   "53d6f3510e1d2505": "Zaimportuj swoje projekty",
-  "01c6bbc1f4d6794d": [
-    "T3 Code może odczytać historię sesji ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+  "9a104df0a71d6dd8": [
+    { "i": 1, "v": "v" },
+    " może odczytać historię sesji ",
+    { "i": 2, "v": "v" },
     ", aby znaleźć foldery, w których pracowano, oraz ich zdalne repozytoria git."
   ],
   "f38cfff76578bff1": "Znajdź moje projekty",

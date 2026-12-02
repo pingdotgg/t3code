@@ -57,8 +57,9 @@ export const GUARDS: ReadonlyArray<Guard> = [
     reason:
       "Its default key and host are T3 Code's PostHog project, so a Kin server would report " +
       "usage, including install owners, to T3's account. Off unless T3CODE_TELEMETRY_ENABLED=true.",
-    pattern: 'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(true))',
-    replace: 'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(false))',
+    pattern: "const enabledByDefault = !isCiEnvironment(hostEnvironment);",
+    // Keeps the import in use so the copy still lints.
+    replace: "const enabledByDefault = !isCiEnvironment(hostEnvironment) && false;",
   },
   {
     file: "apps/server/src/cli/triage.ts",
