@@ -432,7 +432,11 @@ function fromGitHubApiError(
         error.message.trim() || "GitHub request failed.",
         error,
         // 422 is GitHub's validation refusal: no commits between the branches, an unknown base or head.
-        error.status === 403 ? "forbidden" : error.status === 422 ? "invalid" : undefined,
+        GitHubRequestPolicy.isForbiddenResponse(error)
+          ? "forbidden"
+          : error.status === 422
+            ? "invalid"
+            : undefined,
       );
     case "GitHubApiRequestError":
       return failure(error.message.trim() || "GitHub request failed.", error, "unreachable");

@@ -598,6 +598,14 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         cause: new Error("ECONNRESET"),
       });
       assert.strictEqual((yield* create).reason, "unreachable");
+      // GraphQL refuses on an HTTP 200, naming the refusal in the errors' types.
+      refusal = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 200,
+        githubErrorTypes: ["FORBIDDEN"],
+      });
+      assert.strictEqual((yield* create).reason, "forbidden");
       refusal = new GitHubRequestPolicy.GitHubApiResponseError({
         host: "github.com",
         operation: "createPullRequest",

@@ -1151,7 +1151,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(forgeFailure));
         const failure = listed.errors[0];
         if (listed.entries.length === 0 && failure !== undefined) {
-          return yield* new PullRequestForgeError({ detail: failure.message });
+          return yield* new PullRequestForgeError({
+            detail: failure.message,
+            ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+          });
         }
         return {
           pullRequests: listed.entries.map((entry) => ({

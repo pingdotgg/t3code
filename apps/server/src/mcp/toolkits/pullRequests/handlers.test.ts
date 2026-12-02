@@ -1456,6 +1456,31 @@ describe("source control tools", () => {
         ),
       ).toBe("PullRequestForgeError");
 
+      const list = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          list: () =>
+            Effect.succeed({
+              viewers: {},
+              providers: [],
+              entries: [],
+              errors: [
+                {
+                  projectId: PROJECT_ID,
+                  projectTitle: "t3code",
+                  message: "t3tools/t3code could not be read.",
+                  reason: "rate-limited",
+                },
+              ],
+              truncated: false,
+              nextCursors: {},
+            }),
+        },
+      });
+      const unlisted = yield* Effect.flip(list.call("pull_request_list", {}));
+      expect(ToolFailures.declaredFailureCode(unlisted)).toBe("PullRequestForgeRateLimited");
+      expect(unlisted.message).toBe("t3tools/t3code could not be read.");
+
       const create = yield* makeHarness({
         thread: makeThread([]),
         git: {
