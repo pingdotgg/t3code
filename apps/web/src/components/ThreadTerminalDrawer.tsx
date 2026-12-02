@@ -91,6 +91,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
@@ -1831,6 +1832,7 @@ export default function ThreadTerminalDrawer({
     });
   };
   const confirmCloseTerminal = (terminalId: string) => confirmCloseTerminals([terminalId]);
+  const confirmCloseTerminalGroup = useStableCallback(confirmCloseTerminals);
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -2139,7 +2141,7 @@ export default function ThreadTerminalDrawer({
                     canOperateTerminal={canOperateTerminal}
                     onActiveTerminalChange={onActiveTerminalChange}
                     onCloseTerminal={confirmCloseTerminal}
-                    onCloseGroup={confirmCloseTerminals}
+                    onCloseGroup={confirmCloseTerminalGroup}
                   />
                 ))}
               </div>
