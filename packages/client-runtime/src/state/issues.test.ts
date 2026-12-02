@@ -449,7 +449,12 @@ describe("createIssueEnvironmentAtoms", () => {
             desired: true,
             generation: 1,
           }),
-          session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+          session: yield* SubscriptionRef.make(
+            Option.some({
+              client,
+              initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+            } as unknown as RpcSession),
+          ),
           prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
           connect: Effect.void,
           disconnect: Effect.void,
