@@ -47,29 +47,28 @@ These are enforced in code, not just documented:
   malformed or omits a requested resource, the inventory is treated as
   incomplete and every Docker removal and prune action is disabled for that
   sweep.
-- **Name-only and uncoordinated deletes are refused.** `docker volume rm` cannot
-  be bound to the validated volume instance, and T3 path registration has no lock
-  this tool can share, so volume and scratch removal stay report-only and require
-  manual confirmation. Failing closed is preferred to deleting a same-name
-  replacement or a newly referenced folder.
-- **Unknown volume content is data.** A volume whose payload cannot be classified
-  is treated like a database volume: longer retention plus the explicit
-  `safety.allow_data_volume_removal` opt-in. Adoption with an empty role therefore
-  cannot downgrade an unknown volume to ordinary seven-day retention.
-- **Stopped does not mean disposable.** A database volume is not deleted because
-  its container is stopped, and a missing worktree does not make its data
-  disposable. Database/cache volumes also require
-  `safety.allow_data_volume_removal = true` and a longer retention window.
-- **Re-check before delete.** The executor re-reads Docker and T3 state
-  immediately before each destructive Docker, worktree, or Playwright action,
-  then revalidates the resource identity, ownership record, task
-  retirement, volume attachment/classification, retention, and worktree
-  reference/session state. A resource that changed or became active after
-  planning is skipped. A running container that is stopped is re-inventoried and
-  revalidated again before removal. Native package-manager cache commands
-  (`npm`, `uv`, `pip`, `pnpm`, `yarn`, `corepack`) are an explicit exception:
-  they run the external tool against the configured cache path and do not
-  re-read T3 state; they remain behind the separate `[caches]` opt-in.
+- **Report-only resources.** The companion never removes volumes, worktrees,
+  scratch folders, or Playwright directories. Docker cannot bind a name-based
+  volume delete to the inspected instance. T3 can bind paths while a companion
+  sweep is running, so leave worktrees and scratch to T3's built-in cleanup.
+  Playwright directory removal could cross a mount or race with a new reference.
+- **Volume inspection fails closed.** Local size, content and backing-store
+  identity require a verified native Linux Unix-socket peer with the same mount
+  namespace and filesystem root. The read-only volume response on that same
+  connection must match Docker CLI metadata. This requires Linux 6.5+ peer PID
+  handles and a directly listening, root-owned `/usr/bin/dockerd`. Socket proxies,
+  socket activation without a verifiable `dockerd` peer, rootless daemons,
+  SSH/TCP contexts, and unverifiable configurations are metadata-only. Their
+  paths are never probed locally and those volumes cannot be adopted without a
+  backing-store identity. Unknown content uses the longer data-volume reporting
+  window. A stopped container or missing worktree does not make data disposable.
+- **Re-check before Docker mutations.** The executor refreshes Docker and T3
+  state, identity, ownership, task retirement, retention and relevant worktree
+  state before supported mutations. A stopped container is revalidated before
+  removal. These checks are not atomic with T3 or Docker activity; in particular,
+  opt-in container stopping can still race with a task resuming. Native
+  package-manager cache commands operate on configured cache paths behind the
+  separate `[caches]` opt-in.
 - **One sweep at a time.** An advisory file lock covers cleanup, `adopt`, and
   `release`, so registry updates cannot race a sweep.
 - **Dry-run by default.** `safety.dry_run = true` ships on. `audit` never writes.
@@ -78,32 +77,35 @@ These are enforced in code, not just documented:
 
 ## What it manages
 
-| Area | Policy |
-| --- | --- |
-| Worktrees | Reported only by default; T3 Code's built-in cleanup owns deletion. Optional `delete-orphans` removes only linked git worktrees that are clean and unreferenced past retention, after a final reference check and `git status`. |
-| Scratch folders | Reported only. Automatic removal is disabled because T3 path registration cannot be coordinated, so a folder could become referenced between the final check and `rmtree`. |
-| Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are always protected (`safety.protect_running_containers` cannot be disabled) unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
-| Networks | Managed, unused, past retention, task retired. |
-| Volumes | Managed, unattached, task retired, past retention are reported as removal candidates, but automatic removal is disabled: `docker volume rm` takes a name only, so it cannot be bound to the validated volume instance. Remove confirmed volumes manually. DB/cache and unclassifiable volumes need the data-volume retention and extra opt-in. |
-| Images | Managed, unused, past retention; removal only at aggressive/critical. |
-| BuildKit cache | Native `docker builder prune` with an age filter and a keep-storage floor; routine and above, and only when `safety.build_cache_prune` is enabled. |
-| npm | `npm cache verify` (native GC); `cache clean --force` is opt-in. |
-| uv | `uv cache prune`; `uv cache clean` is opt-in. |
-| pip | Only when installed and only at aggressive level. |
-| Playwright | Keeps revisions referenced by active projects; removes unreferenced old revisions only at aggressive level. Unreadable manifests protect everything. |
-| Corepack / pnpm / yarn | `pnpm store prune` routinely; Corepack/Yarn cleaning is opt-in/aggressive. |
+| Area                   | Policy                                                                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Worktrees              | Report-only. T3 Code's built-in cleanup owns removal.                                                                                                                                                                                                              |
+| Scratch folders        | Report-only. T3 path registration cannot be coordinated with the companion.                                                                                                                                                                                        |
+| Containers             | Managed, stopped, past retention, task retired, worktree clean. Running containers are always protected (`safety.protect_running_containers` cannot be disabled) unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
+| Networks               | Managed, unused, past retention, task retired.                                                                                                                                                                                                                     |
+| Volumes                | Report-only. Managed, unattached volumes from retired tasks are flagged after retention for operator review. Data and unclassifiable volumes use the longer reporting window.                                                                                      |
+| Images                 | Managed, unused, past retention; removal only at aggressive/critical.                                                                                                                                                                                              |
+| BuildKit cache         | Native `docker builder prune` with an age filter and a keep-storage floor; routine and above, and only when `safety.build_cache_prune` is enabled.                                                                                                                 |
+| npm                    | `npm cache verify` (native GC); `cache clean --force` is opt-in.                                                                                                                                                                                                   |
+| uv                     | `uv cache prune`; `uv cache clean` is opt-in.                                                                                                                                                                                                                      |
+| pip                    | Only when installed and only at aggressive level.                                                                                                                                                                                                                  |
+| Playwright             | Report-only. Identifies referenced revisions and flags old unreferenced directories when manifests are readable.                                                                                                                                                   |
+| Corepack / pnpm / yarn | `pnpm store prune` routinely; Corepack/Yarn cleaning is opt-in/aggressive.                                                                                                                                                                                         |
 
 ## Thresholds
 
-| Used | Level | Behavior |
-| --- | --- | --- |
-| < 70% | none | Report only |
-| >= 70% | warning | Report and alert; no destructive action |
-| >= 75% | routine | Native cache cleanup, BuildKit prune (when enabled), managed stopped-resource cleanup |
-| >= 85% | aggressive | Adds old managed images, unreferenced Playwright revisions |
-| >= 90% | critical | Shortest prune windows and critical alert |
+| Used   | Level      | Behavior                                                                              |
+| ------ | ---------- | ------------------------------------------------------------------------------------- |
+| < 70%  | none       | Report only                                                                           |
+| >= 70% | warning    | Report and alert; no destructive action                                               |
+| >= 75% | routine    | Native cache cleanup, BuildKit prune (when enabled), managed stopped-resource cleanup |
+| >= 85% | aggressive | Adds old managed images                                                               |
+| >= 90% | critical   | Shortest prune windows and critical alert                                             |
 
 Free space below `storage.min_free_gib` raises the level to at least routine.
+`storage.check_mount` names a mounted filesystem. Linux checks the service's
+mount namespace and accepts same-filesystem bind mounts, but rejects an
+unmounted directory or a filesystem with no measurable capacity.
 
 ## Install
 
@@ -150,7 +152,7 @@ t3-lifecycle clean --base-dir /opt/t3code
 # Apply (requires safety.dry_run=false or --force)
 t3-lifecycle clean --base-dir /opt/t3code --apply
 
-# Timer entry point: only acts when a threshold is reached
+# Timer entry point: monitors pressure; applies cleanup only when permitted
 t3-lifecycle auto --config /etc/t3code/resource-lifecycle.toml
 
 # Latest report
@@ -160,10 +162,16 @@ t3-lifecycle show
 Exit codes: `0` success, `1` one or more actions failed, `2` configuration
 refused, `75` another sweep holds the lock.
 
+Set `storage.auto_cleanup = false` for monitoring without automatic mutations.
+Warning-level alerts still run; routine-and-higher sweeps still publish reports
+and send alerts as configured. Automatic dry-runs also publish reports and
+alerts without executing cleanup. `audit` and manual dry-runs do not write a
+report. Manual `clean --apply` is independent of `storage.auto_cleanup`.
+
 Reports, journals, and the registry live in
 `/opt/t3code/userdata/resource-lifecycle/` by default:
 
-- `latest.json` — last applied report
+- `latest.json` — last persisted manual or automatic sweep report
 - `reports/*.json` — last 200 reports
 - `history.ndjson` — one summary line per run
 - `actions.ndjson` — every removed/failed action with reason and bytes
@@ -207,7 +215,7 @@ configured `labels.owner`, default `t3code`), `io.t3code.resource`,
 match a T3 thread ID; a resource whose task is unknown is kept. A missing or
 invalid lifecycle label is invalid metadata, not an implicit `active`. `role` should be
 `postgres`, `redis`, `mysql`, `database`, or `data` for data volumes so the
-stricter retention and extra opt-in apply. `created-at` is optional; Docker's
+longer reporting window applies. `created-at` is optional; Docker's
 creation time is used when absent.
 
 ## Migrating an existing host
@@ -229,10 +237,14 @@ creation time is used when absent.
    Adopt an active task as `active` (protected), then later re-run with
    `--lifecycle retired --replace --confirm` once T3 reports it retired. `verify`
    checks identities and metadata against the host afterwards.
+
 4. Re-run `audit`. Retired adopted resources now appear with a retention decision.
-5. Leave `allow_data_volume_removal = false` until the audit has shown correct
-   decisions for at least one full retention window.
-6. Flip `dry_run = false`, run `clean --apply` manually, then enable the timer.
+5. Remove the obsolete `safety.allow_data_volume_removal` option (legacy `false`
+   is accepted; `true` is rejected). Set both `worktree_mode` and `scratch_mode`
+   to `report` or omit them. Do not use report-only observations as proof that
+   removal is safe: verify volume identity, attachment and ownership independently.
+6. For supported mutations only, review a manual `clean --apply` before enabling
+   timer-driven cleanup.
 
 Existing unlabelled resources that are not adopted stay reported forever. That
 is intentional: there is no safe way to infer that an anonymous Postgres volume
@@ -262,6 +274,6 @@ The suite covers ownership/label round trips, registry persistence and locking,
 unowned and anonymous volumes, live activity on archived/deleted threads,
 fail-closed missing/partial state, complete ownership metadata, identity
 revalidation for recreated resources, stopped and running-container cleanup,
-PostgreSQL/Redis persistence, linked-worktree and reference checks for filesystem
-deletion, orphan retention, dry-run, interruption re-checks, retention and
-threshold boundaries, native cache policies, and failure recovery.
+PostgreSQL/Redis persistence, report-only filesystem and volume decisions,
+Docker peer verification, bind mounts, dry-run, disabled automatic cleanup,
+retention and threshold boundaries, cache policy and failure recovery.

@@ -4,6 +4,8 @@ import argparse
 import io
 import json
 import os
+import socket
+import struct
 import sqlite3
 import sys
 import tempfile
@@ -46,11 +48,8 @@ from t3lifecycle.docker import (
     _read_bounded_regular,
 )
 from t3lifecycle.executor import (
-    _execute_docker,
+    _execute_one,
     _inventory_summary,
-    _remove_browser,
-    _remove_scratch,
-    _remove_worktree,
     build_plan,
     run_cleanup,
 )
@@ -79,7 +78,7 @@ from t3lifecycle.policy import (
     plan_volumes,
 )
 from t3lifecycle.registry import Registry, RegistryError
-from t3lifecycle.reporting import FileLock, LockBusy, send_alert
+from t3lifecycle.reporting import FileLock, LockBusy, format_summary, send_alert
 from t3lifecycle.storage import evaluate, snapshot as storage_snapshot
 from t3lifecycle.t3state import T3Snapshot, load_t3_snapshot, task_is_retired
 from t3lifecycle.worktrees import (
@@ -449,43 +448,74 @@ class DockerInventoryTests(unittest.TestCase):
             any("could not verify 2 requested resource" in error for error in inv.errors)
         )
 
-    def test_remote_daemon_does_not_derive_volume_identity_from_local_path(self):
+    def test_volume_probes_require_verified_local_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             mountpoint = Path(tmp) / "volume-data"
             mountpoint.mkdir()
-            payload = json.dumps(
-                [
-                    {
-                        "Name": "v1",
-                        "Driver": "local",
-                        "Mountpoint": str(mountpoint),
-                        "CreatedAt": "2026-01-01T00:00:00Z",
-                        "Labels": {},
-                    }
-                ]
-            )
+            (mountpoint / "PG_VERSION").write_text("16\n")
+            raw = {"Name": "v1", "Driver": "local", "Mountpoint": str(mountpoint)}
+            context_args = ("docker", "context", "inspect", "--format",
+                            '{{(index .Endpoints "docker").Host}}', "remote")
+            runner = StubRunner(outputs={
+                ("docker", "info", "--format", "{{.Name}}"): socket.gethostname() + "\n",
+                context_args: "ssh://other-host\n",
+                ("docker", "volume", "ls", "-q"): "v1\n",
+                ("docker", "volume", "inspect", "v1"): json.dumps([raw]),
+            })
+            client = DockerClient(runner)
+            with mock.patch.dict(os.environ, {"DOCKER_CONTEXT": "remote"}, clear=True), \
+                 mock.patch("t3lifecycle.docker.socket.socket") as connect, \
+                 mock.patch("t3lifecycle.docker.dir_size") as size, \
+                 mock.patch("t3lifecycle.docker.classify_volume") as classify, \
+                 mock.patch("t3lifecycle.docker.volume_instance_id") as identity:
+                for measure in (True, False):
+                    remote = client.inventory(measure_volumes=measure).volumes[0]
+                    self.assertEqual((remote.size_bytes, remote.content_kind, remote.instance_id), (0, "unknown", ""))
+                self.assertIn(list(context_args), runner.commands)
+                for probe in (connect, size, classify, identity):
+                    probe.assert_not_called()
 
-            def runner_for(daemon_name):
-                return StubRunner(
-                    outputs={
-                        ("docker", "info", "--format", "{{.Name}}"): f"{daemon_name}\n",
-                        ("docker", "volume", "ls", "-q"): "v1\n",
-                        ("docker", "volume", "inspect", "v1"): payload,
-                    }
-                )
-
-            remote = DockerClient(runner_for("remote-host")).inventory(
-                measure_volumes=False
-            )
-            self.assertEqual(remote.volumes[0].instance_id, "")
-
-            with mock.patch(
-                "t3lifecycle.docker.socket.gethostname", return_value="local-host"
-            ):
-                local = DockerClient(runner_for("local-host")).inventory(
-                    measure_volumes=False
-                )
-            self.assertNotEqual(local.volumes[0].instance_id, "")
+            for case in ("local", "proxy", "namespace", "stale-peer", "unavailable-peer", "different-record"):
+                with self.subTest(case=case), \
+                     mock.patch.dict(os.environ, {"DOCKER_HOST": "unix:///run/docker.sock"}, clear=True), \
+                     mock.patch("t3lifecycle.docker.socket.socket") as socket_factory, \
+                     mock.patch("t3lifecycle.docker.os.readlink", return_value=str(os.getpid())), \
+                     mock.patch("t3lifecycle.docker.os.open", return_value=35), \
+                     mock.patch("t3lifecycle.docker.os.close") as close, \
+                     mock.patch("t3lifecycle.docker.os.stat", wraps=os.stat) as peer_stat, \
+                     mock.patch("t3lifecycle.docker.select.poll") as poll, \
+                     mock.patch("t3lifecycle.docker.http.client.HTTPConnection") as http, \
+                     mock.patch("t3lifecycle.docker.dir_size", return_value=3) as size, \
+                     mock.patch("t3lifecycle.docker.classify_volume", return_value="postgres:16") as classify, \
+                     mock.patch("t3lifecycle.docker.volume_instance_id", return_value="1:2") as identity:
+                    own = mock.Mock(st_dev=1, st_ino=1, st_uid=0, st_mode=0o100755)
+                    other = mock.Mock(st_dev=1, st_ino=2)
+                    peer_stat.side_effect = [own, other if case == "proxy" else own,
+                                             own, other if case == "namespace" else own, own, own]
+                    poll.return_value.poll.return_value = [(34, 1)] if case == "stale-peer" else []
+                    peer = socket_factory.return_value.__enter__.return_value
+                    peer.getsockopt.side_effect = [struct.pack("3i", 123, 0, 0),
+                                                   OSError("unsupported") if case == "unavailable-peer" else 34]
+                    conn = http.return_value
+                    response = conn.getresponse.return_value.__enter__.return_value
+                    response.status = 200
+                    record = {**raw, "Mountpoint": "/different"} if case == "different-record" else raw
+                    response.read.return_value = json.dumps(record).encode()
+                    local = client.inventory().volumes[0]
+                    peer.connect.assert_called_once_with("/run/docker.sock")
+                    if case == "local":
+                        self.assertIs(conn.sock, peer)
+                        self.assertEqual((local.size_bytes, local.content_kind, local.instance_id), (3, "postgres:16", "1:2"))
+                        size.assert_called_once_with(mountpoint)
+                        classify.assert_called_once_with(str(mountpoint))
+                        identity.assert_called_once_with(str(mountpoint))
+                        self.assertEqual(close.call_args_list, [mock.call(35), mock.call(34)])
+                    else:
+                        self.assertEqual((local.size_bytes, local.content_kind, local.instance_id), (0, "unknown", ""))
+                        for probe in (size, classify, identity):
+                            probe.assert_not_called()
+                        if case != "different-record":
+                            http.assert_not_called()
 
     def test_null_repotags_is_accepted_for_untagged_images(self):
         image_id = "sha256:" + "f" * 64
@@ -589,8 +619,8 @@ class PlanningTests(unittest.TestCase):
                 context(config, snapshot),
                 inventory(volumes=[volume("v1", labels=labels, created=OLD)]),
             )
-            self.assertEqual(decisions[0].outcome, "planned")
-            self.assertEqual(decisions[0].action, "remove-volume")
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertFalse(decisions[0].action)
 
     def test_compose_project_name_alone_is_not_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -662,7 +692,7 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(decisions[0].outcome, "kept")
             self.assertIn("running", decisions[0].reason)
 
-    def test_postgres_and_redis_data_volumes_require_explicit_opt_in(self):
+    def test_postgres_and_redis_data_volumes_are_report_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
             thread = make_thread(deleted=True)
@@ -681,12 +711,7 @@ class PlanningTests(unittest.TestCase):
             decisions = plan_volumes(context(config, snapshot, registry), inv)
             self.assertEqual(len(decisions), 2)
             self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
-            self.assertTrue(all("allow_data_volume_removal" in decision.reason for decision in decisions))
-
-            config.safety.allow_data_volume_removal = True
-            decisions = plan_volumes(context(config, snapshot, registry), inv)
-            self.assertEqual(len(decisions), 2)
-            self.assertTrue(all(decision.outcome == "planned" for decision in decisions))
+            self.assertTrue(all("report-only" in d.reason and not d.action for d in decisions))
 
     def test_unknown_volume_uses_data_volume_protection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -699,16 +724,11 @@ class PlanningTests(unittest.TestCase):
             )
             decisions = plan_volumes(context(config, snapshot), inv)
             self.assertEqual(decisions[0].outcome, "kept")
-            self.assertIn("allow_data_volume_removal", decisions[0].reason)
-            config.safety.allow_data_volume_removal = True
-            decisions = plan_volumes(context(config, snapshot), inv)
-            self.assertEqual(decisions[0].outcome, "planned")
             self.assertIn("data volume", decisions[0].reason)
 
     def test_data_volume_retention_is_longer_than_ordinary_volume(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
-            config.safety.allow_data_volume_removal = True
             config.retention.volume_days = 7
             config.retention.data_volume_days = 14
             thread = make_thread(deleted=True)
@@ -818,12 +838,14 @@ class PlanningTests(unittest.TestCase):
             audit.states[path].mtime = NOW - timedelta(days=30)
             decisions = plan_worktrees(config, audit, make_snapshot(), NOW)
             self.assertEqual(decisions[0].outcome, "kept")
-            self.assertIn("worktree_mode=report", decisions[0].reason)
+            self.assertIn("built-in cleanup", decisions[0].reason)
 
             config.safety.worktree_mode = "delete-orphans"
             decisions = plan_worktrees(config, audit, make_snapshot(), NOW)
-            self.assertEqual(decisions[0].outcome, "planned")
-            self.assertEqual(decisions[0].action, "remove-orphan-worktree")
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertFalse(decisions[0].action)
+            with self.assertRaisesRegex(ConfigError, "worktree_mode"):
+                config.validate()
 
     def test_orphan_scratch_respects_retention(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -914,7 +936,8 @@ class CacheTests(unittest.TestCase):
             decisions = plan_caches(config, scan, "critical")
             by_name = {Path(decision.name).name: decision for decision in decisions}
             self.assertEqual(by_name["chromium-1255"].outcome, "kept")
-            self.assertEqual(by_name["firefox-9999"].outcome, "planned")
+            self.assertEqual(by_name["firefox-9999"].outcome, "kept")
+            self.assertTrue(by_name["firefox-9999"].metadata["reportOnly"])
 
     def test_playwright_unreadable_manifest_protects_everything(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -935,21 +958,10 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(by_name["chromium-1"].outcome, "kept")
 
 
-    def test_pnpm_playwright_manifest_is_resolved_from_the_symlinked_package(self):
+    def test_npm_playwright_manifest_is_resolved_from_nested_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "repo"
-            package = (
-                project
-                / "node_modules"
-                / ".pnpm"
-                / "playwright@1.0.0"
-                / "node_modules"
-                / "playwright"
-            )
-            package.mkdir(parents=True)
-            (project / "node_modules" / "playwright").symlink_to(
-                package, target_is_directory=True
-            )
+            package = project / "node_modules" / "playwright"
             core = package / "node_modules" / "playwright-core"
             core.mkdir(parents=True)
             (core / "browsers.json").write_text(
@@ -959,6 +971,57 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(
                 playwright_referenced_dirs(snapshot), {"chromium-1255"}
             )
+
+    def test_pnpm_playwright_manifest_is_resolved_from_sibling_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "repo"
+            store = project / "node_modules" / ".pnpm"
+            package = store / "playwright@1.0.0" / "node_modules" / "playwright"
+            package.mkdir(parents=True)
+            core = store / "playwright-core@1.0.0" / "node_modules" / "playwright-core"
+            core.mkdir(parents=True)
+            (core / "browsers.json").write_text(
+                json.dumps({"browsers": [{"name": "chromium", "revision": 1255}]})
+            )
+            (package.parent / "playwright-core").symlink_to(core, target_is_directory=True)
+            (project / "node_modules" / "playwright").symlink_to(package, target_is_directory=True)
+            snapshot = make_snapshot([], projects=[Project("p", "p", str(project))])
+            self.assertEqual(playwright_referenced_dirs(snapshot), {"chromium-1255"})
+
+    def test_playwright_unreadable_workspace_invalidates_other_manifest_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            config.caches.enabled = True
+            readable = root / "a-readable"
+            blocked = root / "z-blocked"
+            manifest = readable / "node_modules" / "playwright-core" / "browsers.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"browsers":[{"name":"chromium","revision":1255}]}')
+            snapshot = make_snapshot(projects=[Project("1", "1", str(readable)), Project("2", "2", str(blocked))])
+            lstat = Path.lstat
+
+            def inspect(path):
+                if blocked in path.parents:
+                    raise PermissionError("protected workspace")
+                return lstat(path)
+
+            with mock.patch.object(Path, "lstat", inspect):
+                scan = scan_caches(config, snapshot)
+            self.assertEqual(scan.playwright_referenced, set())
+            self.assertTrue(any("protected workspace" in w for w in scan.warnings))
+
+    def test_playwright_fifo_manifest_is_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            manifest = root / "node_modules" / "playwright-core" / "browsers.json"
+            manifest.parent.mkdir(parents=True)
+            os.mkfifo(manifest)
+            snapshot = make_snapshot(projects=[Project("p", "p", str(root))])
+            scanned = scan_caches(config, snapshot)
+            self.assertEqual(scanned.playwright_referenced, set())
+            self.assertTrue(any("not a regular file" in w for w in scanned.warnings))
 
     def test_installed_playwright_without_manifest_protects_every_browser(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1019,6 +1082,7 @@ class StubRunner:
     """
 
     def __init__(self, fail_commands=(), outputs=None):
+        self.timeout = 1
         self.fail_commands = {tuple(command) for command in fail_commands}
         self.outputs = {tuple(command): text for command, text in (outputs or {}).items()}
         self.commands: list[list[str]] = []
@@ -1111,19 +1175,103 @@ class ExecutorTests(unittest.TestCase):
 
     def test_dry_run_never_executes_and_keeps_planned_entries(self):
         self._state_file()
-        thread_id = "thread-1"
-        self.client.inventory_data = inventory(
-            volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))]
-        )
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
         result = self._run(dry_run=True)
         self.assertEqual(self.client.calls, [])
-        volume_entries = [d for d in result.report.decisions if d.kind == "volume"]
-        self.assertEqual(volume_entries[0].outcome, "planned")
-        self.assertIn("[dry-run]", volume_entries[0].reason)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "planned")
+        self.assertIn("[dry-run]", entry.reason)
         self.assertFalse((self.config.state_path / "latest.json").exists())
+
+    def test_auto_disabled_persists_reports_and_alerts_in_both_dry_run_modes(self):
+        self._state_file()
+        self.config.storage.auto_cleanup = False
+        self.config.alerts.command = "mock-alert"
+        self.config.alerts.critical_cooldown_minutes = 0
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
+        pressure = StorageSnapshot("/", 100, 95, 5, 95.0)
+        self.config.storage.aggressive_percent = 85
+        self.config.storage.critical_percent = 90
+        args = argparse.Namespace(json=False, no_docker=False, no_caches=True, no_sizes=True)
+        with mock.patch("t3lifecycle.cli._load", return_value=self.config), \
+             mock.patch("t3lifecycle.cli.snapshot", return_value=pressure), \
+             mock.patch("t3lifecycle.executor.snapshot", return_value=pressure), \
+             mock.patch("t3lifecycle.executor.DockerClient", self.client), \
+             mock.patch("t3lifecycle.reporting.subprocess.run", return_value=mock.Mock(returncode=0)) as alert:
+            for dry_run in (False, True):
+                with self.subTest(dry_run=dry_run), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.config.safety.dry_run = dry_run
+                    alert.reset_mock()
+                    self.assertEqual(cmd_auto(args), 0)
+                    alert.assert_called_once()
+                    self.assertEqual(alert.call_args.args[0], "mock-alert")
+                    self.assertIn("critical", alert.call_args.kwargs["input"])
+                    self.assertIn("automatic (report-only)", out.getvalue())
+                    self.assertIn("automatic cleanup disabled", out.getvalue())
+                    saved = json.loads((self.config.state_path / "latest.json").read_text())
+                    entry, = saved["entries"]
+                    self.assertEqual(entry["outcome"], "kept")
+                    self.assertIn("not executed", entry["reason"])
+                    self.assertEqual(saved["counts"]["planned"], 0)
+                    self.assertEqual(self.client.calls, [])
+        self._run(dry_run=False)
+        self.assertEqual(self.client.calls, [("rm", "id-c1")])
+
+    def test_cache_listing_failure_keeps_cache_and_persists_warning(self):
+        self.config.caches.enabled = True
+        playwright = Path(self.config.paths.playwright_cache)
+        playwright.mkdir(parents=True)
+        npm = Path(self.config.paths.npm_cache)
+        npm.mkdir(parents=True)
+        project = self.root / "repo"
+        manifest = project / "node_modules" / "playwright-core" / "browsers.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"browsers":[{"name":"chromium","revision":1255}]}')
+        active = make_snapshot(projects=[Project("p", "p", str(project))])
+        real_iterdir = Path.iterdir
+
+        def inaccessible(path):
+            if path == playwright:
+                raise PermissionError("directory is unreadable")
+            yield from real_iterdir(path)
+
+        with mock.patch.object(Path, "iterdir", inaccessible), \
+             mock.patch("t3lifecycle.executor.load_t3_snapshot", return_value=active):
+            result = self._run(dry_run=False, docker=False, runner=StubRunner(), include_sizes=False)
+        self.assertEqual(result.plan.caches.playwright_referenced, {"chromium-1255"})
+        decision = next(d for d in result.report.decisions if d.name == str(playwright))
+        self.assertEqual(decision.outcome, "kept")
+        self.assertFalse(decision.action)
+        self.assertTrue(any(d.name == str(npm) and d.outcome == "removed" for d in result.report.decisions))
+        saved = json.loads((self.config.state_path / "latest.json").read_text())
+        warning, = [w for w in saved["warnings"] if "could not list Playwright cache" in w]
+        self.assertIn(warning, saved["inventory"]["warnings"])
+        self.assertIn(warning, format_summary(result.report))
+
+    def test_invalid_utf8_registry_blocks_docker_cleanup_and_prune(self):
+        self._state_file()
+        self.config.safety.build_cache_prune = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
+        self.config.registry_path.write_bytes(b"\xff")
+        runner = StubRunner()
+        result = self._run(dry_run=False, runner=runner)
+        self.assertTrue(result.plan.registry.load_failed)
+        self.assertFalse(any(d.kind == "build-cache" for d in result.report.decisions))
+        self.assertFalse(self.client.calls)
+        self.assertFalse(runner.commands)
+        self.assertEqual(self.config.registry_path.read_bytes(), b"\xff")
+        saved = json.loads((self.config.state_path / "latest.json").read_text())
+        self.assertTrue(any("could not read ownership registry" in w for w in saved["warnings"]))
+        decision, = plan_build_cache(context(self.config, load_t3_snapshot(self.config), Registry(self.config.registry_path)))
+        plan = mock.Mock(warnings=[], docker_ok=True)
+        _execute_one(self.config, runner, plan, mock.Mock(), decision)
+        self.assertEqual(decision.outcome, "kept")
+        self.assertFalse(plan.docker_ok)
+        self.assertTrue(plan.warnings)
+        self.assertFalse(runner.commands)
 
     def test_completion_removes_stopped_container(self):
         self._state_file()
@@ -1168,12 +1316,9 @@ class ExecutorTests(unittest.TestCase):
     def test_interruption_keeps_resource_when_task_becomes_active(self):
         self._state_file(deleted=True)
         thread_id = "thread-1"
-        self.client.inventory_data = inventory(
-            volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))]
-        )
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
+
 
         from t3lifecycle.t3state import load_t3_snapshot
 
@@ -1185,7 +1330,7 @@ class ExecutorTests(unittest.TestCase):
             side_effect=[planned_snapshot, active_snapshot],
         ):
             result = self._run(dry_run=False)
-        entry = next(d for d in result.report.decisions if d.kind == "volume")
+        entry = next(d for d in result.report.decisions if d.kind == "container")
         self.assertEqual(entry.outcome, "kept")
         self.assertIn("no longer verifiably retired", entry.reason)
         self.assertEqual(self.client.calls, [])
@@ -1201,10 +1346,8 @@ class ExecutorTests(unittest.TestCase):
     def test_executor_skips_docker_deletion_when_state_refresh_fails(self):
         self._state_file()
         thread_id = "thread-1"
-        self.client.inventory_data = inventory(volumes=[volume("v1")])
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
         planned = load_t3_snapshot(self.config)
         unavailable = T3Snapshot(available=False, complete=False, database="gone")
         with mock.patch(
@@ -1212,28 +1355,11 @@ class ExecutorTests(unittest.TestCase):
             side_effect=[planned, unavailable],
         ):
             result = self._run(dry_run=False)
-        entry = next(d for d in result.report.decisions if d.kind == "volume")
+        entry = next(d for d in result.report.decisions if d.kind == "container")
         self.assertEqual(entry.outcome, "kept")
         self.assertIn("could not be verified", entry.reason)
         self.assertEqual(self.client.calls, [])
 
-    def test_executor_rejects_recreated_volume_with_same_name(self):
-        self._state_file()
-        thread_id = "thread-1"
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
-        ctx = context(self.config, load_t3_snapshot(self.config))
-        decision = plan_volumes(ctx, inventory(volumes=[volume("v1", created=OLD)]))[0]
-        self.assertEqual(decision.outcome, "planned")
-        self.client.inventory_data = inventory(volumes=[volume("v1", created=NOW)])
-        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
-            _execute_docker(
-                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
-            )
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("identity changed", decision.reason)
-        self.assertEqual(self.client.calls, [])
 
     def test_running_container_of_retired_task_is_stopped_when_enabled(self):
         self._state_file()
@@ -1254,48 +1380,7 @@ class ExecutorTests(unittest.TestCase):
         entry = next(d for d in result.report.decisions if d.kind == "container")
         self.assertEqual(entry.outcome, "removed")
 
-    def test_executor_rechecks_ownership_lifecycle_before_volume_delete(self):
-        self._state_file()
-        thread_id = "thread-1"
-        registry = Registry.load(self.config.registry_path)
-        ownership = volume_ownership("v1", thread_id)
-        registry.put("volume", "v1", ownership)
-        registry.save()
-        ctx = context(self.config, load_t3_snapshot(self.config))
-        decision = plan_volumes(ctx, inventory(volumes=[volume("v1")]))[0]
-        self.assertEqual(decision.outcome, "planned")
-        ownership.lifecycle = "active"
-        registry.save()
-        self.client.inventory_data = inventory(volumes=[volume("v1")])
-        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
-            _execute_docker(
-                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
-            )
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("no longer valid", decision.reason)
-        self.assertEqual(self.client.calls, [])
 
-    def test_executor_rechecks_data_classification_before_volume_delete(self):
-        self._state_file()
-        thread_id = "thread-1"
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
-        ctx = context(self.config, load_t3_snapshot(self.config))
-        decision = plan_volumes(
-            ctx, inventory(volumes=[volume("v1", content_kind="config")])
-        )[0]
-        self.assertEqual(decision.outcome, "planned")
-        self.client.inventory_data = inventory(
-            volumes=[volume("v1", content_kind="postgres:16")]
-        )
-        with mock.patch("t3lifecycle.executor.DockerClient", self.client):
-            _execute_docker(
-                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
-            )
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("allow_data_volume_removal", decision.reason)
-        self.assertEqual(self.client.calls, [])
 
     def test_orphan_worktree_without_git_link_is_not_planned_for_deletion(self):
         path = str(self.root / "worktrees" / "copy")
@@ -1351,23 +1436,10 @@ class ExecutorTests(unittest.TestCase):
         result = self._run(dry_run=False)
         entry = next(d for d in result.report.decisions if d.kind == "volume")
         self.assertEqual(entry.outcome, "kept")
-        self.assertIn("name-based", entry.reason)
+        self.assertIn("report-only", entry.reason)
+        self.assertFalse(entry.action)
         self.assertFalse(any(call[0] == "volume-rm" for call in self.client.calls))
 
-    def test_scratch_removal_stays_report_only_without_t3_coordination(self):
-        self._state_file()
-        target = self.root / "scratch" / "old"
-        target.mkdir(parents=True)
-        (target / "file").write_text("data")
-        old = (NOW - timedelta(days=60)).timestamp()
-        os.utime(target, (old, old))
-        decision = Decision(
-            "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
-        )
-        _remove_scratch(self.config, mock.Mock(warnings=[]), decision)
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("cannot be coordinated", decision.reason)
-        self.assertTrue(target.exists())
 
     def test_successful_stop_is_journaled_even_when_removal_is_skipped(self):
         self._state_file()
@@ -1506,10 +1578,8 @@ class ExecutorTests(unittest.TestCase):
         self._state_file()
         self.config.safety.build_cache_prune = False
         thread_id = "thread-1"
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
-        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels)])
         order: list[str] = []
 
         def recording_inventory(measure_volumes=True):
@@ -1558,28 +1628,6 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [])
 
 
-    def test_executor_rechecks_dirty_worktree_before_volume_delete(self):
-        worktree = self.root / "repo"
-        worktree.mkdir()
-        make_state(self.root, deleted=True, worktree_path=str(worktree))
-        thread_id = "thread-1"
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
-        ctx = context(self.config, load_t3_snapshot(self.config))
-        decision = plan_volumes(ctx, inventory(volumes=[volume("v1")]))[0]
-        self.assertEqual(decision.outcome, "planned")
-        self.client.inventory_data = inventory(volumes=[volume("v1")])
-        with mock.patch(
-            "t3lifecycle.executor.git_dirty",
-            return_value=(True, "uncommitted changes (1 path)"),
-        ), mock.patch("t3lifecycle.executor.DockerClient", self.client):
-            _execute_docker(
-                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
-            )
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("no longer verifiably clean", decision.reason)
-        self.assertEqual(self.client.calls, [])
 
     def test_inventory_failure_latches_docker_actions_for_the_sweep(self):
         self._state_file()
@@ -1653,76 +1701,47 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("storage pressure fell", entry.reason)
         self.assertEqual(self.client.calls, [])
 
-    def test_scratch_is_rechecked_for_retention_before_removal(self):
-        self._state_file()
-        target = self.root / "scratch" / "fresh"
-        target.mkdir(parents=True)
-        (target / "file").write_text("data")
-        decision = Decision(
-            "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
-        )
-        _remove_scratch(self.config, mock.Mock(warnings=[]), decision)
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("retention", decision.reason)
-        self.assertTrue(target.exists())
 
-    def test_worktree_uses_git_remove_and_keeps_locked_tree(self):
-        self._state_file()
-        target = self.root / "worktrees" / "locked"
-        target.mkdir(parents=True)
-        decision = Decision(
-            "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
-        )
-        with mock.patch("t3lifecycle.executor.is_linked_worktree", return_value=True), \
-             mock.patch("t3lifecycle.executor.git_dirty", return_value=(False, "clean")), \
-             mock.patch("t3lifecycle.executor.worktree_mtime", return_value=OLD), \
-             mock.patch(
-                 "t3lifecycle.executor.remove_linked_worktree",
-                 return_value=(False, "worktree is locked"),
-             ):
-            _remove_worktree(self.config, mock.Mock(warnings=[]), decision)
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("locked", decision.reason)
-        self.assertTrue(target.exists())
+    def test_stale_report_only_actions_cannot_execute(self):
+        runner = StubRunner()
+        target = self.root / "worktrees" / "former-candidate"
+        target.mkdir()
+        (target / "data").write_text("preserve")
+        for kind, name, action in (
+            ("worktree", str(target), "remove-orphan-worktree"),
+            ("worktree", str(target), "cmd:git worktree remove former-candidate"),
+            ("scratch", str(target), "remove-orphan-scratch"),
+            ("scratch", str(target), "cmd:rm -rf former-candidate"),
+            ("volume", "v1", "remove-volume"),
+            ("volume", "v1", "cmd:docker volume rm v1"),
+        ):
+            with self.subTest(action=action):
+                decision = Decision(kind, name, "planned", "stale", action=action)
+                _execute_one(self.config, runner, mock.Mock(), mock.Mock(), decision)
+                self.assertEqual(decision.outcome, "kept")
+                self.assertIn("report-only", decision.reason)
+        self.assertEqual(runner.commands, [])
+        self.assertEqual((target / "data").read_text(), "preserve")
 
-    def test_browser_removal_uses_live_manifest_references(self):
+    def test_playwright_only_reports_unreferenced_directories_and_refuses_stale_actions(self):
         self._state_file()
-        manifest = self.root / "repo" / "node_modules" / "playwright-core" / "browsers.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text(
-            json.dumps({"browsers": [{"name": "chromium", "revision": 1255}]})
-        )
         target = Path(self.config.paths.playwright_cache) / "firefox-9999"
         target.mkdir(parents=True)
-        (target / "file").write_text("x")
-        old = (NOW - timedelta(days=60)).timestamp()
-        os.utime(target, (old, old))
-        decision = Decision(
-            "cache", str(target), "planned", "old browser", action="remove-browser"
-        )
-        _remove_browser(self.config, mock.Mock(warnings=[]), decision)
-        self.assertEqual(decision.outcome, "removed")
-        self.assertFalse(target.exists())
-
-    def test_browser_removal_keeps_newly_referenced_revision(self):
-        self._state_file()
-        manifest = self.root / "repo" / "node_modules" / "playwright-core" / "browsers.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text(
-            json.dumps({"browsers": [{"name": "firefox", "revision": 9999}]})
-        )
-        target = Path(self.config.paths.playwright_cache) / "firefox-9999"
-        target.mkdir(parents=True)
-        (target / "file").write_text("x")
-        old = (NOW - timedelta(days=60)).timestamp()
-        os.utime(target, (old, old))
-        decision = Decision(
-            "cache", str(target), "planned", "old browser", action="remove-browser"
-        )
-        _remove_browser(self.config, mock.Mock(warnings=[]), decision)
-        self.assertEqual(decision.outcome, "kept")
-        self.assertIn("now referenced", decision.reason)
-        self.assertTrue(target.exists())
+        (target / "marker").write_text("preserve")
+        os.utime(target, (OLD.timestamp(), OLD.timestamp()))
+        self.config.caches.enabled = True
+        scan = scan_caches(self.config, make_snapshot())
+        scan.playwright_referenced = {"chromium-1255"}
+        entry, = [d for d in plan_caches(self.config, scan, "critical") if d.name == str(target)]
+        self.assertEqual(entry.outcome, "kept")
+        self.assertFalse(entry.action)
+        self.assertIn("report-only", entry.reason)
+        stale = Decision("cache", str(target), "planned", "stale", action="remove-browser")
+        runner = StubRunner()
+        _execute_one(self.config, runner, mock.Mock(), mock.Mock(), stale)
+        self.assertEqual(stale.outcome, "kept")
+        self.assertEqual(runner.commands, [])
+        self.assertEqual((target / "marker").read_text(), "preserve")
 
 class FailClosedTests(unittest.TestCase):
     def test_incomplete_state_keeps_managed_resource(self):
@@ -1791,10 +1810,10 @@ class FailClosedTests(unittest.TestCase):
             thread = make_thread(deleted=True)
             snapshot = make_snapshot([thread])
             self.assertTrue(task_is_retired(snapshot, thread.id, now=NOW, recent_hours=24))
-            labels = managed_labels(**{"io.t3code.task": thread.id})
-            decisions = plan_volumes(
+            labels = managed_labels(kind="container", **{"io.t3code.task": thread.id})
+            decisions = plan_containers(
                 context(config, snapshot),
-                inventory(volumes=[volume("v1", labels=labels)]),
+                inventory(containers=[container("c1", labels=labels)]),
             )
             self.assertEqual(decisions[0].outcome, "planned")
 
@@ -1953,70 +1972,6 @@ class AdoptionCliTests(unittest.TestCase):
             self.assertFalse((state_dir / "registry.json").exists())
 
 
-class WorktreeSafetyTests(unittest.TestCase):
-    def test_copy_directory_is_not_deleted_as_a_worktree(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = make_config(root)
-            make_state(root, deleted=True)
-            target = root / "worktrees" / "copy"
-            target.mkdir()
-            (target / "file.txt").write_text("data")
-            decision = Decision(
-                "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
-            )
-            _remove_worktree(config, mock.Mock(warnings=[]), decision)
-            self.assertEqual(decision.outcome, "kept")
-            self.assertIn("linked git worktree", decision.reason)
-            self.assertTrue(target.exists())
-
-    def test_worktree_with_unverified_cleanliness_is_not_deleted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = make_config(root)
-            make_state(root, deleted=True)
-            target = root / "worktrees" / "broken"
-            target.mkdir()
-            (target / ".git").write_text("gitdir: /does/not/exist\n")
-            decision = Decision(
-                "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
-            )
-            _remove_worktree(config, mock.Mock(warnings=[]), decision)
-            self.assertEqual(decision.outcome, "kept")
-            self.assertIn("refusing", decision.reason)
-            self.assertTrue(target.exists())
-
-    def test_referenced_scratch_directory_is_not_deleted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = make_config(root)
-            target = root / "scratch" / "referenced"
-            target.mkdir()
-            make_state(root, deleted=True, worktree_path=str(target))
-            decision = Decision(
-                "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
-            )
-            _remove_scratch(config, mock.Mock(warnings=[]), decision)
-            self.assertEqual(decision.outcome, "kept")
-            self.assertIn("became referenced", decision.reason)
-            self.assertTrue(target.exists())
-
-    def test_scratch_outside_configured_root_is_not_deleted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = make_config(root)
-            make_state(root, deleted=True)
-            outside = root / "outside"
-            outside.mkdir()
-            decision = Decision(
-                "scratch", str(outside), "planned", "orphan", action="remove-orphan-scratch"
-            )
-            _remove_scratch(config, mock.Mock(warnings=[]), decision)
-            self.assertEqual(decision.outcome, "failed")
-            self.assertIn("outside", decision.error)
-            self.assertTrue(outside.exists())
-
-
 class RegressionTests(unittest.TestCase):
     def test_malformed_registry_is_treated_as_denial_and_not_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2065,6 +2020,16 @@ class RegressionTests(unittest.TestCase):
         with self.assertRaises(AdoptionError):
             find_target(inventory(volumes=[volume("v1", instance_id="")]), "volume", "v1")
 
+    def test_legacy_report_only_settings_validate_without_enabling_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[safety]\nallow_data_volume_removal = false\nworktree_mode = "report"\nscratch_mode = "report"\n')
+            load_config(path)
+            for option in ('allow_data_volume_removal = true', 'worktree_mode = "delete-orphans"', 'scratch_mode = "delete-orphans"'):
+                path.write_text(f"[safety]\n{option}\n")
+                with self.assertRaises(ConfigError):
+                    load_config(path)
+
     def test_config_rejects_inverted_data_retention_and_wrong_types(self):
         config = Config()
         config.retention.volume_days = 14
@@ -2073,7 +2038,7 @@ class RegressionTests(unittest.TestCase):
             config.retention.validate()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.toml"
-            path.write_text('[safety]\nallow_data_volume_removal = "false"\n')
+            path.write_text('[safety]\nbuild_cache_prune = "false"\n')
             with self.assertRaises(ConfigError):
                 load_config(path)
 
@@ -2221,7 +2186,11 @@ class RegressionTests(unittest.TestCase):
 
     def test_build_cache_requires_verified_t3_state(self):
         with tempfile.TemporaryDirectory() as tmp:
-            config = make_config(Path(tmp))
+            config = make_config(Path(tmp), build_cache_prune=True)
+            verified = plan_build_cache(context(config, make_snapshot(), level="critical"))
+            self.assertEqual(len(verified), 1)
+            self.assertEqual(verified[0].outcome, "planned")
+            self.assertIn("docker builder prune", verified[0].action)
             unverified = T3Snapshot(available=False, complete=False, database="gone")
             self.assertEqual(
                 plan_build_cache(context(config, unverified, level="critical")), []
@@ -2374,12 +2343,47 @@ class RegressionTests(unittest.TestCase):
             self.assertFalse(current.available)
             self.assertIn("not a mount point", current.error)
 
+    def test_bind_mount_requires_matching_path_and_open_mount_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            target = Path(tmp) / "bind mount"
+            target.mkdir()
+            config.storage.check_mount = str(target)
+            encoded = os.fsencode(target).replace(b" ", rb"\040")
+            table = b"58 22 8:1 /source " + encoded + b" rw - ext4 /dev/test rw\n"
+            read_bytes = Path.read_bytes
+
+            def read_proc(path):
+                if path == Path("/proc/self/mountinfo"):
+                    return table
+                if str(path).startswith("/proc/self/fdinfo/"):
+                    return b"mnt_id:\t" + fd_mount_id + b"\n"
+                return read_bytes(path)
+
+            for fd_mount_id, blocks, matches, measured in (
+                (b"58", 100, True, True),
+                (b"22", 100, False, False),
+                (b"58", 0, False, True),
+            ):
+                with self.subTest(fd_mount_id=fd_mount_id, blocks=blocks), \
+                     mock.patch.object(Path, "read_bytes", read_proc), \
+                     mock.patch("t3lifecycle.storage.os.path.ismount", return_value=False), \
+                     mock.patch("t3lifecycle.storage.os.fstatvfs", return_value=mock.Mock(
+                         f_blocks=blocks, f_frsize=4096, f_bavail=5, f_bfree=5
+                     )) as filesystem:
+                    current = storage_snapshot(config)
+                self.assertEqual(current.available, matches)
+                self.assertEqual(evaluate(config, current).should_cleanup, matches)
+                self.assertEqual(filesystem.called, measured)
+                if measured:
+                    self.assertIsInstance(filesystem.call_args.args[0], int)
+
     def test_statvfs_permission_error_returns_an_unavailable_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
             config.storage.check_mount = "/"
             with mock.patch(
-                "t3lifecycle.storage.os.statvfs",
+                "t3lifecycle.storage.os.fstatvfs",
                 side_effect=PermissionError("permission denied"),
             ):
                 current = storage_snapshot(config)

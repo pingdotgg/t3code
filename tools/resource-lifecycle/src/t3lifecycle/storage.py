@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import Config
 from .model import StorageSnapshot
@@ -15,6 +18,28 @@ class ThresholdDecision:
     should_cleanup: bool
     aggressive: bool
     critical: bool
+
+
+def _linux_mount_snapshot(mount: str) -> StorageSnapshot:
+    # Pin the opened filesystem. Checking mountinfo and then statvfs(path)
+    # could accidentally measure the parent filesystem after an unmount.
+    target = os.path.realpath(mount, strict=True)
+    fd = os.open(target, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fdinfo = Path(f"/proc/self/fdinfo/{fd}").read_bytes()
+        match = re.search(rb"^mnt_id:\s*([0-9]+)$", fdinfo, re.MULTILINE)
+        if match is None:
+            raise OSError("could not verify storage.check_mount mount ID")
+        for line in Path("/proc/self/mountinfo").read_bytes().split(b"\n"):
+            fields = line.split(b" ")
+            if len(fields) < 10 or fields[0] != match[1] or b"-" not in fields[6:-3]:
+                continue
+            path = re.sub(rb"\\(040|011|012|134)", lambda m: bytes([int(m[1], 8)]), fields[4])
+            if path == os.fsencode(target):
+                return StorageSnapshot.from_statvfs(mount, fd=fd)
+        raise OSError("configured storage.check_mount is not a mount point")
+    finally:
+        os.close(fd)
 
 
 def snapshot(config: Config) -> StorageSnapshot:
@@ -32,6 +57,8 @@ def snapshot(config: Config) -> StorageSnapshot:
     # A directory that is not itself a mount point resolves to its parent
     # filesystem, whose pressure must not authorise cleanup here.
     try:
+        if sys.platform == "linux":
+            return _linux_mount_snapshot(mount)
         is_mount = os.path.ismount(mount)
     except OSError as exc:
         return StorageSnapshot(

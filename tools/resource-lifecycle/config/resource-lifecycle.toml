@@ -22,18 +22,19 @@ warning_percent = 70
 routine_percent = 75
 aggressive_percent = 85
 critical_percent = 90
-# Run the automatic sweep at all. Manual `clean` always runs.
+# Allow automatic mutations. Monitoring, reports and alerts remain enabled.
 auto_cleanup = true
 # Treat free space below this as at least a routine-cleanup event.
 min_free_gib = 2.0
-# Filesystem to measure. Defaults to "/".
+# Mount point to measure. Linux bind mounts are supported.
 check_mount = "/"
 
 [retention]
 stopped_container_hours = 24
 network_hours = 24
+# Volume retention controls reporting only; volumes are never removed.
 volume_days = 7
-# Database/cache volumes get a longer window and a separate opt-in.
+# Data and unclassifiable volumes get a longer reporting window.
 data_volume_days = 14
 image_days = 14
 build_cache_hours = 72
@@ -50,18 +51,13 @@ recent_protection_hours = 24
 [safety]
 # Start in dry-run. Audit reports stay read-only either way.
 dry_run = true
-# Database/cache volumes are never removed unless this is true.
-allow_data_volume_removal = false
 # Unowned Docker resources are never deleted; this key exists only to make the
 # constraint explicit and is rejected if set to true.
 allow_unowned = false
 require_verified_adoption = true
-# Worktrees are normally cleaned by T3 Code's built-in StorageCleanup.
-# "report" only reports orphans. "delete-orphans" removes clean, old orphans
-# after a final git status check.
+# Only "report" is supported. T3 Code's built-in cleanup owns worktree removal.
 worktree_mode = "report"
-# Scratch removal is report-only: T3 registers paths without a lock this tool
-# can share, so it can never prove a folder stays unreferenced through rmtree.
+# Only "report" is supported; the companion does not remove scratch folders.
 scratch_mode = "report"
 # Running containers are always protected. This switch cannot be disabled;
 # use stop_retired_running_containers for the explicit opt-in stop path.
@@ -77,6 +73,7 @@ enabled = false
 npm = true
 uv = true
 pip = true
+# Include Playwright retention and reference decisions (never removes browsers).
 playwright = true
 corepack = true
 pnpm = true

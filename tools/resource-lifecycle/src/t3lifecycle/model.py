@@ -403,6 +403,7 @@ class DockerInventory:
     images: list[DockerImage] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -456,11 +457,11 @@ class StorageSnapshot:
     error: str = ""
 
     @classmethod
-    def from_statvfs(cls, mount: str) -> StorageSnapshot:
+    def from_statvfs(cls, mount: str, *, fd: int | None = None) -> StorageSnapshot:
         import os
 
         try:
-            st = os.statvfs(mount)
+            st = os.fstatvfs(fd) if fd is not None else os.statvfs(mount)
         except OSError as exc:
             return cls(
                 mount=mount,
@@ -472,6 +473,8 @@ class StorageSnapshot:
                 error=str(exc),
             )
         total = st.f_blocks * st.f_frsize
+        if total <= 0:
+            return cls(mount, 0, 0, 0, 0.0, available=False, error="filesystem capacity is unavailable")
         available = st.f_bavail * st.f_frsize
         free = st.f_bfree * st.f_frsize
         used = max(0, total - free)

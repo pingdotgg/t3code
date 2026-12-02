@@ -460,23 +460,15 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
         if dirty:
             decisions.append(Decision(**base, outcome="kept", reason=dirty))
             continue
-        if data_volume and not ctx.config.safety.allow_data_volume_removal:
-            decisions.append(
-                Decision(
-                    **base,
-                    outcome="kept",
-                    reason="database/cache data volume requires safety.allow_data_volume_removal=true",
-                )
-            )
-            continue
+        base["metadata"]["reportOnly"] = True
         decisions.append(
             Decision(
                 **base,
-                outcome="planned",
+                outcome="kept",
                 reason=(
-                    f"verified retired task; {'data ' if data_volume else ''}volume past retention, idle, and not attached"
+                    f"retired task; {'data ' if data_volume else ''}volume past retention "
+                    "and unattached; report-only, confirm identity before any manual removal"
                 ),
-                action="remove-volume",
             )
         )
     return decisions
@@ -559,7 +551,7 @@ def plan_images(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisio
 
 
 def plan_build_cache(ctx: CleanupContext) -> list[Decision]:
-    if not ctx.config.safety.build_cache_prune:
+    if not ctx.config.safety.build_cache_prune or ctx.registry.load_failed:
         return []
     # BuildKit pruning is host-wide rather than ownership-scoped, so it stays
     # behind the same fail-closed T3 state gate as every other destructive action.

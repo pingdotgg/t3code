@@ -139,9 +139,9 @@ def send_alert(config: Config, report: Report) -> list[str]:
         return []
     stamp = config.state_path / "last-alert"
     cooldown = config.alerts.critical_cooldown_minutes
-    if cooldown > 0 and stamp.exists():
+    if cooldown > 0:
         try:
-            last = datetime.fromisoformat(stamp.read_text().strip().replace("Z", "+00:00"))
+            last = datetime.fromisoformat(stamp.read_text(encoding="utf-8").strip().replace("Z", "+00:00"))
             if last.tzinfo is None:
                 # A naive timestamp cannot be compared with aware UTC; treat it
                 # as invalid and continue alerting instead of raising.
@@ -202,19 +202,26 @@ def send_alert(config: Config, report: Report) -> list[str]:
 def format_summary(report: Report) -> str:
     before = report.storage_before.used_percent if report.storage_before else None
     after = report.storage_after.used_percent if report.storage_after else None
+    status = "dry-run" if report.dry_run else "apply"
+    if report.mode == "automatic" and "automatic cleanup disabled by storage.auto_cleanup" in report.notes:
+        status = "report-only"
     lines = [
-        f"T3 resource lifecycle: {report.mode} ({'dry-run' if report.dry_run else 'apply'})",
+        f"T3 resource lifecycle: {report.mode} ({status})",
         f"threshold: {report.threshold.get('level', 'none')} - {report.threshold.get('reason', '')}",
         f"storage: {before}% -> {after}% ({human_bytes(report.reclaimed_bytes)} reclaimed)",
         f"actions: removed={report.counts.get('removed', 0)} planned={report.counts.get('planned', 0)} "
         f"kept={report.counts.get('kept', 0)} failed={report.counts.get('failed', 0)}",
     ]
     for decision in report.decisions:
-        if decision.outcome in {"removed", "planned", "failed"}:
+        if decision.outcome in {"removed", "planned", "failed"} or decision.metadata.get("reportOnly"):
             suffix = f" [{human_bytes(decision.bytes)}]" if decision.bytes else ""
             lines.append(f"  {decision.outcome:7} {decision.kind:12} {decision.name}: {decision.reason}{suffix}")
             if decision.error:
                 lines.append(f"          error: {decision.error}")
+    for label, entries in (("notes", report.notes), ("warnings", report.warnings)):
+        if entries:
+            lines.append(f"{label}:")
+            lines.extend(f"  - {entry}" for entry in entries)
     if report.errors:
         lines.append("errors:")
         lines.extend(f"  - {error}" for error in report.errors)

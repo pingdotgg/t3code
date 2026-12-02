@@ -98,24 +98,6 @@ def is_linked_worktree(runner: CommandRunner, path: str) -> bool:
     return True
 
 
-def remove_linked_worktree(runner: CommandRunner, path: str) -> tuple[bool, str]:
-    """Remove a registered worktree through Git without --force.
-
-    Git refuses when the worktree is locked, dirty, or otherwise protected. A
-    refusal leaves it in place and is reported to the caller.
-    """
-    entries = _registered_worktrees(runner, path)
-    if not entries:
-        return False, "git worktree registration could not be read"
-    target = os.path.realpath(path)
-    if target == os.path.realpath(entries[0]):
-        return False, "path is the main working tree, not a linked worktree"
-    result = runner.run(
-        ["git", "-C", entries[0], "worktree", "remove", path], timeout=120
-    )
-    output = (result.stderr or result.stdout).strip()
-    return result.ok, output
-
 
 def mtime(path: Path) -> datetime | None:
     try:
@@ -300,27 +282,16 @@ def plan_worktrees(
                     )
                 )
                 continue
-            if config.safety.worktree_mode == "report":
-                decisions.append(
-                    Decision(
-                        "worktree",
-                        path,
-                        "kept",
-                        "orphan worktree detected; T3 Code reports orphans without deleting them (worktree_mode=report)",
-                        bytes=state.size_bytes or 0,
-                    )
+            decisions.append(
+                Decision(
+                    "worktree",
+                    path,
+                    "kept",
+                    "orphan worktree detected; report-only, removal is left to T3's built-in cleanup",
+                    bytes=state.size_bytes or 0,
+                    metadata={"reportOnly": True},
                 )
-            else:
-                decisions.append(
-                    Decision(
-                        "worktree",
-                        path,
-                        "planned",
-                        f"orphan is {age_days:.1f} days old and clean",
-                        bytes=state.size_bytes or 0,
-                        action="remove-orphan-worktree",
-                    )
-                )
+            )
             continue
 
         if not state.exists:
@@ -416,7 +387,7 @@ def audit_scratch(
             reason = f"orphan scratch is {age_days:.1f} days old; retention is {config.retention.scratch_orphan_days} days"
         else:
             reason = (
-                "orphan scratch folder; automatic removal is report-only because "
+                "orphan scratch folder; report-only because "
                 "T3 path registration cannot be coordinated"
             )
         outcome = "kept"
@@ -427,6 +398,7 @@ def audit_scratch(
                 outcome,
                 reason,
                 bytes=size,
+                metadata={"reportOnly": age_days >= config.retention.scratch_orphan_days},
             )
         )
     return decisions

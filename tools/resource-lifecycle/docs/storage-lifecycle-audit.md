@@ -12,18 +12,18 @@ audit, with earlier samples at 88-92%. T3 Code's built-in storage cleanup is
 enabled and working: recent logs show worktrees and scratch folders being
 removed hourly. The space pressure is outside that cleanup's scope.
 
-| Area | Size | Reclaimable | Ownership |
-| --- | --- | --- | --- |
-| Docker images | 3.269 GB | 2.168 GB reported | none labelled |
-| Docker volumes | 1.799 GB (36) | 1.25 GB reported (29 dangling) | none labelled |
-| Docker build cache | 1.692 GB | 632.5 MB reported | n/a |
-| npm cache | 997 MB | unknown, GC-able | root |
-| uv cache | 493 MB | unknown, prune-able | root |
-| Playwright cache | 732 MB | 0 while revisions are referenced | root |
-| Corepack cache | 81 MB | opt-in only | root |
-| T3 worktrees | ~1.0 GB | handled by T3 Code | T3 threads |
-| T3 scratch | ~660 MB | handled by T3 Code | T3 threads |
-| T3 SQLite | 89.7 MiB | 0 (doctor: nothing to repair) | T3 |
+| Area               | Size          | Reclaimable                      | Ownership     |
+| ------------------ | ------------- | -------------------------------- | ------------- |
+| Docker images      | 3.269 GB      | 2.168 GB reported                | none labelled |
+| Docker volumes     | 1.799 GB (36) | 1.25 GB reported (29 dangling)   | none labelled |
+| Docker build cache | 1.692 GB      | 632.5 MB reported                | n/a           |
+| npm cache          | 997 MB        | unknown, GC-able                 | root          |
+| uv cache           | 493 MB        | unknown, prune-able              | root          |
+| Playwright cache   | 732 MB        | 0 while revisions are referenced | root          |
+| Corepack cache     | 81 MB         | opt-in only                      | root          |
+| T3 worktrees       | ~1.0 GB       | handled by T3 Code               | T3 threads    |
+| T3 scratch         | ~660 MB       | handled by T3 Code               | T3 threads    |
+| T3 SQLite          | 89.7 MiB      | 0 (doctor: nothing to repair)    | T3            |
 
 No existing cron job, systemd timer, or script manages Docker resources or
 package caches. The only cron entries are the OS `e2scrub` jobs.
@@ -98,19 +98,19 @@ worktree cleanup. It can be deployed, audited, and rolled back independently.
 
 Components live in `tools/resource-lifecycle/`:
 
-| Module | Responsibility |
-| --- | --- |
-| `config.py` | TOML config, defaults, validation. Rejects `allow_unowned=true`. |
-| `t3state.py` | Read-only SQLite snapshot of projects, threads, runs, sessions, pending requests; reads `settings.json`. |
-| `worktrees.py` | Worktree inventory, `git status` dirtiness, orphan detection, scratch audit. Report-only by default. |
-| `docker.py` | Docker CLI inventory (containers, volumes, networks, images, `system df`), volume content classification (Postgres/Redis/MySQL), safe removal primitives. |
-| `registry.py` | Atomic `registry.json` for explicit adoption of pre-existing resources. |
-| `caches.py` | Per-cache policy, native commands, Playwright revision protection. |
-| `policy.py` | Pure decision functions. Every resource ends as `planned`, `kept`, `failed`, or `removed` with a reason. |
-| `storage.py` | `statvfs` snapshot and threshold evaluation. |
-| `executor.py` | Locking, plan/execute separation, live re-check before destructive actions, failure isolation, reporting. |
-| `reporting.py` | Atomic reports, history, action journal, webhook/command alerts, advisory lock. |
-| `cli.py` | `audit`, `clean`, `auto`, `inventory`, `adopt`, `release`, `verify`, `labels`, `show`. |
+| Module         | Responsibility                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.py`    | TOML config, defaults, validation. Rejects `allow_unowned=true`.                                                                                                    |
+| `t3state.py`   | Read-only SQLite snapshot of projects, threads, runs, sessions, pending requests; reads `settings.json`.                                                            |
+| `worktrees.py` | Worktree inventory, `git status` dirtiness, orphan detection, scratch audit. Report-only; no removal paths.                                                         |
+| `docker.py`    | Docker CLI inventory (containers, volumes, networks, images, `system df`), volume metadata and verified local inspection, ID-based removal for supported resources. |
+| `registry.py`  | Atomic `registry.json` for explicit adoption of pre-existing resources.                                                                                             |
+| `caches.py`    | Per-cache policy, native commands, report-only Playwright inspection.                                                                                               |
+| `policy.py`    | Pure decision functions. Every resource ends as `planned`, `kept`, `failed`, or `removed` with a reason.                                                            |
+| `storage.py`   | Mount-verified filesystem snapshot and threshold evaluation.                                                                                                        |
+| `executor.py`  | Locking, plan/execute separation, live re-check before destructive actions, failure isolation, reporting.                                                           |
+| `reporting.py` | Atomic reports, history, action journal, webhook/command alerts, advisory lock.                                                                                     |
+| `cli.py`       | `audit`, `clean`, `auto`, `inventory`, `adopt`, `release`, `verify`, `labels`, `show`.                                                                              |
 
 Decision pipeline:
 
@@ -121,27 +121,27 @@ Decision pipeline:
    `recent_protection_hours`. Live activity wins over archived/deleted state. A
    missing, unreadable, or partially read database marks the snapshot unavailable
    and skips every T3-owned destructive action; there is no stale fallback.
-3. Audit worktrees and scratch folders. Referenced worktrees are always reported,
-   never deleted. Dirty orphan worktrees are kept. Orphan deletion is opt-in.
+3. Audit worktrees and scratch folders without removing them. T3 owns worktree cleanup.
 4. Inventory Docker. Any failed listing or inspect marks the inventory
    incomplete and disables every Docker removal/prune action for the sweep. Inspect
    responses must be a JSON array of objects and must cover every requested ID;
    malformed JSON, non-list payloads, and missing resources are treated as
-   incomplete inventory. Classify volume contents from the mountpoint; unknown
-   content is treated as data.
+   incomplete inventory. Only inspect local volume paths when Docker's effective
+   endpoint and peer prove the same mount namespace and filesystem root. All
+   other endpoints are metadata-only; unknown content is treated as data.
 5. Resolve ownership: an explicit adoption record is authoritative; otherwise
    complete `io.t3code.*` labels. Anything else is unowned and kept.
 6. Validate ownership metadata (managed flag, owner, resource type, existing task
    ID, valid lifecycle) and apply lifecycle, retention, task retirement,
    attachment, and level gates.
-7. Execute only at routine or above, re-reading Docker and T3 state immediately
-   before each destructive Docker, worktree, or Playwright action and
-   revalidating identity, ownership, task retirement, attachment/classification,
-   retention, and references. A container that was just stopped is re-inventoried
+7. Execute only at routine or above, when permitted, refreshing Docker and T3
+   state before supported Docker mutations. Volume, worktree, scratch and
+   Playwright decisions are report-only. A container that was just stopped is re-inventoried
    and revalidated again before removal. Native package-manager cache commands are
    excluded from the T3 re-read and remain behind the separate `[caches]` opt-in.
-8. Write the report, action journal, history, and alert. Individual failures are
-   recorded and never abort the sweep.
+8. Persist routine-or-higher automatic sweep reports and send configured
+   threshold alerts even if automatic mutations are disabled. Audit remains
+   read-only. Record cache inspection warnings in the report.
 
 ### Ownership model
 
@@ -173,30 +173,30 @@ evidence.
 
 ### Retention defaults
 
-| Resource | Default |
-| --- | --- |
-| Stopped managed container | 24 h |
-| Unused managed network | 24 h |
-| Managed volume | 7 days |
-| Database/cache volume | 14 days + explicit opt-in |
-| Managed image | 14 days, aggressive level only |
-| Build cache | older than 72 h, keep 512 MiB |
-| Orphan worktree/scratch | 7 days, report-only |
-| Recent activity protection | 24 h |
+| Resource                         | Default                        |
+| -------------------------------- | ------------------------------ |
+| Stopped managed container        | 24 h                           |
+| Unused managed network           | 24 h                           |
+| Managed volume                   | 7 days, report-only            |
+| Database/cache or unknown volume | 14 days, report-only           |
+| Managed image                    | 14 days, aggressive level only |
+| Build cache                      | older than 72 h, keep 512 MiB  |
+| Orphan worktree/scratch          | 7 days, report-only            |
+| Recent activity protection       | 24 h                           |
 
 ### Threshold behavior
 
-| Used | Level | Action |
-| --- | --- | --- |
-| < 70% | none | report only |
-| >= 70% | warning | report + alert, no destructive action |
-| >= 75% | routine | npm verify, uv prune, pnpm prune, BuildKit prune (when enabled), managed stopped resources |
-| >= 85% | aggressive | old managed images, unreferenced old Playwright revisions |
-| >= 90% | critical | shortest prune windows, critical alert |
+| Used   | Level      | Action                                                                                     |
+| ------ | ---------- | ------------------------------------------------------------------------------------------ |
+| < 70%  | none       | report only                                                                                |
+| >= 70% | warning    | report + alert, no destructive action                                                      |
+| >= 75% | routine    | npm verify, uv prune, pnpm prune, BuildKit prune (when enabled), managed stopped resources |
+| >= 85% | aggressive | old managed images                                                                         |
+| >= 90% | critical   | shortest prune windows, critical alert                                                     |
 
-Free space below `min_free_gib` raises the level to at least routine.
+Free space below `min_free_gib` raises the level to at least routine on a verified mount with measurable capacity. Linux same-filesystem bind mounts are supported.
 
-## Live audit result (dry run)
+## Historical live audit result (dry run)
 
 Command:
 
@@ -211,7 +211,7 @@ Result:
 - Decisions: 4 planned, 89 kept, 0 removed, 0 failed.
 - Planned: `npm cache verify`, `uv cache prune`, `pnpm store prune`, BuildKit
   prune (`until=72h`, keep 512 MiB).
-- Volumes: 36/36 kept as unowned. No volume is eligible without adoption.
+- Volumes: 36/36 kept as unowned. Volumes are now report-only even after adoption.
 - Containers: 7/7 kept as unowned; all are running.
 - Images: 11/11 kept as unowned.
 - Worktrees: 24 missing paths reported, 4 active, 2 idle but owned by T3 Code's
@@ -228,7 +228,7 @@ The audit is read-only. It did not create reports or modify the registry.
 python3 -m unittest discover -s tests -v
 ```
 
-62 tests, all passing. Coverage:
+Coverage:
 
 - Ownership label round trip; malformed schema label; registry persistence and
   locking; config rejection of `allow_unowned`.
@@ -245,26 +245,25 @@ python3 -m unittest discover -s tests -v
 - Recreated same-name volumes are not removed.
 - Incomplete Docker listings and malformed/incomplete inspect responses disable
   all Docker actions.
-- Unknown or unclassifiable volumes use data-volume retention and opt-in.
+- Unknown or unclassifiable volumes use the longer data-volume reporting window.
 - Container identity and ownership are revalidated after a stop and before
   removal.
-- Worktree deletion requires a linked, clean worktree; scratch removal is
-  report-only because T3 path registration cannot be coordinated.
+- Worktrees and scratch are report-only because T3 path binding cannot be coordinated.
 - Volume removal is report-only: `docker volume rm` takes a name only and cannot
   be bound to the validated instance, so candidates require manual removal.
-- Postgres and Redis volumes are kept without opt-in and planned with it.
+- Postgres and Redis are always kept.
 - Longer retention for data volumes.
 - Unknown creation time protects a resource.
 - Uncommitted worktree is protected; missing worktree is reported without
   treating data as disposable.
-- Orphan worktree retention, report mode, and opt-in deletion.
+- Orphan worktree retention and report-only behavior, even with a stale plan.
 - Orphan scratch retention.
 - Image removal only at aggressive level.
 - BuildKit prune windows per level.
 - npm/uv/pnpm native commands; Playwright referenced revisions; unreadable
   manifest protects all browsers.
 - Threshold boundaries at 70/75/85/90.
-- Dry-run executes nothing and writes no report.
+- Dry-run executes no cleanup. Audit and manual dry-run do not persist reports.
 - Completion path records removal and journals the action.
 - Failure path records the error and still processes other actions.
 - Interruption re-check keeps a resource when its task becomes active.
@@ -275,21 +274,20 @@ python3 -m unittest discover -s tests -v
 
 Safe, routine-level actions (no adoption):
 
-| Action | Expected reclaim |
-| --- | --- |
-| BuildKit prune with 512 MiB floor | ~0.6-1.2 GB |
-| `npm cache verify` | 0-150 MB (observed GC freed 124 MB during audit) |
-| `uv cache prune` | 0-100 MB |
-| `pnpm store prune` | ~0 MB (store is 24 KB) |
-| **Total** | **~0.7-1.4 GB** |
+| Action                            | Expected reclaim                                 |
+| --------------------------------- | ------------------------------------------------ |
+| BuildKit prune with 512 MiB floor | ~0.6-1.2 GB                                      |
+| `npm cache verify`                | 0-150 MB (observed GC freed 124 MB during audit) |
+| `uv cache prune`                  | 0-100 MB                                         |
+| `pnpm store prune`                | ~0 MB (store is 24 KB)                           |
+| **Total**                         | **~0.7-1.4 GB**                                  |
 
 Expected result: 87% -> roughly 80-83%, without deleting any Docker volume or
 image.
 
 Additional recovery, only after explicit adoption and configuration:
 
-- Adopting the 29 dangling data volumes for retired threads and enabling
-  `allow_data_volume_removal` makes up to 1.25 GB eligible after 14 days.
+- Dangling data volumes are not reclaimed by this tool. Any manual removal requires independent operator verification.
 - Adopting retired `tec641`/`tec608` images and running at aggressive level
   makes up to ~1.24 GB eligible.
 - Together that could bring the disk to roughly 70-75%, but only after an
@@ -301,7 +299,7 @@ trade-off.
 ## Deployment
 
 1. Install the tool and config (see README).
-2. Keep `safety.dry_run = true` and `allow_data_volume_removal = false`.
+2. Keep `safety.dry_run = true` until reports are validated.
 3. Run `audit`; compare the report with this document.
 4. Run `inventory` and record before/after disk usage.
 5. Adopt only resources whose task ownership is confirmed.
@@ -312,10 +310,10 @@ trade-off.
 7. Apply one manual sweep with `clean --apply` during a quiet period and review
    `actions.ndjson`.
 8. Enable `t3-lifecycle.timer` (hourly, persistent, 5-minute jitter).
-9. After one retention window, consider enabling data-volume removal.
 
-The tool never restarts or signals T3 Code. A failed cleanup cannot interrupt an
-active session; the only shared resource is the read-only SQLite handle.
+The tool never restarts or signals T3 Code. The final T3 state check is not
+atomic with a Docker command; opting in to stopping retired containers carries
+an interruption risk if activity resumes concurrently.
 
 ## Rollback
 
@@ -342,6 +340,6 @@ No T3 Code state is modified.
 - **Systemd runs as root.** This is required for the Docker socket and root-owned
   caches. The code's deletion allowlist is the compensating control.
 - **Playwright revision detection depends on active project manifests.** If a
-  manifest cannot be read, every browser revision is protected.
+  manifest cannot be read, the report does not infer that revisions are unused.
 - **Tests use fake Docker inventory.** They cover policy and executor behavior
-  but do not spin up a real daemon; the live audit validates the inventory path.
+  but do not spin up a real daemon. The historical audit predates the stricter local peer check.

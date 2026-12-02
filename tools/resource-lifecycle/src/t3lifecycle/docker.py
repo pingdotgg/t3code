@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import select
 import shutil
 import socket
 import stat
+import struct
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import quote
 
 from .model import (
     DockerContainer,
@@ -214,37 +219,109 @@ def volume_instance_id(mountpoint: str) -> str:
     return f"{st.st_dev}:{st.st_ino}"
 
 
+def _daemon_is_local(peer: socket.socket) -> bool:
+    """Verify the connected Unix peer, not a hostname or a socket pathname."""
+    creds = struct.Struct("3i")
+    try:
+        pid, uid, _ = creds.unpack(peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, creds.size))
+        if pid <= 0 or uid != 0 or os.readlink("/proc/self") != str(os.getpid()):
+            return False
+        # Only support the distribution's root-owned native daemon. A Unix
+        # socket or a process merely named dockerd could be a remote proxy.
+        binary = os.stat("/usr/bin/dockerd", follow_symlinks=False)
+        if not stat.S_ISREG(binary.st_mode) or binary.st_uid != 0 or binary.st_mode & 0o022:
+            return False
+        # SO_PEERPIDFD (Linux 6.5+) pins the actual peer rather than opening
+        # a pidfd by numeric PID, which could already have been recycled.
+        pidfd = peer.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_PEERPIDFD", 77))
+        try:
+            proc = os.open(f"/proc/{pid}", os.O_PATH | os.O_DIRECTORY)
+            try:
+                poller = select.poll()
+                poller.register(pidfd, select.POLLIN)
+                return (
+                    os.path.samestat(binary, os.stat("exe", dir_fd=proc))
+                    and os.path.samestat(os.stat("/proc/self/ns/mnt"), os.stat("ns/mnt", dir_fd=proc))
+                    and os.path.samestat(os.stat("/proc/self/root"), os.stat("root", dir_fd=proc))
+                    and not poller.poll(0)
+                )
+            finally:
+                os.close(proc)
+        finally:
+            os.close(pidfd)
+    except (OSError, struct.error):
+        return False
+
+
 class DockerClient:
     def __init__(self, runner: CommandRunner | None = None) -> None:
         self.runner = runner or CommandRunner()
         self.warnings: list[str] = []
-        self._local_daemon: bool | None = None
 
     def available(self) -> bool:
         result = self.runner.run(["docker", "version", "--format", "{{.Server.Version}}"])
         return result.ok
 
-    def _daemon_is_local(self) -> bool:
-        """True only when the selected daemon reports this host's name.
+    def _unix_endpoint(self) -> str | None:
+        if sys.platform != "linux" or not hasattr(socket, "SO_PEERCRED"):
+            return None
+        context = os.environ.get("DOCKER_CONTEXT")
+        endpoint = os.environ.get("DOCKER_HOST")
+        # Do not infer precedence when both overrides are supplied.
+        if context and endpoint:
+            return None
+        if not endpoint:
+            argv = ["docker", "context", "inspect", "--format", '{{(index .Endpoints "docker").Host}}']
+            if context:
+                argv.append(context)
+            try:
+                result = self.runner.run(argv)
+            except (OSError, UnicodeError):
+                return None
+            if not result.ok:
+                return None
+            endpoint = result.stdout.strip()
+        if not endpoint.startswith("unix:///") or any(c in endpoint for c in "\0\r\n?#"):
+            return None
+        return endpoint[len("unix://"):]
 
-        Volume identity uses the daemon's host-side mountpoint. With a remote
-        daemon that path belongs to another machine, so a local directory at the
-        same path must never become the volume's identity marker.
-        """
-        if self._local_daemon is not None:
-            return self._local_daemon
-        result = self.runner.run(["docker", "info", "--format", "{{.Name}}"])
-        if not result.ok:
-            self._local_daemon = False
-            return False
-        try:
-            local_name = socket.gethostname()
-        except OSError:
-            self._local_daemon = False
-            return False
-        daemon_name = result.stdout.strip()
-        self._local_daemon = bool(daemon_name) and daemon_name == local_name
-        return self._local_daemon
+    def _inspect_local_volumes(self, names: list[str]) -> list[dict[str, Any]] | None:
+        endpoint = self._unix_endpoint()
+        if not endpoint:
+            return None
+        result: list[dict[str, Any]] = []
+        for name in names:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                    peer.settimeout(self.runner.timeout)
+                    peer.connect(endpoint)
+                    if not _daemon_is_local(peer):
+                        return None
+                    # Read the mountpoint over this same verified connection. A
+                    # separate CLI invocation could use a different endpoint.
+                    conn = http.client.HTTPConnection("localhost")
+                    conn.auto_open = 0  # Never fall back to a TCP connection.
+                    conn.sock = peer
+                    try:
+                        conn.request(
+                            "GET", f"/volumes/{quote(name, safe='')}",
+                            headers={"Connection": "close"},
+                        )
+                        with conn.getresponse() as response:
+                            if response.status != 200:
+                                return None
+                            body = response.read(1024 * 1024 + 1)
+                    finally:
+                        conn.close()
+                    if len(body) > 1024 * 1024:
+                        return None
+                    raw = json.loads(body)
+                    if not isinstance(raw, dict) or raw.get("Name") != name:
+                        return None
+                    result.append(raw)
+            except (OSError, ValueError, http.client.HTTPException):
+                return None
+        return result
 
     def _inspect(
         self,
@@ -397,12 +474,13 @@ class DockerClient:
                 f"{volume_names_result.stderr.strip() or volume_names_result.stdout.strip()}"
             )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
-        # The mountpoint belongs to the daemon host. Only a local daemon lets the
-        # client stat it for an identity marker; a remote daemon would let a
-        # same-named local directory stand in for the volume.
-        local_daemon = self._daemon_is_local()
+        records = self._inspect("volume", volume_names, exact_names=True)
+        local_records = self._inspect_local_volumes(volume_names) if records else None
+        local_by_name = {item["Name"]: item for item in local_records or []}
+        if records and local_records is None:
+            inv.warnings.append("Docker volume mountpoints were not probed: daemon locality could not be verified")
         volumes: list[DockerVolume] = []
-        for raw in self._inspect("volume", volume_names, exact_names=True):
+        for raw in records:
             name = raw.get("Name")
             mountpoint = raw.get("Mountpoint")
             if (
@@ -421,7 +499,17 @@ class DockerClient:
                 labels.get("com.docker.volume.anonymous") is not None
                 or (len(name) == 64 and all(c in "0123456789abcdef" for c in name))
             )
-            size = dir_size(Path(mountpoint)) if measure_volumes and mountpoint else 0
+            # Never probe a path from CLI metadata alone. Require the same
+            # record from a verified peer and a native local-driver path.
+            probe = (
+                local_by_name.get(name) == raw
+                and raw.get("Driver") == "local"
+                and os.path.isabs(mountpoint)
+                and "\0" not in mountpoint
+            )
+            instance = volume_instance_id(mountpoint) if probe else ""
+            size = dir_size(Path(mountpoint)) if instance and measure_volumes else 0
+            content = classify_volume(mountpoint) if instance else "unknown"
             volumes.append(
                 DockerVolume(
                     name=name,
@@ -431,9 +519,9 @@ class DockerClient:
                     mountpoint=mountpoint,
                     in_use_by=tuple(in_use_volumes.get(name, [])),
                     size_bytes=size,
-                    content_kind=classify_volume(mountpoint) if mountpoint else "unknown",
+                    content_kind=content,
                     anonymous=anonymous,
-                    instance_id=volume_instance_id(mountpoint) if local_daemon else "",
+                    instance_id=instance,
                 )
             )
         inv.volumes = volumes
@@ -553,9 +641,6 @@ class DockerClient:
 
     def remove_container(self, name_or_id: str) -> CommandResult:
         return self.runner.run(["docker", "rm", name_or_id], timeout=60)
-
-    def remove_volume(self, name: str) -> CommandResult:
-        return self.runner.run(["docker", "volume", "rm", name], timeout=60)
 
     def remove_network(self, name_or_id: str) -> CommandResult:
         return self.runner.run(["docker", "network", "rm", name_or_id], timeout=60)

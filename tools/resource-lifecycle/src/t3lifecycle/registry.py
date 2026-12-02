@@ -29,10 +29,10 @@ class Registry:
         # that the service cannot traverse, aborting the audit instead of
         # recording a failed registry load.
         try:
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return registry
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             return registry._invalid(f"could not read ownership registry {path}: {exc}")
         try:
             raw = json.loads(text)

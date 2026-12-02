@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -11,11 +9,10 @@ from .caches import (
     CacheScan,
     execute_cache_decision,
     plan_caches,
-    playwright_referenced_dirs,
     scan_caches,
 )
 from .config import Config
-from .docker import CommandRunner, DockerClient, dir_size
+from .docker import CommandRunner, DockerClient
 from .model import (
     Decision,
     Ownership,
@@ -33,7 +30,6 @@ from .policy import (
     plan_images,
     plan_networks,
     plan_volumes,
-    is_data_volume,
     resolve_ownership,
 )
 from .registry import Registry
@@ -45,10 +41,7 @@ from .worktrees import (
     audit_scratch,
     audit_worktrees,
     git_dirty,
-    is_linked_worktree,
-    mtime as worktree_mtime,
     plan_worktrees,
-    remove_linked_worktree,
 )
 
 SCHEMA = 1
@@ -134,12 +127,14 @@ def build_plan(
                 include_sizes=include_sizes,
             )
         )
+        plan.warnings.extend(plan.caches.warnings)
 
     inventory_summary: dict[str, Any] = {}
     if docker:
         client = DockerClient(runner)
         inventory = client.inventory(measure_volumes=include_sizes)
         plan.warnings.extend(inventory.errors)
+        plan.warnings.extend(inventory.warnings)
         plan.docker_ok = not inventory.errors
         if inventory.errors:
             # An incomplete listing can make attached volumes look unused. Disable
@@ -237,21 +232,17 @@ def run_cleanup(
         warnings=list(plan.warnings),
     )
 
-    should_execute = config.storage.auto_cleanup or mode != "automatic"
-    if not dry_run and not should_execute:
-        report.notes.append("automatic cleanup disabled by storage.auto_cleanup")
-        for decision in plan.decisions:
-            report.add(decision)
-        report.finished_at = utcnow()
-        report.storage_after = snapshot(config)
-        report.recompute_reclaimed()
-        return ExecuteResult(report, plan)
-
     # Keep the full audit visible: every decision is reported, executed or not.
     for decision in plan.decisions:
         report.add(decision)
 
-    if dry_run:
+    if mode == "automatic" and not config.storage.auto_cleanup:
+        report.notes.append("automatic cleanup disabled by storage.auto_cleanup")
+        for decision in report.decisions:
+            if decision.outcome == "planned":
+                decision.outcome = "kept"
+                decision.reason += " (not executed: automatic cleanup disabled)"
+    elif dry_run:
         for decision in report.decisions:
             if decision.outcome == "planned":
                 decision.reason += " [dry-run]"
@@ -275,7 +266,7 @@ def run_cleanup(
     report.recompute_reclaimed()
 
     report_path: Path | None = None
-    if not dry_run:
+    if not dry_run or mode == "automatic":
         # Execute-time refreshes append to plan.warnings after the report and
         # inventory copied it. Merge them before alerts/persistence so the skip
         # reason is not left without its underlying error.
@@ -353,9 +344,12 @@ def _execute_one(
     decision: Decision,
 ) -> None:
     action = decision.action or ""
+    if decision.kind in {"worktree", "volume", "scratch"}:
+        _keep(decision, f"{decision.kind} removal is report-only; no command was run")
+        return
     if decision.kind == "cache":
         if action == "remove-browser":
-            _remove_browser(config, plan, decision)
+            _keep(decision, "Playwright removal is report-only; no command was run")
         else:
             # Native cache commands measure the affected path before and after,
             # so a successful exit code does not claim the whole cache.
@@ -368,16 +362,16 @@ def _execute_one(
             decision.outcome = "kept"
             decision.reason = "T3 state could not be verified before BuildKit prune; skipping"
             return
+        registry = Registry.load(config.registry_path)
+        if registry.load_failed:
+            plan.warnings.extend(registry.warnings)
+            plan.docker_ok = False
+            _keep(decision, "ownership registry could not be verified before BuildKit prune")
+            return
         _run_command(runner, decision)
         return
     if action.startswith("cmd:"):
         _run_command(runner, decision)
-        return
-    if action == "remove-orphan-worktree":
-        _remove_worktree(config, plan, decision)
-        return
-    if action == "remove-orphan-scratch":
-        _remove_scratch(config, plan, decision)
         return
     if action.startswith("remove-") or action.startswith("stop-"):
         _execute_docker(config, runner, plan, report, decision)
@@ -397,225 +391,6 @@ def _run_command(runner: CommandRunner, decision: Decision) -> None:
     else:
         decision.outcome = "failed"
         decision.error = (result.stderr or result.stdout).strip()[:2000]
-
-
-def _path_referenced(snapshot: T3Snapshot, target: Path) -> str | None:
-    target_real = os.path.realpath(target)
-    for project in snapshot.projects.values():
-        if project.workspace_root:
-            root = os.path.realpath(project.workspace_root)
-            if (
-                root == target_real
-                or _is_inside(target_real, root)
-                or _is_inside(root, target_real)
-            ):
-                return f"project {project.id} uses this path as its workspace"
-    for thread in snapshot.threads.values():
-        if thread.worktree_path:
-            ref = os.path.realpath(thread.worktree_path)
-            if (
-                ref == target_real
-                or _is_inside(target_real, ref)
-                or _is_inside(ref, target_real)
-            ):
-                return f"thread {thread.id} still references this path"
-        for cwd in thread.session_cwds:
-            if _is_inside(target_real, os.path.realpath(cwd)):
-                return f"thread {thread.id} has a live session in this path"
-    return None
-
-
-def _is_inside(root: str, target: str) -> bool:
-    try:
-        return os.path.commonpath([root, target]) == root
-    except ValueError:
-        return False
-
-
-def _remove_worktree(config: Config, plan: Plan, decision: Decision) -> None:
-    target = Path(decision.name)
-    root = Path(config.paths.worktrees_dir)
-    if not _is_child_of(root, target):
-        decision.outcome = "failed"
-        decision.error = "refusing to delete a path outside the configured worktrees directory"
-        return
-    if not target.exists():
-        decision.outcome = "kept"
-        decision.bytes = 0
-        decision.reason += " (already absent)"
-        return
-    live = _refresh_snapshot(config, plan)
-    if live is None:
-        decision.outcome = "kept"
-        decision.reason = "T3 state could not be verified before worktree deletion; skipping"
-        return
-    reference = _path_referenced(live, target)
-    if reference:
-        decision.outcome = "kept"
-        decision.reason = f"worktree became referenced during cleanup: {reference}"
-        return
-    if not is_linked_worktree(CommandRunner(), str(target)):
-        decision.outcome = "kept"
-        decision.reason = "path is not a linked git worktree; refusing filesystem deletion"
-        return
-    dirty, reason = git_dirty(CommandRunner(), str(target))
-    if dirty:
-        decision.outcome = "kept"
-        decision.reason = f"worktree cleanliness could not be proven ({reason}); not deleting"
-        return
-    current = worktree_mtime(target)
-    if current is None:
-        decision.outcome = "kept"
-        decision.reason = "worktree modification time is unknown; refusing to remove it"
-        return
-    age_days = (utcnow() - current).total_seconds() / 86400
-    if age_days < config.retention.worktree_orphan_days:
-        decision.outcome = "kept"
-        decision.reason = (
-            f"worktree is now {age_days:.1f} days old; retention is "
-            f"{config.retention.worktree_orphan_days} days"
-        )
-        return
-    size = dir_size(target)
-    ok, output = remove_linked_worktree(CommandRunner(), str(target))
-    if not ok:
-        decision.outcome = "kept"
-        decision.reason = f"git worktree remove refused: {output or 'unknown reason'}"
-        return
-    decision.outcome = "removed"
-    decision.bytes = size
-
-
-def _remove_scratch(config: Config, plan: Plan, decision: Decision) -> None:
-    target = Path(decision.name)
-    root = Path(config.paths.scratch_dir)
-    if not _is_child_of(root, target):
-        decision.outcome = "failed"
-        decision.error = "refusing to delete a path outside the configured scratch directory"
-        return
-    if not target.exists():
-        decision.outcome = "kept"
-        decision.bytes = 0
-        decision.reason += " (already absent)"
-        return
-    live = _refresh_snapshot(config, plan)
-    if live is None:
-        decision.outcome = "kept"
-        decision.reason = "T3 state could not be verified before scratch deletion; skipping"
-        return
-    reference = _path_referenced(live, target)
-    if reference:
-        decision.outcome = "kept"
-        decision.reason = f"scratch folder became referenced during cleanup: {reference}"
-        return
-    current = worktree_mtime(target)
-    if current is None:
-        decision.outcome = "kept"
-        decision.reason = "scratch modification time is unknown; refusing to remove it"
-        return
-    age_days = (utcnow() - current).total_seconds() / 86400
-    if age_days < config.retention.scratch_orphan_days:
-        decision.outcome = "kept"
-        decision.reason = (
-            f"scratch folder is now {age_days:.1f} days old; retention is "
-            f"{config.retention.scratch_orphan_days} days"
-        )
-        return
-    size = dir_size(target)
-    # Measurement can take time; re-read T3 afterwards so a folder registered
-    # during the walk is observed before any deletion decision.
-    live = _refresh_snapshot(config, plan)
-    if live is None:
-        decision.outcome = "kept"
-        decision.reason = "T3 state could not be re-verified after measuring scratch; skipping"
-        return
-    reference = _path_referenced(live, target)
-    if reference:
-        decision.outcome = "kept"
-        decision.reason = f"scratch folder became referenced during measurement: {reference}"
-        return
-    # T3 registers paths without a lock this tool can take, so a thread can still
-    # claim the folder between this check and rmtree. Keep report-only and leave
-    # removal to an operator who can confirm the folder is still unreferenced.
-    decision.outcome = "kept"
-    decision.bytes = 0
-    decision.reason = (
-        f"scratch removal cannot be coordinated with T3 path registration; "
-        f"keeping {size} bytes and reporting it for manual removal"
-    )
-
-
-def _remove_browser(config: Config, plan: Plan, decision: Decision) -> None:
-    """Remove one unreferenced Playwright revision with live revalidation.
-
-    Planning runs before the Docker inventory; an active project may have started
-    using the revision since. Re-read state and manifests immediately before the
-    filesystem deletion, and never route the old plan straight to rmtree.
-    """
-    target = Path(decision.name)
-    root = Path(config.paths.playwright_cache)
-    if not _is_child_of(root, target):
-        decision.outcome = "failed"
-        decision.error = (
-            "refusing to delete a path outside the configured Playwright cache"
-        )
-        return
-    if target.is_symlink() or not target.is_dir():
-        decision.outcome = "kept"
-        decision.bytes = 0
-        decision.reason += " (no longer a browser directory)"
-        return
-    live = _refresh_snapshot(config, plan)
-    if live is None:
-        decision.outcome = "kept"
-        decision.reason = (
-            "T3 state could not be verified before browser removal; skipping"
-        )
-        return
-    referenced = playwright_referenced_dirs(live)
-    if not referenced:
-        decision.outcome = "kept"
-        decision.reason = (
-            "active project browser revisions could not be determined; keeping this browser"
-        )
-        return
-    if target.name in referenced or any(
-        target.name.startswith(name + "-") for name in referenced
-    ):
-        decision.outcome = "kept"
-        decision.reason = "browser revision is now referenced by an active project"
-        return
-    current = worktree_mtime(target)
-    if current is None:
-        decision.outcome = "kept"
-        decision.reason = "browser revision modification time is unknown; refusing to remove it"
-        return
-    age_days = (utcnow() - current).total_seconds() / 86400
-    if age_days < config.retention.playwright_days:
-        decision.outcome = "kept"
-        decision.reason = (
-            f"browser revision is now {age_days:.1f} days old; retention is "
-            f"{config.retention.playwright_days} days"
-        )
-        return
-    size = dir_size(target)
-    try:
-        shutil.rmtree(target)
-    except OSError as exc:
-        decision.outcome = "failed"
-        decision.error = str(exc)[:2000]
-        return
-    decision.outcome = "removed"
-    decision.bytes = size
-
-
-def _is_child_of(root: Path, target: Path) -> bool:
-    try:
-        root_real = os.path.realpath(root)
-        target_real = os.path.realpath(target)
-        return root_real != target_real and os.path.commonpath([root_real, target_real]) == root_real
-    except ValueError:
-        return False
 
 
 def _keep(decision: Decision, reason: str) -> None:
@@ -723,8 +498,6 @@ def _execute_docker(
 
     if decision.kind == "container":
         _execute_container(config, client, plan, live, decision, inventory, planned_identity)
-    elif decision.kind == "volume":
-        _execute_volume(config, client, live, decision, inventory, planned_identity)
     elif decision.kind == "network":
         _execute_network(config, client, live, decision, inventory, planned_identity)
     elif decision.kind == "image":
@@ -901,74 +674,6 @@ def _execute_container(
         return
     result = client.remove_container(container.id)
     _finish(result, decision)
-
-
-def _execute_volume(
-    config: Config,
-    client: DockerClient,
-    live: T3Snapshot,
-    decision: Decision,
-    inventory,
-    planned_identity: str,
-) -> None:
-    volume = next((v for v in inventory.volumes if v.name == decision.name), None)
-    if volume is None:
-        _keep(decision, "volume is already absent")
-        return
-    identity = resource_identity(
-        "volume",
-        volume.name,
-        docker_id=volume.instance_id,
-        created_at=volume.created_at,
-    )
-    if identity != planned_identity:
-        _keep(decision, "volume identity changed during cleanup; a new volume reused the name")
-        return
-    ownership, problem = _live_ownership(
-        config, "volume", volume.name, volume.labels, identity
-    )
-    if ownership is None:
-        _keep(decision, problem or "ownership could not be verified")
-        return
-    changed = _ownership_changed(decision, ownership)
-    if changed:
-        _keep(decision, changed)
-        return
-    if not _task_still_retired(config, live, ownership.task_id):
-        _keep(decision, "task is no longer verifiably retired")
-        return
-    dirty = _dirty_worktree_problem(live, ownership.task_id)
-    if dirty:
-        _keep(decision, dirty)
-        return
-    if volume.in_use_by:
-        _keep(decision, f"volume became attached to {', '.join(volume.in_use_by)}")
-        return
-    data_volume = is_data_volume(volume, ownership)
-    if data_volume and not config.safety.allow_data_volume_removal:
-        _keep(decision, "data volume requires safety.allow_data_volume_removal=true")
-        return
-    retention_days = (
-        config.retention.data_volume_days if data_volume else config.retention.volume_days
-    )
-    too_young = _age_too_young(
-        volume.created_at,
-        retention_seconds=retention_days * 86400,
-        now=utcnow(),
-    )
-    if too_young:
-        _keep(decision, f"volume no longer meets retention: {too_young}")
-        return
-    # `docker volume rm` takes a name only. Docker offers no conditional delete
-    # that would bind removal to the instance validated above, so a same-name
-    # replacement created in this window could be deleted instead. Fail closed
-    # and leave the volume for an operator who can confirm the instance.
-    _keep(
-        decision,
-        "Docker volume removal is name-based and cannot be bound to the validated "
-        f"volume instance; keeping {volume.name!r} for manual removal after "
-        "confirming the volume",
-    )
 
 
 def _execute_network(
