@@ -68,9 +68,9 @@ export function pullRequestLinkPanelTarget(input: {
 
 function shouldOpenPullRequestExternally(
   event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey"> &
-    Partial<Pick<MouseEvent<HTMLElement>, "button">>,
+    Partial<Pick<MouseEvent<HTMLElement>, "button" | "shiftKey" | "altKey">>,
 ): boolean {
-  return event.metaKey || event.ctrlKey || event.button === 1;
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
 }
 
 export function useOpenChangeRequestLink(
@@ -168,8 +168,6 @@ export function useOpenChangeRequestLink(
         : null;
     const identity = commitProject?.repositoryIdentity;
     const parsedCommit = sourceControlClients.parseCommitUrl(targetUrl, identity?.provider);
-    // Shift and Alt keep their browser meaning (new window, download) on commit links.
-    if (parsedCommit !== null && (event.shiftKey || event.altKey)) return false;
     // A plain commit link stays a workspace commit; one naming a file or line opens the PR's diff.
     const anchor = parsePullRequestAnchor(targetUrl);
     if (anchor !== null && anchor.kind !== "code" && openPullRequest()) {
