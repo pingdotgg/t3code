@@ -5095,6 +5095,28 @@ it.effect("a popup opens in its opener's appearance", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a popup from an agent's tab goes to the viewer who took control", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      let control = yield* Queue.take(viewer.output);
+      while (control._tag !== "control" || control.controller !== "you")
+        control = yield* Queue.take(viewer.output);
+      const events = yield* manager.subscribeEvents;
+      contexts[0]!.page.emit("popup", makeContext().page);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "opened") event = yield* PubSub.take(events);
+      expect(event.snapshot.automationOwner).toBeUndefined();
+      let pushed = yield* Queue.take(viewer.output);
+      while (pushed._tag !== "popup") pushed = yield* Queue.take(viewer.output);
+      expect(pushed).toEqual({ _tag: "popup", tabId: event.tabId });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a page's title change without navigation reaches its session", () =>
   Effect.gen(function* () {
     const native = yield* Effect.acquireRelease(
