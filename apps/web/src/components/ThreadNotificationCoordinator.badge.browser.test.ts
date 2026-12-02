@@ -287,22 +287,22 @@ it("keeps agent relay completions quiet and still alerts for input and normal co
   state.mode = "notifications-and-sound";
   app.start();
 
-  const completed = (turnId: string, completedAt: string, latestRunAgentRelay?: boolean) =>
-    shell({
-      latestTurn: { turnId, state: "completed", completedAt },
-      latestRunAgentRelay,
-    });
+  const completed = (turnId: string, completedAt: string, latestRunAgentRelay?: boolean) => ({
+    latestTurn: { turnId, state: "completed", completedAt },
+    latestRunAgentRelay,
+  });
+  const relay = completed("relay", "2026-09-13T07:00:02.000Z", true);
   const titles = () => TestNotification.sent.map(({ title }) => title);
 
-  state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z", true));
-  state.shells.set("one", completed("relay", "2026-09-13T07:00:02.000Z", true));
+  state.shells.set("one", shell(completed("turn", "2026-09-13T07:00:01.000Z", true)));
+  state.shells.set("one", shell(relay));
   expect(titles()).toEqual([]);
   expect(state.sound).not.toHaveBeenCalled();
 
-  state.shells.set("one", shell({ hasPendingUserInput: true }));
+  state.shells.set("one", shell({ ...relay, hasPendingUserInput: true }));
   expect(titles()).toEqual(["Input needed"]);
 
-  state.shells.set("one", completed("normal", "2026-09-13T07:00:03.000Z"));
+  state.shells.set("one", shell(completed("normal", "2026-09-13T07:00:03.000Z")));
   expect(titles()).toEqual(["Input needed", "Thread completed"]);
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
 });
