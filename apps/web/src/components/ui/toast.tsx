@@ -140,7 +140,7 @@ function CopyErrorButton({ text }: { text: string }) {
     },
   });
   const gt = useGT();
-  const label = isCopied ? gt("Copied error") : gt("Copy error");
+  const label = isCopied ? gt`Copied error` : gt`Copy error`;
 
   return (
     <SharedTooltipTrigger
@@ -172,8 +172,8 @@ function ToastExpandableSection({
 }) {
   const [open, setOpen] = useState(false);
   const gt = useGT();
-  const expandLabel = labels.expand ?? gt("Show details");
-  const collapseLabel = labels.collapse ?? gt("Hide details");
+  const expandLabel = labels.expand ?? gt`Show details`;
+  const collapseLabel = labels.collapse ?? gt`Hide details`;
 
   return (
     <div className="min-w-0">
@@ -235,8 +235,8 @@ function ToastDescriptionAndExpandable({
     );
   }
 
-  const expandLabel = labels.expand ?? gt("Show details");
-  const collapseLabel = labels.collapse ?? gt("Hide details");
+  const expandLabel = labels.expand ?? gt`Show details`;
+  const collapseLabel = labels.collapse ?? gt`Hide details`;
 
   const toggle = () => setOpen((v) => !v);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -595,7 +595,7 @@ function Toasts({ position }: { position: ToastPosition }) {
   return (
     <Toast.Portal data-slot="toast-portal">
       <Toast.Viewport
-        aria-label={gt("Notifications", { $context: "screen reader name of the toast area" })}
+        aria-label={gt({ context: "screen reader name of the toast area" })`Notifications`}
         className={cn(
           "fixed z-100 mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
           "data-[position*=top]:top-[calc(var(--toast-inset)+var(--toast-header-offset))]",
@@ -686,7 +686,7 @@ function Toasts({ position }: { position: ToastPosition }) {
               />
               <div className={toastDismissPositionClass}>
                 <button
-                  aria-label={gt("Dismiss notification")}
+                  aria-label={gt`Dismiss notification`}
                   className={toastDismissButtonClass}
                   data-slot="toast-close"
                   onClick={() =>
@@ -787,7 +787,7 @@ function AnchoredToasts() {
                     <>
                       <div className={toastDismissPositionClass}>
                         <button
-                          aria-label={gt("Dismiss notification")}
+                          aria-label={gt`Dismiss notification`}
                           className={toastDismissButtonClass}
                           data-slot="toast-close"
                           onClick={() =>

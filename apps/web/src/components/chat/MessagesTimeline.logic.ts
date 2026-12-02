@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { changedFileTotals } from "@t3tools/client-runtime/state/thread-repositories";
@@ -202,10 +202,13 @@ export function workEntryDisplayLabel(
     return entry.changedFiles!.length === 1
       ? path
       : resolve(
-          msg("{count, plural, one {{path} +{count} more} other {{path} +{count} more}}", {
-            path,
-            count: entry.changedFiles!.length - 1,
-          }),
+          msg`${plural(
+            { count: entry.changedFiles!.length - 1 },
+            {
+              one: part`${{ path }} +${{ count: entry.changedFiles!.length - 1 }} more`,
+              other: part`${{ path }} +${{ count: entry.changedFiles!.length - 1 }} more`,
+            },
+          )}`,
         );
   }
   if (action === "read" && !entry.viewedImagePath) {
@@ -271,14 +274,14 @@ export function liveWorkEntryLabel(
     }
     return resolve(
       status === "inProgress"
-        ? msg("Running {program}", { program })
+        ? msg`Running ${{ program }}`
         : status === "failed"
-          ? msg("Failed {program}", { program })
+          ? msg`Failed ${{ program }}`
           : status === "declined"
-            ? msg("Declined {program}", { program })
+            ? msg`Declined ${{ program }}`
             : status === "stopped"
-              ? msg("Stopped {program}", { program })
-              : msg("Ran {program}", { program }),
+              ? msg`Stopped ${{ program }}`
+              : msg`Ran ${{ program }}`,
     );
   }
   return (
@@ -1550,20 +1553,18 @@ function turnFoldLabel(
   switch (ending) {
     case "stopped":
       return duration
-        ? resolve(msg("Stopped at {duration}", { duration }))
-        : resolve(msg("Stopped", { $context: "how a turn ended" }));
+        ? resolve(msg`Stopped at ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended" })`Stopped`);
     case "failed":
       return duration
-        ? resolve(msg("Failed after {duration}", { duration }))
-        : resolve(msg("Failed", { $context: "how a turn ended" }));
+        ? resolve(msg`Failed after ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended" })`Failed`);
     case "limited":
       return duration
-        ? resolve(msg("Limited at {duration}", { duration }))
-        : resolve(msg("Limited", { $context: "how a turn ended, usage limit reached" }));
+        ? resolve(msg`Limited at ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended, usage limit reached" })`Limited`);
     case "worked":
-      return duration
-        ? resolve(msg("Worked for {duration}", { duration }))
-        : resolve(msg("Worked"));
+      return duration ? resolve(msg`Worked for ${{ duration }}`) : resolve(msg("Worked"));
   }
 }
 
@@ -2168,7 +2169,7 @@ export function deriveMessagesTimelineRows(
     const reason = compactionRuns.get(runId);
     if (reason !== undefined) return resolve(IDLE_COMPACTION_TITLES[reason]);
     const age = resumeCompactionAgeByEntryId.get(entryId);
-    return age ? resolve(msg("Context compacted after {age} idle", { age })) : undefined;
+    return age ? resolve(msg`Context compacted after ${{ age }} idle`) : undefined;
   };
   const activeCompactionEntry = timelineEntries.find(
     (entry): entry is Extract<TimelineEntry, { kind: "work" }> =>
@@ -3913,9 +3914,7 @@ export function pendingApprovalSlotLabel(
         .filter((word) => word.length > 0 && !/^[A-Z_][A-Z0-9_]*=/u.test(word))
         .slice(0, 2)
         .join(" ");
-      return words
-        ? resolve(msg("Approve {command}", { command: words }))
-        : resolve(msg("Approve command"));
+      return words ? resolve(msg`Approve ${{ command: words }}`) : resolve(msg("Approve command"));
     }
     case "file-read":
       return resolve(msg("Approve file read"));
@@ -3923,7 +3922,7 @@ export function pendingApprovalSlotLabel(
       return resolve(msg("Approve file change"));
     case "mcp-elicitation":
       return approval.appName
-        ? resolve(msg("Approve {app}", { app: approval.appName }))
+        ? resolve(msg`Approve ${{ app: approval.appName }}`)
         : resolve(msg("Approve app access"));
     default:
       return resolve(msg("Approve permission"));

@@ -32,7 +32,8 @@ export function ComposerApprovalPanel({
   const [alwaysAllow, setAlwaysAllow] = useState(false);
   const canRespond =
     expanded && !disabled && !isResponding && approval.responseCapability === "live";
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const options: ReadonlyArray<{ readonly decision: ProviderApprovalDecision }> =
+    approval.options ?? DEFAULT_APPROVAL_OPTIONS;
   const primary = resolveApprovalPrimaryDecision(options, alwaysAllow);
   const decline = options.find((option) => option.decision === "decline");
   const respondFromShortcut = useEffectEvent((key: string) => {
@@ -69,10 +70,10 @@ export function ComposerApprovalPanel({
   }, [canRespond, primary, decline, backgroundThread]);
   const title =
     approval.requestKind === "command"
-      ? gt("Command approval")
+      ? gt`Command approval`
       : approval.requestKind === "file-change"
-        ? gt("File change approval")
-        : gt("Permission approval");
+        ? gt`File change approval`
+        : gt`Permission approval`;
   return (
     <Collapsible
       open={expanded}
@@ -90,7 +91,7 @@ export function ComposerApprovalPanel({
             <ComposerBanner.ToggleIcon expanded={expanded} />
             <ComposerBanner.Dismiss
               render={<span role="button" tabIndex={0} />}
-              aria-label={gt("Cancel approval")}
+              aria-label={gt`Cancel approval`}
               disabled={disabled || isResponding}
               onClick={(event) => {
                 event.preventDefault();

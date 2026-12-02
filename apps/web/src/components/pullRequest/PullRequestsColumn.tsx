@@ -67,7 +67,7 @@ function ExpandableSearch({
     <Button
       size="icon-sm"
       variant="ghost"
-      aria-label={gt("Search pull requests")}
+      aria-label={gt`Search pull requests`}
       onClick={() => onOpenChange(true)}
     >
       <SearchIcon className="size-4" />
@@ -125,7 +125,7 @@ export function PullRequestsColumn({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const contentArea = workspaceAreaProps("pull-requests", 1, gt("Pull requests"));
+  const contentArea = workspaceAreaProps("pull-requests", 1, gt`Pull requests`);
   const [searchOpen, setSearchOpen] = useState(false);
   const topbarSearchRef = useRef<HTMLDivElement | null>(null);
   // shortcut would otherwise do nothing. It unfolds the header search and selects the query
@@ -165,7 +165,7 @@ export function PullRequestsColumn({
         className="relative bg-background"
       >
         {titlebarControls}
-        <WorkspaceBreadcrumb ariaLabel={gt("Pull request scope")} className="overflow-hidden">
+        <WorkspaceBreadcrumb ariaLabel={gt`Pull request scope`} className="overflow-hidden">
           {/* An expanded search owns the scarce horizontal space in a narrow column. The page
               title stays available to readers either way. */}
           <WorkspaceBreadcrumbItem
@@ -184,7 +184,7 @@ export function PullRequestsColumn({
           </WorkspaceBreadcrumbSeparator>
           <WorkspaceBreadcrumbItem className="shrink">
             <PullRequestCompactFilterMenu
-              label={gt("Filter by provider")}
+              label={gt`Filter by provider`}
               value={host ?? ""}
               options={hostMenuOptions}
               onChange={(next) => onHost(next === "" ? undefined : next)}
@@ -194,7 +194,7 @@ export function PullRequestsColumn({
         <div className="min-w-0 flex-1" />
         <div ref={topbarSearchRef} className="flex shrink items-center gap-0.5">
           <PullRequestCompactFilterMenu
-            label={gt("Filter by state")}
+            label={gt`Filter by state`}
             value={state}
             options={resolveFilterOptions(STATE_TABS, resolve)}
             onChange={onState}
@@ -238,7 +238,7 @@ function PullRequestRefreshControl({
     <Button
       size={compact ? "icon-sm" : "icon"}
       variant="ghost-muted"
-      aria-label={gt("Refresh pull requests")}
+      aria-label={gt`Refresh pull requests`}
       onClick={onRefresh}
       disabled={refreshing}
     >

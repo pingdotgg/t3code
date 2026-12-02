@@ -59,7 +59,7 @@ function CheckAgainButton({
   return (
     <Button size="sm" variant="secondary" disabled={refreshing} onClick={onRefresh}>
       <RefreshIcon size="sm" refreshing={refreshing} />
-      {refreshing ? gt("Checking...") : gt("Check again")}
+      {refreshing ? gt`Checking...` : gt`Check again`}
     </Button>
   );
 }
@@ -130,13 +130,10 @@ export function PullRequestListEmptyState({
     return (
       <PullRequestListNotice
         icon={signIn.Icon}
-        title={gt("Sign in to {host}", { host: signIn.hostLabel })}
+        title={gt`Sign in to ${{ host: signIn.hostLabel }}`}
         description={
           signIn.detail ??
-          gt("Sign in to {host} on this server to see {changeRequests}.", {
-            host: signIn.hostLabel,
-            changeRequests: signIn.changeRequestPlural,
-          })
+          gt`Sign in to ${{ host: signIn.hostLabel }} on this server to see ${{ changeRequests: signIn.changeRequestPlural }}.`
         }
       >
         <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />
@@ -148,7 +145,7 @@ export function PullRequestListEmptyState({
     return (
       <PullRequestListGhost
         rows={5}
-        caption={gt("Searching every host for “{query}”", { query: shownQuery })}
+        caption={gt`Searching every host for “${{ query: shownQuery }}”`}
       />
     );
   }
@@ -190,7 +187,7 @@ export function PullRequestListEmptyState({
         {/* The filters were only applied to the pages read so far. */}
         {canLoadMore ? (
           <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? gt("Loading...") : gt("Load more pull requests")}
+            {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
           </Button>
         ) : null}
       </PullRequestListNotice>
@@ -205,7 +202,7 @@ export function PullRequestListEmptyState({
     >
       {canLoadMore ? (
         <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
-          {loadingMore ? gt("Loading...") : gt("Load more pull requests")}
+          {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
         </Button>
       ) : null}
       <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />

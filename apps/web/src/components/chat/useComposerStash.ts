@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -495,48 +495,35 @@ export function useComposerStash(input: {
     if (entry.droppedImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} exceeded the stash size limit when this prompt was saved.", {
-            names: entry.droppedImageNames.join(", "),
-          }),
+          msg`${{ names: entry.droppedImageNames.join(", ") }} exceeded the stash size limit when this prompt was saved.`,
         ),
       );
     }
     if (entry.unreadableImageNames && entry.unreadableImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be read when this prompt was saved.", {
-            names: entry.unreadableImageNames.join(", "),
-          }),
+          msg`${{ names: entry.unreadableImageNames.join(", ") }} could not be read when this prompt was saved.`,
         ),
       );
     }
     if (unrestoredImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be restored: the composer is at its {limit}-attachment limit.", {
-            names: unrestoredImageNames.join(", "),
-            limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`${{ names: unrestoredImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
         ),
       );
     }
     if (unrestoredFileNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be restored: the composer is at its {limit}-attachment limit.", {
-            names: unrestoredFileNames.join(", "),
-            limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`${{ names: unrestoredFileNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
         ),
       );
     }
     if (expiredFileNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg(
-            "{names}: stashed files are kept for 24 hours and this upload expired. Attach the file again.",
-            { names: expiredFileNames.join(", ") },
-          ),
+          msg`${{ names: expiredFileNames.join(", ") }}: stashed files are kept for 24 hours and this upload expired. Attach the file again.`,
         ),
       );
     }
@@ -714,10 +701,7 @@ export function useComposerStash(input: {
           type: "warning",
           title: m(msg("Stash is full")),
           description: m(
-            msg(
-              "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.",
-              { max: MAX_STASH_ENTRIES },
-            ),
+            msg`The stash holds ${{ max: MAX_STASH_ENTRIES }} prompts. Restore or delete one to make room; the composer was left as-is.`,
           ),
           data: { hideCopyButton: true },
         });
@@ -838,10 +822,13 @@ export function useComposerStash(input: {
           type: "warning",
           title: m(msg("Stashed images did not attach")),
           description: m(
-            msg(
-              "{count, plural, one {That prompt was restored or deleted before {count} image finished saving. Re-attach it if you still need it.} other {That prompt was restored or deleted before {count} images finished saving. Re-attach them if you still need them.}}",
+            msg`${plural(
               { count: kept.length },
-            ),
+              {
+                one: part`That prompt was restored or deleted before ${{ count: kept.length }} image finished saving. Re-attach it if you still need it.`,
+                other: part`That prompt was restored or deleted before ${{ count: kept.length }} images finished saving. Re-attach them if you still need them.`,
+              },
+            )}`,
           ),
           data: { hideCopyButton: true },
         });

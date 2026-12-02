@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, select } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
@@ -54,18 +54,26 @@ function BackButton({
           {...(focusable ? {} : { tabIndex: -1 })}
           onClick={onBack}
           className="-ms-1.25"
-          aria-label={gt(
-            "Back to this thread's {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+          aria-label={gt`Back to this thread's ${select(
             { term },
-          )}
+            {
+              mr: "merge requests",
+              cr: "change requests",
+              other: "pull requests",
+            },
+          )}`}
         >
           <ArrowLeftIcon aria-hidden className="size-3.5" />
         </Button>
       }
-      label={gt(
-        "Back to {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+      label={gt`Back to ${select(
         { term },
-      )}
+        {
+          mr: "merge requests",
+          cr: "change requests",
+          other: "pull requests",
+        },
+      )}`}
     />
   );
 }
@@ -97,15 +105,18 @@ function NumberLink({
               if (event.button === 1) void openLink(detail.url, { event }).catch(console.error);
             }}
             onContextMenu={(event) => openNumberContextMenu(event, detail)}
-            aria-label={gt(
-              "Open {term, select, mr {merge request} cr {change request} other {pull request}} #{number} on host",
+            aria-label={gt`Open ${select(
               {
                 term: changeRequestTermKind(
                   sourceControlClients.get(detail.provider).changeRequest,
                 ),
-                number: detail.number,
               },
-            )}
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} #${{ number: detail.number }} on host`}
           >
             #{detail.number}
             <ExternalLinkIcon aria-hidden className="size-[13px]" />
@@ -168,7 +179,7 @@ export function PullRequestDetailCrumbs({
             }
             label={
               repositoryUrl
-                ? gt("Open {repository} repository", { repository: detail.repository })
+                ? gt`Open ${{ repository: detail.repository }} repository`
                 : detail.repository
             }
           />

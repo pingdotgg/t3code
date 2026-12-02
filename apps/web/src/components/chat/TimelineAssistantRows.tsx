@@ -40,7 +40,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
-      ? gt("(empty response)")
+      ? gt`(empty response)`
       : text;
   const textRef = useCarriedTextFade(row.message.id);
 
@@ -169,7 +169,7 @@ function AssistantForkButton({
               () => setBusy(false),
             );
           }}
-          aria-label={gt("Fork from this response")}
+          aria-label={gt`Fork from this response`}
         />
       }
       label={
@@ -292,7 +292,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
           size="xs"
           variant="ghost-muted"
           onClick={reply}
-          aria-label={gt("Reply to this response")}
+          aria-label={gt`Reply to this response`}
         />
       }
       label={

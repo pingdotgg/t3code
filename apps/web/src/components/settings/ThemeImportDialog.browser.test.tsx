@@ -1,5 +1,4 @@
 import type { ClientSettings } from "@t3tools/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -10,8 +9,6 @@ import {
   updateClientSettings,
 } from "../../hooks/useSettings";
 import { I18nProvider } from "../../i18n/I18nProvider";
-import { initializeI18n } from "../../i18n/initializeI18n";
-import { setActiveLocale } from "../../i18n/messages";
 import { startI18n, whenLocaleReady } from "../../i18n/runtime";
 import { ensureLocalApi } from "../../localApi";
 import {
@@ -143,6 +140,7 @@ describe("ThemeImportDialog", () => {
             onImportedMany={() => {}}
           />
         </I18nProvider>,
+        { locale: false },
       );
       await userEvent.fill(page.getByRole("searchbox"), "night");
       await hoverPublisher();
@@ -154,8 +152,6 @@ describe("ThemeImportDialog", () => {
     } finally {
       await setLanguage("en");
       __resetClientSettingsPersistenceForTests();
-      // Restore the GT fallback locale for tests that render without an I18nProvider.
-      initializeI18n(() => {});
     }
   });
 
@@ -414,25 +410,14 @@ it("sizes an oversized theme file just under 1 MB as 1.00 MB", async () => {
 
 it("names an oversized file in a batch import in the UI language", async () => {
   using _themes = isolateThemes();
-  const translations = await getTranslationsSnapshot("de");
-  // Mirrors the runtime: `m()` reads the active locale once its catalog is loaded.
-  setActiveLocale("de");
-  using _locale = {
-    [Symbol.dispose]() {
-      setActiveLocale("en");
-      // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n(() => {});
-    },
-  };
   await using _screen = await render(
-    <GTProvider locale="de" translations={translations}>
-      <ThemeImportDialog
-        open
-        onOpenChange={() => {}}
-        onImported={() => true}
-        onImportedMany={() => {}}
-      />
-    </GTProvider>,
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+    { locale: "de" },
   );
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   await userEvent.upload(input, [
@@ -448,33 +433,29 @@ it("names an oversized file in a batch import in the UI language", async () => {
 });
 
 it("names a duplicated theme in the UI language", async () => {
-  const translations = await getTranslationsSnapshot("de");
   using _locale = {
     [Symbol.dispose]() {
       useThemeEditorStore.getState().closeThemeEditor();
-      // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n(() => {});
     },
   };
   await using _screen = await render(
-    <GTProvider locale="de" translations={translations}>
-      <SharedTooltipProvider>
-        <ThemeLibrary
-          appearanceMode="dark"
-          customThemes={[]}
-          initialAppearance="dark"
-          isImportOpen={false}
-          onImportOpenChange={() => {}}
-          refreshTheme={() => {}}
-          appearanceChoice="dark"
-          setAppearanceChoice={() => true}
-          setTheme={() => true}
-          setThemeHalf={() => true}
-          theme="dark"
-          themeHalves={null}
-        />
-      </SharedTooltipProvider>
-    </GTProvider>,
+    <SharedTooltipProvider>
+      <ThemeLibrary
+        appearanceMode="dark"
+        customThemes={[]}
+        initialAppearance="dark"
+        isImportOpen={false}
+        onImportOpenChange={() => {}}
+        refreshTheme={() => {}}
+        appearanceChoice="dark"
+        setAppearanceChoice={() => true}
+        setTheme={() => true}
+        setThemeHalf={() => true}
+        theme="dark"
+        themeHalves={null}
+      />
+    </SharedTooltipProvider>,
+    { locale: "de" },
   );
 
   await page.getByRole("button", { name: "T3 Code duplizieren" }).click();

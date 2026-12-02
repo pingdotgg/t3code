@@ -7,7 +7,7 @@ import type {
   PullRequestReviewVerdict,
 } from "@t3tools/contracts";
 import { MessageSquareIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part, select } from "gt-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../ui/button";
@@ -95,7 +95,7 @@ export function PullRequestComposer({
   const close = (
     <PopoverClose
       render={<Button size="icon-xs" variant="ghost" />}
-      aria-label={gt("Close composer")}
+      aria-label={gt`Close composer`}
     >
       <XIcon className="size-3.5" />
     </PopoverClose>
@@ -103,7 +103,7 @@ export function PullRequestComposer({
   const modePicker =
     modes.length > 1 ? (
       <ToggleGroup
-        aria-label={gt("Composer mode")}
+        aria-label={gt`Composer mode`}
         variant="segmented"
         value={[mode]}
         onValueChange={(next) => {
@@ -114,10 +114,10 @@ export function PullRequestComposer({
         {modes.map((value) => (
           <Toggle key={value} value={value}>
             {value === "comment"
-              ? gt("Comment", { $context: "review verdict" })
+              ? gt({ context: "review verdict" })`Comment`
               : value === "approve"
-                ? gt("Approve", { $context: "review verdict" })
-                : gt("Request changes")}
+                ? gt({ context: "review verdict" })`Approve`
+                : gt`Request changes`}
           </Toggle>
         ))}
       </ToggleGroup>
@@ -136,19 +136,44 @@ export function PullRequestComposer({
         render={<Button size="icon" variant="floating" />}
         aria-label={
           pendingComments.length > 0
-            ? gt(
-                "{count, plural, one {Review {term, select, mr {merge request} cr {change request} other {pull request}}, {count} comment pending} other {Review {term, select, mr {merge request} cr {change request} other {pull request}}, {count} comments pending}}",
-                { count: pendingComments.length, term },
-              )
+            ? gt`${plural(
+                { count: pendingComments.length },
+                {
+                  one: part`Review ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}, ${{ count: pendingComments.length }} comment pending`,
+                  other: part`Review ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}, ${{ count: pendingComments.length }} comments pending`,
+                },
+              )}`
             : reviewStarted || !canComment
-              ? gt(
-                  "Review {term, select, mr {merge request} cr {change request} other {pull request}}",
+              ? gt`Review ${select(
                   { term },
-                )
-              : gt(
-                  "Comment on {term, select, mr {merge request} cr {change request} other {pull request}}",
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`
+              : gt`Comment on ${select(
                   { term },
-                )
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`
         }
       >
         <MessageSquareIcon className="size-4" />
@@ -168,10 +193,14 @@ export function PullRequestComposer({
         sideOffset={8}
         width="lg"
         initialFocus={sendsReview ? reviewRef : commentRef}
-        aria-label={gt(
-          "{term, select, mr {Merge request} cr {Change request} other {Pull request}} composer",
+        aria-label={gt`${select(
           { term },
-        )}
+          {
+            mr: "Merge request",
+            cr: "Change request",
+            other: "Pull request",
+          },
+        )} composer`}
       >
         {/* With line comments waiting, the review header takes the title row and the verdicts
             sit under it; otherwise the verdicts, or the plain title, share the row with close. */}
@@ -183,10 +212,13 @@ export function PullRequestComposer({
                 <T>Your review</T>
               </PopoverTitle>
               <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground">
-                {gt(
-                  "{count, plural, one {{count} pending comment} other {{count} pending comments}}",
+                {gt`${plural(
                   { count: pendingComments.length },
-                )}
+                  {
+                    one: part`${{ count: pendingComments.length }} pending comment`,
+                    other: part`${{ count: pendingComments.length }} pending comments`,
+                  },
+                )}`}
               </span>
               {close}
             </div>
@@ -197,14 +229,22 @@ export function PullRequestComposer({
             {modePicker ?? (
               <PopoverTitle>
                 {sendsReview
-                  ? gt(
-                      "Review {term, select, mr {merge request} cr {change request} other {pull request}}",
+                  ? gt`Review ${select(
                       { term },
-                    )
-                  : gt(
-                      "Comment on {term, select, mr {merge request} cr {change request} other {pull request}}",
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}`
+                  : gt`Comment on ${select(
                       { term },
-                    )}
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}`}
               </PopoverTitle>
             )}
             {close}
