@@ -66,6 +66,7 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   buildFileDiffEntries,
+  fnv1a32,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
@@ -438,15 +439,17 @@ export default function DiffPanel({
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   // Git scopes name files from the selected repository's root, so comments are kept per repository.
+  // The path is hashed to fit the message context's section ID limit; unqualified IDs from older
+  // drafts match no repository and stay in the composer only.
+  const gitRepositoryKey =
+    gitRepository === null ? "folder" : fnv1a32(gitRepository.repositoryPath).toString(36);
   const gitSectionId =
     selectedCommitSha !== null ? `commit:${selectedCommitSha}` : selectedGitScope;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
     : selectedTurn
       ? `turn:${selectedTurn.runId}`
-      : gitRepository === null
-        ? gitSectionId
-        : `${gitSectionId}:${gitRepository.repositoryPath}`;
+      : `${gitSectionId}@${gitRepositoryKey}`;
   const collapseScopeKey = panelThreadRef
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}:${reviewSectionId}`
     : null;
