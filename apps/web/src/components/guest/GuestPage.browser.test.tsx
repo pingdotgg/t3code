@@ -282,6 +282,31 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
   });
 
+  it("attaches a file copied in a file manager, whose clipboard text only names it", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _fetch = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+
+    const textarea = screen.getByRole("textbox").element();
+    const data = new DataTransfer();
+    data.items.add(new File(["%PDF"], "report.pdf", { type: "application/pdf" }));
+    data.setData("text/plain", "report.pdf");
+    const paste = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    textarea.dispatchEvent(paste);
+
+    expect(paste.defaultPrevented).toBe(true);
+    await expect.element(screen.getByText("report.pdf")).toBeVisible();
+  });
+
   it("does not send when Shift is released while Enter is held, but a fresh Enter does", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using fetchSpy = vi
