@@ -1,9 +1,10 @@
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 
-// A Brahmic virama or Khmer coeng joins the next consonant of its own script into one conjunct (क्ष, ক্ষ, ខ្ម, က္က, ᬓ᭄ᬱ).
+// A Brahmic virama or Khmer coeng joins the next consonant of its own script into one conjunct (क्ष, ক্ষ, ខ្ម, က္က, ᬓ᭄ᬱ, ꦏ꧀ꦱ).
 // Malayalam virama + ZWJ spells a legacy chillu (ര്\u200D = ർ), not a conjunct, so it takes no optional ZWJ.
-const STACKED_CONJUNCT = "\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]";
+const STACKED_CONJUNCT =
+  "\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]";
 const CONJUNCT = `\u094D\u200D?[\u0915-\u0939\u0958-\u095F\u0978-\u097F]|\u09CD\u200D?[\u0995-\u09B9\u09DC-\u09DF\u09F0\u09F1]|\u0A4D\u200D?[\u0A15-\u0A39\u0A59-\u0A5E]|\u0ACD\u200D?[\u0A95-\u0AB9\u0AF9]|\u0B4D\u200D?[\u0B15-\u0B39\u0B5C-\u0B5F\u0B71]|\u0C4D\u200D?[\u0C15-\u0C39\u0C58-\u0C5A\u0C5D]|\u0CCD\u200D?[\u0C95-\u0CB9\u0CDD\u0CDE]|\u0D4D[\u0D15-\u0D3A]|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
 const LONE_STACK = new RegExp(`\u17D2|${STACKED_CONJUNCT}`, "u");
 const GLYPH = new RegExp(`\\P{M}(?:${CONJUNCT}|\\p{M})*`, "gu");

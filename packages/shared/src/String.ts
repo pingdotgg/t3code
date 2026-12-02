@@ -1,4 +1,5 @@
-const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
+// Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
+const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const EMOJI_EXTENDER = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 const ZWJ = "\u200d";
