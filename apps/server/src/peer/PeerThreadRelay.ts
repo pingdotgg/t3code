@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Sse from "effect/encoding/Sse";
 import * as HttpClient from "effect/http/HttpClient";
@@ -38,7 +39,8 @@ const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
  * environment already holds. The stream is the linked environment's own thread subscription,
- * passed on item by item; nothing is held here once the client stops listening.
+ * passed on item by item. What it relays is kept here until the link goes, so a thread still
+ * opens while its machine is stopped or deleted; the copy is replaced by each new snapshot.
  */
 export class PeerThreadRelay extends Context.Service<
   PeerThreadRelay,
@@ -59,6 +61,9 @@ export class PeerThreadRelay extends Context.Service<
 >()("t3/peer/PeerThreadRelay") {}
 
 const decodeStreamItem = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+);
+const encodeStreamItem = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
 const decodeHistoryPage = Schema.decodeUnknownEffect(
@@ -122,6 +127,68 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const sql = yield* SqlClient.SqlClient;
+
+  /** Keeps a relayed item in this environment's copy of the thread. */
+  const keep = Effect.fn("PeerThreadRelay.keep")(
+    function* (input: PeerLinkThreadInput, item: OrchestrationV2ThreadStreamItem) {
+      if (item.kind !== "snapshot" && item.kind !== "event") return;
+      const json = yield* encodeStreamItem(item);
+      if (item.kind === "event") {
+        yield* sql`
+          INSERT OR IGNORE INTO peer_linked_thread_events
+            (environment_id, thread_id, sequence, item_json)
+          SELECT environment_id, thread_id, ${item.sequence}, ${json}
+          FROM peer_linked_thread_snapshots
+          WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+            AND snapshot_sequence < ${item.sequence}
+        `;
+        return;
+      }
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM peer_linked_thread_events
+            WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+          `;
+          yield* sql`
+            INSERT INTO peer_linked_thread_snapshots
+              (environment_id, thread_id, snapshot_sequence, item_json)
+            VALUES (${input.environmentId}, ${input.threadId}, ${item.snapshotSequence}, ${json})
+            ON CONFLICT (environment_id, thread_id) DO UPDATE SET
+              snapshot_sequence = excluded.snapshot_sequence,
+              item_json = excluded.item_json
+          `;
+        }),
+      );
+    },
+    // A copy that cannot be written leaves the live read as it was.
+    Effect.catchCause((cause) => Effect.logWarning("Could not keep a linked thread", cause)),
+  );
+
+  /** This environment's copy of the thread: its last snapshot, then the items relayed since. */
+  const kept = (input: PeerLinkThreadInput) =>
+    Stream.unwrap(
+      sql<{ readonly item_json: string }>`
+        SELECT item_json FROM (
+          SELECT item_json, -1 AS sequence FROM peer_linked_thread_snapshots
+          WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+          UNION ALL
+          SELECT item_json, sequence FROM peer_linked_thread_events
+          WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+        ) ORDER BY sequence
+      `.pipe(
+        Effect.map((rows) =>
+          Stream.fromIterable(rows).pipe(
+            Stream.filterMap((row) => {
+              const item = decodeStreamItem(row.item_json);
+              return Option.isSome(item) ? Result.succeed(item.value) : Result.failVoid;
+            }),
+          ),
+        ),
+        Effect.orElseSucceed(() => Stream.empty),
+      ),
+    );
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -227,7 +294,7 @@ const make = Effect.gen(function* () {
       Effect.scoped,
     );
 
-  const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
+  const relay = (input: PeerLinkThreadInput) =>
     Stream.unwrap(
       open(input, PEER_LINK_THREAD_STREAM_ROUTE, {}).pipe(
         Effect.map(({ label, response }) =>
@@ -254,7 +321,24 @@ const make = Effect.gen(function* () {
           ),
         ),
       ),
-    ).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
+    );
+
+  const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
+    Stream.suspend(() => {
+      let relayed = false;
+      return relay(input).pipe(
+        Stream.tap((item) => {
+          relayed = true;
+          return keep(input, item);
+        }),
+        // A machine that does not answer shows the copy kept here, then is asked again.
+        Stream.catch((error) =>
+          error.reason === "unreachable" && !relayed
+            ? kept(input).pipe(Stream.concat(Stream.fail(error)))
+            : Stream.fail(error),
+        ),
+      );
+    }).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
 
   return PeerThreadRelay.of({
     subscribe,

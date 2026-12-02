@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -104,6 +105,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.build,
   );
   return {
+    sql: Context.get(linking, SqlClient.SqlClient),
     links: Context.get(linking, PeerLinks.PeerLinks),
     settings: Context.get(linking, ServerSettings.ServerSettingsService),
     relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
@@ -149,6 +151,46 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
         nextCursor: "cursor-1",
       });
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("shows the thread it last relayed while the linked environment is gone", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox;
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b);
+
+      const live = yield* a.relay
+        .subscribe(input)
+        .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
+      yield* Queue.offer(b.live, archived(8));
+      expect((yield* Fiber.join(live)).map((item) => item.kind)).toEqual(["snapshot", "event"]);
+
+      // The machine is stopped or deleted: it no longer answers.
+      yield* Ref.set(b.asleep, true);
+      const shown = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const reading = yield* a.relay.subscribe(input).pipe(
+        Stream.runForEach((item) => Queue.offer(shown, item)),
+        Effect.flip,
+        Effect.forkScoped,
+      );
+      yield* Queue.take(b.unanswered);
+      yield* TestClock.adjust(Duration.seconds(10));
+      const ended = yield* Fiber.join(reading);
+      expect(yield* Queue.takeAll(shown)).toMatchObject([
+        { kind: "snapshot", projection: { thread: { id: boxThread, title: "On the box" } } },
+        { kind: "event", sequence: 8, event: { type: "thread.archived" } },
+      ]);
+      // The client still hears that the machine is away, and asks it again later.
+      expect(ended).toMatchObject({ reason: "unreachable", label: "Box" });
+
+      // The copy goes with the link.
+      yield* Ref.set(b.asleep, false);
+      yield* a.links.unlink(box.environmentId);
+      expect(yield* a.sql`SELECT * FROM peer_linked_thread_snapshots`).toEqual([]);
+      expect(yield* a.sql`SELECT * FROM peer_linked_thread_events`).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
