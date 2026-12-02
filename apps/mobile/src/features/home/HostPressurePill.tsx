@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   canHideHostPressureUntilClear,
@@ -6,6 +7,9 @@ import {
   hideHostPressure,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -30,6 +34,7 @@ import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
+import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
@@ -45,6 +50,7 @@ type Strained = {
   /** Severe kinds this device has not hidden, most actionable first. */
   readonly kinds: ReadonlyArray<HostPressureKind>;
   readonly canForceStop: boolean;
+  readonly offersLinks: boolean;
 };
 
 /**
@@ -81,6 +87,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
                   pressure,
                   kinds,
                   canForceStop: config.environment.capabilities.threadForceStop === true,
+                  offersLinks: offersLinkedEnvironments(config),
                 },
               ]
             : [];
@@ -311,6 +318,7 @@ function AgentRows(props: { readonly entry: Strained; readonly onOpenThread: Ope
       agent={agent}
       rankedBy={rankedBy}
       canForceStop={props.entry.canForceStop}
+      offersLinks={props.entry.offersLinks}
       onOpenThread={props.onOpenThread}
     />
   ));
@@ -321,9 +329,11 @@ function HostPressureAgentRow(props: {
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
   readonly canForceStop: boolean;
+  readonly offersLinks: boolean;
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const threadId = props.agent.threadId;
   const thread = useQuietThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
@@ -335,6 +345,12 @@ function HostPressureAgentRow(props: {
     reportFailure: false,
   });
   const [stopping, setStopping] = useState(false);
+  const canMove =
+    useAtomValue(threadHandoffEnvironment.start.permissionAtom(props.environmentId)) &&
+    props.offersLinks &&
+    thread !== null &&
+    threadCanStartHandoff(thread.handoff) &&
+    threadRuntimeCanArchive(thread.runtime);
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
@@ -369,6 +385,21 @@ function HostPressureAgentRow(props: {
       <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
         {usage}
       </AppText>
+      {threadId !== null && canMove ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Move ${{ name }} to another machine`}
+          hitSlop={8}
+          onPress={() =>
+            navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId })
+          }
+          className="active:opacity-70"
+        >
+          <AppText textRole="footnote" className="font-t3-medium text-foreground">
+            {gt`Move`}
+          </AppText>
+        </Pressable>
+      ) : null}
       {threadId !== null && props.canForceStop && permitted ? (
         <Pressable
           accessibilityRole="button"

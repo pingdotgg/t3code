@@ -1,4 +1,14 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  HostPressure,
+  HostResourcesSnapshot,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import type { EnvironmentThreadShell } from "./state/models.ts";
+
+// The run states ThreadHandoff.start refuses to move.
+const BUSY = new Set(["running", "starting", "waiting", "queued", "preparing"]);
 
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(
@@ -38,3 +48,28 @@ export function chooseLoadBalancedEnvironment(
   }
   return selected;
 }
+
+/** The heaviest thread that can move now, while memory or CPU is severe. */
+export function autoMoveCandidate(
+  pressure: HostPressure | undefined,
+  shellOf: (threadId: ThreadId) => Pick<EnvironmentThreadShell, "handoff" | "runtime"> | null,
+): ThreadId | null {
+  if (pressure?.memory !== "severe" && pressure?.cpu !== "severe") return null;
+  for (const { threadId } of pressure.heaviestAgents) {
+    if (threadId !== null && canAutoMove(shellOf(threadId))) return threadId;
+  }
+  return null;
+}
+
+/** Idle with no move of its own; a failed move waits for the user, so a reload does not retry it. */
+export const canAutoMove = (shell: Pick<EnvironmentThreadShell, "handoff" | "runtime"> | null) =>
+  shell !== null && shell.handoff == null && !BUSY.has(shell.runtime?.status ?? "idle");
+
+/**
+ * The server stamps each severe kind with when it began. An overload is handled once any of
+ * its stamps has been, so one kind recovering or joining does not start another move.
+ */
+export const overloadStamps = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
+  (["memory", "cpu"] as const).flatMap((kind) =>
+    severeSince?.[kind] === undefined ? [] : [`${environmentId}:${kind}:${severeSince[kind]}`],
+  );

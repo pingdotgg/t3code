@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -25,6 +27,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
+import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
@@ -278,6 +281,11 @@ function HostPressureAgentRow(props: {
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
   const thread = useThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
+  const canMove =
+    useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
+    thread !== null &&
+    threadCanStartHandoff(thread.handoff) &&
+    threadRuntimeCanArchive(thread.runtime);
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
@@ -302,6 +310,11 @@ function HostPressureAgentRow(props: {
       <span className="shrink-0 text-muted-foreground tabular-nums">
         {hostPressureAgentUsage(gt, props.agent, props.rankedBy)}
       </span>
+      {threadRef !== null && canMove ? (
+        <InlineButton tone="muted" onClick={() => openThreadHandoffDialog(threadRef)}>
+          <T>Move</T>
+        </InlineButton>
+      ) : null}
       {threadId !== null && forceStop.canForceStop ? (
         <InlineButton
           tone="muted"

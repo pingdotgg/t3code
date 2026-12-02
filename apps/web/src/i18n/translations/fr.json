@@ -22345,5 +22345,12 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "6e5560819b4a9437": ["Déplacement de ", ["thread"], " vers ", ["machine"]],
+  "95bacd8fae6a5510": [["machine"], " est surchargée."],
+  "e9408c74888048fb": "Déplacer les fils des machines surchargées",
+  "61a5ca054e5942a0": "Quand une machine manque de mémoire ou de CPU, son fil inactif le plus lourd passe sur la machine liée la plus libre. Désactivé, l'alerte propose Déplacer à la place.",
+  "9382b2a6f46e4a90": ["Impossible de déplacer ", ["thread"], " vers ", ["machine"]],
+  "7c8533e9e5eedd8d": ["Impossible de déplacer ", ["thread"], " hors de ", ["machine"]],
+  "b2597d8d46d3eb2d": "Aucune machine liée n'a de place pour lui pour le moment."
 }
