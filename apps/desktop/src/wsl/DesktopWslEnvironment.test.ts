@@ -109,9 +109,7 @@ describe("WSL runtime cache", () => {
   });
 });
 
-describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed)", () => {
-  const fixtures: Array<string> = [];
-
+describe.skipIf(posixShellRunner === null)("WSL certificate environment capture (executed)", () => {
   it("captures CA exports from the configured interactive login shell", () => {
     const certificateEnv = {
       NODE_EXTRA_CA_CERTS: "/home/test user's/company=CA.pem",
@@ -145,6 +143,10 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(probe.status, probe.stderr).toBe(0);
     expect(parseWslCertificateEnvironment(probe.stdout)).toEqual(certificateEnv);
   });
+});
+
+describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed)", () => {
+  const fixtures: Array<string> = [];
 
   afterAll(() => {
     for (const work of fixtures) runShell(`set -eu\nrm -rf ${sh(work)}`);
