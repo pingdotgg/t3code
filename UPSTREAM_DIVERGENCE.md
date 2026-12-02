@@ -31,6 +31,79 @@ already made, and so anyone reading the fork understands how it diverges.
 
 ---
 
+## 2026-12-02 — True merge of upstream through `8e1ae4e45` (2026-12-02)
+
+5,075 upstream commits since `43ce39595`. Web-facing highlights: durable **workflows** (runs,
+questions, pools, tags, a web page for them); an **Issues** page with GitHub, GitLab, Linear, Jira,
+Azure DevOps, Forgejo and GitCafe trackers and issue links beside thread PRs; projects that cover
+**several repositories**; moving threads between projects and recovering missing workspace folders;
+per-thread MCP servers and skills; the environments page as a map of linked machines (with link
+renewal and reading a linked environment's threads); image annotation before sending; multi-select
+side-panel tabs; downloading files from the Files panel; indefinite snooze and thread actions from
+cmd+k; a Polish translation. Upstream also replaced the Grok ACP adapter with a Grok SDK
+integration (the `provider-grok` package is gone), rewrote chat Markdown rendering without remark
+(#27866), removed the changed-files card under assistant turns, and pruned most of
+`docs/internals` and `docs/operations` (the survivors are numbered, e.g.
+`docs/internals/04_environment-auth.md`).
+
+140 files conflicted (2 modify/delete). Nothing in `apps/mobile` conflicted; mobile and the Windows
+desktop app came in as-is and were not reviewed. The fork's mobile "Attach Latest Photo" shortcut
+(`d5470b74f`, `expo-media-library`) did not survive the merge (upstream's versions of its files
+won); per the mobile policy it was not restored.
+
+### Migration numbering (offset +4 continues)
+
+Upstream's 089 `ShellThreadReadIndexes` … 125 `WorkflowRunReferenceLookup` (37 new) run at fork ids
+**93–129**. The ledger tests (`reconcileMigrationLedger.test.ts`) list through 129.
+
+### Resolutions worth knowing
+
+- **Fork changes that the resolution dropped and this merge restored:** the sooner-resetting Claude
+  subscription pick for a draft that changes project (PR #152) moved from `DraftHeroHeadline` into
+  upstream's new `lib/seedDraftModelSelection.ts`; archived projects in the "New thread in…" and draft
+  project pickers needed `buildSidebarProjectPickerEntries({ includeArchivedMembers: true })`, since
+  upstream now drops archived members from picker entries.
+- **Symlinks out of the workspace:** upstream now lists and reads links that leave the root (files and
+  folders, except network shares and `.git`), which covers the fork's linked-`.env` change. The fork's
+  `WorkspaceEntries.ts` patch is gone and its test only checks the file case.
+- **Auth:** the fork's 2FA gate, CLI-session exemption, client-IP alerts and stream closing on a
+  lapsed second factor sit on upstream's DPoP-renewed pairing sessions. `SessionStore.awaitInvalidation`
+  takes either a bare id (upstream callers, revocation only) or the verified session (fork, also ends
+  on a lapsed factor); the preview stream and device hub pass the session.
+- **Orchestrator / projection store:** keep-alive, restart-request and imported-history rules kept on
+  top of upstream's changes; `ProjectionStore` now needs a `Digest` service, so the fork's test layers
+  provide `NodeCrypto.layerDigest`.
+- **CLI:** `t3 project add` goes through upstream's running-server client, so a hung server is
+  refused with `RunningServerNoReplyError`; `t3 import` / `t3 session` keep the fork's
+  `ProjectLiveServerUnresponsiveError`. Neither writes offline.
+- **Migrations:** upstream's new `binCli.test.ts` records an unknown future migration and expects the
+  CLI to warn and carry on. The fork's name-aware ledger reconcile refuses an unknown id above the
+  build's last one (deliberate), so that test now exercises the reconcile's renumbering warning.
+- **Web:** `SideChatParentPanel` needs `hostRef` (the tile wall passes its own thread);
+  `SettingResetButton` takes `ariaLabel`; `historyMetaFromCachedSnapshot` became upstream's
+  `historyMetaFromSnapshot` in the fork's thread prefetch. Title prompts keep the fork's 2-6 word /
+  36-character rule.
+- **Telemetry policy re-checked:** `AnalyticsService.ts` keeps `enabledByDefault = false` and
+  `isRelayTracingEnabled` keeps `telemetry.value === true`; upstream's diff adds DO_NOT_TRACK and CI
+  opt-outs but no new default-on sender.
+
+### Known baseline failures (not caused by this merge)
+
+`ProjectionStore.test.ts` "reads a fixed SQL turn-item window" (host `node:sqlite` has no
+`StatementSync.stat`) and `FilePreviewPanel.browser.test.tsx` "hands panel focus to the file's
+editor" (also fails on `origin/main`).
+
+### Tests adapted to the fork
+
+- Two `ThreadDetailsPanel.browser.test.tsx` cases (one pre-existing failure on `origin/main`) render
+  at 1280×800: the fork's "auto" header-control visibility hides git actions and project scripts
+  at the test browser's phone-width default.
+- `threads-atoms.test.ts` (fork prefetch) expects "synchronizing" on mount, since upstream marks a
+  resuming subscription so at once; `rightPanelStore.test.ts` accepts upstream's global reveal counter.
+- Upstream tests given the fork's extra service members: `twoFactor` / `recordClientConnection` in
+  `SessionStore` mocks, `awaitReady` in a lifecycle mock, `openKeyboard` / `closeKeyboard` in a composer
+  handle, `reRooted` / `onRootChange` / `onRootReset` on `FileBrowserPanel`.
+
 ## 2026-11-13 — True merge of upstream through `43ce39595` (2026-11-12)
 
 964 upstream commits since `08af12da4` (UI language switching with 8 translations, computer-awake
