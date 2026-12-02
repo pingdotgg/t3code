@@ -1104,6 +1104,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       accent-color: Highlight;
     }
 
+    .settings-slider:focus-visible {
+      outline: 2px solid;
+    }
+
     .settings-slider::-webkit-slider-runnable-track,
     .settings-slider::-webkit-slider-thumb {
       all: revert;
