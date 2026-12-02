@@ -17,7 +17,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import { ServerConfig } from "../../config.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
@@ -28,7 +28,12 @@ import { knownRepos } from "./githubWatchStore.ts";
 import { HOOK_EVENTS, KIN_GITHUB_HOOK_ROUTE, KinGitHubHook } from "./appHook.ts";
 import { publicAddress } from "../publicAddress.ts";
 import { KinGitHubAppKey } from "./appKey.ts";
-import { appSettingsPage, KinGitHubApp, KinGitHubAppConfig } from "./KinGitHubApp.ts";
+import {
+  appSettingsPage,
+  githubRequest,
+  KinGitHubApp,
+  KinGitHubAppConfig,
+} from "./KinGitHubApp.ts";
 
 /**
  * Making Kin's GitHub App from Settings with GitHub's manifest flow: an owner-level call mints a
@@ -254,15 +259,7 @@ export const make = Effect.gen(function* () {
         detail: "Start again from Kin's Settings → Connections → GitHub.",
       } satisfies SetupOutcome;
     const answer = yield* client
-      .execute(
-        HttpClientRequest.post(`https://api.github.com/app-manifests/${code}/conversions`).pipe(
-          HttpClientRequest.setHeaders({
-            accept: "application/vnd.github+json",
-            "x-github-api-version": "2022-11-28",
-            "user-agent": "kin",
-          }),
-        ),
-      )
+      .execute(githubRequest("POST", `app-manifests/${code}/conversions`))
       .pipe(
         Effect.flatMap((response) =>
           response.text.pipe(Effect.map((text) => ({ status: response.status, text }))),
