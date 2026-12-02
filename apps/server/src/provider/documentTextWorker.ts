@@ -54,7 +54,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "text/html", "image/svg+xml"]);
+const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
