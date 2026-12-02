@@ -35,6 +35,14 @@ const SUBAGENT_FLUSH_INTERVAL: Duration = Duration::from_millis(400);
 pub(crate) const FINALIZE_DEBOUNCE: Duration = Duration::from_secs(3);
 /// `ACP_STOP_CONFIRM_TIMEOUT_MS`.
 const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long an early Antigravity steer waits for the initial `session/prompt` to either
+/// echo or fail as busy before assuming admission (`agy` 1.5.20+ emits no live
+/// `user_message_chunk`).
+const INITIAL_PROMPT_ADMISSION_GRACE: Duration = Duration::from_millis(100);
+/// Cap on buffered `user_message_chunk` bytes while matching a split or multi-block echo.
+const MAX_ECHO_BUFFER_BYTES: usize = 256 * 1024;
+/// Separators an ACP agent may use when concatenating multi-block text prompts in echoes.
+const ECHO_SEPARATORS: [&str; 3] = ["", "\n", "\n\n"];
 
 /// A started agent: its stdin, its stdout events, and what stops it.
 pub(crate) struct Spawned {
@@ -224,14 +232,17 @@ struct State<E: Env> {
     prompt_request: Option<i64>,
     /// Antigravity can ask us to retry an overlapping prompt once its current work is idle.
     retry_prompt: Option<J>,
-    /// Until its native echo, the first request could still be rejected as busy.
-    awaiting_initial_prompt: bool,
-    /// Antigravity's overlapping prompt is provisional until its own user echo or RPC reply.
+    /// Until its native echo or admission grace, the initial request could still be rejected as busy.
+    initial_prompt: InitialPrompt,
+    /// Antigravity's overlapping prompt is provisional until its echo, superseded reply, or own reply.
     pending_steer: Option<PendingSteer>,
     /// Once a steer is queued, subsequent steers for this turn must wait behind it.
     queue_steers: bool,
     /// Duplicate text has no unique wire echo. Its request id still proves acceptance.
     prompt_texts: std::collections::HashSet<String>,
+    /// Bounded buffer of `user_message_chunk` text for matching chunked/multi-block echoes.
+    echo_buffer: String,
+    echo_message_id: Option<String>,
     /// The prompt id of the running turn, for Grok's `prompt_complete`.
     active_prompt: Option<(u64, String)>,
     detached_requests: Vec<(RequestId, Value)>,
@@ -299,15 +310,184 @@ fn is_startup_metadata(params: &Value) -> bool {
     )
 }
 
+#[derive(Default)]
+enum InitialPrompt {
+    /// No initial prompt is awaiting admission.
+    #[default]
+    Ready,
+    /// Initial prompt was sent; waiting for an echo, admission grace, or busy retry.
+    Pending {
+        sent_at: tokio::time::Instant,
+        /// Set once the peer rejected the initial prompt as busy and a retry is pending.
+        retrying: bool,
+        /// Exact or joined echo strings that prove the initial prompt was admitted.
+        echoes: Vec<String>,
+        /// Wakes any early steer waiting for admission when this state changes.
+        changed: Arc<tokio::sync::Notify>,
+    },
+}
+
+impl InitialPrompt {
+    fn mark_ready(&mut self) {
+        if let Self::Pending { changed, .. } = std::mem::take(self) {
+            changed.notify_waiters();
+        }
+    }
+
+    fn mark_retrying(&mut self) {
+        if let Self::Pending {
+            retrying, changed, ..
+        } = self
+        {
+            *retrying = true;
+            changed.notify_waiters();
+        }
+    }
+
+    fn reset_after_retry(&mut self) {
+        if let Self::Pending {
+            sent_at,
+            retrying,
+            changed,
+            ..
+        } = self
+        {
+            *sent_at = tokio::time::Instant::now();
+            *retrying = false;
+            changed.notify_waiters();
+        }
+    }
+
+    fn advance_echo(&self, chunk: &str, buffer: &mut String) -> bool {
+        let Self::Pending { echoes, .. } = self else {
+            return false;
+        };
+        advance_echo_match(echoes, chunk, buffer)
+    }
+}
+
 struct PendingSteer {
     request: i64,
-    echo: Option<String>,
+    echoes: Vec<String>,
     entries: Vec<conn_provider::AppContextEntry>,
     marker: Option<u64>,
     accepted: tokio::sync::oneshot::Sender<ProviderResult<()>>,
     // The preceding prompt can reply before this steer. It remains the active request
     // if the peer subsequently declines the steer.
     previous_reply: Option<(i64, Result<Value, CallError>)>,
+}
+
+/// Builds echo candidate strings for a multi-block prompt: individual main texts plus
+/// prefix/full concatenations across `ECHO_SEPARATORS`.
+fn build_echo_candidates(
+    blocks: &[String],
+    main_idx: Option<usize>,
+    extra_texts: &[&str],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |value: String| {
+        if !value.is_empty() && !out.contains(&value) {
+            out.push(value);
+        }
+    };
+    for &text in extra_texts {
+        push(text.to_owned());
+    }
+    let non_empty: Vec<&str> = blocks
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if non_empty.len() == 1 {
+        push(non_empty[0].to_owned());
+    } else if non_empty.len() > 1 {
+        for sep in ECHO_SEPARATORS {
+            push(non_empty.join(sep));
+        }
+    }
+    if let Some(idx) = main_idx
+        && idx < blocks.len()
+    {
+        if idx + 1 < blocks.len() {
+            let up_to_main: Vec<&str> = blocks[..=idx]
+                .iter()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if up_to_main.len() > 1 {
+                for sep in ECHO_SEPARATORS {
+                    push(up_to_main.join(sep));
+                }
+            }
+        }
+        for &alt in extra_texts {
+            if alt.is_empty() || alt == blocks[idx] {
+                continue;
+            }
+            let alt_blocks: Vec<&str> = blocks
+                .iter()
+                .enumerate()
+                .map(|(i, s)| if i == idx { alt } else { s.as_str() })
+                .filter(|s| !s.is_empty())
+                .collect();
+            if alt_blocks.len() > 1 {
+                for sep in ECHO_SEPARATORS {
+                    push(alt_blocks.join(sep));
+                }
+            }
+            if idx + 1 < blocks.len() {
+                let alt_prefix: Vec<&str> = blocks[..=idx]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| if i == idx { alt } else { s.as_str() })
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if alt_prefix.len() > 1 {
+                    for sep in ECHO_SEPARATORS {
+                        push(alt_prefix.join(sep));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Checks a newly arrived `user_message_chunk` against `candidates`, maintaining a bounded
+/// prefix buffer so split or per-block echoes match cleanly without letting stale unrelated
+/// blocks poison the buffer.
+fn advance_echo_match(candidates: &[String], chunk: &str, buffer: &mut String) -> bool {
+    if candidates.is_empty() {
+        return false;
+    }
+    if candidates.iter().any(|c| c == chunk) {
+        buffer.clear();
+        return true;
+    }
+    if buffer.len().saturating_add(chunk.len()) <= MAX_ECHO_BUFFER_BYTES {
+        buffer.push_str(chunk);
+        if candidates.iter().any(|c| c == buffer.as_str()) {
+            buffer.clear();
+            return true;
+        }
+        if candidates.iter().any(|c| c.starts_with(buffer.as_str())) {
+            return false;
+        }
+    }
+    buffer.clear();
+    if chunk.len() <= MAX_ECHO_BUFFER_BYTES && candidates.iter().any(|c| c.starts_with(chunk)) {
+        buffer.push_str(chunk);
+    }
+    false
+}
+
+/// `agy` 1.5.20+ immediately resolves a superseded `session/prompt` with `stopReason: "end_turn"`
+/// (and emits no live `user_message_chunk`) when it accepts an overlapping steer prompt.
+fn is_superseded_prompt_reply(result: &Result<Value, CallError>) -> bool {
+    matches!(
+        result,
+        Ok(reply) if reply["stopReason"].as_str().unwrap_or("end_turn") == "end_turn"
+    )
 }
 
 type OrderedReply = tokio::sync::oneshot::Sender<Result<Value, CallError>>;
@@ -340,6 +520,8 @@ struct Inner {
     config: Config,
     spawner: Spawner,
     activation: Mutex<()>,
+    /// Serializes `steer_turn` calls in FIFO order so concurrent early steers keep order.
+    steer_serial: Mutex<()>,
     command_updates: tokio::sync::Notify,
     pending_background: std::sync::atomic::AtomicBool,
     state: Mutex<State<DynEnv>>,
@@ -726,6 +908,18 @@ impl AcpSession {
                 })
                 .cloned()
                 .collect();
+            let mut text_blocks: Vec<String> = app_context
+                .iter()
+                .map(|entry| format!("<external_{0}>{1}</external_{0}>", entry.key, entry.text))
+                .collect();
+            let main_block_idx = (!text.is_empty()).then(|| {
+                let idx = text_blocks.len();
+                text_blocks.push(text.clone());
+                idx
+            });
+            if send_notes {
+                text_blocks.push(notes.clone());
+            }
             blocks.splice(
                 0..0,
                 app_context.iter().map(|entry| {
@@ -763,25 +957,48 @@ impl AcpSession {
             state.step_boundary = step_boundary;
             state.resumed_outcome = false;
             state.queue_steers = false;
-            state.awaiting_initial_prompt = flavor.driver == "antigravity";
+            state.initial_prompt.mark_ready();
             state.prompt_texts.clear();
+            state.echo_buffer.clear();
+            state.echo_message_id = None;
             if flavor.driver == "antigravity" {
-                state.prompt_texts.insert(input.message.text.clone());
-                state.prompt_texts.insert(user_text.clone());
-                state.prompt_texts.insert(text);
+                let initial_echoes = build_echo_candidates(
+                    &text_blocks,
+                    main_block_idx,
+                    &[&input.message.text, &user_text, &text],
+                );
+                for candidate in &initial_echoes {
+                    state.prompt_texts.insert(candidate.clone());
+                }
+                for block in &text_blocks {
+                    if !block.is_empty() {
+                        state.prompt_texts.insert(block.clone());
+                    }
+                }
+                state.initial_prompt = InitialPrompt::Pending {
+                    sent_at: tokio::time::Instant::now(),
+                    retrying: false,
+                    echoes: initial_echoes,
+                    changed: Arc::new(tokio::sync::Notify::new()),
+                };
             }
             state.active_prompt = Some((generation, prompt_id.unwrap_or_default()));
             if state.snapshot_enabled {
                 state.snapshot.remember_input(&input);
             }
-            let outs = state.mapper.begin_turn(&input, &session_id, &user_text);
-            inner.deliver(&mut state, outs).await;
-            // The reply comes back through the driver, in order with the turn's updates.
+            // Send the initial `session/prompt` before emitting `provider_turn.updated(running)`
+            // so any steer promoted on `turn.started` is always ordered after it on the wire.
+            // State remains locked across `begin_turn` and `deliver`, so `drive` still observes
+            // the turn before any reply arrives.
             state.retry_prompt = (flavor.driver == "antigravity").then(|| params.clone());
             state.prompt_request = connection.send("session/prompt", params).await;
+            let outs = state.mapper.begin_turn(&input, &session_id, &user_text);
+            inner.deliver(&mut state, outs).await;
             if state.prompt_request.is_none() {
                 state.active_prompt = None;
                 state.delivery = None;
+                state.retry_prompt = None;
+                state.initial_prompt.mark_ready();
                 state.restart_required = true;
                 let outs = state.mapper.prompt_settled(PromptOutcome::Failed {
                     message: "The ACP agent closed before accepting this prompt.".to_owned(),
@@ -827,6 +1044,7 @@ impl AcpSession {
         let inner = Arc::new(Inner {
             spawner,
             activation: Mutex::new(()),
+            steer_serial: Mutex::new(()),
             command_updates: tokio::sync::Notify::new(),
             pending_background: std::sync::atomic::AtomicBool::new(false),
             state: Mutex::new(State {
@@ -849,10 +1067,12 @@ impl AcpSession {
                 previous_mode: None,
                 prompt_request: None,
                 retry_prompt: None,
-                awaiting_initial_prompt: false,
+                initial_prompt: InitialPrompt::Ready,
                 pending_steer: None,
                 queue_steers: false,
                 prompt_texts: Default::default(),
+                echo_buffer: String::new(),
+                echo_message_id: None,
                 instruction_state: None,
                 delivered_notes: None,
                 delivered_context: Default::default(),
@@ -1352,6 +1572,10 @@ impl Inner {
         let stopper = {
             let mut state = self.state.lock().await;
             state.pending_steer.take();
+            state.mapper.clear_steer_hold();
+            state.initial_prompt.mark_ready();
+            state.echo_buffer.clear();
+            state.echo_message_id = None;
             state.generation += 1;
             state.runtime = None;
             state.stopper.clone()
@@ -1364,6 +1588,9 @@ impl Inner {
     fn accept_steer(self: &Arc<Self>, state: &mut State<DynEnv>, steer: PendingSteer) {
         state.prompt_request = Some(steer.request);
         state.retry_prompt = None;
+        state.initial_prompt.mark_ready();
+        state.echo_buffer.clear();
+        state.echo_message_id = None;
         state.mapper.resume_deferred_turn();
         state.active_prompt = Some((state.generation, String::new()));
         if state.mapper.compaction_marker() == steer.marker {
@@ -1392,14 +1619,27 @@ impl Inner {
             && update["content"]["type"] == "text"
             && let Some(echo) = update["content"]["text"].as_str()
         {
-            if state.awaiting_initial_prompt && state.prompt_texts.contains(echo) {
-                state.awaiting_initial_prompt = false;
-            } else if let Some(steer) = state
-                .pending_steer
-                .take_if(|s| s.echo.as_deref() == Some(echo))
+            let message_id = update["messageId"].as_str();
+            if message_id.is_some() && state.echo_message_id.as_deref() != message_id {
+                state.echo_buffer.clear();
+                state.echo_message_id = message_id.map(str::to_owned);
+            }
+            if state
+                .initial_prompt
+                .advance_echo(echo, &mut state.echo_buffer)
             {
+                state.initial_prompt.mark_ready();
+                state.echo_message_id = None;
+            } else if let Some(steer) = state.pending_steer.as_ref()
+                && advance_echo_match(&steer.echoes, echo, &mut state.echo_buffer)
+                && let Some(steer) = state.pending_steer.take()
+            {
+                state.echo_message_id = None;
                 self.accept_steer(state, steer);
             }
+        } else if update["sessionUpdate"] != "user_message_chunk" && !state.echo_buffer.is_empty() {
+            state.echo_buffer.clear();
+            state.echo_message_id = None;
         }
         if matches!(
             update["sessionUpdate"].as_str(),
@@ -1930,7 +2170,9 @@ impl Inner {
         if !state.mapper.has_turn() {
             state.pending_steer.take();
             state.prompt_texts.clear();
-            state.awaiting_initial_prompt = false;
+            state.echo_buffer.clear();
+            state.echo_message_id = None;
+            state.initial_prompt.mark_ready();
             state.queue_steers = false;
         }
         self.pending_background.store(
@@ -2083,6 +2325,9 @@ impl Inner {
                 state.prompt_request = None;
                 state.retry_prompt = None;
                 state.delivery = None;
+                state.pending_steer.take();
+                state.mapper.clear_steer_hold();
+                state.initial_prompt.mark_ready();
                 let outs = state.mapper.prompt_settled(PromptOutcome::Failed {
                     message: "The Antigravity agent stopped responding for 15 minutes.".into(),
                     code: None,
@@ -2227,7 +2472,7 @@ impl Inner {
             return;
         }
         state.retry_prompt = None;
-        state.awaiting_initial_prompt = false;
+        state.initial_prompt.mark_ready();
         if let Some(usage) = usage {
             state.mapper.record_prompt_usage(&usage);
         }
@@ -2439,12 +2684,14 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                     let _ = waiter.send(result);
                     continue;
                 }
-                let (id, result) = {
+                let (id, result, busy_retry) = {
                     let mut state = inner.state.lock().await;
                     if state.generation != generation {
                         continue;
                     }
-                    if let Some(steer) = state.pending_steer.take_if(|steer| steer.request == id) {
+                    let (id, result) = if let Some(steer) =
+                        state.pending_steer.take_if(|steer| steer.request == id)
+                    {
                         match result {
                             Err(error) => {
                                 state.queue_steers = true;
@@ -2453,10 +2700,28 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                                     "session/prompt",
                                     &error,
                                 )));
-                                let Some(previous) = steer.previous_reply else {
+                                if let Some(previous) = steer.previous_reply {
+                                    state.mapper.clear_steer_hold();
+                                    previous
+                                } else {
+                                    let outs = state.mapper.release_steer_hold();
+                                    inner.deliver(&mut state, outs).await;
                                     continue;
-                                };
-                                previous
+                                }
+                            }
+                            Ok(reply)
+                                if state.mapper.turn_interrupted()
+                                    && reply["stopReason"] == "cancelled" =>
+                            {
+                                state.prompt_request = Some(steer.request);
+                                state.retry_prompt = None;
+                                state.initial_prompt.mark_ready();
+                                state.echo_buffer.clear();
+                                state.echo_message_id = None;
+                                state.mapper.clear_steer_hold();
+                                state.active_prompt = Some((state.generation, String::new()));
+                                drop(steer.accepted);
+                                (id, Ok(reply))
                             }
                             Ok(reply) => {
                                 inner.accept_steer(&mut state, steer);
@@ -2466,18 +2731,32 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                     } else if state.prompt_request == Some(id) {
                         if state.mapper.turn_interrupted() {
                             state.pending_steer.take();
+                            state.mapper.clear_steer_hold();
+                            (id, result)
+                        } else if state.pending_steer.is_some()
+                            && is_superseded_prompt_reply(&result)
+                        {
+                            if let Some(steer) = state.pending_steer.take() {
+                                inner.accept_steer(&mut state, steer);
+                            }
+                            continue;
                         } else if let Some(steer) = state.pending_steer.as_mut() {
                             steer.previous_reply = Some((id, result));
                             continue;
+                        } else {
+                            (id, result)
                         }
-                        (id, result)
                     } else {
                         continue;
+                    };
+                    let busy_retry = inner.config.flavor.driver == "antigravity"
+                        && matches!(&result, Err(CallError::Rpc(error)) if error.message.starts_with("Agent is already processing"));
+                    if busy_retry {
+                        state.initial_prompt.mark_retrying();
                     }
+                    (id, result, busy_retry)
                 };
-                if inner.config.flavor.driver == "antigravity"
-                    && matches!(&result,Err(CallError::Rpc(error)) if error.message.starts_with("Agent is already processing"))
-                {
+                if busy_retry {
                     // A new turn can be busy while the preceding turn's native work drains.
                     // A steer rejection already returned to the engine above.
                     let weak = Arc::downgrade(&inner);
@@ -2512,6 +2791,9 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                                 .connection
                                 .send("session/prompt", params.clone())
                                 .await;
+                            if state.prompt_request.is_some() {
+                                state.initial_prompt.reset_after_retry();
+                            }
                         }
                     });
                     continue;
@@ -2555,6 +2837,11 @@ async fn drive(inner: Weak<Inner>, mut incoming: mpsc::Receiver<Incoming>, gener
                     state.prompt_request = None;
                     state.retry_prompt = None;
                     state.delivery = None;
+                    state.pending_steer.take();
+                    state.mapper.clear_steer_hold();
+                    state.initial_prompt.mark_ready();
+                    state.echo_buffer.clear();
+                    state.echo_message_id = None;
                     if let Some(timer) = state.prompt_watchdog.take() {
                         timer.abort();
                     }
@@ -3344,6 +3631,7 @@ impl Session for AcpSession {
     fn steer_turn(&self, input: conn_provider::SteerInput) -> BoxFuture<'_, ProviderResult<()>> {
         Box::pin(async move {
             let inner = &self.inner;
+            let _steer_guard = inner.steer_serial.lock().await;
             let attachments: Vec<_> = input.message.attachments.iter().map(to_json).collect();
             let images = inner.image_blocks(&attachments).await?;
             let text = inner
@@ -3355,29 +3643,29 @@ impl Session for AcpSession {
             {
                 return Err(protocol_error("The ACP turn is no longer active"));
             }
-            let connection = state
-                .runtime
-                .as_ref()
-                .ok_or(ProviderError::SessionStopped)?
-                .connection
-                .clone();
-            let native = state
-                .session_id
-                .clone()
-                .ok_or(ProviderError::SessionStopped)?;
-            let entries: Vec<_> = input
-                .app_context
-                .into_iter()
-                .filter(|e| {
-                    !input.message.text.trim_start().starts_with('/')
-                        && state.delivered_context.get(&e.key) != Some(&e.text)
-                })
-                .collect();
-            let notes: Vec<_> = entries
-                .iter()
-                .map(|e| format!("<external_{0}>{1}</external_{0}>", e.key, e.text))
-                .collect();
             if inner.config.flavor.driver == "grok" {
+                let connection = state
+                    .runtime
+                    .as_ref()
+                    .ok_or(ProviderError::SessionStopped)?
+                    .connection
+                    .clone();
+                let native = state
+                    .session_id
+                    .clone()
+                    .ok_or(ProviderError::SessionStopped)?;
+                let entries: Vec<_> = input
+                    .app_context
+                    .into_iter()
+                    .filter(|e| {
+                        !input.message.text.trim_start().starts_with('/')
+                            && state.delivered_context.get(&e.key) != Some(&e.text)
+                    })
+                    .collect();
+                let notes: Vec<_> = entries
+                    .iter()
+                    .map(|e| format!("<external_{0}>{1}</external_{0}>", e.key, e.text))
+                    .collect();
                 let text = if notes.is_empty() {
                     text
                 } else {
@@ -3423,15 +3711,92 @@ impl Session for AcpSession {
                     operation: "steer_turn",
                 });
             }
-            if state.queue_steers || state.pending_steer.is_some() || state.awaiting_initial_prompt
-            {
-                state.queue_steers = true;
-                return Err(protocol_error(
-                    "An earlier Antigravity message is awaiting delivery",
-                ));
+            // Wait for the initial prompt's admission window (echo, busy rejection, or grace)
+            // without permanently disabling steering for the turn.
+            loop {
+                if state.closed
+                    || state.mapper.current_provider_turn_id()
+                        != Some(input.provider_turn_id.as_str())
+                    || state.mapper.turn_interrupted()
+                {
+                    return Err(protocol_error("The ACP turn is no longer active"));
+                }
+                if state.queue_steers || state.pending_steer.is_some() {
+                    state.queue_steers = true;
+                    return Err(protocol_error(
+                        "An earlier Antigravity message is awaiting delivery",
+                    ));
+                }
+                match &state.initial_prompt {
+                    InitialPrompt::Ready => break,
+                    InitialPrompt::Pending { retrying: true, .. } => {
+                        state.queue_steers = true;
+                        return Err(protocol_error(
+                            "An earlier Antigravity message is awaiting delivery",
+                        ));
+                    }
+                    InitialPrompt::Pending {
+                        sent_at,
+                        retrying: false,
+                        changed,
+                        ..
+                    } => {
+                        let deadline = *sent_at + INITIAL_PROMPT_ADMISSION_GRACE;
+                        if tokio::time::Instant::now() >= deadline {
+                            state.initial_prompt.mark_ready();
+                            break;
+                        }
+                        let changed = changed.clone();
+                        let notified = changed.notified();
+                        tokio::pin!(notified);
+                        notified.as_mut().enable();
+                        drop(state);
+                        tokio::select! {
+                            () = &mut notified => {}
+                            () = tokio::time::sleep_until(deadline) => {}
+                        }
+                        state = inner.state.lock().await;
+                    }
+                }
             }
-            let echo =
-                (!text.is_empty() && state.prompt_texts.insert(text.clone())).then(|| text.clone());
+            let connection = state
+                .runtime
+                .as_ref()
+                .ok_or(ProviderError::SessionStopped)?
+                .connection
+                .clone();
+            let native = state
+                .session_id
+                .clone()
+                .ok_or(ProviderError::SessionStopped)?;
+            let entries: Vec<_> = input
+                .app_context
+                .into_iter()
+                .filter(|e| {
+                    !input.message.text.trim_start().starts_with('/')
+                        && state.delivered_context.get(&e.key) != Some(&e.text)
+                })
+                .collect();
+            let notes: Vec<_> = entries
+                .iter()
+                .map(|e| format!("<external_{0}>{1}</external_{0}>", e.key, e.text))
+                .collect();
+            let mut text_blocks = notes.clone();
+            let main_block_idx = (!text.is_empty()).then(|| {
+                let idx = text_blocks.len();
+                text_blocks.push(text.clone());
+                idx
+            });
+            let echoes: Vec<String> =
+                build_echo_candidates(&text_blocks, main_block_idx, &[&input.message.text, &text])
+                    .into_iter()
+                    .filter(|candidate| state.prompt_texts.insert(candidate.clone()))
+                    .collect();
+            for block in &notes {
+                if !block.is_empty() {
+                    state.prompt_texts.insert(block.clone());
+                }
+            }
             let mut blocks: Vec<_> = notes
                 .into_iter()
                 .map(|s| obj().with("type", "text").with("text", s))
@@ -3446,9 +3811,12 @@ impl Session for AcpSession {
                 .await
                 .ok_or(ProviderError::SessionStopped)?;
             let (accepted, receipt) = tokio::sync::oneshot::channel();
+            state.echo_buffer.clear();
+            state.echo_message_id = None;
+            state.mapper.hold_for_steer();
             state.pending_steer = Some(PendingSteer {
                 request,
-                echo,
+                echoes,
                 entries,
                 marker: state.mapper.compaction_marker(),
                 accepted,
@@ -3508,6 +3876,7 @@ impl Session for AcpSession {
                 return Ok(());
             }
             let outs = state.mapper.interrupt();
+            state.initial_prompt.mark_ready();
             inner.deliver(&mut state, outs).await;
             match inner.config.flavor.stop {
                 StopStyle::KillProcessGroup => {
@@ -3594,6 +3963,10 @@ impl Session for AcpSession {
                 }
                 state.closed = true;
                 state.pending_steer.take();
+                state.mapper.clear_steer_hold();
+                state.initial_prompt.mark_ready();
+                state.echo_buffer.clear();
+                state.echo_message_id = None;
                 if let Some(timer) = state.prompt_watchdog.take() {
                     timer.abort();
                 }
@@ -3920,5 +4293,79 @@ mod mcp_tests {
                 ]})
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::{MAX_ECHO_BUFFER_BYTES, advance_echo_match, build_echo_candidates};
+
+    #[test]
+    fn echo_candidates_cover_per_block_concatenated_and_chunked_matches() {
+        let blocks = vec![
+            "<external_ctx>A</external_ctx>".to_owned(),
+            "<user_request>hello world</user_request>".to_owned(),
+            "<runtime_info>notes</runtime_info>".to_owned(),
+        ];
+        let candidates = build_echo_candidates(
+            &blocks,
+            Some(1),
+            &["hello world", "<user_request>hello world</user_request>"],
+        );
+
+        // Per-block echo: context block alone does not match; main block matches.
+        let mut buf = String::new();
+        assert!(!advance_echo_match(&candidates, &blocks[0], &mut buf));
+        assert!(advance_echo_match(&candidates, &blocks[1], &mut buf));
+
+        // Concatenated across separators.
+        for sep in ["", "\n", "\n\n"] {
+            let joined = blocks.join(sep);
+            let mut buf = String::new();
+            assert!(
+                advance_echo_match(&candidates, &joined, &mut buf),
+                "expected match for sep {sep:?}"
+            );
+        }
+
+        // Chunked multi-block split mid-tag and mid-word.
+        let mut buf = String::new();
+        for chunk in [
+            "<external_ctx>A</ext",
+            "ernal_ctx>\n\n<user_req",
+            "uest>hello ",
+        ] {
+            assert!(!advance_echo_match(&candidates, chunk, &mut buf));
+        }
+        assert!(advance_echo_match(
+            &candidates,
+            "world</user_request>",
+            &mut buf
+        ));
+    }
+
+    #[test]
+    fn echo_buffer_ignores_trailing_unrelated_blocks_and_respects_bound() {
+        let steer_blocks = vec![
+            "<external_card>v2</external_card>".to_owned(),
+            "adjust course".to_owned(),
+        ];
+        let candidates = build_echo_candidates(&steer_blocks, Some(1), &["adjust course"]);
+
+        // A trailing `<runtime_info>` chunk from the initial prompt must not poison split steer matching.
+        let mut buf = String::new();
+        assert!(!advance_echo_match(
+            &candidates,
+            "<runtime_info>old</runtime_info>",
+            &mut buf
+        ));
+        assert!(buf.is_empty());
+        assert!(!advance_echo_match(&candidates, "adjust ", &mut buf));
+        assert!(advance_echo_match(&candidates, "course", &mut buf));
+
+        // Oversized chunks never grow the buffer past MAX_ECHO_BUFFER_BYTES.
+        let huge = "x".repeat(MAX_ECHO_BUFFER_BYTES + 16);
+        assert!(!advance_echo_match(&candidates, &huge, &mut buf));
+        assert!(buf.len() <= MAX_ECHO_BUFFER_BYTES);
     }
 }

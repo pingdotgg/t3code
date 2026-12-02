@@ -2216,6 +2216,7 @@ impl<E: Env> Mapper<E> {
             turn.bg.finalize_generation += 1;
             turn.bg.reply_open = false;
             turn.bg.native_reply_pending = false;
+            turn.bg.steer_in_flight = false;
         }
         self.fail_released_tools(&mut out);
         self.bg.clear_exit_state();
