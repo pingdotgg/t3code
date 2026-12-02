@@ -282,6 +282,11 @@ function SidebarRowLayoutEditor({
     geometryRef.current = null;
     updateDrag({ key: String(active.id), target: null });
   };
+  const targetAtPointer = (geometry: DragGeometry, key: string) =>
+    dropTargetAt(geometry, layout, key, {
+      x: (pointerRef.current.x - geometry.viewport.left) / geometry.scale,
+      y: (pointerRef.current.y - geometry.viewport.top) / geometry.scale,
+    });
   const handleDragMove = ({ active }: DragMoveEvent) => {
     const point = pointerRef.current;
     // The ghost follows the pointer through a transform; nothing else renders per move.
@@ -289,10 +294,7 @@ function SidebarRowLayoutEditor({
     const geometry = geometryRef.current;
     if (!geometry) return;
     const key = String(active.id);
-    const target = dropTargetAt(geometry, layout, key, {
-      x: (point.x - geometry.viewport.left) / geometry.scale,
-      y: (point.y - geometry.viewport.top) / geometry.scale,
-    });
+    const target = targetAtPointer(geometry, key);
     const current = dragRef.current;
     if (current?.target?.line === target?.line && current?.target?.index === target?.index) return;
     updateDrag({ key, target });
@@ -302,7 +304,13 @@ function SidebarRowLayoutEditor({
     updateDrag(null);
   };
   const handleDragEnd = () => {
-    const current = dragRef.current;
+    // The release point decides, even when it came before the lift or the last move rendered.
+    const geometry =
+      geometryRef.current ?? (cardRef.current ? measureGeometry(cardRef.current, layout) : null);
+    const current =
+      dragRef.current && geometry
+        ? { ...dragRef.current, target: targetAtPointer(geometry, dragRef.current.key) }
+        : dragRef.current;
     // The drop is announced after the drag state clears.
     droppedRef.current = current?.target != null;
     if (current?.target) {
