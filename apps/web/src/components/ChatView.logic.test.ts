@@ -855,29 +855,6 @@ describe("worktree setup visibility", () => {
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
   });
 
-  it("drops a held running snapshot once the server reports no setup", () => {
-    const failed = {
-      ...settledDone,
-      phase: "failed" as const,
-      stages: [stage("checkout", "failed")],
-      error: "checkout failed",
-    };
-    const resolve = (
-      latest: WorktreeSetupSnapshot | null | undefined,
-      held: WorktreeSetupSnapshot | null,
-    ) =>
-      resolveWorktreeSetupProgress({
-        threadId,
-        localPreparing: false,
-        runStatus: "completed",
-        latest,
-        held,
-      });
-    expect(resolve(null, base)).toEqual({ snapshot: null, isPreparingWorktree: false });
-    expect(resolve(undefined, base)).toEqual({ snapshot: base, isPreparingWorktree: true });
-    expect(resolve(null, failed)).toEqual({ snapshot: failed, isPreparingWorktree: false });
-  });
-
   it("forgets an expired running snapshot so a retry with a restarted sequence shows", () => {
     const expired = { ...base, sequence: 7 };
     const failed = { ...expired, phase: "failed" as const, error: "checkout failed" };

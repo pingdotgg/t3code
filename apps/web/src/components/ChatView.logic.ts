@@ -316,6 +316,7 @@ export function resolveHeldWorktreeSetup(
   latest: WorktreeSetupSnapshot | null | undefined,
 ): WorktreeSetupSnapshot | null {
   if (latest === undefined) return held;
+  // The server only drops a snapshot after setup ends, so a held running one is stale.
   if (latest === null) return held?.phase === "running" ? null : held;
   return held?.threadId === latest.threadId && held.sequence > latest.sequence ? held : latest;
 }
@@ -328,12 +329,7 @@ export function resolveWorktreeSetupProgress(input: {
   held: WorktreeSetupSnapshot | null;
 }) {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
-  // The server only drops a snapshot after setup ends, so a held running one is stale.
-  const held =
-    input.held?.threadId === input.threadId &&
-    !(input.latest === null && input.held.phase === "running")
-      ? input.held
-      : null;
+  const held = input.held?.threadId === input.threadId ? input.held : null;
   const snapshot = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
   return {
     snapshot,
