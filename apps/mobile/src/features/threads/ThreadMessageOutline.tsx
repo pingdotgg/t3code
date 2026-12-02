@@ -35,7 +35,13 @@ export function ThreadMessageOutline(
   const messages = props.feed.flatMap((entry) => {
     if (entry.type !== "message" || entry.message.role !== "user") return [];
     const message = entry.message;
-    if (isCompactionCommandMessage(message) || isThreadMoveMessage(message)) return [];
+    if (
+      message.createdBy === "system" ||
+      isCompactionCommandMessage(message) ||
+      isThreadMoveMessage(message)
+    ) {
+      return [];
+    }
     const presentation = resolveUserMessagePresentation(message);
     return presentation.attribution === null ? [{ id: message.id, text: presentation.text }] : [];
   });
@@ -46,7 +52,7 @@ export function ThreadMessageOutline(
   const latest = messages.at(-1);
 
   return (
-    <Sheet title={gt("Message outline")} onClose={props.onClose}>
+    <Sheet title={gt`Message outline`} onClose={props.onClose}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         nestedScrollEnabled
@@ -60,7 +66,7 @@ export function ThreadMessageOutline(
           <View>
             {latest ? (
               <ListActionRow
-                label={gt("Jump to my last message")}
+                label={gt`Jump to my last message`}
                 icon="arrow.down"
                 onPress={() => jump(latest.id)}
               />
@@ -74,7 +80,7 @@ export function ThreadMessageOutline(
                 ) : null}
                 {props.history.hasMoreHistory ? (
                   <ListActionRow
-                    label={gt("Load earlier")}
+                    label={gt`Load earlier`}
                     loading={props.history.loading}
                     onPress={props.history.onLoadEarlier}
                   />
@@ -82,7 +88,7 @@ export function ThreadMessageOutline(
                 {props.history.gaps.map((gap) => (
                   <ListActionRow
                     key={gap.seamItemId}
-                    label={gt("Load skipped activity")}
+                    label={gt`Load skipped activity`}
                     loading={props.history?.loading}
                     onPress={() => {
                       void props.history?.onLoadGap(gap.seamItemId);
@@ -94,7 +100,7 @@ export function ThreadMessageOutline(
           </View>
         }
         ListEmptyComponent={
-          <AppText className="px-4 py-3 text-foreground-muted">{gt("No user messages")}</AppText>
+          <AppText className="px-4 py-3 text-foreground-muted">{gt`No user messages`}</AppText>
         }
         renderItem={({ item }) => (
           <ListActionRow
@@ -106,7 +112,7 @@ export function ThreadMessageOutline(
                   ),
                 ).replace(/\s+/g, " "),
                 160,
-              ) || gt("User message")
+              ) || gt`User message`
             }
             onPress={() => jump(item.id)}
           />
