@@ -11,12 +11,15 @@ const WORD = new RegExp(
   `[\\p{L}\\p{N}](?:(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
-const MALAYALAM_CHILLU = new Map([
+// NFKC leaves the legacy chillu spellings alone, so fold them into the atomic letters Unicode equates them with.
+const LEGACY_CHILLU = /[ണനരലളക]്\u200D/gu;
+const ATOMIC_CHILLU = new Map([
   ["ണ", "ൺ"],
   ["ന", "ൻ"],
   ["ര", "ർ"],
   ["ല", "ൽ"],
   ["ള", "ൾ"],
+  ["ക", "ൿ"],
 ]);
 
 function splitGlyphs(value: string) {
@@ -27,10 +30,7 @@ export function projectMonogram(projectName: string): string {
   const words =
     projectName
       .normalize("NFKC")
-      .replace(
-        /[ണനരലള]്\u200D/gu,
-        (sequence) => MALAYALAM_CHILLU.get(sequence.charAt(0)) ?? sequence,
-      )
+      .replace(LEGACY_CHILLU, (sequence) => ATOMIC_CHILLU.get(sequence.charAt(0)) ?? sequence)
       .trim()
       .match(WORD) ?? [];
   const firstWord = words[0];
