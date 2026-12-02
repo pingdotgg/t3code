@@ -122,7 +122,7 @@ export const renderCliShim = (input: {
     `on_signal() { if [ -n "$cli" ]; then kill -"$1" "$cli" 2>/dev/null; else pending=$1; fi; }`,
     "trap 'on_signal TERM' TERM",
     "trap 'on_signal HUP' HUP",
-    "trap : INT",
+    "trap 'on_signal INT' INT",
     // A background child would read /dev/null, so pass stdin on fd 9.
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",

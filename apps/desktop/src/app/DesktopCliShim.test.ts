@@ -75,7 +75,7 @@ const SLOW_SERVER = [
   "",
 ].join("\n");
 
-// Blocks the launcher at `targetLine` until the test writes to the FIFO, ignoring TERM/HUP.
+// Blocks the launcher at `targetLine` until the test writes to the FIFO, ignoring INT/TERM/HUP.
 const insertGate = (shim: string, gateFifo: string, matchLine: (line: string) => boolean) => {
   NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
   const script = NodeFS.readFileSync(shim, "utf8").split("\n");
@@ -84,7 +84,7 @@ const insertGate = (shim: string, gateFifo: string, matchLine: (line: string) =>
   script.splice(
     index[0]! + 1,
     0,
-    `sh -c 'trap "" TERM HUP; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`,
+    `sh -c 'trap "" INT TERM HUP; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`,
   );
   NodeFS.writeFileSync(shim, script.join("\n"));
 };
@@ -173,12 +173,12 @@ describe("renderCliShim", () => {
     },
   );
 
-  it.skipIf(!hasSetsid).each(["SIGTERM", "SIGHUP"] as const)(
+  it.skipIf(!hasSetsid).each(["SIGTERM", "SIGHUP", "SIGINT"] as const)(
     "exits 130 and unmounts without launching the server if %s lands before launch",
     async (signal) => {
-      const { root, shim } = fakeAppImage(true, SLOW_SERVER);
+      const { root, shim } = fakeAppImage();
       const gateFifo = NodePath.join(root, "gate");
-      insertGate(shim, gateFifo, (line) => line === "trap : INT");
+      insertGate(shim, gateFifo, (line) => line === "trap 'on_signal INT' INT");
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -192,7 +192,7 @@ describe("renderCliShim", () => {
         await events.until((line) => line === "gate");
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
-        process.kill(child.pid!, signal);
+        process.kill(signal === "SIGINT" ? -child.pid! : child.pid!, signal);
         NodeFS.writeFileSync(gateFifo, "go\n");
         expect(await exited).toBe(130);
         expect(stdout.seen).toEqual([]);
