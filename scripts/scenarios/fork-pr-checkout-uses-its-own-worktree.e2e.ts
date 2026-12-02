@@ -1,3 +1,6 @@
+/// <reference lib="dom" />
+import NodeFS from "node:fs";
+
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
@@ -78,6 +81,46 @@ test(
       `,
     });
 
+    // Record the worktree the checkout reply hands to the draft.
+    await browser.addInitScript(() => {
+      const checkouts = new Set<string>();
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === "string") {
+          for (const request of [JSON.parse(data)].flat()) {
+            if (request?._tag === "Request" && request.tag === "git.preparePullRequestThread") {
+              checkouts.add(String(request.id));
+            }
+          }
+        }
+        return send.call(this, data);
+      };
+      const listen = WebSocket.prototype.addEventListener;
+      WebSocket.prototype.addEventListener = function (
+        this: WebSocket,
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type === "message") {
+          listen.call(this, "message", (event: Event) => {
+            const { data } = event as MessageEvent;
+            for (const message of typeof data === "string" ? [JSON.parse(data)].flat() : []) {
+              if (
+                message?._tag === "Exit" &&
+                message.exit?._tag === "Success" &&
+                checkouts.has(String(message.requestId))
+              ) {
+                document.documentElement.dataset.scenarioCheckoutPath =
+                  message.exit.value.worktreePath ?? "";
+              }
+            }
+          });
+        }
+        return listen.call(this, type, listener, options);
+      } as typeof WebSocket.prototype.addEventListener;
+    });
+
     await t3.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
@@ -91,8 +134,16 @@ test(
     await dialog.getByRole("button", "Worktree", { exact: true }).tap();
     await dialog.waitFor({ state: "hidden" });
 
-    const worktrees = (await git("worktree", "list", "--porcelain")).stdout;
+    const draftWorktree = await browser.evaluate(
+      () => document.documentElement.dataset.scenarioCheckoutPath ?? null,
+    );
     await app.screenshot("fork-merge-request-checkout");
-    expect(worktrees.includes(`HEAD ${head}\n`)).toBe(true);
+    expect(draftWorktree).toBeTruthy();
+    const opened = NodeFS.realpathSync.native(draftWorktree ?? "");
+    const onTargetMain = opened === NodeFS.realpathSync.native(`${project}-local-main`);
+    const openedHead = onTargetMain
+      ? ""
+      : (await runPromise(run("git", ["rev-parse", "HEAD"], { cwd: opened }))).stdout.trim();
+    expect(!onTargetMain && openedHead === head).toBe(true);
   },
 );
