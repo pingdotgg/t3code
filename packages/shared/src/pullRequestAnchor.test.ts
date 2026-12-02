@@ -14,6 +14,18 @@ const bitbucket = "https://bitbucket.org/workspace/repo/pull-requests/7";
 const azure = "https://dev.azure.com/org/project/_git/repo/pullrequest/7";
 
 const url = "https://github.com/owner/repo/pull/7";
+it("routes note-like headings to the GitHub summary and GitLab notes to the timeline", () => {
+  expect(
+    parsePullRequestAnchor("https://gitlab.com/acme/widget/-/merge_requests/1#note_123"),
+  ).toEqual({
+    kind: "timeline",
+    anchor: "note_123",
+  });
+  expect(parsePullRequestAnchor("https://github.com/acme/widget/pull/1#note_123")).toEqual({
+    kind: "summary",
+    anchor: "note_123",
+  });
+});
 it.each(["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff-123"])(
   "resolves review comment alias %s",
   (hash) => {
@@ -29,7 +41,6 @@ it.each([
   "issuecomment-123",
   "commitcomment-123",
   "event-123",
-  "note_123",
   "comment-123",
 ])("preserves timeline anchor %s", (anchor) => {
   expect(parsePullRequestAnchor(`${url}#${anchor}`)).toEqual({ kind: "timeline", anchor });
@@ -39,7 +50,6 @@ it("normalizes and matches mixed-case timeline anchors", () => {
     ["ISSUECOMMENT-123", "issuecomment-123"],
     ["PullRequestReview-9", "pullrequestreview-9"],
     ["DISCUSSION_R123", "discussion_r123"],
-    ["NOTE_5", "note_5"],
   ] as const) {
     expect(parsePullRequestAnchor(`${url}#${raw}`)).toEqual({
       kind: "timeline",
@@ -169,7 +179,7 @@ it("reads GitLab file and line anchors, letting a removed old line win", () => {
   expect(parsePullRequestAnchor(`${gitlab}/diffs#${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs#diff-content-${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}`)).toEqual(diff(null));
-  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#note_5`)).toEqual({
+  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#NOTE_5`)).toEqual({
     kind: "timeline",
     anchor: "note_5",
   });
