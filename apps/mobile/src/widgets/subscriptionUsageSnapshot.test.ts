@@ -234,11 +234,11 @@ describe("subscription widget expiry", () => {
   );
 
   it.each([
-    { resetAccount: 1, expiresAt: maxAgeDeadline, label: /^Reset / },
-    { resetAccount: 0, expiresAt: now + 2 * 60_000, label: /^Next reset / },
+    { resetAccount: 1, expiresAt: maxAgeDeadline },
+    { resetAccount: 0, expiresAt: now + 2 * 60_000 },
   ])(
     "compares a pooled reset with its own account's observation (account $resetAccount)",
-    ({ resetAccount, expiresAt, label }) => {
+    ({ resetAccount, expiresAt }) => {
       // Account 0 was observed at 12:00, account 1 at 12:05; the pooled reset is at 12:02.
       const snapshot = buildSubscriptionUsageSnapshot(
         presentations(
@@ -266,7 +266,7 @@ describe("subscription widget expiry", () => {
       expect(snapshot.providers[0]).toMatchObject({
         detail: "2 accounts · pooled",
         expiresAt,
-        windows: [{ remaining: 60, reset: expect.stringMatching(label) }],
+        windows: [{ remaining: 60, reset: expect.stringMatching(/^Next reset /) }],
       });
     },
   );

@@ -162,6 +162,15 @@ const resetTime = (at: number) =>
     minute: "2-digit",
   });
 
+function resetLabel(window: LimitPoolWindow, resolve: MessageResolver) {
+  const upcoming = window.resets.find(isUpcoming);
+  if (upcoming) return resolve(msg("Next reset {time}", { time: resetTime(upcoming.at) }));
+  const past = window.resets[0];
+  return past
+    ? resolve(msg("Reset {time}", { time: resetTime(past.at) }))
+    : resolve(msg("Reset time unavailable"));
+}
+
 function subscriptionUsageText(
   resolve: MessageResolver,
   maxHiddenWindows: number,
@@ -284,11 +293,7 @@ function subscriptionUsageProps(
                 kind: window.kind,
                 label: window.label,
                 remaining: Math.round(window.remainingPercent),
-                reset: window.resets[0]
-                  ? isUpcoming(window.resets[0])
-                    ? resolve(msg("Next reset {time}", { time: resetTime(window.resets[0].at) }))
-                    : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at) }))
-                  : resolve(msg("Reset time unavailable")),
+                reset: resetLabel(window, resolve),
                 accounts: widgetAccounts(window, resolve),
               }))
             : [],
