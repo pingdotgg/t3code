@@ -856,6 +856,7 @@ function ThreadRenameInput(props: {
   onTitleChange: (title: string) => void;
   onCommit: () => void;
   onCancel: () => void;
+  className?: string | undefined;
 }) {
   // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
@@ -887,7 +888,10 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="-ms-1 min-w-0 flex-1 rounded-control bg-transparent px-1 text-body font-medium text-strong-foreground outline-none"
+      className={cn(
+        "min-w-0 flex-1 rounded-control bg-transparent px-1 text-body font-medium text-strong-foreground outline-none",
+        props.className,
+      )}
     />
   );
 }
@@ -1309,6 +1313,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onTitleChange={onRenameTitleChange}
         onCommit={() => onCommitRename(threadRef, renamingTitle)}
         onCancel={onCancelRename}
+        // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
+        className={variant === "card" ? undefined : "-ms-1"}
       />
     ) : (
       <span
