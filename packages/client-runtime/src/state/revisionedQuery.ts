@@ -132,9 +132,7 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
 export const branchChangesStatusRevision = (status: VcsStatusResult | null | undefined) =>
   status
     ? JSON.stringify([
-        status.refName,
-        status.workingTree.insertions,
-        status.workingTree.deletions,
+        workingTreeStatusRevision(status),
         status.branchChanges?.baseRef,
         status.branchChanges?.insertions,
         status.branchChanges?.deletions,
