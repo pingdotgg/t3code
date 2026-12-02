@@ -2,6 +2,7 @@ import type { InlineSkill } from "@t3tools/shared/inlineSkills";
 import type { OrchestrationV2SearchThreadResult, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type AnychatFindSource, anychatFindResults } from "~/fork/anychat/anychatFind";
 import { useThreadDisplayMode } from "~/fork/displayMode/useThreadDisplayMode";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -27,15 +28,17 @@ export function useThreadFind({
   enabled,
   progressive = false,
   skills = EMPTY_SKILLS,
+  local = null,
 }: {
   thread: ScopedThreadRef | null;
   enabled: boolean;
   progressive?: boolean;
   skills?: readonly InlineSkill[];
+  local?: AnychatFindSource | null;
 }) {
   // Read here rather than passed in: a streamed delta re-renders only the find
   // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
+  const content = useThreadProjection(enabled && local === null ? thread : null)?.projection;
   const lastContentRef = useRef(content);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
@@ -53,8 +56,8 @@ export function useThreadFind({
       previous.threadKey === threadKey ? update(previous) : previous,
     );
 
-  const remote = useServerResults(
-    isOpen ? thread : null,
+  const server = useServerResults(
+    isOpen && local === null ? thread : null,
     state.query,
     state.offset,
     requestId,
@@ -63,6 +66,9 @@ export function useThreadFind({
     progressive,
     theme,
   );
+  const remote =
+    anychatFindResults(local, { ...state, open: isOpen, navigationId: requestId, theme, skills }) ??
+    server;
   const status: "loading" | "error" | null = remote.error
     ? "error"
     : remote.isPending && remote.data === null

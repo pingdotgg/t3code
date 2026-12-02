@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
   type ContextMenuItem,
+  isAnychatThread,
   type ScopedThreadRef,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -22,7 +23,10 @@ import { use } from "react";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { TimelineEntry } from "../../session-logic";
+import { type AnychatSource, anychatTimeline } from "../anychat/anychatSource";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { readEnvironmentScope } from "../../state/session";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -40,7 +44,9 @@ export function useThreadDisplayMode(threadRef: ScopedThreadRef | null): Display
       ? noSettingsAtom
       : serverEnvironment.settingsValueAtom(threadRef.environmentId),
   );
-  return threadRef === null
+  // An anychat Chat thread has no Replies, whatever mode its settings still store.
+  const anychat = isAnychatThread(useQuietThreadShell(threadRef)?.source);
+  return threadRef === null || anychat
     ? NORMAL_DISPLAY_MODE
     : resolveDisplayMode(settings?.threadDisplayModes[threadRef.threadId]);
 }
@@ -54,13 +60,15 @@ export const modeSurfaces = (mode: DisplayMode): ReadonlyArray<ModeSurfaceKind> 
 
 /**
  * Returns the rows that the thread's mode draws from `entries`. `repliesChosen` is true when the
- * mode itself picks which replies show, so the timeline must not hide any of them. Inside a
- * SubThreadViewContext, the rows are that sub-thread's.
+ * mode itself picks which replies show, so the timeline must not hide any of them. When `anychat`
+ * is provided, rows come from `anychatTimeline` instead. Inside a SubThreadViewContext, the rows
+ * are that sub-thread's.
  */
 export function useDisplayModeTimeline(
   threadRef: ScopedThreadRef | null,
   entries: ReadonlyArray<TimelineEntry>,
   activeThreadKey: string | null,
+  anychat: AnychatSource | null = null,
 ): {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly repliesChosen: boolean;
@@ -72,6 +80,7 @@ export function useDisplayModeTimeline(
 } {
   const mode = useThreadDisplayMode(threadRef);
   const subThread = use(SubThreadViewContext);
+  if (anychat !== null) return anychatTimeline(anychat, entries, activeThreadKey);
   return {
     entries: applyDisplayMode(mode, entries, mode.subThreads ? subThread : null),
     repliesChosen: mode.subThreads,
@@ -82,10 +91,14 @@ export function useDisplayModeTimeline(
 
 /** The thread's mode, read outside React. */
 export const readThreadDisplayMode = (threadRef: ScopedThreadRef): DisplayMode =>
-  resolveDisplayMode(
-    appAtomRegistry.get(serverEnvironment.settingsValueAtom(threadRef.environmentId))
-      ?.threadDisplayModes[threadRef.threadId],
-  );
+  isAnychatThread(
+    appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(threadRef))?.source,
+  )
+    ? NORMAL_DISPLAY_MODE
+    : resolveDisplayMode(
+        appAtomRegistry.get(serverEnvironment.settingsValueAtom(threadRef.environmentId))
+          ?.threadDisplayModes[threadRef.threadId],
+      );
 
 /** Returns the Display mode submenu when the server can store it. */
 export function displayModeMenuItems(

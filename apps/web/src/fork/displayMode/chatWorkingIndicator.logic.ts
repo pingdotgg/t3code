@@ -1,9 +1,10 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { type EnvironmentId, isAnychatThread, type ScopedThreadRef } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 
 import { isLatestRunSettled } from "../../session-logic";
+import { useQuietThreadShell } from "../../state/entities";
 import type { RunPlaces } from "./displayModeTimeline";
 import { useThreadDisplayMode } from "./useThreadDisplayMode";
 
@@ -55,5 +56,7 @@ export function workingForText(
 
 /** The reserve a chat view keeps below its last row: constant per mode, never per working state. */
 export function useChatWorkingReserve(threadRef: ScopedThreadRef | null): number {
-  return useThreadDisplayMode(threadRef).subThreads ? WORKING_INDICATOR_RESERVE_PX : 0;
+  const subThreads = useThreadDisplayMode(threadRef).subThreads;
+  const anychat = isAnychatThread(useQuietThreadShell(threadRef)?.source);
+  return subThreads || anychat ? WORKING_INDICATOR_RESERVE_PX : 0;
 }

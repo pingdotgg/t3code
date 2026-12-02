@@ -90,6 +90,7 @@ export interface ChatMessage {
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
   readonly editedAt?: string | undefined;
+  readonly anychatFiles?: import("./fork/anychat/anychatSource").AnychatFiles | undefined;
 }
 
 export interface ProposedPlan {

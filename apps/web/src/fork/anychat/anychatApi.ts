@@ -49,12 +49,12 @@ export async function fetchAnychatPage(
   );
 }
 
-type PageListener = (page: AnychatThreadPage) => void;
+type PageListener = () => void;
 const pageListeners = new Map<string, Set<PageListener>>();
 const listenerKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
   `${environmentId}\u0000${threadId}`;
 
-/** Subscribes `listener` to thread pages returned by `postAnychatMessage` for this thread, and returns an unsubscribe function. */
+/** Subscribes `listener` to successful `postAnychatMessage` calls for this thread, and returns an unsubscribe function. */
 export function onAnychatPageSent(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -77,7 +77,7 @@ export interface AnychatPostBody {
   readonly title?: string;
 }
 
-/** Posts a user message to `anychat-web` and notifies listeners with the updated thread page. */
+/** Posts a user message to `anychat-web` and notifies this thread's listeners. */
 export async function postAnychatMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly project: string;
@@ -97,7 +97,7 @@ export async function postAnychatMessage(input: {
   );
   for (const listener of pageListeners.get(listenerKey(input.environmentId, input.threadId)) ??
     []) {
-    listener(page);
+    listener();
   }
   return page;
 }

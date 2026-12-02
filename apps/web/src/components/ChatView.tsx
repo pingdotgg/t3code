@@ -335,7 +335,6 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
-import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -444,7 +443,8 @@ import {
   useChatWorkingReserve,
 } from "../fork/displayMode/chatWorkingIndicator.logic";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
-import { ThreadTimelineOrAnychat } from "../fork/anychat/AnychatTimeline";
+import { ThreadTimeline } from "./chat/ThreadTimeline";
+import { useAnychatChatView } from "../fork/anychat/useAnychatChatView";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -762,7 +762,6 @@ export default function ChatView(props: ChatViewProps) {
       : null
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
-  const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
@@ -2434,6 +2433,18 @@ export default function ChatView(props: ChatViewProps) {
     return result;
   };
 
+  const anychat = useAnychatChatView({
+    thread: isAnychat ? routeThreadRef : null,
+    citationRequest,
+    working: isWorking,
+    runId: activeActivityRun?.runId ?? null,
+    awaitingUser:
+      activePendingApproval !== null ||
+      activePendingUserInput !== null ||
+      activeThreadShell?.hasPendingUserInput === true,
+    cwd: gitCwd ?? undefined,
+    historyControls: threadHistoryControls,
+  });
   const chatWorkingReserve = useChatWorkingReserve(isServerThread ? routeThreadDetailRef : null);
   const {
     showScrollToBottom,
@@ -3101,8 +3112,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
-  // Find searches T3's timeline, which a Chat thread replaces.
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true && !isAnychat;
+  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive =
     useThreadFindOpen(activeThreadRef, threadFindEnabled) && subThreadDraft === null;
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
@@ -3818,6 +3828,7 @@ export default function ChatView(props: ChatViewProps) {
               progressive: serverConfig?.threadFindProgressive === true,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
+              local: anychat.find,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -3857,16 +3868,8 @@ export default function ChatView(props: ChatViewProps) {
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
-                <ThreadTimelineOrAnychat
-                  anychat={
-                    isAnychat && activeThreadShell
-                      ? {
-                          environmentId: activeThreadShell.environmentId,
-                          threadId: activeThreadShell.id,
-                          bottomInset: composerTimelineInset,
-                        }
-                      : null
-                  }
+                <ThreadTimeline
+                  anychat={anychat.source}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -3876,12 +3879,12 @@ export default function ChatView(props: ChatViewProps) {
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
-                  syncing={threadSyncPhase !== null}
+                  syncing={threadSyncPhase !== null || anychat.syncing}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
-                  citationHistory={citationHistory}
+                  citationHistory={anychat.citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
-                  onReplyToResponse={replyToResponseStable}
+                  {...(isAnychat ? {} : { onReplyToResponse: replyToResponseStable })}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
@@ -3974,12 +3977,14 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || anychat.hideEmptyPlaceholder
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
-                  {...(threadHistoryControls === undefined
+                  {...(anychat.historyControls === undefined
                     ? {}
-                    : { historyControls: threadHistoryControls })}
+                    : { historyControls: anychat.historyControls })}
                 />
               </WorkspaceMutationIdContext>
 
@@ -3998,11 +4003,11 @@ export default function ChatView(props: ChatViewProps) {
                 chatMode={chatWorkingReserve > 0}
                 environmentId={environmentId}
                 entries={timelineEntries}
-                working={isWorking}
+                working={anychat.working}
                 localSendPending={isSendBusy}
                 activityRun={activeActivityRun}
                 runtime={activeRuntime}
-                startedAt={activeWorkStartedAt}
+                startedAt={isWorking ? activeWorkStartedAt : null}
                 composerInset={composerTimelineInset}
               />
             </div>

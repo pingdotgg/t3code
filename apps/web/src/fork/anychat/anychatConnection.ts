@@ -107,6 +107,21 @@ export function useAnychatStatus(environmentId: EnvironmentId | null): AnychatSt
   return AsyncResult.isSuccess(result) ? result.value : null;
 }
 
+// Undefined while the status loads; null when Chat threads are off or the status read failed.
+export function useAnychatProject(environmentId: EnvironmentId | null): string | null | undefined {
+  const result = useAtomValue(
+    environmentId === null ? NO_STATUS_ATOM : anychatStatusAtom(environmentId),
+  );
+  if (AsyncResult.isSuccess(result)) return anychatProject(result.value);
+  return AsyncResult.isFailure(result) ? null : undefined;
+}
+
+// The current access, which `anychatAccess(environmentId, true)` renews for every reader.
+export function useAnychatAccess(environmentId: EnvironmentId): AnychatAccess | null {
+  const result = useAtomValue(accessAtom(environmentId));
+  return Option.getOrNull(AsyncResult.value(result));
+}
+
 /** Resolves the environment's Chat thread status outside React, or returns null when it cannot be read. */
 export const readAnychatStatus = (environmentId: EnvironmentId): Promise<AnychatStatus | null> =>
   readAtom(anychatStatusAtom(environmentId));

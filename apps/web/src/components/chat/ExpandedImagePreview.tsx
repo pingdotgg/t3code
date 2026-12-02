@@ -38,6 +38,7 @@ export interface ExpandedImageItem {
   originalUrl?: string;
   srcFragment?: string;
   actionsSource?: MediaActionSource;
+  renewSrc?: () => Promise<string | null>;
 }
 
 export interface ExpandedImagePreview {
