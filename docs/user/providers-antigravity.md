@@ -9,8 +9,8 @@ T3 Code runs Google's official Antigravity ACP agent on your selected environmen
 3. Click **Sign in** and complete browser sign-in. Wait for T3 Code to confirm access and load models. (Once installed, you can also sign in from mobile.)
 
 - **Remote sign-in**: Paste the temporary code (or full URL) from Google's completion page into T3 Code's code field.
-- **Manual binary**: Install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path** to `agy`. Leave blank to use the managed runtime (or `PATH`).
-- **Updates**: An outdated managed runtime updates with your other providers from the sidebar **Update** button (see [Updating](updating.md)), or from **Update Antigravity** in provider settings. T3 Code requires Antigravity **1.5.1+** (1.5.22+ recommended); running threads finish on their original runtime.
+- **Manual binary**: T3 Code prefers a compatible `agy` on `PATH` and falls back to the managed runtime. To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path**.
+- **Updates**: Outdated `PATH` (`agy update`) and managed runtimes both update with your other providers from the sidebar **Update** button (see [Updating](updating.md)) or provider settings. T3 Code requires Antigravity **1.5.1+** (1.5.22+ recommended); running managed threads finish on their original runtime.
 
 ### Sign-in methods
 

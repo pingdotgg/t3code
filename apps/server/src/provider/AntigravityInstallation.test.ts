@@ -223,7 +223,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               }),
             );
           }
-          const response = HttpClientResponse.fromWeb(request, new Response(null));
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, { headers: { "content-length": String(archive.byteLength) } }),
+          );
           return Effect.succeed(
             Object.defineProperty(response, "stream", {
               value:
@@ -469,6 +472,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* retry.installation.start;
       expect((yield* terminalState(retry.installation)).phase).toBe("succeeded");
       withdrawn = true;
+      expect(yield* retry.installation.fetchLatestVersion).toBeNull();
+      expect((yield* retry.installation.state).version).toBeNull();
       expect(yield* retry.installation.resolve().pipe(Effect.flip)).toMatchObject({
         operation: "resolve",
       });
@@ -623,7 +628,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       expect(yield* terminalState(installation)).toMatchObject({
         phase: "succeeded",
         operationId: started.operationId,
+        source: "managed",
         installedVersion: assetVersion,
+        totalBytes: expect.any(Number),
       });
       yield* Deferred.await(stagingReleased);
       const selected = yield* installation.resolve();
@@ -1016,7 +1023,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const cli = path.join(cliDirectory, "antigravity");
         const alias = path.join(cliDirectory, "agy");
         const other = path.join(cliDirectory, "custom-acp");
-        yield* fs.writeFileString(cli, "cli", { mode: 0o755 });
+        yield* fs.writeFileString(
+          cli,
+          "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.5.18\\n';;\nacp) exit 0;;\n*) exit 1;;\nesac\n",
+          { mode: 0o755 },
+        );
         yield* fs.symlink(cli, alias);
         yield* fs.writeFileString(other, "other", { mode: 0o755 });
         const { installation } = yield* makeHarness({ baseDir });
@@ -1024,17 +1035,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* installation.resolve(cli)).toMatchObject({
           executablePath: cli,
           source: "override",
-          version: null,
+          version: "1.5.18",
         });
         expect(yield* installation.resolve(alias)).toMatchObject({
           executablePath: alias,
+          source: "override",
+          version: "1.5.18",
         });
         expect(yield* installation.resolve("agy", { PATH: cliDirectory })).toMatchObject({
           executablePath: alias,
+          source: "override",
+          version: "1.5.18",
         });
-        expect(yield* installation.resolve(undefined, { PATH: cliDirectory })).toMatchObject({
+        expect(
+          yield* installation.resolve(undefined, {
+            PATH: `${siblingDirectory}:${cliDirectory}`,
+          }),
+        ).toMatchObject({
           executablePath: alias,
           source: "path",
+          version: "1.5.18",
         });
         expect(yield* installation.resolve(other).pipe(Effect.flip)).toMatchObject({
           operation: "resolve",
@@ -1048,6 +1068,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* fs.symlink(mise, path.join(shims, "agy"));
         expect(yield* installation.resolve("agy", { PATH: shims })).toMatchObject({
           executablePath: path.join(shims, "agy"),
+          version: null,
         });
 
         const { installation: windows } = yield* makeHarness({ baseDir, platform: "win32" });
@@ -1065,7 +1086,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
   // The mocked Linux PATH walk needs POSIX paths; Windows temp paths contain colons.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "honors explicit paths and reports invalid overrides without falling back",
+    "honors explicit paths, prefers compatible PATH agy over managed, and falls back when PATH agy is incompatible",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1075,21 +1096,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
         const externalDirectory = path.join(baseDir, "external");
         const externalExecutable = path.join(externalDirectory, "agy");
+        const probeLog = path.join(baseDir, "agy-probes.txt");
         yield* fs.makeDirectory(externalDirectory);
-        yield* fs.writeFileString(externalExecutable, "external cli", { mode: 0o755 });
+        const writeFakeAgy = (target: string, version: string) =>
+          fs.writeFileString(
+            target,
+            `#!/bin/sh\nprintf '%s|%s\\n' "$*" "$AGY_CLI_DISABLE_AUTO_UPDATE" >> '${probeLog}'\ncase "$1" in\n--version) printf '%s\\n' '${version}';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`,
+            { mode: 0o755 },
+          );
+        yield* writeFakeAgy(externalExecutable, "1.5.18");
         const { installation } = yield* makeHarness({
           baseDir,
           path: externalDirectory,
           previous: true,
         });
-        yield* expectPreviousRelease(installation);
         expect(yield* installation.resolve(undefined, { PATH: externalDirectory })).toMatchObject({
-          source: "managed",
-          version: previousVersion,
+          source: "path",
+          executablePath: externalExecutable,
+          version: "1.5.18",
+          managedVersionDirectory: null,
         });
+        // Repeated resolution uses the fingerprinted cache without re-spawning.
+        expect(yield* installation.resolve(undefined, { PATH: externalDirectory })).toMatchObject({
+          source: "path",
+          version: "1.5.18",
+        });
+        expect((yield* fs.readFileString(probeLog)).trim().split("\n")).toEqual([
+          "--version|true",
+          "acp --help|true",
+        ]);
         expect(yield* installation.resolve(externalExecutable)).toMatchObject({
           executablePath: externalExecutable,
           source: "override",
+          version: "1.5.18",
           managedVersionDirectory: null,
         });
         expect(yield* installation.resolve("agy")).toMatchObject({ source: "override" });
@@ -1103,12 +1142,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         ).toMatchObject({
           operation: "resolve",
         });
-        yield* expectPreviousRelease(installation);
+
+        // An incompatible PATH agy (1.4.5 or 1.5.0) falls back to the managed runtime when present.
+        const staleDirectory = path.join(baseDir, "stale");
+        const staleExecutable = path.join(staleDirectory, "agy");
+        yield* fs.makeDirectory(staleDirectory);
+        for (const staleVersion of ["1.4.5", "1.5.0"]) {
+          yield* writeFakeAgy(staleExecutable, staleVersion);
+          yield* installation.invalidateUpdateCheck;
+          expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
+            source: "managed",
+            version: previousVersion,
+          });
+        }
+
+        // Removing the managed runtime leaves PATH resolution working, including surfacing an
+        // incompatible PATH agy (even one that predates `acp --help`) so setup can offer `agy update`.
         yield* installation.remove();
         expect(yield* installation.resolve()).toMatchObject({
           source: "path",
           executablePath: externalExecutable,
+          version: "1.5.18",
         });
+        expect((yield* installation.state).canRemove).toBe(false);
+        expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
+          source: "path",
+          executablePath: staleExecutable,
+          version: "1.5.0",
+        });
+
+        const preAcpDirectory = path.join(baseDir, "pre-acp");
+        const preAcpExecutable = path.join(preAcpDirectory, "agy");
+        yield* fs.makeDirectory(preAcpDirectory);
+        yield* fs.writeFileString(
+          preAcpExecutable,
+          "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.4.5\\n';;\n*) exit 1;;\nesac\n",
+          { mode: 0o755 },
+        );
+        expect(yield* installation.resolve(undefined, { PATH: preAcpDirectory })).toMatchObject({
+          source: "path",
+          executablePath: preAcpExecutable,
+          version: "1.4.5",
+        });
+
+        // Launcher shims cache per effective environment so two instances do not share one payload.
+        const envShimDirectory = path.join(baseDir, "env-shim");
+        const envShimExecutable = path.join(envShimDirectory, "agy");
+        yield* fs.makeDirectory(envShimDirectory);
+        yield* fs.writeFileString(
+          envShimExecutable,
+          '#!/bin/sh\ncase "$1" in\n--version) printf \'%s\\n\' "$FAKE_AGY_VERSION";;\nacp) exit 0;;\n*) exit 1;;\nesac\n',
+          { mode: 0o755 },
+        );
+        expect(
+          yield* installation.resolve(undefined, {
+            PATH: envShimDirectory,
+            FAKE_AGY_VERSION: "1.5.11",
+          }),
+        ).toMatchObject({ source: "path", executablePath: envShimExecutable, version: "1.5.11" });
+        expect(
+          yield* installation.resolve(undefined, {
+            PATH: envShimDirectory,
+            FAKE_AGY_VERSION: "1.5.18",
+          }),
+        ).toMatchObject({ source: "path", executablePath: envShimExecutable, version: "1.5.18" });
+
+        // Invalidating caches re-probes a launcher script whose payload changed in place.
+        yield* writeFakeAgy(externalExecutable, "1.5.19");
+        yield* installation.invalidateUpdateCheck;
+        expect(yield* installation.resolve(undefined, { PATH: externalDirectory })).toMatchObject({
+          source: "path",
+          executablePath: externalExecutable,
+          version: "1.5.19",
+        });
+
         const isolated = yield* makeHarness({ baseDir });
         expect(yield* isolated.installation.resolve().pipe(Effect.flip)).toMatchObject({
           operation: "resolve",
@@ -1118,10 +1225,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         ).toMatchObject({
           source: "path",
           executablePath: externalExecutable,
+          version: "1.5.19",
         });
         expect(
           yield* isolated.installation.resolve("agy", { PATH: externalDirectory }),
-        ).toMatchObject({ source: "override", executablePath: externalExecutable });
+        ).toMatchObject({
+          source: "override",
+          executablePath: externalExecutable,
+          version: "1.5.19",
+        });
       }),
   );
 
@@ -1337,6 +1449,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   it.effect("reports unsupported hosts without downloading or changing state", () =>
     Effect.gen(function* () {
       const { installation, requests } = yield* makeHarness({ asset: null, platform: "darwin" });
+      expect(installation.supported).toBe(false);
       expect(yield* installation.start.pipe(Effect.flip)).toMatchObject({ operation: "start" });
       expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
         operation: "resolve",

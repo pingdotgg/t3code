@@ -1,0 +1,132 @@
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+const SemverVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u));
+const PersistedLocalProbe = Schema.fromJsonString(
+  Schema.Struct({
+    executablePath: Schema.String,
+    fingerprint: Schema.String,
+    version: SemverVersion,
+  }),
+);
+const decodePersistedLocalProbe = Schema.decodeEffect(PersistedLocalProbe);
+const encodePersistedLocalProbe = Schema.encodeEffect(PersistedLocalProbe);
+
+export const isLauncherExecutable = Effect.fn("localBinaryProbe.isLauncherExecutable")(
+  function* (input: {
+    readonly realExecutablePath: string;
+    readonly platform: NodeJS.Platform;
+    readonly fs: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  }) {
+    const { realExecutablePath, platform, fs, path } = input;
+    if (/^(?:volta-shim|mise|aqua-proxy)(?:\.exe)?$/iu.test(path.basename(realExecutablePath))) {
+      return true;
+    }
+    if (platform === "win32") {
+      if (path.extname(realExecutablePath).toLowerCase() !== ".exe") return true;
+      for (const extension of [".bunx", ".shim"]) {
+        const marker = yield* fs
+          .stat(realExecutablePath.slice(0, -4) + extension)
+          .pipe(Effect.option);
+        if (
+          Option.isSome(marker) &&
+          marker.value.type === "File" &&
+          Number(marker.value.size) > 0
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const header = yield* fs.open(realExecutablePath, { flag: "r" }).pipe(
+      Effect.flatMap((file) => file.readAlloc(2)),
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    return Option.isSome(header) && header.value[0] === 0x23 && header.value[1] === 0x21;
+  },
+  Effect.scoped,
+  Effect.orElseSucceed(() => false),
+);
+
+export function localBinaryFingerprint(input: {
+  readonly realExecutablePath: string;
+  readonly info: FileSystem.File.Info;
+  readonly extra?: string | null;
+}) {
+  return `${input.realExecutablePath}:${input.info.size}:${Option.getOrUndefined(input.info.mtime)?.getTime()}:${Option.getOrUndefined(input.info.ino)}:${input.extra ?? ""}`;
+}
+
+export interface LocalBinaryProbeCache<T = string> {
+  readonly probe: (input: {
+    readonly executablePath: string;
+    readonly cacheKey?: string;
+    readonly fingerprint: string;
+    readonly persists: boolean;
+    readonly run: Effect.Effect<T | null>;
+  }) => Effect.Effect<T | null>;
+  readonly clear: () => void;
+}
+
+export function makeLocalBinaryProbeCache<T = string>(input: {
+  readonly probePath: string;
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly toPersisted?: (value: T) => string | null;
+  readonly fromPersisted?: (version: string) => T;
+}): LocalBinaryProbeCache<T> {
+  const { probePath, fs, path } = input;
+  const toPersisted =
+    input.toPersisted ?? ((value: T) => (typeof value === "string" ? value : null));
+  const fromPersisted = input.fromPersisted ?? ((version: string) => version as unknown as T);
+  const cache = new Map<string, { readonly fingerprint: string; readonly value: T | null }>();
+
+  const readPersisted = (executablePath: string, fingerprint: string) =>
+    fs.readFileString(probePath).pipe(
+      Effect.flatMap(decodePersistedLocalProbe),
+      Effect.map((record) =>
+        record.executablePath === executablePath && record.fingerprint === fingerprint
+          ? fromPersisted(record.version)
+          : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+
+  return {
+    probe: Effect.fn("localBinaryProbe.probe")(function* ({
+      executablePath,
+      cacheKey = executablePath,
+      fingerprint,
+      persists,
+      run,
+    }) {
+      const cached = cache.get(cacheKey);
+      if (cached?.fingerprint === fingerprint) return cached.value;
+      const persisted = persists ? yield* readPersisted(executablePath, fingerprint) : null;
+      if (persisted !== null) {
+        cache.set(cacheKey, { fingerprint, value: persisted });
+        return persisted;
+      }
+      const value = yield* run;
+      const persistedVersion = value !== null && persists ? toPersisted(value) : null;
+      // Only successful probes persist, so a slow or failed one is retried on the next start.
+      if (persistedVersion !== null) {
+        yield* fs.makeDirectory(path.dirname(probePath), { recursive: true }).pipe(
+          Effect.andThen(
+            encodePersistedLocalProbe({ executablePath, fingerprint, version: persistedVersion }),
+          ),
+          Effect.flatMap((record) => fs.writeFileString(probePath, record)),
+          Effect.ignore,
+        );
+      }
+      cache.set(cacheKey, { fingerprint, value });
+      return value;
+    }),
+    clear: () => {
+      cache.clear();
+    },
+  };
+}

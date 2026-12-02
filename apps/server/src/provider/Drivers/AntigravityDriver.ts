@@ -11,6 +11,8 @@ import {
 import {
   createProviderVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
+  normalizeCommandPath,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
@@ -118,34 +120,92 @@ const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "verifying",
 ]);
 
+const manualAntigravityMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
+  provider: DRIVER,
+  packageName: null,
+});
+
+function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { AGY_CLI_DISABLE_AUTO_UPDATE: _ignored, ...rest } = env;
+  return rest;
+}
+
+function antigravityPathMaintenanceCapabilities(input: {
+  readonly executablePath: string;
+  readonly latestVersion: string | null;
+  readonly lookupLatestVersion: Effect.Effect<string | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+}): ProviderMaintenanceCapabilities {
+  return {
+    ...makeProviderMaintenanceCapabilities({
+      provider: DRIVER,
+      packageName: null,
+      updateExecutable: input.executablePath,
+      updateArgs: ["update"],
+      updateLockKey: `${DRIVER}-path:${normalizeCommandPath(input.executablePath)}`,
+      updateCommand: "agy update",
+      platform: input.platform,
+      env: antigravityPathUpdateEnv(input.env),
+      latestVersion: input.latestVersion,
+      lookupLatestVersion: input.lookupLatestVersion,
+    }),
+    latestVersionCacheKey: `${DRIVER}-cli-manifest`,
+  };
+}
+
 /**
  * The managed runtime can only move to the release the installation offers, so any other
  * version is behind it, the same rule as the setup section's update button.
  */
-function antigravityMaintenanceCapabilities(
+function antigravityManagedMaintenanceCapabilities(
   state: ProviderInstallState | undefined,
   run: ProviderMaintenanceManagedAction["run"],
 ): ProviderMaintenanceCapabilities {
-  const manual = makeManualOnlyProviderMaintenanceCapabilities({
-    provider: DRIVER,
-    packageName: null,
-  });
-  if (state?.installedVersion == null) return manual;
+  if (state?.installedVersion == null) return manualAntigravityMaintenance;
   return {
-    ...manual,
+    ...manualAntigravityMaintenance,
     latestVersion: state.version,
     compareVersions: (current, latest) => (current === latest ? 0 : -1),
     managedUpdate: { lockKey: `${DRIVER}-managed`, run },
   };
 }
 
-// The install state names the active runtime; the snapshot's version waits for the next probe.
-function withVersionAdvisory(
-  snapshot: ServerProvider,
-  state: ProviderInstallState | undefined,
-  run: ProviderMaintenanceManagedAction["run"],
-): ServerProvider {
-  if (state?.installedVersion == null || state.version === null) return snapshot;
+// Route advisories by whichever runtime T3 resolves: PATH `agy` updates via `agy update` against
+// the channel manifest, while T3's managed download updates through the installer.
+function withVersionAdvisory(input: {
+  readonly snapshot: ServerProvider;
+  readonly state: ProviderInstallState | undefined;
+  readonly manifestLatestVersion: string | null;
+  readonly activeExecutable: AntigravityInstallation.AntigravityExecutable | undefined;
+  readonly runManagedUpdate: ProviderMaintenanceManagedAction["run"];
+  readonly lookupLatestVersion: Effect.Effect<string | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+}): ServerProvider {
+  const { snapshot, state, manifestLatestVersion, activeExecutable } = input;
+  if (state === undefined) return snapshot;
+  if (activeExecutable?.source === "path") {
+    const currentVersion = activeExecutable.version ?? snapshot.version;
+    if (!currentVersion || manifestLatestVersion === null) return snapshot;
+    return {
+      ...snapshot,
+      versionAdvisory: createProviderVersionAdvisory({
+        driver: DRIVER,
+        currentVersion,
+        latestVersion: manifestLatestVersion,
+        checkedAt: snapshot.checkedAt,
+        maintenanceCapabilities: antigravityPathMaintenanceCapabilities({
+          executablePath: activeExecutable.executablePath,
+          latestVersion: manifestLatestVersion,
+          lookupLatestVersion: input.lookupLatestVersion,
+          env: input.env,
+          platform: input.platform,
+        }),
+      }),
+    };
+  }
+  if (state.installedVersion == null || state.version === null) return snapshot;
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
@@ -153,7 +213,10 @@ function withVersionAdvisory(
       currentVersion: state.installedVersion,
       latestVersion: state.version,
       checkedAt: snapshot.checkedAt,
-      maintenanceCapabilities: antigravityMaintenanceCapabilities(state, run),
+      maintenanceCapabilities: antigravityManagedMaintenanceCapabilities(
+        state,
+        input.runManagedUpdate,
+      ),
     }),
   };
 }
@@ -223,8 +286,9 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const hostPlatform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      hostPlatform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -329,18 +393,60 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
     });
-    const resolveMaintenance = managedRuntimeState.pipe(
-      Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
-    );
+    let activeExecutable: AntigravityInstallation.AntigravityExecutable | undefined;
+    let activePathCompatible = false;
+    const resolveMaintenance = Effect.gen(function* () {
+      const state = yield* managedRuntimeState;
+      if (state === undefined) return manualAntigravityMaintenance;
+      const resolved = yield* installation
+        .resolve(settings.binaryPath, processEnvironment)
+        .pipe(Effect.option);
+      if (Option.isSome(resolved)) {
+        activeExecutable = resolved.value;
+        if (resolved.value.source === "path") {
+          return antigravityPathMaintenanceCapabilities({
+            executablePath: resolved.value.executablePath,
+            latestVersion: yield* installation.latestVersion,
+            lookupLatestVersion: installation.fetchLatestVersion,
+            env: processEnvironment,
+            platform: hostPlatform,
+          });
+        }
+        if (resolved.value.source === "managed") {
+          return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+        }
+        return manualAntigravityMaintenance;
+      }
+      return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+    });
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.map(([catalog, state, checksEnabled]) =>
-          withVersionAdvisory(
-            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
-            checksEnabled ? state : undefined,
-            updateManagedRuntime,
-          ),
-        ),
+      Effect.all([
+        currentCatalog,
+        managedRuntimeState,
+        installation.latestVersion,
+        updateChecksEnabled,
+      ]).pipe(
+        Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
+          const snapshot = stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog));
+          const canInstall =
+            installation.supported && settings.binaryPath.trim() === "" && !activePathCompatible;
+          return withVersionAdvisory({
+            snapshot: {
+              ...snapshot,
+              setup: {
+                canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
+                canInstall,
+              },
+            },
+            state: checksEnabled ? state : undefined,
+            manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
+            activeExecutable,
+            runManagedUpdate: updateManagedRuntime,
+            lookupLatestVersion: installation.fetchLatestVersion,
+            env: processEnvironment,
+            platform: hostPlatform,
+          });
+        }),
       );
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
@@ -692,11 +798,19 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
       // Rate-limited and gated on the update-checks setting inside the installation. Runs before
-      // resolution, so a runtime this release refuses is still offered its update.
-      if ((yield* managedRuntimeState)?.installedVersion != null) {
+      // resolution, so a managed runtime this release refuses is still offered its update.
+      const managedState = yield* managedRuntimeState;
+      const checkedBeforeResolve = managedState?.installedVersion != null;
+      if (checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            activeExecutable = undefined;
+            activePathCompatible = false;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -707,6 +821,11 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      activeExecutable = executable;
+      activePathCompatible = false;
+      if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
+      }
       const previousRejection = rejectedExternalRuntime;
       const identity =
         executable.version === null && previousRejection
@@ -733,6 +852,7 @@ export const AntigravityDriver: ProviderDriver<
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
+      activePathCompatible = executable.source === "path";
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -764,13 +884,17 @@ export const AntigravityDriver: ProviderDriver<
       environment: processEnvironment,
       stampIdentity: classifyModels,
       resolveMaintenance,
+      canInstall: installation.supported && settings.binaryPath.trim() === "",
       snapshotInputChanges: Stream.merge(
-        installation.changes.pipe(
-          Stream.changesWith(
-            (previous, next) =>
-              previous.version === next.version &&
-              previous.installedVersion === next.installedVersion,
+        Stream.merge(
+          installation.changes.pipe(
+            Stream.changesWith(
+              (previous, next) =>
+                previous.version === next.version &&
+                previous.installedVersion === next.installedVersion,
+            ),
           ),
+          installation.latestVersionChanges.pipe(Stream.changes),
         ),
         host.settings.changes.pipe(
           Stream.map((current) => current.enableProviderUpdateChecks),
@@ -779,7 +903,8 @@ export const AntigravityDriver: ProviderDriver<
             checksEnabled
               ? managedRuntimeState.pipe(
                   Effect.flatMap((state) =>
-                    state?.installedVersion != null
+                    state !== undefined &&
+                    (state.installedVersion != null || activeExecutable?.source === "path")
                       ? Effect.forkIn(installation.checkForUpdate, driverScope)
                       : Effect.void,
                   ),
