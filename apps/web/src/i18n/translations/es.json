@@ -22241,5 +22241,7 @@
   "95bacd8fae6a5510": [["machine"], " está sobrecargada."],
   "e9408c74888048fb": "Mover hilos fuera de máquinas sobrecargadas",
   "61a5ca054e5942a0": "Cuando a una máquina le falta memoria o CPU, su hilo inactivo más pesado se mueve a la máquina vinculada con más espacio. Si está desactivado, el aviso ofrece Mover.",
-  "9382b2a6f46e4a90": ["No se pudo mover ", ["thread"], " a ", ["machine"]]
+  "9382b2a6f46e4a90": ["No se pudo mover ", ["thread"], " a ", ["machine"]],
+  "7c8533e9e5eedd8d": ["No se pudo mover ", ["thread"], " fuera de ", ["machine"]],
+  "b2597d8d46d3eb2d": "Ninguna máquina vinculada tiene espacio para él ahora."
 }

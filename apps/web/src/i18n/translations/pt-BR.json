@@ -22255,5 +22255,7 @@
   "95bacd8fae6a5510": [["machine"], " está sobrecarregada."],
   "e9408c74888048fb": "Mover threads de máquinas sobrecarregadas",
   "61a5ca054e5942a0": "Quando uma máquina fica sem memória ou CPU, a thread ociosa mais pesada vai para a máquina vinculada com mais espaço. Desligado, o aviso oferece Mover.",
-  "9382b2a6f46e4a90": ["Não foi possível mover ", ["thread"], " para ", ["machine"]]
+  "9382b2a6f46e4a90": ["Não foi possível mover ", ["thread"], " para ", ["machine"]],
+  "7c8533e9e5eedd8d": ["Não foi possível mover ", ["thread"], " para fora de ", ["machine"]],
+  "b2597d8d46d3eb2d": "Nenhuma máquina vinculada tem espaço para ela agora."
 }

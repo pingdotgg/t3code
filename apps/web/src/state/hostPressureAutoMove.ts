@@ -24,10 +24,35 @@ import { environmentThreadShells } from "./threads";
 const severe = (pressure: HostPressure | undefined) =>
   pressure?.memory === "severe" || pressure?.cpu === "severe";
 
+const MOVED_KEY = "t3code:host-pressure-auto-moved";
+// Storage can throw where the browser blocks it; a lost entry only allows one more move.
+const readMoved = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(MOVED_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+};
+const writeMoved = (moved: ReadonlySet<string>) => {
+  try {
+    localStorage.setItem(MOVED_KEY, JSON.stringify([...moved]));
+  } catch {}
+};
+
+const allowed = (environmentId: EnvironmentId) => {
+  const settings = getClientSettings();
+  return (
+    settings.loadBalancingEnabled &&
+    settings.loadBalancingAutoMove &&
+    (settings.loadBalancingWeights[environmentId] ?? 50) > 0
+  );
+};
+
 /** With auto move on, each overload moves one thread to the linked machine with the most room. */
 export function startHostPressureAutoMove(): void {
-  // One move per machine until its overload clears, so a slow recovery does not empty it.
-  const handled = new Set<EnvironmentId>();
+  // One move per machine until its overload clears, also across reloads, so a slow recovery
+  // does not empty it.
+  const handled = readMoved();
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -35,7 +60,7 @@ export function startHostPressureAutoMove(): void {
       environmentPresentations.serverConfigsAtom,
     )) {
       if (!severe(config.hostPressure)) {
-        handled.delete(environmentId);
+        if (handled.delete(environmentId)) writeMoved(handled);
         continue;
       }
       if (
@@ -54,10 +79,18 @@ export function startHostPressureAutoMove(): void {
       const threadId = autoMoveCandidate(config.hostPressure, shellOf);
       if (threadId === null) continue;
       handled.add(environmentId);
+      writeMoved(handled);
       void moveThread(environmentId, threadId, {
         source: config.environment.label,
         thread: shellOf(threadId)?.title ?? "",
         weights: settings.loadBalancingWeights,
+        // The overload can clear, or auto move turn off, while the machines are asked.
+        current: () =>
+          handled.has(environmentId) &&
+          severe(
+            appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
+              ?.hostPressure,
+          ),
       });
     }
   };
@@ -72,6 +105,7 @@ async function moveThread(
     readonly source: string;
     readonly thread: string;
     readonly weights: Readonly<Record<string, number>>;
+    readonly current: () => boolean;
   },
 ): Promise<void> {
   const listed = await executeAtomQuery(
@@ -79,7 +113,10 @@ async function moveThread(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
     { refresh: true, reportFailure: false },
   );
-  if (listed._tag !== "Success") return;
+  if (listed._tag !== "Success") {
+    if (!isAtomCommandInterrupted(listed)) noRoom(context);
+    return;
+  }
   const weightOf = (id: string) => context.weights[id] ?? 50;
   const movable = listed.value.options.filter(
     (option) =>
@@ -105,7 +142,8 @@ async function moveThread(
   // A machine that is itself short of room, or reports no load, is never a target.
   const chosen = chooseLoadBalancedEnvironment(candidates, Date.now());
   const target = movable.find((option) => option.environmentId === chosen);
-  if (target === undefined) return;
+  if (target === undefined) return noRoom(context);
+  if (!context.current() || !allowed(target.environmentId)) return;
   const started = await runAtomCommand(
     appAtomRegistry,
     threadHandoffEnvironment.start,
@@ -126,5 +164,13 @@ async function moveThread(
     type: "info",
     title: m(msg`Moving ${{ thread: context.thread }} to ${{ machine: target.label }}`),
     description: m(msg`${{ machine: context.source }} is overloaded.`),
+  });
+}
+
+function noRoom(context: { readonly source: string; readonly thread: string }): void {
+  toastManager.add({
+    type: "error",
+    title: m(msg`Could not move ${{ thread: context.thread }} off ${{ machine: context.source }}`),
+    description: m(msg`No linked machine has room for it right now.`),
   });
 }

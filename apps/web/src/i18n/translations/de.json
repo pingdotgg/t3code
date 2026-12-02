@@ -22309,5 +22309,7 @@
   "95bacd8fae6a5510": [["machine"], " ist überlastet."],
   "e9408c74888048fb": "Threads von überlasteten Rechnern verschieben",
   "61a5ca054e5942a0": "Wenn einem Rechner Arbeitsspeicher oder CPU ausgeht, wird sein größter untätiger Thread auf den verknüpften Rechner mit dem meisten Platz verschoben. Ist es aus, bietet die Warnung stattdessen Verschieben an.",
-  "9382b2a6f46e4a90": [["thread"], " konnte nicht nach ", ["machine"], " verschoben werden"]
+  "9382b2a6f46e4a90": [["thread"], " konnte nicht nach ", ["machine"], " verschoben werden"],
+  "7c8533e9e5eedd8d": [["thread"], " konnte nicht von ", ["machine"], " verschoben werden"],
+  "b2597d8d46d3eb2d": "Gerade hat kein verknüpfter Rechner Platz dafür."
 }

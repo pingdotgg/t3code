@@ -23849,5 +23849,7 @@
   "95bacd8fae6a5510": [["machine"], " jest przeciążona."],
   "e9408c74888048fb": "Przenoś wątki z przeciążonych maszyn",
   "61a5ca054e5942a0": "Gdy maszynie brakuje pamięci lub CPU, jej najcięższy bezczynny wątek trafia na połączoną maszynę z największym zapasem. Gdy to wyłączone, ostrzeżenie oferuje Przenieś.",
-  "9382b2a6f46e4a90": ["Nie udało się przenieść ", ["thread"], " na ", ["machine"]]
+  "9382b2a6f46e4a90": ["Nie udało się przenieść ", ["thread"], " na ", ["machine"]],
+  "7c8533e9e5eedd8d": ["Nie udało się przenieść ", ["thread"], " z ", ["machine"]],
+  "b2597d8d46d3eb2d": "Żadna połączona maszyna nie ma teraz na to miejsca."
 }
