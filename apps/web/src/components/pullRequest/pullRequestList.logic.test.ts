@@ -26,6 +26,7 @@ import {
   pullRequestStatsKeysToRequest,
   pullRequestStatsRefreshBatches,
   mergePullRequestDiffStats,
+  pullRequestDisplayGroups,
   withDiffStat,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
@@ -41,6 +42,7 @@ import {
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   type EnvironmentPullRequestEntry,
+  type PullRequestDiffStats,
   applyPullRequestOverrides,
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
@@ -50,6 +52,7 @@ import { pullRequestGroups } from "./pullRequestListGroups.logic";
 import {
   readPullRequestListPreferences,
   writePullRequestListPreferences,
+  type PullRequestListSort,
 } from "./pullRequestListPreferences";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
@@ -393,6 +396,74 @@ describe("default merge-readiness ranking", () => {
 
     expect(sorted.map((group) => group.key)).toEqual(["authored", "others"]);
     expect(sorted.flatMap((group) => group.entries).map((row) => row.number)).toEqual([2, 1, 3]);
+  });
+});
+
+describe("rows as shown while line counts arrive", () => {
+  const unsized = (number: number, updatedAt: string) =>
+    entry({ number, additions: 0, deletions: 0, checksState: "passing", updatedAt });
+  const groups = [
+    {
+      key: "others",
+      label: "Others",
+      entries: [
+        unsized(1, "2026-09-01T00:00:00Z"),
+        unsized(2, "2026-09-03T00:00:00Z"),
+        unsized(3, "2026-09-02T00:00:00Z"),
+      ],
+    },
+  ] as const;
+  const stats = mergePullRequestDiffStats(
+    new Map(),
+    [
+      { number: 1, additions: 4, deletions: 1 },
+      { number: 2, additions: 900, deletions: 100 },
+      { number: 3, additions: 0, deletions: 0 },
+    ].map((stat) => ({
+      ...stat,
+      environmentId: "env-1" as EnvironmentId,
+      projectId: "project-1",
+      repository: "pingdotgg/t3code",
+    })),
+  );
+  const show = (sort: PullRequestListSort, statsByRow: PullRequestDiffStats) =>
+    pullRequestDisplayGroups({
+      groups,
+      statsByRow,
+      overrides: new Map(),
+      state: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      viewers: VIEWERS,
+      sort,
+      text: "",
+      involvement: "all",
+    })[0]!.entries.map((row) => [row.number, row.additions + row.deletions]);
+
+  it("keeps the merge-readiness order when counts arrive and shows the counts", () => {
+    expect(show("ready", new Map())).toEqual([
+      [2, 0],
+      [3, 0],
+      [1, 0],
+    ]);
+    expect(show("ready", stats)).toEqual([
+      [2, 1000],
+      [3, 0],
+      [1, 5],
+    ]);
+  });
+
+  it("orders size sorts by the arrived counts, measured empty diffs included", () => {
+    expect(show("smallest", stats)).toEqual([
+      [3, 0],
+      [1, 5],
+      [2, 1000],
+    ]);
+    expect(show("largest", stats)).toEqual([
+      [2, 1000],
+      [1, 5],
+      [3, 0],
+    ]);
   });
 });
 
