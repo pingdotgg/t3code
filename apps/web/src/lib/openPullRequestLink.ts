@@ -194,7 +194,7 @@ export function useOpenChangeRequestLink(
       // Leaving the thread cancels the open for good, so returning before the lookup ends cannot revive it.
       let leftThread = false;
       const stopWatchingRoute = router.subscribe("onBeforeLoad", ({ pathChanged }) => {
-        leftThread ||= pathChanged;
+        if (pathChanged) leftThread = true;
       });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
