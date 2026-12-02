@@ -3987,7 +3987,19 @@ export const make = Effect.gen(function* () {
     };
     return yield* Effect.gen(function* () {
       const normalizedReference = normalizePullRequestReference(input.reference);
-      const rootWorktreePath = yield* canonicalizeExistingPath(input.cwd);
+      // A nested project's cwd is below its checkout's root, which is what branch worktree paths name.
+      const rootWorktreePath = yield* gitCore
+        .execute({
+          operation: "GitManager.preparePullRequestThread.worktreeRoot",
+          cwd: input.cwd,
+          args: ["rev-parse", "--show-toplevel"],
+          timeoutMs: 5_000,
+        })
+        .pipe(
+          Effect.map((result) => result.stdout.replace(/\n$/, "") || input.cwd),
+          Effect.orElseSucceed(() => input.cwd),
+          Effect.flatMap(canonicalizeExistingPath),
+        );
       const pullRequestSummary = yield* (yield* sourceControlProvider(input.cwd)).getChangeRequest({
         cwd: input.cwd,
         reference: normalizedReference,
