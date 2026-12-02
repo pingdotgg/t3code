@@ -2364,6 +2364,996 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: the bridge runs background subagents past settle and marks itself only in the
+  // initialize reply; on ACP v1 post-settle continuation is the only guard path. The fixture
+  // models the detached work the field evidence shows (handoff: run ended ~26min before its
+  // subagent died); held prompt needs no guard — see the generic v1 tests in AcpAdapterV2.test.ts.
+  it.effect("guards zcode background work from the initialize _meta marker", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat", "done"]);
+      const sessionId = "zcode-session";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "wrapper-agent", version: "1.0.0" },
+                agentCapabilities: {
+                  loadSession: true,
+                  _meta: { zcode: {} },
+                },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Monitoring in the background." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "completed",
+            }),
+            label: "done",
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+            }),
+            label: "done",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after completion" }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["zcode-acp.mjs"] },
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isFalse(yield* pendingWork);
+      assert.isFalse(
+        session.runtime.providerSession.capabilities.turns.supportsNativeResume,
+        "the marker must not flip native resume (it would shrink the idle window)",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isTrue(yield* pendingWork, "the background card heartbeat must pin the session");
+      assert.lengthOf(session.offers, 0, "a running card must not open a continuation");
+      gate.release("done");
+      yield* Queue.take(session.offered);
+      yield* session.throughMarker("after completion");
+      yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(continuation), "WATCH DONE");
+      assert.include(JSON.stringify(continuation.at(-1)), '"status":"completed"');
+      assert.isFalse(yield* pendingWork, "the drained continuation must release the pin");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps unclassified agents unguarded without the zcode marker", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat", "done"]);
+      const sessionId = "generic-session";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "generic-agent", version: "1.0.0" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Plain reply." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background monitor finished" },
+            }),
+            label: "done",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after completion" }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["generic-acp.mjs"] },
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isDefined(session.runtime.hasPendingBackgroundWork);
+      assert.isFalse(yield* pendingWork);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isFalse(yield* pendingWork, "no marker, no guard");
+      assert.lengthOf(session.offers, 0);
+      gate.release("done");
+      yield* session.throughMarker("after completion");
+      assert.isFalse(yield* pendingWork);
+      assert.lengthOf(session.offers, 0, "post-settle chatter must not open a continuation");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps classified registry agents unguarded without the zcode marker", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat", "done"]);
+      const sessionId = "classified-session";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "glm", version: "1.0.0" },
+                agentCapabilities: {
+                  loadSession: true,
+                  _meta: { "other-agent": { enabled: true } },
+                },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Plain reply." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background monitor finished" },
+            }),
+            label: "done",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after completion" }),
+        ],
+        gate,
+        true,
+        "glm-acp-agent",
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isDefined(session.runtime.hasPendingBackgroundWork);
+      assert.isFalse(yield* pendingWork);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isFalse(yield* pendingWork, "an unrelated _meta marker must not arm the guard");
+      assert.lengthOf(session.offers, 0);
+      gate.release("done");
+      yield* session.throughMarker("after completion");
+      assert.isFalse(yield* pendingWork);
+      assert.lengthOf(session.offers, 0, "post-settle chatter must not open a continuation");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // A zcode-looking name or command is not enough — the initialize _meta marker is the only
+  // identification signal, so an unmarked agent keeps the unclassified gating either way.
+  it.effect("does not guard a zcode-looking agent without the _meta marker", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat", "done"]);
+      const sessionId = "zcode-lookalike-session";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "zcode-acp", version: "1.0.0" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Plain reply." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background monitor finished" },
+            }),
+            label: "done",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after completion" }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["zcode-acp.mjs"] },
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isDefined(session.runtime.hasPendingBackgroundWork);
+      assert.isFalse(yield* pendingWork);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isFalse(yield* pendingWork, "a zcode-looking name must not arm the guard");
+      assert.lengthOf(session.offers, 0);
+      gate.release("done");
+      yield* session.throughMarker("after completion");
+      assert.isFalse(yield* pendingWork);
+      assert.lengthOf(session.offers, 0, "post-settle chatter must not open a continuation");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Two background cards: A completes while B is still running. Under two-level semantics, Turn 2
+  // settles once A's drained wake goes quiet (cards do not hold turns open), while B's open card
+  // keeps the session probe armed until B completes and opens Turn 3 — no probe dip in between.
+  it.effect("keeps the guard armed for a second card that outlives the drained continuation", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat-b", "done-a", "done-b"]);
+      const sessionId = "zcode-two-cards";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "zcode-acp", version: "1.0.0" },
+                agentCapabilities: {
+                  loadSession: true,
+                  _meta: { zcode: { fs: {}, turnState: {}, rewind: {} } },
+                },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Monitoring with two agents." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-b",
+              title: "bg_monitor_b",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat-b",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after b heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-a",
+              title: "bg_monitor_a",
+              kind: "other",
+              status: "completed",
+            }),
+            label: "done-a",
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Monitor A finished: A DONE" },
+            }),
+            label: "done-a",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after a completion" }),
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-b",
+              title: "bg_monitor_b",
+              kind: "other",
+              status: "completed",
+            }),
+            label: "done-b",
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Monitor B finished: B DONE" },
+            }),
+            label: "done-b",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after b completion" }),
+          update({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "bg-b",
+            title: "bg_monitor_b",
+          }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["zcode-acp.mjs"] },
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isFalse(yield* pendingWork);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat-b");
+      yield* session.throughMarker("after b heartbeat");
+      assert.isTrue(yield* pendingWork);
+      gate.release("done-a");
+      yield* Queue.take(session.offered);
+      yield* session.throughMarker("after a completion");
+      yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      // Turn 2 settles on quiet even with B still open, while B keeps the session probe armed.
+      yield* TestClock.adjust("10 seconds");
+      const firstContinuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(firstContinuation), "A DONE");
+      assert.include(JSON.stringify(firstContinuation.at(-1)), '"status":"completed"');
+      assert.isTrue(
+        yield* pendingWork,
+        "B's card is still open; the session guard must stay armed after A's continuation settles",
+      );
+      assert.lengthOf(session.offers, 1, "an open card must not offer a completion continuation");
+      assert.isTrue(
+        Option.isNone(yield* Queue.poll(session.offered)),
+        "no second continuation until B completes",
+      );
+      gate.release("done-b");
+      yield* Queue.take(session.offered);
+      yield* session.throughMarker("after b completion");
+      assert.lengthOf(session.offers, 2, "B's post-settle completion must offer its continuation");
+      assert.isTrue(
+        yield* pendingWork,
+        "the buffered B completion keeps the session probe armed until drained",
+      );
+      yield* session.offers[1]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(3, { continuation: true }));
+      yield* TestClock.adjust("10 seconds");
+      const secondContinuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(secondContinuation), "B DONE");
+      assert.include(JSON.stringify(secondContinuation.at(-1)), '"status":"completed"');
+      assert.isFalse(
+        yield* pendingWork,
+        "B's completion after draining must clear the guard; a title-only update must not re-arm it",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Card liveness is bound to the runtime generation: a recovered runtime starts empty, and the
+  // load replay must not resurrect the dead process's cards.
+  it.effect("clears card state when a transport death recovers into a fresh runtime", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat", "recovery-heartbeat"]);
+      const zcodeInitialize = {
+        type: "emit_inbound",
+        frame: {
+          kind: "response",
+          method: "initialize",
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: "zcode-acp", version: "1.0.0" },
+            agentCapabilities: {
+              loadSession: true,
+              _meta: { zcode: { fs: {}, turnState: {}, rewind: {} } },
+            },
+            authMethods: [],
+          },
+        },
+      };
+      const update = (sessionId: string, sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const first = [
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "initialize", params: "<any>" },
+        },
+        zcodeInitialize,
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/new", params: "<any>" },
+        },
+        {
+          type: "emit_inbound",
+          frame: { kind: "response", method: "session/new", result: { sessionId: "zcode-crash" } },
+        },
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/prompt", params: "<any>" },
+        },
+        update("zcode-crash", {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Monitoring." },
+        }),
+        {
+          type: "emit_inbound",
+          frame: {
+            kind: "response",
+            method: "session/prompt",
+            result: { stopReason: "end_turn" },
+          },
+        },
+        {
+          ...update("zcode-crash", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "bg-b",
+            title: "bg_monitor",
+            kind: "other",
+            status: "in_progress",
+          }),
+          label: "heartbeat",
+        },
+        update("zcode-crash", { sessionUpdate: "session_info_update", title: "after heartbeat" }),
+      ];
+      const replacement = [
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "initialize", params: "<any>" },
+        },
+        zcodeInitialize,
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/new", params: "<any>" },
+        },
+        {
+          type: "emit_inbound",
+          frame: { kind: "response", method: "session/new", result: { sessionId: "zcode-fresh" } },
+        },
+        {
+          type: "expect_outbound",
+          frame: {
+            kind: "request",
+            method: "session/load",
+            params: { sessionId: "zcode-crash", cwd: "<workspace>", mcpServers: "<any>" },
+          },
+        },
+        { type: "emit_inbound", frame: { kind: "response", method: "session/load", result: {} } },
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/prompt", params: "<any>" },
+        },
+        update("zcode-crash", {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Recovered." },
+        }),
+        {
+          type: "emit_inbound",
+          frame: {
+            kind: "response",
+            method: "session/prompt",
+            result: { stopReason: "end_turn" },
+          },
+        },
+        update("zcode-crash", { sessionUpdate: "session_info_update", title: "after recovery" }),
+        {
+          ...update("zcode-crash", {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "bg-recovered",
+            title: "bg_monitor",
+            kind: "other",
+            status: "in_progress",
+          }),
+          label: "recovery-heartbeat",
+        },
+        update("zcode-crash", {
+          sessionUpdate: "session_info_update",
+          title: "after recovery heartbeat",
+        }),
+      ];
+      const session = yield* openClaudeReplaySession(
+        first,
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["zcode-acp.mjs"] },
+        replacement,
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      assert.isFalse(yield* pendingWork);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isTrue(yield* pendingWork, "the pre-crash card arms the guard");
+      yield* session.terminate();
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isFalse(
+        yield* pendingWork,
+        "the dead runtime's cards cannot complete and must not pin the session",
+      );
+      yield* session.runtime.startTurn(session.turnInput(2));
+      const recovered = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(recovered.at(-1)), '"status":"completed"');
+      assert.isFalse(
+        yield* pendingWork,
+        "the recovered runtime starts empty; the load replay must not resurrect cards",
+      );
+      gate.release("recovery-heartbeat");
+      yield* session.throughMarker("after recovery heartbeat");
+      assert.isTrue(yield* pendingWork, "a post-recovery heartbeat re-arms normally");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // The same two-card replay as the zcode case, on a Hermes-marked agent: without the zcode
+  // marker the flavor keeps its HEAD probe behavior — an open card must NOT keep the guard armed.
+  it.effect("keeps Hermes' probe behavior unchanged on the two-card replay", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat-b", "done-a", "done-b"]);
+      const sessionId = "hermes-two-cards";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "hermes-agent", version: "0.23.1" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Monitoring with two agents." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-b",
+              title: "bg_monitor_b",
+              kind: "other",
+              status: "in_progress",
+            }),
+            label: "heartbeat-b",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after b heartbeat" }),
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-a",
+              title: "bg_monitor_a",
+              kind: "other",
+              status: "completed",
+            }),
+            label: "done-a",
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Monitor A finished: A DONE" },
+            }),
+            label: "done-a",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after a completion" }),
+          {
+            ...update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-b",
+              title: "bg_monitor_b",
+              kind: "other",
+              status: "completed",
+            }),
+            label: "done-b",
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Monitor B finished: B DONE" },
+            }),
+            label: "done-b",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after b completion" }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["hermes-acp.mjs"] },
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat-b");
+      yield* session.throughMarker("after b heartbeat");
+      assert.isTrue(yield* pendingWork, "the buffered heartbeat pins via the wake buffer");
+      gate.release("done-a");
+      yield* Queue.take(session.offered);
+      yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(continuation), "A DONE");
+      assert.isFalse(
+        yield* pendingWork,
+        "after the drain the probe is false even with B's card open — HEAD behavior",
+      );
+      gate.release("done-b");
+      yield* Queue.take(session.offered);
+      yield* session.offers[1]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(3, { continuation: true }));
+      yield* TestClock.adjust("10 seconds");
+      const second = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(second), "B DONE");
+      assert.isFalse(yield* pendingWork);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Unflagged parity: on termination, HEAD leaves a Hermes buffered wake and its probe pin
+  // untouched (the held-turn branch returns early for registry flavors); only flagged flavors
+  // get the post-termination clearing.
+  it.effect("keeps Hermes' buffered wake and probe intact across a termination", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["heartbeat"]);
+      const sessionId = "hermes-terminate";
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "hermes-agent", version: "0.23.1" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Started it in the background." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "The background command printed DONE" },
+            }),
+            label: "heartbeat",
+          },
+          update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "node", commandArgs: ["hermes-acp.mjs"] },
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "hermes-agent", version: "0.23.1" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/new",
+              result: { sessionId: "hermes-fresh" },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              kind: "request",
+              method: "session/load",
+              params: { sessionId, cwd: "<workspace>", mcpServers: "<any>" },
+            },
+          },
+          { type: "emit_inbound", frame: { kind: "response", method: "session/load", result: {} } },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Recovered." },
+          }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+        ],
+      );
+      const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const foreground = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
+      gate.release("heartbeat");
+      yield* session.throughMarker("after heartbeat");
+      assert.isTrue(yield* pendingWork, "the buffered wake pins the probe pre-termination");
+      yield* session.terminate();
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isTrue(
+        yield* pendingWork,
+        "HEAD keeps a terminated Hermes session's buffered wake pinning the probe",
+      );
+      yield* session.runtime.startTurn(session.turnInput(2));
+      const restarted = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(restarted.at(-1)), '"status":"completed"');
+      assert.isTrue(
+        yield* pendingWork,
+        "HEAD preserves a pre-termination requested continuation across the restart, so its wake still pins the probe",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // Copilot flattens MCP titles and reports kind "read" for MCP calls and glob ("other" for rg);
   // its native tool.execution_start event carries the real identity.
   it.effect.each(["glob", "rg"])("keeps Copilot's MCP and %s identity", (toolName) =>

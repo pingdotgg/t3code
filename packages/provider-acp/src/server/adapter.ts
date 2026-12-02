@@ -800,6 +800,10 @@ export interface AcpAdapterV2Flavor {
   readonly terminateRuntimeProcessGroupOnInterrupt?: boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
   readonly enablePostSettleContinuation?: AcpNegotiatedFlag;
+  /**
+   * Keep the session alive for agents whose root tool cards outlive their prompts.
+   */
+  readonly guardsOpenBackgroundCards?: AcpNegotiatedFlag;
   /** A native request after prompt settlement starts a continuation before it is handled. */
   readonly wakeOnDetachedRequest?: boolean;
   /** Settle on native idle after the accepted user echo, only on negotiated ACP v2. */
@@ -2035,6 +2039,9 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   backgroundFinalizeGeneration: number;
+  /** Drained-wake turn on a card-guarded flavor: its idle report settles it without workAccepted. */
+  drainedWakeSettle: boolean;
+  lastDrainedWakeActivityAt: number;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
@@ -2824,6 +2831,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
+        let guardsOpenBackgroundCards = false;
         let defersFinalizeForBackgroundWork = false;
         let agentWork: Extract<
           EffectAcpSchema.SessionUpdate,
@@ -2912,6 +2920,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           postSettleContinuationEnabled =
             continuationRequests !== undefined &&
             readNegotiatedFlag(flavor.enablePostSettleContinuation, setup.initializeResult);
+          guardsOpenBackgroundCards =
+            continuationRequests !== undefined &&
+            readNegotiatedFlag(flavor.guardsOpenBackgroundCards, setup.initializeResult);
           defersFinalizeForBackgroundWork = readNegotiatedFlag(
             flavor.deferFinalizeForBackgroundWork,
             setup.initializeResult,
@@ -2920,6 +2931,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          // Card liveness belongs to this runtime generation; a recovered runtime starts empty.
+          yield* Ref.set(openBackgroundCards, new Set());
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -3263,6 +3276,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // Grok re-prompts on stale monitor notices; suppress output until a genuine terminal or app turn.
         const suppressPostSettleMonitorPrompt = yield* Ref.make(false);
         const runningBackgroundTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const openBackgroundCards = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const ingestBackgroundCard = (toolCall: AcpToolCallState) =>
+          Ref.update(openBackgroundCards, (current) => {
+            if (toolCall.status === undefined) return current;
+            if (toolCall.status === "completed" || toolCall.status === "failed") {
+              if (!current.has(toolCall.toolCallId)) return current;
+              const next = new Set(current);
+              next.delete(toolCall.toolCallId);
+              return next;
+            }
+            if (current.has(toolCall.toolCallId)) return current;
+            return new Set(current).add(toolCall.toolCallId);
+          });
         // Background command task id → the completed turn that owns its row. Ended commands stay,
         // bounded, so a later authoritative terminal still corrects the row on its run.
         const detachedBackgroundCommands = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
@@ -3519,18 +3545,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
               yield* failReleasedTools();
+              // Open cards and the wakes they buffered belong to the dead runtime.
+              if (guardsOpenBackgroundCards) {
+                agentRequests.clear();
+                yield* Ref.set(wakeBuffer, []);
+                yield* Ref.set(continuationRequested, false);
+                yield* Ref.set(openBackgroundCards, new Set());
+              }
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
                 const held = yield* Ref.get(activeTurn);
+                if (held === null || held.finalized || !held.promptSettled) return;
+                const heldForBackgroundTool =
+                  flavor.toolOutlivesPrompt !== undefined &&
+                  (hasDeferredBackgroundWork(held) || held.replyOpen);
                 if (
-                  flavor.toolOutlivesPrompt === undefined ||
-                  held === null ||
-                  !held.promptSettled ||
-                  held.finalized ||
-                  (!hasDeferredBackgroundWork(held) && !held.replyOpen)
-                )
+                  !heldForBackgroundTool &&
+                  !(guardsOpenBackgroundCards && held.drainedWakeSettle)
+                ) {
                   return;
+                }
                 // Releasing the request hold below would let a sleeping deferred finalize
                 // complete this turn before it is failed, so stale that timer first.
                 held.backgroundFinalizeGeneration += 1;
@@ -5832,6 +5867,64 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
           );
 
+        const touchDrainedWakeActivity = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (!guardsOpenBackgroundCards || !context.drainedWakeSettle || context.finalized) return;
+          context.lastDrainedWakeActivityAt = yield* Clock.currentTimeMillis;
+        });
+
+        const settleDrainedWake = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          // Cards pin the session via the probe while the quiet deadline governs this
+          // turn alone, so an unrelated open card cannot block turn settlement past 4h.
+          context.drainedWakeSettle = true;
+          context.backgroundFinalizeGeneration += 1;
+          context.lastDrainedWakeActivityAt = yield* Clock.currentTimeMillis;
+          const generation = context.backgroundFinalizeGeneration;
+          const debounceMs = Duration.toMillis(ACP_DEFERRED_FINALIZE_DEBOUNCE);
+          yield* Effect.gen(function* () {
+            while (
+              !context.finalized &&
+              !context.interrupted &&
+              context.promptSettled &&
+              context.backgroundFinalizeGeneration === generation
+            ) {
+              const now = yield* Clock.currentTimeMillis;
+              const remaining = context.lastDrainedWakeActivityAt + debounceMs - now;
+              if (remaining > 0) {
+                yield* Effect.sleep(Duration.millis(remaining));
+                continue;
+              }
+              const settled = yield* runtimeCallbackPermit.withPermit(
+                Effect.gen(function* () {
+                  if (
+                    context.backgroundFinalizeGeneration !== generation ||
+                    context.finalized ||
+                    context.interrupted ||
+                    !context.promptSettled
+                  ) {
+                    return true;
+                  }
+                  const checkNow = yield* Clock.currentTimeMillis;
+                  if (checkNow < context.lastDrainedWakeActivityAt + debounceMs) {
+                    return false;
+                  }
+                  const settleSignal =
+                    rootForegroundWork === "idle" ||
+                    (rootForegroundWork === undefined &&
+                      (yield* Ref.get(wakeBuffer)).length === 0 &&
+                      !hasDeferredBackgroundWork(context));
+                  if (!settleSignal) {
+                    context.lastDrainedWakeActivityAt = checkNow;
+                    return false;
+                  }
+                  yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
+                  return true;
+                }),
+              );
+              if (settled) return;
+            }
+          }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
+        });
+
         // let breaks circular inference from monitor hydration re-entry.
         let emitTool: (
           context: ActiveAcpTurn,
@@ -6861,6 +6954,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return true;
         });
 
+        /**
+         * Bridges can repeat a card's status for hours. Keep the first update and every
+         * change that would affect its projection during replay.
+         */
+        const isCoalescableCardHeartbeat = (
+          stored: EffectAcpSchema.SessionNotification["update"] | undefined,
+          update: EffectAcpSchema.SessionNotification["update"],
+        ): boolean => {
+          if (
+            update.sessionUpdate !== "tool_call_update" ||
+            update.status == null ||
+            update.status === "cancelled" ||
+            update.status === "completed" ||
+            update.status === "failed" ||
+            update.content !== undefined ||
+            update.locations !== undefined ||
+            update.name !== undefined ||
+            update.rawOutput !== undefined
+          ) {
+            return false;
+          }
+          if (
+            stored?.sessionUpdate !== "tool_call_update" ||
+            stored.toolCallId !== update.toolCallId ||
+            stored.status !== update.status ||
+            stored.rawOutput !== undefined
+          ) {
+            return false;
+          }
+          for (const key of ["title", "kind", "rawInput", "_meta"] as const) {
+            const incoming = update[key];
+            if (incoming !== undefined && !Equal.equals(incoming, stored[key])) {
+              return false;
+            }
+          }
+          return true;
+        };
+
         const bufferPostSettleWake = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -6942,7 +7073,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !isInTurnHandledAgentChatter &&
             acpPostSettleWakeShouldBuffer(notification, backgroundWorkRunning)
           ) {
-            yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
+            yield* Ref.update(wakeBuffer, (current) =>
+              guardsOpenBackgroundCards &&
+              isCoalescableCardHeartbeat(current.at(-1)?.update, update)
+                ? current
+                : [...current, notification],
+            );
             buffered = true;
           }
           if (!acpPostSettleContinuationOfferEvidence(notification, flavor)) {
@@ -7234,7 +7370,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
+          replayOptions?: { readonly isReplay?: boolean },
         ) {
+          const isReplay = replayOptions?.isReplay === true;
           const context = yield* Ref.get(activeTurn);
           const update = notification.update;
           if (
@@ -7244,8 +7382,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (yield* Ref.get(stoppedRunQuarantine))
           )
             return;
+          // Card liveness and quiet-window activity belong to live ingress only; drained-wake
+          // replays project output without mutating live card or deadline state.
+          if (
+            !isReplay &&
+            guardsOpenBackgroundCards &&
+            notification.sessionId === (yield* Ref.get(activeSessionId)) &&
+            (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+            !(yield* Ref.get(stoppedRunQuarantine))
+          ) {
+            for (const event of parseSessionUpdateEvent(notification).events) {
+              if (event._tag !== "ToolCallUpdated") continue;
+              yield* ingestBackgroundCard(
+                flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall,
+              );
+            }
+            if (context !== null) yield* touchDrainedWakeActivity(context);
+          }
           yield* projectExtractedContextUsage(notification, true);
-          if (yield* projectAgentTerminalUpdate(notification, context)) return;
+          if (yield* projectAgentTerminalUpdate(notification, context)) {
+            if (
+              !isReplay &&
+              guardsOpenBackgroundCards &&
+              context !== null &&
+              notification.sessionId === context.nativeThreadId
+            ) {
+              yield* touchDrainedWakeActivity(context);
+            }
+            return;
+          }
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
           if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
             // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
@@ -7797,6 +7962,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
+          }
+          if (
+            !isReplay &&
+            guardsOpenBackgroundCards &&
+            ACP_PROMPT_ACTIVITY_UPDATES.has(update.sessionUpdate)
+          ) {
+            yield* touchDrainedWakeActivity(context);
           }
           yield* rearmDeferredFinalize(context);
         });
@@ -9166,7 +9338,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       return;
                     if (notice.state === "running") {
                       context.workAccepted = true;
-                    } else if (context.workAccepted) {
+                      if (guardsOpenBackgroundCards) yield* touchDrainedWakeActivity(context);
+                    } else if (
+                      context.workAccepted ||
+                      (guardsOpenBackgroundCards && context.drainedWakeSettle)
+                    ) {
                       yield* Deferred.succeed(context.foregroundIdle, undefined);
                       yield* finalizeTurn(context, "completed");
                     }
@@ -9487,6 +9663,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* Ref.set(wakeReports, noWakeReports);
                 yield* Ref.set(continuationRequested, false);
                 yield* Ref.set(runningBackgroundTaskIds, new Set());
+                yield* Ref.set(openBackgroundCards, new Set());
                 yield* Ref.set(detachedBackgroundCommands, new Map());
                 yield* Ref.set(detachedUnawaitedTools, new Map());
                 yield* Ref.set(endedBackgroundTaskIds, new Set());
@@ -10089,6 +10266,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
               yield* Ref.set(runningBackgroundTaskIds, new Set());
+              yield* Ref.set(openBackgroundCards, new Set());
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
@@ -11260,6 +11438,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
+              drainedWakeSettle: false,
+              lastDrainedWakeActivityAt: 0,
               replyOpen: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
@@ -11285,152 +11465,175 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 discard: true,
               });
             }
-            yield* Ref.set(activeTurn, context);
-            yield* Ref.set(stoppedRunQuarantine, false);
-            const runningTurn = providerTurnPayload(context, "running", null);
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver,
-              threadId: turnInput.threadId,
-              providerTurn: runningTurn,
-            });
-            // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
-            const goalCommand =
-              (yield* readCapabilities).turns.supportsNativeGoals === true
-                ? parseGoalCommand(turnInput.message)
-                : null;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...turnInput.providerThread,
-              providerSessionId: input.providerSessionId,
-              status: "active",
-              contextUsage: context.contextUsage,
-              nativeMetadata: context.nativeMetadata,
-              ...(goalCommand?.type === "set"
-                ? { goal: { objective: goalCommand.objective, status: "active" as const } }
-                : turnInput.providerThread.goal == null
-                  ? {}
-                  : { goal: null }),
-              updatedAt: startedAt,
-            };
-            yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-              new Map(current).set(requestedSessionId, activeProviderThread),
-            );
-            yield* emitProviderEvent({
-              type: "provider_thread.updated",
-              driver,
-              providerThread: activeProviderThread,
-            });
-            yield* rememberSnapshotMessage({
-              createdBy: turnInput.message.createdBy,
-              creationSource: turnInput.message.creationSource,
-              ...(turnInput.message.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: turnInput.message.scheduledTaskId }),
-              ...(turnInput.message.senderThreadId === undefined
-                ? {}
-                : { senderThreadId: turnInput.message.senderThreadId }),
-              id: turnInput.message.messageId,
-              threadId: turnInput.threadId,
-              runId: turnInput.runId,
-              nodeId: turnInput.rootNodeId,
-              role: "user",
-              text: turnInput.message.text,
-              attachments: [...turnInput.message.attachments],
-              streaming: false,
-              createdAt: startedAt,
-              updatedAt: startedAt,
-            });
-            if (followsAgentWorkState)
-              yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
-            if (
-              flavor.subagentsOutlivingPrompt !== undefined &&
-              (idleOutlivingSubagents.get(requestedSessionId)?.size ?? 0) > 0
-            ) {
-              yield* runtimeCallbackPermit.withPermit(
-                reconcileOutlivingSubagents(context, { allowIdle: false }),
-              );
-            }
-            const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
-            // Every attach ends the deferred-terminal contract, but only the
-            // queued provider continuation owns wake traffic. A user turn may
-            // start before that continuation and must leave its buffer intact.
-            yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
-            // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
-            if (isContinuationTurn) {
-              yield* Ref.set(continuationRequested, false);
-              yield* Ref.update(wakeReports, ({ reports, offered }) => ({
-                reports: new Map([...reports].filter(([key]) => !offered.has(key))),
-                offered: noWakeReports.offered,
-              }));
-              const takeWakeBuffer = Ref.modify(wakeBuffer, (current) => {
-                const next: Array<EffectAcpSchema.SessionNotification> = [];
-                return [
-                  current.filter((notification) => notification.sessionId === requestedSessionId),
-                  next,
-                ] as const;
+            const guardedWake =
+              isContinuationTurn && guardsOpenBackgroundCards && !followsAgentWorkState;
+            // Guarded continuations already hold the callback permit throughout attachment and replay.
+            const withAttachPermit = (effect: Effect.Effect<void>) =>
+              guardedWake ? effect : runtimeCallbackPermit.withPermit(effect);
+            const attachTurn = Effect.gen(function* () {
+              if (guardedWake && (yield* Ref.get(runtimeRestartRequired))) {
+                return yield* new EffectAcpErrors.AcpTransportError({
+                  detail: "ACP runtime terminated before continuation turn attached",
+                  cause: "ACP runtime terminated",
+                });
+              }
+              yield* Ref.set(activeTurn, context);
+              yield* Ref.set(stoppedRunQuarantine, false);
+              const runningTurn = providerTurnPayload(context, "running", null);
+              yield* emitProviderEvent({
+                type: "provider_turn.updated",
+                driver,
+                threadId: turnInput.threadId,
+                providerTurn: runningTurn,
               });
-              if (followsAgentWorkState) {
-                yield* runtimeCallbackPermit.withPermit(
-                  Effect.gen(function* () {
-                    const liveWork = agentWork;
-                    yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
-                      discard: true,
-                    });
-                    agentWork = liveWork;
-                    context.workAccepted = true;
-                    yield* settleIdleWork(context);
-                  }),
-                );
-                return;
-              }
-              const drainedWakeCount = yield* takeWakeBuffer.pipe(
-                Effect.tap((drained) =>
-                  Effect.forEach(drained, handleSessionUpdate, {
-                    concurrency: 1,
-                    discard: true,
-                  }),
-                ),
-                Effect.map((drained) => drained.length),
+              // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
+              const goalCommand =
+                (yield* readCapabilities).turns.supportsNativeGoals === true
+                  ? parseGoalCommand(turnInput.message)
+                  : null;
+              const activeProviderThread: OrchestrationV2ProviderThread = {
+                ...turnInput.providerThread,
+                providerSessionId: input.providerSessionId,
+                status: "active",
+                contextUsage: context.contextUsage,
+                nativeMetadata: context.nativeMetadata,
+                ...(goalCommand?.type === "set"
+                  ? { goal: { objective: goalCommand.objective, status: "active" as const } }
+                  : turnInput.providerThread.goal == null
+                    ? {}
+                    : { goal: null }),
+                updatedAt: startedAt,
+              };
+              yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                new Map(current).set(requestedSessionId, activeProviderThread),
               );
-              // A root woken after foreground idle ends on its next idle report.
-              if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
-                yield* runtimeCallbackPermit.withPermit(
-                  Effect.suspend(() => {
-                    if (rootForegroundWork === "idle") return finalizeTurn(context, "completed");
-                    context.workAccepted = true;
-                    return Effect.void;
-                  }),
-                );
-                return;
+              yield* emitProviderEvent({
+                type: "provider_thread.updated",
+                driver,
+                providerThread: activeProviderThread,
+              });
+              yield* rememberSnapshotMessage({
+                createdBy: turnInput.message.createdBy,
+                creationSource: turnInput.message.creationSource,
+                ...(turnInput.message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: turnInput.message.scheduledTaskId }),
+                ...(turnInput.message.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: turnInput.message.senderThreadId }),
+                id: turnInput.message.messageId,
+                threadId: turnInput.threadId,
+                runId: turnInput.runId,
+                nodeId: turnInput.rootNodeId,
+                role: "user",
+                text: turnInput.message.text,
+                attachments: [...turnInput.message.attachments],
+                streaming: false,
+                createdAt: startedAt,
+                updatedAt: startedAt,
+              });
+              if (followsAgentWorkState)
+                yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
+              if (
+                flavor.subagentsOutlivingPrompt !== undefined &&
+                (idleOutlivingSubagents.get(requestedSessionId)?.size ?? 0) > 0
+              ) {
+                yield* withAttachPermit(reconcileOutlivingSubagents(context, { allowIdle: false }));
               }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
-              // The replayed reply ended before the prompt counted as settled.
-              yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
-              if (drainedWakeCount === 0) {
-                if (continuationWasRequested && defersFinalizeForBackgroundWork) {
-                  if (hasDeferredBackgroundWork(context)) {
+              const attached = turnAttached;
+              turnAttached = yield* Deferred.make<boolean>();
+              yield* Deferred.succeed(attached, true);
+              // Every attach ends the deferred-terminal contract, but only the
+              // queued provider continuation owns wake traffic. A user turn may
+              // start before that continuation and must leave its buffer intact.
+              yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
+              // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
+              if (isContinuationTurn) {
+                yield* Ref.set(continuationRequested, false);
+                yield* Ref.update(wakeReports, ({ reports, offered }) => ({
+                  reports: new Map([...reports].filter(([key]) => !offered.has(key))),
+                  offered: noWakeReports.offered,
+                }));
+                const takeWakeBuffer = Ref.modify(wakeBuffer, (current) => {
+                  const next: Array<EffectAcpSchema.SessionNotification> = [];
+                  return [
+                    current.filter((notification) => notification.sessionId === requestedSessionId),
+                    next,
+                  ] as const;
+                });
+                if (followsAgentWorkState) {
+                  yield* runtimeCallbackPermit.withPermit(
+                    Effect.gen(function* () {
+                      const liveWork = agentWork;
+                      yield* Effect.forEach(
+                        yield* takeWakeBuffer,
+                        (notice) => handleSessionUpdate(notice, { isReplay: true }),
+                        {
+                          discard: true,
+                        },
+                      );
+                      agentWork = liveWork;
+                      context.workAccepted = true;
+                      yield* settleIdleWork(context);
+                    }),
+                  );
+                  return;
+                }
+                const drainedWakeCount = yield* takeWakeBuffer.pipe(
+                  Effect.tap((drained) =>
+                    Effect.forEach(
+                      drained,
+                      (notice) => handleSessionUpdate(notice, { isReplay: true }),
+                      {
+                        concurrency: 1,
+                        discard: true,
+                      },
+                    ),
+                  ),
+                  Effect.map((drained) => drained.length),
+                );
+                // A root woken after foreground idle ends on its next idle report.
+                if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
+                  yield* withAttachPermit(
+                    Effect.suspend(() => {
+                      if (rootForegroundWork === "idle") return finalizeTurn(context, "completed");
+                      context.workAccepted = true;
+                      return Effect.void;
+                    }),
+                  );
+                  return;
+                }
+                context.promptSettled = true;
+                context.promptSettledStatus = "completed";
+                // The replayed reply ended before the prompt counted as settled.
+                yield* withAttachPermit(reconcileOutlivingSubagents(context));
+                if (drainedWakeCount === 0) {
+                  if (continuationWasRequested && defersFinalizeForBackgroundWork) {
+                    if (hasDeferredBackgroundWork(context)) {
+                      yield* rearmDeferredFinalize(context);
+                    } else {
+                      yield* scheduleDeferredFinalize(context);
+                    }
+                  } else {
+                    yield* finalizeTurn(context, "completed");
+                  }
+                  return;
+                }
+                if (!context.finalized) {
+                  yield* schedulePostSettleHoldExpiry(context);
+                  if (guardedWake && !defersFinalizeForBackgroundWork) {
+                    yield* settleDrainedWake(context);
+                  } else if (hasDeferredBackgroundWork(context)) {
                     yield* rearmDeferredFinalize(context);
                   } else {
                     yield* scheduleDeferredFinalize(context);
                   }
-                } else {
-                  yield* finalizeTurn(context, "completed");
                 }
                 return;
               }
-              if (!context.finalized) {
-                yield* schedulePostSettleHoldExpiry(context);
-                if (hasDeferredBackgroundWork(context)) {
-                  yield* rearmDeferredFinalize(context);
-                } else {
-                  yield* scheduleDeferredFinalize(context);
-                }
-              }
-              return;
-            }
+            });
+            yield* guardedWake ? runtimeCallbackPermit.withPermit(attachTurn) : attachTurn;
+            if (isContinuationTurn) return;
             const checkPromptOutcome =
               flavor.watchPromptOutcome === undefined
                 ? undefined
@@ -11596,6 +11799,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.foregroundIdle = yield* Deferred.make<void>();
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.drainedWakeSettle = false;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -11777,6 +11981,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if ((yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
+          if (guardsOpenBackgroundCards && (yield* Ref.get(openBackgroundCards)).size > 0)
+            return true;
           const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&

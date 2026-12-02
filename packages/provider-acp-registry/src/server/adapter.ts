@@ -187,6 +187,14 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
+// zcode marks its initialize reply (the bridge may run through a wrapper) and negotiates ACP
+// v1, where followAgentWorkState is gated to v2 — post-settle continuation is the only path
+// that lights its idle-release guard. Presence is the only thing checked; the marker's inner
+// fields may evolve.
+const isZcode = (
+  initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
+) => initializeResult.agentCapabilities?._meta?.zcode !== undefined;
+
 export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(function* (
   options: AcpRegistryAdapterV2Options,
 ) {
@@ -318,7 +326,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // Hermes is not in the public registry and may run through a wrapper, so only its
     // initialize reply identifies it. agy does the same and is known by its command.
     enablePostSettleContinuation: (initializeResult) =>
-      isAntigravityCli || isHermes(initializeResult),
+      isAntigravityCli || isHermes(initializeResult) || isZcode(initializeResult),
+    // zcode's pending background work surfaces only as open root-session tool cards, with no
+    // task extractor; their liveness is the idle-release probe's only signal on ACP v1.
+    guardsOpenBackgroundCards: isZcode,
     deferFinalizeForBackgroundWork: (initializeResult) =>
       isAntigravityCli || isHermes(initializeResult),
     ...(isDevin

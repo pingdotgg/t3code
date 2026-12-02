@@ -65,6 +65,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -10585,6 +10586,2036 @@ describe("AcpAdapterV2", () => {
       );
       assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  // zcode flavor on ACP v1: enablePostSettleContinuation only (followAgentWorkState is v2-gated;
+  // no task extractors). Post-settle heartbeats pin the probe via the wake buffer. The fixture
+  // models the detached out-of-band work the field evidence shows (handoff 2026-11-30-t3code-acp-
+  // idle-teardown: run ended ~26min before its subagent died); held prompt = session.ts:5658, next test.
+  it.effect("pins the idle-release guard on ACP v1 post-settle heartbeats", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-v1-wake-" });
+      const statusPath = path.join(directory, "status.json");
+      const gate = makeProviderReplayGate(["heartbeat", "done"]);
+      const sessionId = "v1-wake-session";
+      const update = (sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const transcript = yield* decodeAcpReplayTranscript(
+        {
+          provider: ACP_TEST_DRIVER,
+          protocol: "acp.ndjson-jsonrpc",
+          version: "1",
+          scenario: "v1-post-settle-heartbeats",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Monitoring in the background." },
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            {
+              ...update({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "in_progress",
+              }),
+              label: "heartbeat",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after heartbeat" }),
+            {
+              ...update({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "completed",
+              }),
+              label: "done",
+            },
+            {
+              ...update({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+              }),
+              label: "done",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after completion" }),
+          ] as never,
+        },
+        ACP_TEST_DRIVER,
+      );
+      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+        [];
+      const instanceId = ProviderInstanceId.make("acp-v1-post-settle");
+      const threadId = ThreadId.make("thread-acp-v1-post-settle");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          enablePostSettleContinuation: true,
+          guardsOpenBackgroundCards: true,
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath,
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            fileSystem,
+            replayGate: gate,
+          }),
+          assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
+        },
+        continuationRequests: {
+          offer: (request) =>
+            Effect.sync(() => {
+              continuationRequests.push(request);
+            }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: directory,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-v1-post-settle"),
+        modelSelection,
+        runtimePolicy,
+      });
+      if (runtime.hasPendingBackgroundWork === undefined) {
+        return yield* Effect.die(
+          "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+        );
+      }
+      const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (predicate(event)) return seen;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const foreground = yield* until((event) => event.type === "turn.terminal");
+      const foregroundTerminal = foreground.at(-1);
+      assert.equal(
+        foregroundTerminal?.type === "turn.terminal" ? foregroundTerminal.status : null,
+        "completed",
+      );
+      gate.release("heartbeat");
+      yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after heartbeat",
+      );
+      assert.isTrue(yield* hasPendingBackgroundWork, "the heartbeat must pin the session");
+      assert.lengthOf(continuationRequests, 0, "a running card must not open a continuation");
+      gate.release("done");
+      yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after completion",
+      );
+      assert.lengthOf(continuationRequests, 1, "the completion must offer a continuation");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+          messageText: "Background task completed.",
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* until((event) => event.type === "turn.terminal");
+      assert.isTrue(
+        continuation.some(
+          (event) => event.type === "message.updated" && event.message.text.includes("WATCH DONE"),
+        ),
+        "the drained wake replay lands in the continuation run",
+      );
+      assert.isFalse(
+        yield* hasPendingBackgroundWork,
+        "the drained continuation must release the pin",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  // The bridge's other lifecycle: it holds session/prompt while its subagents run and heartbeats
+  // during the hold (zcode-acp src/handlers/session.ts:5658, :5046). A held prompt keeps the turn
+  // busy on its own — no finalization and no release trigger while it lasts — so this lifecycle
+  // needs no guard; the test pins that the held prompt alone does not settle or release.
+  it.effect("keeps a held ACP v1 prompt busy until it returns, then guards its open card", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-v1-hold-" });
+      const statusPath = path.join(directory, "status.json");
+      const gate = makeProviderReplayGate(["settle", "done"]);
+      const sessionId = "v1-hold-session";
+      const update = (sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const transcript = yield* decodeAcpReplayTranscript(
+        {
+          provider: ACP_TEST_DRIVER,
+          protocol: "acp.ndjson-jsonrpc",
+          version: "1",
+          scenario: "v1-held-prompt-heartbeats",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Working." },
+            }),
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            {
+              ...update({ sessionUpdate: "session_info_update", title: "during hold" }),
+              label: "hold",
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+              label: "settle",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after hold" }),
+            {
+              ...update({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "completed",
+              }),
+              label: "done",
+            },
+            {
+              ...update({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+              }),
+              label: "done",
+            },
+            update({ sessionUpdate: "session_info_update", title: "after completion" }),
+          ] as never,
+        },
+        ACP_TEST_DRIVER,
+      );
+      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+        [];
+      const instanceId = ProviderInstanceId.make("acp-v1-held-prompt");
+      const threadId = ThreadId.make("thread-acp-v1-held-prompt");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          enablePostSettleContinuation: true,
+          guardsOpenBackgroundCards: true,
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath,
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            fileSystem,
+            replayGate: gate,
+          }),
+          assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
+        },
+        continuationRequests: {
+          offer: (request) =>
+            Effect.sync(() => {
+              continuationRequests.push(request);
+            }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: directory,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-v1-held-prompt"),
+        modelSelection,
+        runtimePolicy,
+      });
+      if (runtime.hasPendingBackgroundWork === undefined) {
+        return yield* Effect.die(
+          "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+        );
+      }
+      const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (predicate(event)) return seen;
+          }
+        });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const held = yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "during hold",
+      );
+      assert.isFalse(
+        held.some((event) => event.type === "turn.terminal"),
+        "a held prompt must keep the turn unsettled",
+      );
+      assert.lengthOf(continuationRequests, 0, "a held prompt must not trigger a release");
+      gate.release("settle");
+      const settled = yield* until((event) => event.type === "turn.terminal");
+      const terminal = settled.at(-1);
+      assert.equal(
+        terminal?.type === "turn.terminal" ? terminal.status : null,
+        "completed",
+        "the prompt returning end_turn settles the held turn",
+      );
+      // The idle timer fires exactly here: the card outlives the settle, so the probe must
+      // already read true before its completion arrives.
+      assert.isTrue(
+        yield* hasPendingBackgroundWork,
+        "the card still open at end_turn must guard the settle window",
+      );
+      gate.release("done");
+      yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after completion",
+      );
+      assert.lengthOf(
+        continuationRequests,
+        1,
+        "the card the prompt left open guards the settled session",
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+          messageText: "Background task completed.",
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* until((event) => event.type === "turn.terminal");
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  // Shared harness for the card-guard settle scenarios: ACP v1 + post-settle continuation +
+  // guardsOpenBackgroundCards, with a test extension that drives foreground work reports.
+  const openCardGuardedSession = Effect.fn("openCardGuardedSession")(function* (
+    entries: ReadonlyArray<unknown>,
+    gate: ReturnType<typeof makeProviderReplayGate>,
+    flavorOverrides?: Partial<AcpAdapterV2Flavor>,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-card-guard-" });
+    const statusPath = path.join(directory, "status.json");
+    const transcript = yield* decodeAcpReplayTranscript(
+      {
+        provider: ACP_TEST_DRIVER,
+        protocol: "acp.ndjson-jsonrpc",
+        version: "1",
+        scenario: "card-guarded-settle",
+        entries: entries as never,
+      },
+      ACP_TEST_DRIVER,
+    );
+    const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+      [];
+    const offered = yield* Queue.unbounded<void>();
+    const instanceId = ProviderInstanceId.make("acp-card-guard");
+    const threadId = ThreadId.make("thread-acp-card-guard");
+    let onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
+      Effect.die("Runtime has not started");
+    let terminated = false;
+    const baseMakeRuntime = makeAcpReplayRuntime({
+      transcript,
+      statusPath,
+      scriptPath: yield* bundledReplayAgentPath,
+      childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+      fileSystem,
+      replayGate: gate,
+    });
+    const adapter = yield* makeAcpAdapterV2({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      flavor: {
+        driver: ACP_TEST_DRIVER,
+        capabilities: AcpProviderCapabilitiesV2,
+        enablePostSettleContinuation: true,
+        guardsOpenBackgroundCards: true,
+        ...flavorOverrides,
+        registerExtensions: (context) =>
+          context.runtime.handleExtNotification(
+            "test.t3code/foregroundWork",
+            Schema.Struct({
+              sessionId: Schema.String,
+              state: Schema.Literals(["running", "idle"]),
+            }),
+            (event) =>
+              context.reportForegroundWork({ sessionId: event.sessionId, state: event.state }),
+          ),
+        makeRuntime: (runtimeInput) => {
+          onTermination = runtimeInput.onTermination;
+          return baseMakeRuntime(runtimeInput);
+        },
+        assertComplete: Effect.suspend(() =>
+          terminated
+            ? Effect.void
+            : makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
+        ),
+      },
+      continuationRequests: {
+        offer: (request) =>
+          Effect.sync(() => {
+            continuationRequests.push(request);
+          }).pipe(Effect.andThen(Queue.offer(offered, undefined)), Effect.asVoid),
+      },
+    });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: directory,
+    });
+    const modelSelection = { instanceId, model: "default" } as const;
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-acp-card-guard"),
+      modelSelection,
+      runtimePolicy,
+    });
+    if (runtime.hasPendingBackgroundWork === undefined) {
+      return yield* Effect.die(
+        "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+      );
+    }
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    yield* runtime.events.pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+      Effect.gen(function* () {
+        const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (true) {
+          const event = yield* Queue.take(events);
+          seen.push(event);
+          if (predicate(event)) return seen;
+        }
+      });
+    const drainEvents = Effect.gen(function* () {
+      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      for (
+        let polled = yield* Queue.poll(events);
+        Option.isSome(polled);
+        polled = yield* Queue.poll(events)
+      ) {
+        seen.push(polled.value);
+      }
+      return seen;
+    });
+    const providerThread = yield* runtime.ensureThread({
+      threadId,
+      modelSelection,
+      runtimePolicy,
+    });
+    const startTurn = (ordinal: number, continuation = false) =>
+      Effect.gen(function* () {
+        return yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal,
+            ...(continuation
+              ? { messageCreatedBy: "agent" as const, messageCreationSource: "provider" as const }
+              : {}),
+          }),
+        );
+      });
+    return {
+      runtime,
+      threadId,
+      providerThread,
+      instanceId,
+      runtimePolicy,
+      hasPendingBackgroundWork: runtime.hasPendingBackgroundWork,
+      offers: continuationRequests,
+      offered,
+      until,
+      drainEvents,
+      startTurn,
+      terminate: (detail = "Simulated transport kill") => {
+        terminated = true;
+        return onTermination(
+          new EffectAcpErrors.AcpTransportError({ detail, cause: "Simulated transport kill" }),
+        );
+      },
+    };
+  });
+
+  const cardGuardedOpenEntries = (sessionId: string, tail: ReadonlyArray<unknown>) => [
+    { type: "expect_outbound", frame: { kind: "request", method: "initialize", params: "<any>" } },
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "response",
+        method: "initialize",
+        result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+      },
+    },
+    { type: "expect_outbound", frame: { kind: "request", method: "session/new", params: "<any>" } },
+    {
+      type: "emit_inbound",
+      frame: { kind: "response", method: "session/new", result: { sessionId } },
+    },
+    {
+      type: "expect_outbound",
+      frame: { kind: "request", method: "session/prompt", params: "<any>" },
+    },
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "notification",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Working." },
+          },
+        },
+      },
+    },
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "response",
+        method: "session/prompt",
+        result: { stopReason: "end_turn" },
+      },
+    },
+    ...tail,
+  ];
+
+  const cardGuardedWake = (sessionId: string) => [
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "notification",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "bg-1",
+            title: "bg_monitor",
+            kind: "other",
+            status: "completed",
+          },
+        },
+      },
+      label: "wake",
+    },
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "notification",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+          },
+        },
+      },
+      label: "wake",
+    },
+    {
+      type: "emit_inbound",
+      frame: {
+        kind: "notification",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "session_info_update", title: "after wake" },
+        },
+      },
+    },
+  ];
+
+  const foregroundReport = (sessionId: string, state: "running" | "idle", label?: string) => ({
+    type: "emit_inbound",
+    frame: {
+      kind: "notification",
+      method: "test.t3code/foregroundWork",
+      params: { sessionId, state },
+    },
+    ...(label === undefined ? {} : { label }),
+  });
+
+  const startCardGuardedContinuation = Effect.fn("startCardGuardedContinuation")(function* (
+    session: Effect.Success<ReturnType<typeof openCardGuardedSession>>,
+    ordinal: number,
+  ) {
+    yield* Queue.take(session.offered);
+    yield* session.offers.at(-1)!.dispatchIfCurrent!(Effect.void);
+    yield* session.startTurn(ordinal, true);
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+  });
+
+  it.effect("settles a card-guarded drained wake on the follow-up work's idle, not early", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-turn-start";
+      const gate = makeProviderReplayGate(["wake", "running", "work", "idle"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          ...cardGuardedWake(sessionId),
+          foregroundReport(sessionId, "running", "running"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Follow-up progress" },
+                },
+              },
+            },
+            label: "work",
+          },
+          foregroundReport(sessionId, "idle", "idle"),
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("1 second");
+      gate.release("running");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(
+        (yield* session.drainEvents).every((event) => event.type !== "turn.terminal"),
+        "the late turn_start must restart the quiet clock; no terminal while it works",
+      );
+      gate.release("work");
+      gate.release("idle");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      assert.isTrue(
+        continuation.some(
+          (event) =>
+            event.type === "message.updated" && event.message.text.includes("Follow-up progress"),
+        ),
+        "the follow-up work lands on the still-open run",
+      );
+      const last = continuation.at(-1);
+      assert.equal(last?.type === "turn.terminal" ? last.status : null, "completed");
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("settles a card-guarded drained wake on a first idle report without work", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-idle-first";
+      const gate = makeProviderReplayGate(["wake", "idle"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          ...cardGuardedWake(sessionId),
+          foregroundReport(sessionId, "idle", "idle"),
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("1 second");
+      gate.release("idle");
+      const terminal = yield* session.until((event) => event.type === "turn.terminal");
+      const last = terminal.at(-1);
+      assert.equal(
+        last?.type === "turn.terminal" ? last.status : null,
+        "completed",
+        "the first idle settles; no livelock",
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("settles a card-guarded drained wake after a full quiet window with no reports", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-quiet";
+      const gate = makeProviderReplayGate(["wake"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [...cardGuardedWake(sessionId)]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("2900 millis");
+      assert.isTrue(
+        (yield* session.drainEvents).every((event) => event.type !== "turn.terminal"),
+        "quiet must not settle before the full quiet window",
+      );
+      yield* TestClock.adjust("100 millis");
+      const terminal = yield* session.until((event) => event.type === "turn.terminal");
+      const last = terminal.at(-1);
+      assert.equal(
+        last?.type === "turn.terminal" ? last.status : null,
+        "completed",
+        "quiet settles after one full window",
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "keeps a card-guarded drained wake open past activity until the last chunk's full quiet window",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "card-guard-probe-x4";
+        const update = (sessionUpdate: Record<string, unknown>, label?: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "session/update",
+            params: { sessionId, update: sessionUpdate },
+          },
+          ...(label === undefined ? {} : { label }),
+        });
+        const gate = makeProviderReplayGate(["wake", "finish-b", "tail-chunk"]);
+        const session = yield* openCardGuardedSession(
+          cardGuardedOpenEntries(sessionId, [
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-b",
+                title: "bg_monitor_b",
+                kind: "other",
+                status: "in_progress",
+              },
+              "wake",
+            ),
+            ...cardGuardedWake(sessionId),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-b",
+                title: "bg_monitor_b",
+                kind: "other",
+                status: "completed",
+              },
+              "finish-b",
+            ),
+            update(
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Part 1 " },
+              },
+              "finish-b",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after part 1" }, "finish-b"),
+            update(
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Part 2" },
+              },
+              "tail-chunk",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after part 2" }, "tail-chunk"),
+          ]),
+          gate,
+        );
+        yield* session.startTurn(1);
+        yield* session.until((event) => event.type === "turn.terminal");
+        gate.release("wake");
+        yield* startCardGuardedContinuation(session, 2);
+
+        // Card completes + first chunk arrives at t=2900ms, resetting the 3s quiet deadline.
+        yield* TestClock.adjust("2900 millis");
+        gate.release("finish-b");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after part 1",
+        );
+        yield* TestClock.adjust("200 millis");
+        assert.isTrue(
+          (yield* session.drainEvents).every((event) => event.type !== "turn.terminal"),
+          "activity at 2900ms must push the quiet deadline past 3000ms instead of settling mid-reply",
+        );
+
+        // Tail chunk arrives at t=3100ms; finalize must wait the full 3s after that last activity.
+        gate.release("tail-chunk");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after part 2",
+        );
+        yield* TestClock.adjust("2900 millis");
+        assert.isTrue(
+          (yield* session.drainEvents).every((event) => event.type !== "turn.terminal"),
+          "must stay open until 3000ms after the 3100ms chunk (t=6100ms)",
+        );
+        yield* TestClock.adjust("100 millis");
+        const terminal = yield* session.until((event) => event.type === "turn.terminal");
+        const last = terminal.at(-1);
+        assert.equal(last?.type === "turn.terminal" ? last.status : null, "completed");
+        assert.isTrue(
+          terminal.some(
+            (event) => event.type === "message.updated" && event.message.text.includes("Part 2"),
+          ),
+          "the tail chunk at 3100ms must land on the still-open continuation turn",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("keeps a card-guarded drained wake open while its late running report persists", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-late-running";
+      const gate = makeProviderReplayGate(["wake", "running", "idle"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          ...cardGuardedWake(sessionId),
+          foregroundReport(sessionId, "running", "running"),
+          foregroundReport(sessionId, "idle", "idle"),
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("1 second");
+      gate.release("running");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("30 seconds");
+      assert.isTrue(
+        (yield* session.drainEvents).every((event) => event.type !== "turn.terminal"),
+        "a running report must rearm every window; no premature terminal",
+      );
+      gate.release("idle");
+      const terminal = yield* session.until((event) => event.type === "turn.terminal");
+      const last = terminal.at(-1);
+      assert.equal(last?.type === "turn.terminal" ? last.status : null, "completed");
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("keeps tracking an overflow card after every tracked peer drains", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-saturate";
+      const cardUpdate = (toolCallId: string, status: string, label?: string) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              title: toolCallId,
+              kind: "other",
+              status,
+            },
+          },
+        },
+        ...(label === undefined ? {} : { label }),
+      });
+      const gate = makeProviderReplayGate(["wake", "storm", "drain-64", "drain-last"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          cardUpdate("bg-open", "in_progress", "wake"),
+          ...cardGuardedWake(sessionId),
+          ...Array.from({ length: 64 }, (_, index) =>
+            cardUpdate(`bg-s${index}`, "in_progress", "storm"),
+          ),
+          cardUpdate("bg-open", "completed", "drain-64"),
+          ...Array.from({ length: 63 }, (_, index) =>
+            cardUpdate(`bg-s${index}`, "completed", "drain-64"),
+          ),
+          cardUpdate("bg-s63", "completed", "drain-last"),
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      yield* startCardGuardedContinuation(session, 2);
+      gate.release("storm");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isTrue(yield* session.hasPendingBackgroundWork, "65 open cards: all tracked");
+      gate.release("drain-64");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isTrue(
+        yield* session.hasPendingBackgroundWork,
+        "the 65th card stays tracked after the first 64 complete — no probe dip",
+      );
+      gate.release("drain-last");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      assert.isFalse(
+        yield* session.hasPendingBackgroundWork,
+        "the last card's terminal lifts the guard",
+      );
+      yield* TestClock.adjust("10 seconds");
+      const terminal = yield* session.until((event) => event.type === "turn.terminal");
+      const last = terminal.at(-1);
+      assert.equal(last?.type === "turn.terminal" ? last.status : null, "completed");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("coalesces a card's status-only heartbeat storm in the wake buffer", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-coalesce";
+      const gate = makeProviderReplayGate(["storm", "done"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-1",
+                  title: "bg_monitor",
+                  kind: "other",
+                  status: "in_progress",
+                  rawInput: { poll: 1 },
+                  _meta: { tag: "hb" },
+                },
+              },
+            },
+            label: "storm",
+          },
+          ...Array.from({ length: 49 }, () => ({
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-1",
+                  title: "bg_monitor",
+                  kind: "other",
+                  status: "in_progress",
+                  rawInput: { poll: 1 },
+                  _meta: { tag: "hb" },
+                },
+              },
+            },
+            label: "storm",
+          })),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-1",
+                  title: "bg_monitor",
+                  kind: "other",
+                  status: "completed",
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: { sessionUpdate: "session_info_update", title: "after storm" },
+              },
+            },
+          },
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("storm");
+      gate.release("done");
+      yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after storm",
+      );
+      assert.lengthOf(session.offers, 1, "one completion, one continuation offer");
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      const toolUpdates = continuation.filter(
+        (event) => event.type === "node.updated" && event.node.kind === "tool_call",
+      );
+      assert.isTrue(
+        toolUpdates.length > 0 && toolUpdates.length <= 3,
+        `the storm must coalesce to one buffered heartbeat (got ${toolUpdates.length})`,
+      );
+      assert.isTrue(
+        continuation.some(
+          (event) => event.type === "message.updated" && event.message.text.includes("WATCH DONE"),
+        ),
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  const cardGuardedHeartbeat = (sessionId: string, title: string, label?: string) => ({
+    type: "emit_inbound",
+    frame: {
+      kind: "notification",
+      method: "session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "bg-1",
+          title,
+          kind: "other",
+          status: "in_progress",
+        },
+      },
+    },
+    ...(label === undefined ? {} : { label }),
+  });
+
+  it.effect("keeps distinct heartbeats in the wake buffer instead of overwriting one", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-distinct";
+      const gate = makeProviderReplayGate(["wake", "done"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          cardGuardedHeartbeat(sessionId, "first pass", "wake"),
+          cardGuardedHeartbeat(sessionId, "second pass", "wake"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-1",
+                  title: "bg_monitor",
+                  kind: "other",
+                  status: "completed",
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: { sessionUpdate: "session_info_update", title: "after done" },
+              },
+            },
+          },
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      gate.release("done");
+      yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after done",
+      );
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      const statuses = continuation.flatMap((event) =>
+        event.type === "node.updated" && event.node.kind === "tool_call" ? [event.node.status] : [],
+      );
+      assert.deepEqual(
+        statuses,
+        ["running", "running", "completed"],
+        "a later heartbeat with a new title is not a duplicate; both must replay before the terminal",
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("preserves an interleaved output update between heartbeats in order", () =>
+    Effect.gen(function* () {
+      const sessionId = "card-guard-interleaved";
+      const gate = makeProviderReplayGate(["wake", "done"]);
+      const session = yield* openCardGuardedSession(
+        cardGuardedOpenEntries(sessionId, [
+          cardGuardedHeartbeat(sessionId, "heartbeat A", "wake"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-2",
+                  title: "progress output",
+                  kind: "other",
+                  status: "completed",
+                  rawOutput: { content: "partial output" },
+                },
+              },
+            },
+            label: "wake",
+          },
+          cardGuardedHeartbeat(sessionId, "heartbeat B", "wake"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "bg-1",
+                  title: "bg_monitor",
+                  kind: "other",
+                  status: "completed",
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "The background monitor finished: WATCH DONE" },
+                },
+              },
+            },
+            label: "done",
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "notification",
+              method: "session/update",
+              params: {
+                sessionId,
+                update: { sessionUpdate: "session_info_update", title: "after done" },
+              },
+            },
+          },
+        ]),
+        gate,
+      );
+      yield* session.startTurn(1);
+      yield* session.until((event) => event.type === "turn.terminal");
+      gate.release("wake");
+      gate.release("done");
+      yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "after done",
+      );
+      yield* startCardGuardedContinuation(session, 2);
+      yield* TestClock.adjust("10 seconds");
+      const continuation = yield* session.until((event) => event.type === "turn.terminal");
+      const statuses = continuation.flatMap((event) =>
+        event.type === "node.updated" && event.node.kind === "tool_call" ? [event.node.status] : [],
+      );
+      assert.deepEqual(
+        statuses,
+        ["running", "completed", "running", "completed"],
+        "the second heartbeat must not jump ahead of the interleaved output update",
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "preserves heartbeat content and never coalesces cancelled or null-status updates",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "card-guard-coalesce-rules";
+        const update = (sessionUpdate: Record<string, unknown>, label?: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "session/update",
+            params: { sessionId, update: sessionUpdate },
+          },
+          ...(label === undefined ? {} : { label }),
+        });
+        let recordingReplay = false;
+        const replayedToolCalls: Array<string> = [];
+        const replayedNames: Array<string> = [];
+        const replayedLocations: Array<unknown> = [];
+        const gate = makeProviderReplayGate(["wake"]);
+        const session = yield* openCardGuardedSession(
+          cardGuardedOpenEntries(sessionId, [
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "in_progress",
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "in_progress",
+                content: [{ type: "content", content: { type: "text", text: "HEARTBEAT_STEP_1" } }],
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "in_progress",
+                locations: [{ path: "src/watched.ts" }],
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "in_progress",
+                name: "bg_monitor_v2",
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-2",
+                title: "null_status",
+                kind: "other",
+                status: null,
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-2",
+                title: "null_status",
+                kind: "other",
+                status: null,
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "cancelled",
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "cancelled",
+              },
+              "wake",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after wake" }),
+          ]),
+          gate,
+          {
+            normalizeToolCall: (toolCall) => {
+              if (recordingReplay) {
+                replayedToolCalls.push(toolCall.toolCallId);
+                if (typeof toolCall.data.name === "string") {
+                  replayedNames.push(toolCall.data.name);
+                }
+                if (toolCall.data.locations !== undefined) {
+                  replayedLocations.push(toolCall.data.locations);
+                }
+              }
+              return toolCall;
+            },
+          },
+        );
+        yield* session.startTurn(1);
+        yield* session.until((event) => event.type === "turn.terminal");
+        gate.release("wake");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after wake",
+        );
+        recordingReplay = true;
+        yield* startCardGuardedContinuation(session, 2);
+        const drainedNullUpdates = replayedToolCalls.filter((id) => id === "bg-2").length;
+        recordingReplay = false;
+        yield* TestClock.adjust("10 seconds");
+        const continuation = yield* session.until((event) => event.type === "turn.terminal");
+        assert.isTrue(
+          continuation.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              JSON.stringify(event.turnItem).includes("HEARTBEAT_STEP_1"),
+          ),
+          "in_progress heartbeat adding content after identical header must replay with its content",
+        );
+        assert.isTrue(
+          JSON.stringify(replayedLocations).includes("src/watched.ts"),
+          "in_progress heartbeat adding locations after identical header must not coalesce",
+        );
+        assert.include(
+          replayedNames,
+          "bg_monitor_v2",
+          "in_progress heartbeat adding name after identical header must not coalesce",
+        );
+        const failedToolNodes = continuation.filter(
+          (event) =>
+            event.type === "node.updated" &&
+            event.node.kind === "tool_call" &&
+            event.node.status === "failed",
+        );
+        assert.lengthOf(
+          failedToolNodes,
+          2,
+          "cancelled updates must never coalesce; both replay as failed",
+        );
+        assert.equal(
+          drainedNullUpdates,
+          2,
+          "null-status updates must never coalesce (1 replay call each via emitTool)",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect(
+    "quarantines late in_progress card updates after interruptTurn with requestRuntimeRestart",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "card-guard-stop-quarantine";
+        const update = (sessionUpdate: Record<string, unknown>, label?: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "session/update",
+            params: { sessionId, update: sessionUpdate },
+          },
+          ...(label === undefined ? {} : { label }),
+        });
+        const gate = makeProviderReplayGate(["late"]);
+        const session = yield* openCardGuardedSession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-1",
+              title: "bg_monitor",
+              kind: "other",
+              status: "in_progress",
+            }),
+            update({ sessionUpdate: "session_info_update", title: "during turn" }),
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "notification",
+                method: "session/cancel",
+                params: { sessionId },
+              },
+            },
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "bg-late-mid",
+              title: "bg_late_mid",
+              kind: "other",
+              status: "in_progress",
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "cancelled" },
+              },
+            },
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-late-after",
+                title: "bg_late_after",
+                kind: "other",
+                status: "in_progress",
+              },
+              "late",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after late" }, "late"),
+          ],
+          gate,
+        );
+        yield* session.startTurn(1);
+        const started = yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "during turn",
+        );
+        const running = started.findLast((event) => event.type === "provider_turn.updated");
+        if (running?.type !== "provider_turn.updated") {
+          return yield* Effect.die("expected provider_turn.updated before interruptTurn");
+        }
+        assert.isTrue(
+          yield* session.hasPendingBackgroundWork,
+          "open card arms the probe before Stop",
+        );
+        yield* session.runtime.interruptTurn({
+          providerThread: session.providerThread,
+          providerTurnId: running.providerTurn.id,
+          requestRuntimeRestart: true,
+        });
+        const stopped = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = stopped.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "interrupted");
+        assert.isFalse(
+          yield* session.hasPendingBackgroundWork,
+          "quarantined run clears cards and ignores mid-cancel in_progress updates",
+        );
+        gate.release("late");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after late",
+        );
+        assert.isFalse(
+          yield* session.hasPendingBackgroundWork,
+          "late in_progress card after interruptTurn must not re-arm the probe",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  // F1 regression: replayed notifications must not overwrite live card state, and the
+  // attach-to-drain handoff must hold runtimeCallbackPermit so a live terminal cannot interleave.
+  it.effect(
+    "does not let a buffered heartbeat overwrite a live terminal card update during continuation drain",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        const instanceId = ProviderInstanceId.make("acp-card-guard-f1-race");
+        const threadId = ThreadId.make("thread-acp-card-guard-f1-race");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let armMidDrainInject = false;
+        let resolveReplayHitB!: () => void;
+        const replayHitB = new Promise<void>((resolve) => {
+          resolveReplayHitB = resolve;
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            guardsOpenBackgroundCards: true,
+            normalizeToolCall: (toolCall) => {
+              if (armMidDrainInject && toolCall.toolCallId === "bg-b") {
+                armMidDrainInject = false;
+                resolveReplayHitB();
+              }
+              return toolCall;
+            },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              }),
+            }),
+          },
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationRequests.push(request);
+              }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-f1-race"),
+          modelSelection,
+          runtimePolicy,
+        });
+        if (runtime.hasPendingBackgroundWork === undefined) {
+          return yield* Effect.die(
+            "ACP runtime must expose hasPendingBackgroundWork when post-settle continuation is enabled.",
+          );
+        }
+        const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null || sessionUpdateHandler === undefined) {
+          return yield* Effect.die("expected native session id and update handler");
+        }
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal") break;
+        }
+        const emitCardUpdate = (
+          toolCallId: string,
+          title: string,
+          status: "in_progress" | "completed",
+        ) =>
+          sessionUpdateHandler!({
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              title,
+              kind: "other",
+              status,
+            },
+          });
+        yield* emitCardUpdate("bg-b", "bg_monitor_b", "in_progress");
+        assert.isTrue(yield* hasPendingBackgroundWork, "buffered B heartbeat must arm the probe");
+        yield* emitCardUpdate("bg-a", "bg_monitor_a", "completed");
+        yield* sessionUpdateHandler({
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Monitor A finished: A DONE" },
+          },
+        });
+        assert.lengthOf(continuationRequests, 1);
+        yield* continuationRequests[0]!.dispatchIfCurrent!(Effect.void);
+
+        armMidDrainInject = true;
+        const liveCompletedInjector = yield* Effect.forkScoped(
+          Effect.gen(function* () {
+            yield* Effect.promise(() => replayHitB);
+            yield* emitCardUpdate("bg-b", "bg_monitor_b", "completed");
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+            messageText: "Background task completed.",
+          }),
+        );
+        yield* Fiber.join(liveCompletedInjector);
+        assert.isFalse(
+          yield* hasPendingBackgroundWork,
+          "live B completion during drain must clear the probe after drain completes",
+        );
+        yield* TestClock.adjust("6 seconds");
+        assert.isFalse(
+          yield* hasPendingBackgroundWork,
+          "replayed B heartbeat must not leave probe stuck true at 6s",
+        );
+        const turn2Events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        let turn2TerminalStatus: string | null = null;
+        while (turn2TerminalStatus === null) {
+          const event = yield* Queue.take(events);
+          turn2Events.push(event);
+          if (event.type === "turn.terminal") {
+            turn2TerminalStatus = event.status;
+          }
+        }
+        assert.equal(turn2TerminalStatus, "completed");
+        const bNodeStatuses = turn2Events.flatMap((event) =>
+          event.type === "node.updated" &&
+          event.node.kind === "tool_call" &&
+          event.node.nativeItemRef?.nativeId === "bg-b"
+            ? [event.node.status]
+            : [],
+        );
+        const bItemStatuses = turn2Events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "bg-b"
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(
+          bNodeStatuses,
+          ["running", "completed"],
+          "bg-b node statuses must advance monotonically without completed -> running inversion",
+        );
+        assert.deepEqual(
+          bItemStatuses,
+          ["running", "completed"],
+          "bg-b turn item statuses must advance monotonically without completed -> running inversion",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  // F2 regression: an unrelated open card pins the session probe without blocking a quiet
+  // drained continuation turn from settling past 4h+3s of silence.
+  it.effect(
+    "settles a quiet card-guarded continuation past 4h+3s despite an unrelated open card",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "card-guard-f2-two-level-pin";
+        const update = (sessionUpdate: Record<string, unknown>, label?: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "session/update",
+            params: { sessionId, update: sessionUpdate },
+          },
+          ...(label === undefined ? {} : { label }),
+        });
+        const gate = makeProviderReplayGate(["open", "wake-a", "done-open"]);
+        const session = yield* openCardGuardedSession(
+          cardGuardedOpenEntries(sessionId, [
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-open",
+                title: "bg_open_card",
+                kind: "other",
+                status: "in_progress",
+              },
+              "open",
+            ),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-a",
+                title: "bg_monitor_a",
+                kind: "other",
+                status: "completed",
+              },
+              "wake-a",
+            ),
+            update(
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Task A finished." },
+              },
+              "wake-a",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after wake-a" }, "wake-a"),
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-open",
+                title: "bg_open_card",
+                kind: "other",
+                status: "completed",
+              },
+              "done-open",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after done-open" }, "done-open"),
+          ]),
+          gate,
+        );
+        yield* session.startTurn(1);
+        yield* session.until((event) => event.type === "turn.terminal");
+        gate.release("open");
+        gate.release("wake-a");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after wake-a",
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork);
+        yield* startCardGuardedContinuation(session, 2);
+        yield* TestClock.adjust("4 hours");
+        yield* TestClock.adjust("3 seconds");
+        const settled = yield* session.until((event) => event.type === "turn.terminal");
+        const lastSettled = settled.at(-1);
+        assert.equal(
+          lastSettled?.type === "turn.terminal" ? lastSettled.status : null,
+          "completed",
+          "quiet continuation must settle on its own deadline without waiting on unrelated open cards",
+        );
+        assert.isTrue(
+          yield* session.hasPendingBackgroundWork,
+          "the still-open card continues pinning the session probe after turn 2 settles",
+        );
+        gate.release("done-open");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after done-open",
+        );
+        yield* startCardGuardedContinuation(session, 3);
+        yield* TestClock.adjust("3 seconds");
+        const third = yield* session.until((event) => event.type === "turn.terminal");
+        const lastThird = third.at(-1);
+        assert.equal(lastThird?.type === "turn.terminal" ? lastThird.status : null, "completed");
+        assert.isFalse(
+          yield* session.hasPendingBackgroundWork,
+          "completing the remaining open card clears the session pin",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  // F3 regression: transport death at 2900ms during a flagged drained wake must invalidate the
+  // 3000ms quiet timer and emit one failed terminal with transport_error.
+  it.effect(
+    "fails a card-guarded drained wake with transport_error when transport dies before the quiet deadline",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "card-guard-f3-transport-death";
+        const update = (sessionUpdate: Record<string, unknown>, label?: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "session/update",
+            params: { sessionId, update: sessionUpdate },
+          },
+          ...(label === undefined ? {} : { label }),
+        });
+        const gate = makeProviderReplayGate(["wake"]);
+        const session = yield* openCardGuardedSession(
+          cardGuardedOpenEntries(sessionId, [
+            update(
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "bg-1",
+                title: "bg_monitor",
+                kind: "other",
+                status: "completed",
+              },
+              "wake",
+            ),
+            update(
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Partial continuation output" },
+              },
+              "wake",
+            ),
+            update({ sessionUpdate: "session_info_update", title: "after wake" }, "wake"),
+          ]),
+          gate,
+        );
+        yield* session.startTurn(1);
+        yield* session.until((event) => event.type === "turn.terminal");
+        gate.release("wake");
+        yield* session.until(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            event.providerThread.nativeMetadata?.title === "after wake",
+        );
+        yield* startCardGuardedContinuation(session, 2);
+        yield* TestClock.adjust("2900 millis");
+        const preKill = yield* session.drainEvents;
+        assert.isTrue(
+          preKill.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.text.includes("Partial continuation output"),
+          ),
+          "partial continuation text must land before transport death",
+        );
+        assert.isTrue(
+          preKill.every((event) => event.type !== "turn.terminal"),
+          "quiet timer must not fire at 2900ms",
+        );
+        yield* session.terminate("Transport died during drained wake");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("200 millis");
+        yield* TestClock.adjust("5 seconds");
+        // Second termination callback must remain a no-op (idempotent single terminal).
+        yield* session.terminate("Duplicate termination callback");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        const postKill = yield* session.drainEvents;
+        const terminals = postKill.filter((event) => event.type === "turn.terminal");
+        assert.lengthOf(terminals, 1, "transport termination must emit exactly one terminal");
+        const terminal = terminals[0];
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "failed");
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.failure?.class : null,
+          "transport_error",
+        );
+        assert.isFalse(yield* session.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect(

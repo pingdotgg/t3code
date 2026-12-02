@@ -38,6 +38,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -6295,6 +6296,506 @@ it.effect(
       );
     }),
 );
+it.effect(
+  "ProviderSessionManagerV2 defers idle release while the driver reports pending background work",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const probe = yield* Ref.make(true);
+      const deferredLogs: Array<string> = [];
+      const expiredLogs: Array<string> = [];
+      const captureLogger = Logger.make((options: Logger.Options<unknown>) => {
+        const parts = Array.isArray(options.message) ? options.message : [options.message];
+        const text = parts
+          .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
+          .join(" ");
+        if (text.includes("orchestration-v2.driver-session.idle-release-deferred")) {
+          deferredLogs.push(text);
+        }
+        if (text.includes("orchestration-v2.driver-session.idle-release-pin-expired")) {
+          expiredLogs.push(text);
+        }
+      });
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-idle-pin");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-idle-pin",
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Reply with OK.",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-idle-pin",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+
+        // Pending work: each idle window defers the release, logs it, and keeps the session live.
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(deferredLogs, 1);
+        assert.include(deferredLogs[0]!, String(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0, "a deferred session must stay live");
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(deferredLogs, 2, "the pin re-probes every idle window");
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        // The work completes: the next idle window releases the session.
+        yield* Ref.set(probe, false);
+        yield* TestClock.adjust("1 second");
+        assert.equal(
+          (yield* Ref.get(state)).closeCount,
+          1,
+          "cleared work must let the next window release",
+        );
+        assert.lengthOf(expiredLogs, 0, "releasing after cleared work must not log pin expiry");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              idleTimeoutMs: 1000,
+              unloads,
+              hasPendingBackgroundWork: Ref.get(probe),
+            }),
+            Logger.layer([captureLogger]),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 releases a session pinned past the idle pin budget and logs the expiry",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const probe = yield* Ref.make(true);
+      const deferredLogs: Array<string> = [];
+      const expiredLogs: Array<string> = [];
+      const captureLogger = Logger.make((options: Logger.Options<unknown>) => {
+        const parts = Array.isArray(options.message) ? options.message : [options.message];
+        const text = parts
+          .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
+          .join(" ");
+        if (text.includes("orchestration-v2.driver-session.idle-release-deferred")) {
+          deferredLogs.push(text);
+        }
+        if (text.includes("orchestration-v2.driver-session.idle-release-pin-expired")) {
+          expiredLogs.push(text);
+        }
+      });
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-idle-pin-expiry");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-idle-pin-expiry",
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Reply with OK.",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-idle-pin-expiry",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+
+        // Work that never clears: the pin holds through its budget, then the next window
+        // releases with the pin-expired warning instead of pinning indefinitely.
+        yield* TestClock.adjust("4 seconds");
+        assert.lengthOf(deferredLogs, 3, "the windows inside the budget defer");
+        assert.lengthOf(expiredLogs, 1, "the window past the budget logs the pin expiry");
+        assert.include(expiredLogs[0]!, String(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1, "an exhausted pin budget must release");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              idleTimeoutMs: 1000,
+              maxIdlePinMs: 2500,
+              unloads,
+              hasPendingBackgroundWork: Ref.get(probe),
+            }),
+            Logger.layer([captureLogger]),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 pins across 4h+3s for an open card after continuation settles, then releases once the card completes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const probe = yield* Ref.make(true);
+      const deferredLogs: Array<string> = [];
+      const expiredLogs: Array<string> = [];
+      const captureLogger = Logger.make((options: Logger.Options<unknown>) => {
+        const parts = Array.isArray(options.message) ? options.message : [options.message];
+        const text = parts
+          .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
+          .join(" ");
+        if (text.includes("orchestration-v2.driver-session.idle-release-deferred")) {
+          deferredLogs.push(text);
+        }
+        if (text.includes("orchestration-v2.driver-session.idle-release-pin-expired")) {
+          expiredLogs.push(text);
+        }
+      });
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-two-level-pin");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-two-level-pin",
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Reply with OK.",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        // Simulate a quiet continuation settling at 3s while an unrelated card still pins the probe.
+        yield* TestClock.adjust("3 seconds");
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-two-level-pin",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+
+        // Silence past 4h from session turn start: first deferral lands at 30m, so at 4h the
+        // session is still pinned by the open card (3h30m < 4h budget).
+        yield* TestClock.adjust("4 hours");
+        assert.isAbove(deferredLogs.length, 0);
+        assert.equal((yield* Ref.get(state)).closeCount, 0, "open card must keep session pinned");
+
+        // Completing the card clears the probe and lets the next 30m idle window release cleanly.
+        yield* Ref.set(probe, false);
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(
+          (yield* Ref.get(state)).closeCount,
+          1,
+          "session must release on the next idle window after the card completes",
+        );
+        assert.lengthOf(expiredLogs, 0);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              idleTimeoutMs: 30 * 60 * 1000,
+              maxIdlePinMs: 4 * 60 * 60 * 1000,
+              unloads,
+              hasPendingBackgroundWork: Ref.get(probe),
+            }),
+            Logger.layer([captureLogger]),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 releases an idle session with a probe that reports no pending work",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const probe = yield* Ref.make(false);
+      const deferredLogs: Array<string> = [];
+      const captureLogger = Logger.make((options: Logger.Options<unknown>) => {
+        const parts = Array.isArray(options.message) ? options.message : [options.message];
+        const text = parts
+          .map((part) => (typeof part === "string" ? part : JSON.stringify(part)))
+          .join(" ");
+        if (text.includes("orchestration-v2.driver-session.idle-release-deferred")) {
+          deferredLogs.push(text);
+        }
+      });
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-idle-plain");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-idle-plain",
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "server",
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+            text: "Reply with OK.",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!;
+        yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-idle-plain",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* subscription.events.pipe(Stream.runHead);
+
+        // No pending work: the first idle window releases without deferral.
+        yield* TestClock.adjust("1 second");
+        assert.equal(
+          (yield* Ref.get(state)).closeCount,
+          1,
+          "an idle session without pending work releases on its first window",
+        );
+        assert.lengthOf(deferredLogs, 0, "a clean release must not log a deferral");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({
+              state,
+              idleTimeoutMs: 1000,
+              unloads,
+              hasPendingBackgroundWork: Ref.get(probe),
+            }),
+            Logger.layer([captureLogger]),
+          ),
+        ),
+      );
+    }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 unloads the handoff thread and keeps its child with background work loaded",
   () =>
