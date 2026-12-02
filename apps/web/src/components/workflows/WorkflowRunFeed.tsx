@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -42,7 +42,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
-import { type MessageResolver } from "../../i18n/messages";
+import { m as resolveMessage, type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
@@ -102,7 +102,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
     stackedThreadToast({
       type: "error",
       title,
-      description: String(squashAtomCommandFailure(result)),
+      description: atomCommandFailureMessage(result, resolveMessage),
     }),
   );
 }

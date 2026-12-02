@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
+  atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
@@ -469,7 +470,7 @@ export function LinkEnvironmentDialog({
       }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not link the environment`, String(squashAtomCommandFailure(result)));
+      failureToast(gt`Could not link the environment`, atomCommandFailureMessage(result, m));
     }
   };
   return (
@@ -655,6 +656,7 @@ export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof
 /** Forgets `link` from `environmentId` after the user confirms. */
 export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSummary) {
   const gt = useGT();
+  const m = useMessages();
   const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: UNLINK_COMMAND_LABEL });
   const [busy, setBusy] = useState(false);
   const forget = async () => {
@@ -675,7 +677,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not forget the link`, String(squashAtomCommandFailure(result)));
+      failureToast(gt`Could not forget the link`, atomCommandFailureMessage(result, m));
     }
   };
   return { busy, forget };

@@ -1,5 +1,5 @@
-import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { mFallback, msg, type M } from "gt-i18n";
+import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -413,6 +413,14 @@ export function squashAtomCommandFailure(result: {
   const squashed = Cause.squash(result.cause);
   // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
   return typeof squashed === "string" ? new Error(squashed) : squashed;
+}
+
+export function atomCommandFailureMessage(
+  result: { readonly cause: Cause.Cause<unknown> },
+  resolve: M = mFallback,
+): string {
+  const error = squashAtomCommandFailure(result);
+  return errorDisplayMessage(error, resolve) ?? String(error);
 }
 
 export async function settleAsyncResult<A, E>(
