@@ -13292,5 +13292,6 @@
   "e3588d60727537d6": "No se pudo mover el mensaje en cola al stash",
   "4cc9772e657ae667": "El mensaje sigue en la cola.",
   "3809cba503724011": "Solo texto",
-  "048bc5391b4a6cb4": "Ocultar el entorno de este dispositivo"
+  "048bc5391b4a6cb4": "Ocultar el entorno de este dispositivo",
+  "01f9234b6dd0f2c0": "En el navegador, esto funciona con localhost o una IP de bucle invertido, no con una dirección de la red local."
 }

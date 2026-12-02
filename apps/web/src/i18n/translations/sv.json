@@ -13304,5 +13304,6 @@
   "e3588d60727537d6": "Det gick inte att flytta det köade meddelandet till stashen",
   "4cc9772e657ae667": "Meddelandet ligger fortfarande i kön.",
   "3809cba503724011": "Endast text",
-  "048bc5391b4a6cb4": "Dölj den här enhetens miljö"
+  "048bc5391b4a6cb4": "Dölj den här enhetens miljö",
+  "01f9234b6dd0f2c0": "I webbläsaren fungerar det här med localhost eller en loopback-IP-adress, men inte med en LAN-adress."
 }

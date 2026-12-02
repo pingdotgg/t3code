@@ -27,6 +27,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -198,6 +199,7 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
+  const hideLocalDescriptionId = useId();
   const hideLocal = useClientSettings((settings) => settings.sidebarHideLocalEnvironmentLabel);
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
@@ -420,17 +422,23 @@ function SidebarRowLayoutEditor({
           </T>
         </p>
         <RowHeightChoice layout={layout} />
-        <label className="flex items-center justify-between gap-3 text-sm">
-          <span>
-            <T>Hide this device's environment</T>
-          </span>
-          <Switch
-            checked={hideLocal}
-            onCheckedChange={(checked) =>
-              updateClientSettings({ sidebarHideLocalEnvironmentLabel: checked })
-            }
-          />
-        </label>
+        <div className="flex flex-col gap-1">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              <T>Hide this device's environment</T>
+            </span>
+            <Switch
+              aria-describedby={hideLocalDescriptionId}
+              checked={hideLocal}
+              onCheckedChange={(checked) =>
+                updateClientSettings({ sidebarHideLocalEnvironmentLabel: checked })
+              }
+            />
+          </label>
+          <p id={hideLocalDescriptionId} className="text-muted-foreground text-xs">
+            <T>In a browser, this works with localhost or a loopback IP, not a LAN address.</T>
+          </p>
+        </div>
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
