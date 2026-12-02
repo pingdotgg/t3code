@@ -497,9 +497,7 @@ export function useProjectContentSearch(
           ? (fileAccess.error ?? resolve(msg("This connection cannot search host files.")))
           : queryTooLong
             ? resolve(
-                msg("Search is limited to {count} characters.", {
-                  count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-                }),
+                msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`,
               )
             : result.error,
     isPending:

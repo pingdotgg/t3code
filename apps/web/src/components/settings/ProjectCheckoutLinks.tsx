@@ -77,10 +77,10 @@ export function UnlinkCheckoutButton({ checkoutKey, path }: { checkoutKey: strin
     <Button
       size="sm"
       variant="outline"
-      onClick={() => void saveCheckoutLink(checkoutKey, null, gt("Could not unlink folder"))}
-      aria-label={gt("Unlink folder {path}", { path })}
+      onClick={() => void saveCheckoutLink(checkoutKey, null, gt`Could not unlink folder`)}
+      aria-label={gt`Unlink folder ${{ path }}`}
     >
-      {gt("Unlink", { $context: "verb, parts a linked folder from a project" })}
+      {gt({ context: "verb, parts a linked folder from a project" })`Unlink`}
     </Button>
   );
 }
@@ -126,10 +126,10 @@ export function ProjectCheckoutLinks({
   if (targetKey === null) return null;
 
   const link = (project: EnvironmentProject) =>
-    saveCheckoutLink(derivePhysicalProjectKey(project), targetKey, gt("Could not link folder"));
+    saveCheckoutLink(derivePhysicalProjectKey(project), targetKey, gt`Could not link folder`);
 
   const linkFolder = async (environmentId: EnvironmentId, workspaceRoot: string) => {
-    const failureTitle = gt("Could not link folder");
+    const failureTitle = gt`Could not link folder`;
     const existing = findProjectByPath(
       readProjects().filter((project) => project.environmentId === environmentId),
       workspaceRoot,
@@ -163,14 +163,12 @@ export function ProjectCheckoutLinks({
       {suggestions.map((project) => (
         <SettingsRow
           key={derivePhysicalProjectKey(project)}
-          title={gt("Suggested: same folder on {machine}", {
-            machine: labelOf(project.environmentId),
-          })}
+          title={gt`Suggested: same folder on ${{ machine: labelOf(project.environmentId) }}`}
           description={project.workspaceRoot}
           control={
             <div className="flex items-center gap-2">
               <Button size="sm" onClick={() => void link(project)}>
-                {gt("Link", { $context: "verb, links a folder on another machine to a project" })}
+                {gt({ context: "verb, links a folder on another machine to a project" })`Link`}
               </Button>
               <Button
                 size="sm"
@@ -181,7 +179,7 @@ export function ProjectCheckoutLinks({
                   )
                 }
               >
-                {gt("Dismiss")}
+                {gt`Dismiss`}
               </Button>
             </div>
           }
@@ -189,10 +187,8 @@ export function ProjectCheckoutLinks({
       ))}
       {machines.length > 0 ? (
         <SettingsRow
-          title={gt("Link folder on another machine")}
-          description={gt(
-            "For a copy of this folder elsewhere, such as a synced drive. Paths in chat then open on whichever machine you're using.",
-          )}
+          title={gt`Link folder on another machine`}
+          description={gt`For a copy of this folder elsewhere, such as a synced drive. Paths in chat then open on whichever machine you're using.`}
         >
           <form
             className="flex flex-col gap-2 pb-2 pt-1 @min-[36rem]/settings-row:flex-row"
@@ -214,9 +210,9 @@ export function ProjectCheckoutLinks({
                 value={selectedMachine?.environmentId ?? null}
                 onValueChange={(value) => setMachine(value as EnvironmentId | null)}
               >
-                <SelectTrigger size="sm" aria-label={gt("Machine")}>
+                <SelectTrigger size="sm" aria-label={gt`Machine`}>
                   <SelectValue>
-                    {selectedMachine ? selectedMachine.label : gt("Choose a machine")}
+                    {selectedMachine ? selectedMachine.label : gt`Choose a machine`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -238,8 +234,8 @@ export function ProjectCheckoutLinks({
                 size="sm"
                 value={path}
                 onChange={(event) => setPath(event.target.value)}
-                placeholder={gt("Folder path on that machine")}
-                aria-label={gt("Folder path on that machine")}
+                placeholder={gt`Folder path on that machine`}
+                aria-label={gt`Folder path on that machine`}
               />
             </div>
             <Button
@@ -247,7 +243,7 @@ export function ProjectCheckoutLinks({
               type="submit"
               disabled={isLinking || selectedMachine === undefined || path.trim().length === 0}
             >
-              {gt("Link", { $context: "verb, links a folder on another machine to a project" })}
+              {gt({ context: "verb, links a folder on another machine to a project" })`Link`}
             </Button>
           </form>
         </SettingsRow>

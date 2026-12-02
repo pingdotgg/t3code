@@ -17,7 +17,7 @@ export function ForeignMachinePath({
     <span>
       <code>{path}</code>{" "}
       <span className="text-muted-foreground text-xs">
-        {machine === null ? gt("(on another machine)") : gt("(on {machine})", { machine })}
+        {machine === null ? gt`(on another machine)` : gt`(on ${{ machine }})`}
       </span>
     </span>
   );
