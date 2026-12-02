@@ -366,7 +366,7 @@ describe("thread links", () => {
       '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
       "`[Hidden](t3-thread://v2/env/code)`",
     ],
-    ['<div class="a">\n', "`[Hidden](t3-thread://v2/env/code)`"],
+    ['<div title="``">\n', "`[Hidden](t3-thread://v2/env/code)`"],
   ])("rewrites links after HTML attribute backticks (%s)", (html, code) => {
     const markdown = `${html} [Thread](t3-thread://v2/env/id) ${code}`;
     expect(replaceThreadLinks(markdown, (link, label) => `{${link.threadId}: ${label}}`)).toBe(

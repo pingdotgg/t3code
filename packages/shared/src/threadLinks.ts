@@ -382,27 +382,36 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
+// An HTML tag's quoted attribute may hold a backtick, which must not open a code span.
+const HTML_OPEN_TAG =
+  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
+
+// Masks whole tags, attribute links included, keeping offsets and line breaks.
+function maskBacktickTags(markdown: string) {
+  if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
+  return markdown.replace(HTML_OPEN_TAG, (tag) =>
+    tag.includes("`") ? tag.replace(/[^\r\n]/g, "x") : tag,
+  );
+}
+
 function parsedLinkSource(markdown: string) {
-  const scanHtml = markdown.includes("`") && /<[A-Za-z][A-Za-z0-9-]*\s[^>]*`/.test(markdown);
+  const text = maskBacktickTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // or when a definition, complex label, or HTML attribute can fool the scanner.
+  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
-    scanHtml ||
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
-  const source = threadLinkSource(markdown);
+  const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { source, links, skippedRanges: undefined };
+  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
-  if (!root) return { source, links, skippedRanges: undefined };
+  if (!root) return { text, source, links, skippedRanges: undefined };
 
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
   const pending: Nodes[] = [root];
-  // Only inline tags hide backticks from the scanner; an HTML block spans the lines after it.
-  const blockHtml = new WeakSet<Nodes>();
   while (pending.length > 0) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
@@ -410,7 +419,6 @@ function parsedLinkSource(markdown: string) {
     if (
       node.type === "code" ||
       node.type === "inlineCode" ||
-      (scanHtml && node.type === "html" && !blockHtml.has(node)) ||
       node.type === "definition" ||
       node.type === "linkReference" ||
       node.type === "imageReference"
@@ -436,19 +444,12 @@ function parsedLinkSource(markdown: string) {
       }
     }
     if ("children" in node) {
-      const flow =
-        node.type === "root" ||
-        node.type === "blockquote" ||
-        node.type === "listItem" ||
-        node.type === "footnoteDefinition";
       for (let index = node.children.length - 1; index >= 0; index--) {
-        const child = node.children[index]!;
-        if (flow && child.type === "html") blockHtml.add(child);
-        pending.push(child);
+        pending.push(node.children[index]!);
       }
     }
   }
-  return { source: scanCode ? markdown : source, links, skippedRanges };
+  return { text, source: scanCode ? text : source, links, skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -485,7 +486,7 @@ export function replaceThreadLinks(
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const { source, links, skippedRanges } = parsedLinkSource(markdown);
+  const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
     links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
@@ -507,10 +508,10 @@ export function replaceThreadLinks(
     }
     const spanTicks = match.groups?.spanTicks;
     if (spanTicks !== undefined) {
-      lines ??= codeSpanLines(markdown);
+      lines ??= codeSpanLines(text);
       while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
         lineIndex++;
-      const spanEnd = findCodeSpanEnd(markdown, match.index, spanTicks.length, lines, lineIndex);
+      const spanEnd = findCodeSpanEnd(text, match.index, spanTicks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
       continue;
     }
