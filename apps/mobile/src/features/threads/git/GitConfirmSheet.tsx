@@ -124,25 +124,25 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
 
   return (
     <FitSheet
-      header={<SheetHeader title={gt("Confirm action")} onClose={() => navigation.goBack()} />}
+      header={<SheetHeader title={gt`Confirm action`} onClose={() => navigation.goBack()} />}
       showsVerticalScrollIndicator={false}
     >
       <SheetIntro
-        eyebrow={gt("Confirm", { $context: "eyebrow label above a confirmation title" })}
-        title={copy?.title ?? gt("Run action on default branch?")}
-        description={copy?.description ?? gt("Choose how to continue.")}
+        eyebrow={gt({ context: "eyebrow label above a confirmation title" })`Confirm`}
+        title={copy?.title ?? gt`Run action on default branch?`}
+        description={copy?.description ?? gt`Choose how to continue.`}
       />
 
       <View className="gap-3">
         <SheetActionButton
           icon="arrow.right.circle"
-          label={copy?.continueLabel ?? gt("Continue")}
+          label={copy?.continueLabel ?? gt`Continue`}
           disabled={!canWriteSourceControl || !copy}
           onPress={() => void continuePendingAction()}
         />
         <SheetActionButton
           icon="arrow.branch"
-          label={gt("Feature branch & continue")}
+          label={gt`Feature branch & continue`}
           disabled={!canCreateFeatureBranch || !copy}
           tone="primary"
           onPress={() => void movePendingActionToFeatureBranch()}

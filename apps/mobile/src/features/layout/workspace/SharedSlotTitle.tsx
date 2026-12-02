@@ -10,7 +10,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
 const TITLES = {
   pullRequests: msg("Pull requests"),
-  issues: msg("Issues", { $context: "screen title, list of issues" }),
+  issues: msg({ context: "screen title, list of issues" })`Issues`,
 } as const;
 
 /** The header title of the tab pull requests and issues share: names the list and switches it. */
@@ -33,7 +33,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("{list}, switch list", { list: messages(TITLES[props.tab]) })}
+        accessibilityLabel={gt`${{ list: messages(TITLES[props.tab]) }}, switch list`}
         hitSlop={8}
         className="flex-row items-center gap-1.5"
       >

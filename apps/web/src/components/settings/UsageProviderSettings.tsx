@@ -58,10 +58,10 @@ export function UsageProviderSettings({
         }
       >
         {entries.length === 0 ? (
-          <SettingsRow title={gt("No usage sources configured.")} />
+          <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME;
+            const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow
@@ -76,7 +76,7 @@ export function UsageProviderSettings({
                   </Tooltip>
                 }
                 description={
-                  source.enabled ? kindLabel : gt("Disabled", { $context: "provider status" })
+                  source.enabled ? kindLabel : gt({ context: "provider status" })`Disabled`
                 }
                 control={
                   !readOnly ? (

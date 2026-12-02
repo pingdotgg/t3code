@@ -117,7 +117,7 @@ export function BranchPicker({
       <ComboboxPopup spacing="relaxed" {...popupProps}>
         <ComboboxSearchInput
           variant="inset"
-          placeholder={gt("Search refs...")}
+          placeholder={gt`Search refs...`}
           value={query}
           onChange={(event) => {
             onQueryChange(event.target.value);
@@ -195,7 +195,7 @@ export function BranchPicker({
                     id={startFromOriginSwitchId}
                     checked={originControl.checked}
                     size="sm"
-                    aria-label={gt("Start worktree from remote")}
+                    aria-label={gt`Start worktree from remote`}
                     onCheckedChange={(checked) => originControl.onCheckedChange(Boolean(checked))}
                   />
                   <span className="min-w-0 flex-1 truncate">
@@ -246,9 +246,9 @@ export function BranchPickerRefItem({
   const hasSecondaryWorktree =
     refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
   const badge = hasSecondaryWorktree
-    ? gt("worktree", { $context: "git ref badge, checked out in another worktree" })
+    ? gt({ context: "git ref badge, checked out in another worktree" })`worktree`
     : refName.isDefault
-      ? gt("default", { $context: "git ref badge, the default branch" })
+      ? gt({ context: "git ref badge, the default branch" })`default`
       : null;
   const Icon = refName.isRemote ? CloudIcon : hasSecondaryWorktree ? FolderGit2Icon : GitBranchIcon;
   return (
@@ -270,7 +270,7 @@ export function BranchPickerRefItem({
           </Badge>
         ) : null}
         {refName.current ? (
-          <CheckIcon aria-label={gt("Current branch")} className="size-[13px] shrink-0" />
+          <CheckIcon aria-label={gt`Current branch`} className="size-[13px] shrink-0" />
         ) : null}
       </div>
     </ComboboxItem>

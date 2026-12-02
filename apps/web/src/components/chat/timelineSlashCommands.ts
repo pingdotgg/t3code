@@ -63,7 +63,7 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       Minimize2Icon,
       msg("Compacting the conversation"),
-      msg("Compacted", { $context: "slash command row, the conversation was compacted" }),
+      msg({ context: "slash command row, the conversation was compacted" })`Compacted`,
       msg("Couldn't compact"),
     ),
   ],
@@ -81,7 +81,7 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       TargetIcon,
       msg("Setting the goal"),
-      msg("Goal set", { $context: "slash command row" }),
+      msg({ context: "slash command row" })`Goal set`,
       msg("Couldn't set the goal"),
     ),
   ],
@@ -102,9 +102,9 @@ const COMMANDS = new Map<string, Presentation>([
     "review",
     present(
       ScanSearchIcon,
-      msg("Reviewing", { $context: "slash command row, a review is running" }),
-      msg("Review", { $context: "slash command row, a finished review" }),
-      msg("Couldn't review", { $context: "slash command row, a review failed" }),
+      msg({ context: "slash command row, a review is running" })`Reviewing`,
+      msg({ context: "slash command row, a finished review" })`Review`,
+      msg({ context: "slash command row, a review failed" })`Couldn't review`,
     ),
   ],
   [
@@ -112,8 +112,8 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       ScanSearchIcon,
       msg("Reviewing code"),
-      msg("Code review", { $context: "slash command row, a finished code review" }),
-      msg("Couldn't review", { $context: "slash command row, a review failed" }),
+      msg({ context: "slash command row, a finished code review" })`Code review`,
+      msg({ context: "slash command row, a review failed" })`Couldn't review`,
     ),
   ],
   [
@@ -121,8 +121,8 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       ShieldCheckIcon,
       msg("Reviewing security"),
-      msg("Security review", { $context: "slash command row, a finished security review" }),
-      msg("Couldn't review", { $context: "slash command row, a review failed" }),
+      msg({ context: "slash command row, a finished security review" })`Security review`,
+      msg({ context: "slash command row, a review failed" })`Couldn't review`,
     ),
   ],
   [
@@ -130,7 +130,7 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       GaugeIcon,
       msg("Checking context"),
-      msg("Context", { $context: "slash command row, the context window report" }),
+      msg({ context: "slash command row, the context window report" })`Context`,
       msg("Couldn't check context"),
     ),
   ],
@@ -139,7 +139,7 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       ChartColumnIcon,
       msg("Checking usage"),
-      msg("Usage", { $context: "slash command row, the usage report" }),
+      msg({ context: "slash command row, the usage report" })`Usage`,
       msg("Couldn't check usage"),
     ),
   ],
@@ -148,7 +148,7 @@ const COMMANDS = new Map<string, Presentation>([
     present(
       PlugIcon,
       msg("Checking MCP servers"),
-      msg("MCP servers", { $context: "slash command row, the MCP server report" }),
+      msg({ context: "slash command row, the MCP server report" })`MCP servers`,
       msg("Couldn't check MCP servers"),
     ),
   ],
@@ -196,15 +196,15 @@ const GOAL_CONTROLS = new Map<string, Presentation>([
 
 const SKILL = present(
   BoxIcon,
-  msg("Using skill", { $context: "slash command row, a skill is running" }),
-  msg("Used skill", { $context: "slash command row, a skill finished" }),
+  msg({ context: "slash command row, a skill is running" })`Using skill`,
+  msg({ context: "slash command row, a skill finished" })`Used skill`,
   msg("Couldn't use skill"),
 );
 const FALLBACK = present(
   TerminalIcon,
-  msg("Running", { $context: "slash command row, a command is running" }),
-  msg("Ran", { $context: "slash command row, a command finished" }),
-  msg("Couldn't run", { $context: "slash command row, a command failed" }),
+  msg({ context: "slash command row, a command is running" })`Running`,
+  msg({ context: "slash command row, a command finished" })`Ran`,
+  msg({ context: "slash command row, a command failed" })`Couldn't run`,
 );
 
 // The name stops at `/`, so a path such as `/usr/bin/foo` never matches.
@@ -244,7 +244,7 @@ export function presentSlashCommand(
     icon: presentation.icon,
     verb: resolve(
       state === "stopped"
-        ? msg("Stopped", { $context: "slash command row, the user stopped the command" })
+        ? msg({ context: "slash command row, the user stopped the command" })`Stopped`
         : presentation[state === "done" ? "done" : state],
     ),
     target: result ?? (control || !command.args ? null : command.args),

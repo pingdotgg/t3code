@@ -69,10 +69,10 @@ export function ComposerApprovalPanel({
   }, [canRespond, primary, decline, backgroundThread]);
   const title =
     approval.requestKind === "command"
-      ? gt("Command approval")
+      ? gt`Command approval`
       : approval.requestKind === "file-change"
-        ? gt("File change approval")
-        : gt("Permission approval");
+        ? gt`File change approval`
+        : gt`Permission approval`;
   return (
     <Collapsible
       open={expanded}
@@ -90,7 +90,7 @@ export function ComposerApprovalPanel({
             <ComposerBanner.ToggleIcon expanded={expanded} />
             <ComposerBanner.Dismiss
               render={<span role="button" tabIndex={0} />}
-              aria-label={gt("Cancel approval")}
+              aria-label={gt`Cancel approval`}
               disabled={disabled || isResponding}
               onClick={(event) => {
                 event.preventDefault();

@@ -261,9 +261,9 @@ export function AttachmentFilePreview(props: {
       let file = props.file;
       if (!file) {
         const target = await prepareDownload();
-        if (!target) throw new Error(gt("Reconnect to the environment and try again."));
+        if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
         const response = await fetch(target);
-        if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
+        if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
         file = await response.blob();
       }
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
@@ -279,8 +279,8 @@ export function AttachmentFilePreview(props: {
         const cause = Cause.squash(result.cause);
         toastManager.add({
           type: "error",
-          title: gt("Could not save file"),
-          description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
+          title: gt`Could not save file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         });
       }
       setSaving(false);
@@ -379,11 +379,7 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview
-      src={url}
-      name={props.name}
-      onError={() => setError(gt("Unable to load audio."))}
-    />
+    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
@@ -392,7 +388,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
-        onError={() => setError(gt("Unable to load video."))}
+        onError={() => setError(gt`Unable to load video.`)}
       />
     </div>
   ) : kind === "image" ? (
@@ -401,7 +397,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       mimeType={props.mimeType}
-      onError={() => setError(gt("Unable to load image."))}
+      onError={() => setError(gt`Unable to load image.`)}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
@@ -425,7 +421,7 @@ export function AttachmentFilePreview(props: {
       <div className={cn(FILE_SURFACE_SUBHEADER_CLASS)} data-surface-subheader>
         <div className="flex min-w-0 flex-1 items-center text-xs">
           <span className="shrink-0 px-0.5 text-muted-foreground">
-            {props.origin ?? gt("Attachment")}
+            {props.origin ?? gt`Attachment`}
           </span>
           <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-dim-foreground" />
           <span
@@ -457,7 +453,7 @@ export function AttachmentFilePreview(props: {
         ) : null}
         {showsRawText ? (
           <FileSurfaceAction
-            label={wordWrap ? gt("Disable word wrap") : gt("Enable word wrap")}
+            label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
             pressed={wordWrap}
             onPress={() => setWordWrapOverride(!wordWrap)}
           >
@@ -467,11 +463,7 @@ export function AttachmentFilePreview(props: {
         {failure === null && (content || streamsText) ? (
           <FileSurfaceAction
             label={
-              isCopied
-                ? gt("Copied")
-                : content?.truncated
-                  ? gt("Copy preview")
-                  : gt("Copy contents")
+              isCopied ? gt`Copied` : content?.truncated ? gt`Copy preview` : gt`Copy contents`
             }
             onPress={() => {
               if (content) {
@@ -482,8 +474,8 @@ export function AttachmentFilePreview(props: {
               if (!copy) {
                 toastManager.add({
                   type: "error",
-                  title: gt("Could not copy file"),
-                  description: gt("Wait for the file to finish loading before copying."),
+                  title: gt`Could not copy file`,
+                  description: gt`Wait for the file to finish loading before copying.`,
                 });
                 return;
               }
@@ -492,8 +484,8 @@ export function AttachmentFilePreview(props: {
                 .catch((cause: unknown) =>
                   toastManager.add({
                     type: "error",
-                    title: gt("Could not copy file"),
-                    description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+                    title: gt`Could not copy file`,
+                    description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
                   }),
                 );
             }}
@@ -503,7 +495,7 @@ export function AttachmentFilePreview(props: {
         ) : null}
         {url ? (
           <FileSurfaceAction
-            label={saving ? gt("Preparing file…") : gt("Save file")}
+            label={saving ? gt`Preparing file…` : gt`Save file`}
             disabled={saving}
             onPress={save}
           >
@@ -511,13 +503,13 @@ export function AttachmentFilePreview(props: {
           </FileSurfaceAction>
         ) : null}
         {props.onRemove ? (
-          <FileSurfaceAction label={gt("Remove from draft")} onPress={props.onRemove}>
+          <FileSurfaceAction label={gt`Remove from draft`} onPress={props.onRemove}>
             <Trash2Icon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {props.onClose ? (
           <FileSurfaceAction
-            label={gt("Close", { $context: "button, closes the file preview" })}
+            label={gt({ context: "button, closes the file preview" })`Close`}
             onPress={props.onClose}
           >
             <XIcon className="size-3.5" />
@@ -527,11 +519,8 @@ export function AttachmentFilePreview(props: {
       {content?.truncated ? (
         <FileSurfaceNotice>
           {props.sizeBytes > 0
-            ? gt(
-                "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
-                { size: sizeFormat.format(props.sizeBytes) },
-              )
-            : gt("Preview limited to the first 1 MB. Save the file to read it in full.")}
+            ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Save the file to read it in full.`
+            : gt`Preview limited to the first 1 MB. Save the file to read it in full.`}
         </FileSurfaceNotice>
       ) : null}
       {body}
