@@ -441,7 +441,7 @@ jobs:
       # the stack's unrelated provider credentials; suppress informational logs
       # and strip the credential-refresh progress prefix before parsing JSON.
       # Redacted values are persisted as
-      # {"__redacted__": "<value>"}; the token is masked before it is written.
+      # {"__redacted__": "<value>"}.
       - name: Read production relay tracing config
         shell: bash
         working-directory: infra/relay
@@ -454,8 +454,6 @@ jobs:
           }
           url="$(field clientTracingUrl)"
           dataset="$(field clientTracingDataset)"
-          token="$(field clientTracingToken)"
-          echo "::add-mask::$token"
           {
             echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
             echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
@@ -566,8 +564,6 @@ jobs:
         shell: bash
         run: |
           config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
-          echo "::add-mask::$tracing_token"
           cat "$config_path" >> "$GITHUB_ENV"
 
       - name: Align package versions to release version
@@ -1229,8 +1225,6 @@ jobs:
         shell: bash
         run: |
           config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
-          echo "::add-mask::$tracing_token"
           cat "$config_path" >> "$GITHUB_ENV"
 
       - name: Align package versions to release version
@@ -1278,7 +1272,6 @@ jobs:
               --build-env "T3CODE_RELAY_URL=${T3CODE_RELAY_URL:-}" \
               --build-env "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=${T3CODE_RELAY_CLIENT_OTLP_TRACES_URL:-}" \
               --build-env "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \
-              --build-env "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=${T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN:-}" \
               --build-env "VITE_HOSTED_APP_URL=$router_url" \
               --build-env "VITE_HOSTED_APP_CHANNEL=$channel_name"
           )"
