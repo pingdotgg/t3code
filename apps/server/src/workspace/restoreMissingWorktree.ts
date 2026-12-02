@@ -48,10 +48,6 @@ class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoB
 // `git worktree remove` skips pnpm junctions on Windows, leaving these behind without a checkout.
 const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 
-// A stopped turn can interrupt recovery after the checkout exists but before its submodules or
-// setup are in. Shared by every restore in the process, like the workspace leases.
-const interruptedRecreations = new Set<string>();
-
 export interface RecreatedWorktree {
   readonly project: Project;
   readonly worktreePath: string;
@@ -238,10 +234,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         );
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    const unfinished = exists && interruptedRecreations.has(worktreePath);
-    const leftover = exists && !unfinished && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover && !unfinished) || !(yield* isManagedWorktreePath(worktreePath)))
-      return;
+    const leftover = exists && (yield* isLeftoverFolder(worktreePath));
+    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
@@ -252,21 +246,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       worktreePath,
       branch,
     });
-    interruptedRecreations.delete(worktreePath);
-    yield* Effect.gen(function* () {
-      // No turn has run in an interrupted checkout, so starting over loses no turn's work.
-      if (unfinished) {
-        yield* gitWorkflow.removeWorktree({
-          cwd: project.workspaceRoot,
-          path: worktreePath,
-          force: true,
-        });
-      } else if (leftover) {
-        yield* clearLeftovers(worktreePath);
-      }
-      yield* recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch });
-    }).pipe(
-      Effect.onInterrupt(() => Effect.sync(() => interruptedRecreations.add(worktreePath))),
+    yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
+      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
       Effect.mapError((cause) =>
         cause._tag === "WorktreeRecreateNoBaseError"
           ? cause
