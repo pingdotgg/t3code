@@ -22,7 +22,7 @@ index 4c3bc016daca018a1334bf42996254249bb66b15..053b8b53a54579a3e4855b8bd5dcbbee
       * If true, aligns items at the end of the list.
       * @default false
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118954a0874 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..5c496748efc6a567969d6e62d617dd6ee2919651 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -35,7 +35,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -1836,6 +1837,183 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+@@ -1836,6 +1837,317 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
    }
    return false;
  }
@@ -57,7 +57,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +function findReflowAnchorIndex(state, line) {
 +  const { positions } = state;
 +  let low = 0;
-+  let high = state.props.data.length - 1;
++  let high = positions.length - 1;
 +  let match = 0;
 +  while (low <= high) {
 +    const mid = Math.floor((low + high) / 2);
@@ -87,7 +87,10 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +// The anchored row reported its size after the anchor was taken, so it has rewrapped.
 +function noteReflowRowMeasured(state, itemKey) {
 +  const anchor = state.visibleContentAnchor;
-+  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) anchor.reflow.measured = true;
++  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) {
++    anchor.reflow.measured = true;
++    anchor.reflow.measureVersion = (anchor.reflow.measureVersion || 0) + 1;
++  }
 +}
 +// Same-list data updates (a streaming turn renders new row objects under the same keys) keep the
 +// anchor while its row is still there; a new dataKey or a removed row ends it. Once the row has
@@ -103,7 +106,10 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +    return false;
 +  }
 +  if (reflow.edge) return !reflow.measured && index === (reflow.edge === "start" ? 0 : data.length - 1);
-+  if (reflow.measured && reflow.fixedOffset === void 0) reflow.fixedOffset = reflow.fraction * getReflowRowSize(ctx, index);
++  if (reflow.measured && reflow.fixedOffset === void 0) {
++    reflow.fixedOffset = reflow.resolvedOffset !== void 0 ? reflow.resolvedOffset : getReflowInRowOffset(ctx, anchor, index);
++    reflow.content = void 0;
++  }
 +  return true;
 +}
 +// Native echoes of a reflow adjustment (sub-dp rounding, the Android clamp to the new end, a
@@ -136,15 +142,25 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +// Nullish keys (geometry not known yet, e.g. mid fold) neither anchor nor replace the last known
 +// key, so width -> undefined -> new width still anchors on the new width. Keys are scoped to the
 +// shown list: another dataKey starts over from its own key instead of reflowing.
++function isReflowKeyChange(previous, reflowKey, dataKey) {
++  return previous.dataKey === dataKey && reflowKey != null && previous.reflowKey != null && previous.reflowKey !== reflowKey;
++}
 +function advanceReflowKey(previousRef, reflowKey, dataKey) {
 +  const previous = previousRef.current;
-+  if (previous.dataKey !== dataKey) {
-+    previousRef.current = { dataKey, reflowKey };
-+    return false;
++  const didChange = isReflowKeyChange(previous, reflowKey, dataKey);
++  if (previous.dataKey !== dataKey || reflowKey != null) previousRef.current = { dataKey, reflowKey };
++  return didChange;
++}
++function commitReflowKey(ctx, previousRef, reflowKey, dataKey, isFirstLocal, previousArea, reflowArea, reflowContent) {
++  const dataKeyChanged = previousRef.current.dataKey !== dataKey;
++  const didChange = advanceReflowKey(previousRef, reflowKey, dataKey);
++  if (didChange && !isFirstLocal) {
++    captureReflowAnchor(ctx, getReflowCaptureArea(ctx, previousArea), reflowArea, reflowContent);
 +  }
-+  if (reflowKey == null) return false;
-+  previousRef.current = { dataKey, reflowKey };
-+  return previous.reflowKey != null && previous.reflowKey !== reflowKey;
++  if (didChange || dataKeyChanged) {
++    ctx.state.reflowLengthBeforeLayout = void 0;
++  }
++  return didChange;
 +}
 +// A new reading area (app bar, composer or position) moves the line the held words belong on.
 +function setReflowAnchorArea(ctx, area) {
@@ -163,15 +179,134 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +  state.ignoreScrollFromMVCPIgnored = false;
 +  state.scheduledWork.cancel("ignoreScrollFromMVCP");
 +}
-+// The fraction is read from the area on screen before the change; the anchor then holds those
-+// words on the line of the new area (both are { topOffset, bottomOffset, position }).
-+function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea) {
++function canCaptureReflowAnchor(ctx) {
 +  var _a3;
 +  const state = ctx.state;
-+  const { data } = state.props;
-+  if (!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !data.length || peek$(ctx, "isFollowingEnd")) {
-+    return;
++  return !(!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !state.props.data.length || peek$(ctx, "isFollowingEnd"));
++}
++// The area that was on screen before the change: a fold can lay the list out before the render
++// that changes reflowKey, so its length is the one handleLayout replaced.
++function getReflowCaptureArea(ctx, area) {
++  const { reflowLengthBeforeLayout, scrollLength } = ctx.state;
++  return { ...area, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : scrollLength };
++}
++function getReflowReadingRow(ctx, readingArea) {
++  const state = ctx.state;
++  const line = state.scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
++  const index = findReflowAnchorIndex(state, line);
++  return index === void 0 ? void 0 : { index, inRowOffset: line - state.positions[index] };
++}
++function getReflowRowElement(ctx, key) {
++  var _a3, _b;
++  const containerId = ctx.state.containerItemKeys.get(key);
++  if (containerId === void 0 || peek$(ctx, `containerItemKey${containerId}`) !== key) return void 0;
++  const row = (_b = (_a3 = ctx.viewRefs) == null ? void 0 : _a3.get(containerId)) == null ? void 0 : _b.current;
++  return typeof (row == null ? void 0 : row.getBoundingClientRect) === "function" ? row : void 0;
++}
++// Read the committed key matching `state.positions` without reading uncommitted `state.props.data`
++// or mutating `state.idCache` during render.
++function getCommittedKeyAtIndex(state, index) {
++  const cached = state.idCache[index];
++  if (cached !== void 0 && cached !== null && state.indexByKey.get(cached) === index) {
++    return cached;
 +  }
++  for (const [key, idx] of state.indexByKey) {
++    if (idx === index) return key;
++  }
++  return void 0;
++}
++function getElementRect(element) {
++  if (!element || typeof element.getBoundingClientRect !== "function") return void 0;
++  let rect;
++  try {
++    rect = element.getBoundingClientRect();
++  } catch {
++    return void 0;
++  }
++  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.height) || !(rect.height > 0)) return void 0;
++  if (rect.width !== void 0 && (!Number.isFinite(rect.width) || !(rect.width > 0))) return void 0;
++  return rect;
++}
++// A row's size cannot say where a passage in it went: the paragraphs above it rewrap while a code
++// block or an unchanged paragraph keeps its height. So the render that changes reflowKey reads the
++// host views under the reading line (React Native's synchronous DOM APIs), before its commit lays
++// the rows out again, and the anchor holds the deepest content-wide one. Text inside one native
++// view has no host views of its own, so a line there holds its fraction of that view.
++function findReflowContent(ctx, readingArea) {
++  const state = ctx.state;
++  const reading = getReflowReadingRow(ctx, readingArea);
++  if (!reading) return void 0;
++  const key = getCommittedKeyAtIndex(state, reading.index);
++  if (key === void 0) return void 0;
++  const row = getReflowRowElement(ctx, key);
++  const knownSize = state.sizesKnown.get(key);
++  if (!row || knownSize === void 0) return void 0;
++  const rowRect = getElementRect(row);
++  if (!rowRect) return void 0;
++  // A fold lays the rows out before this render: the host views no longer match the list's line.
++  if (Math.abs(rowRect.height - knownSize) > REFLOW_EDGE_EPSILON) return void 0;
++  const minContentWidth = rowRect.width !== void 0 ? rowRect.width * 0.5 : 0;
++  const lineY = rowRect.top + reading.inRowOffset;
++  let match;
++  for (let parent = row; parent; ) {
++    const { children } = parent;
++    let next;
++    for (let i = 0; children && i < children.length; i++) {
++      const element = children[i];
++      const rect = getElementRect(element);
++      // The smallest content-wide box under the line: ignores full-row overlays and narrow side badges.
++      if (rect && (rect.width === void 0 || rect.width >= minContentWidth) && rect.top <= lineY && lineY < rect.top + rect.height && (!next || rect.height < next.rect.height)) {
++        next = { element, rect };
++      }
++    }
++    if (next) match = next;
++    parent = next == null ? void 0 : next.element;
++  }
++  if (!match) return void 0;
++  return { element: match.element, fraction: (lineY - match.rect.top) / match.rect.height, inRowOffset: reading.inRowOffset, key };
++}
++// Where the held passage sits in its row now. Cached per measured layout so scroll settlements and
++// inset recentering do not repeat synchronous Fabric reads; a recycled container, a remounted view
++// or an invalid rect gives it up for good, and the anchor falls back to the row fraction.
++function getReflowContentOffset(ctx, anchor, size) {
++  const { reflow } = anchor;
++  const { content } = reflow;
++  if (!content) return void 0;
++  const containerId = ctx.state.containerItemKeys.get(anchor.key);
++  const version = reflow.measureVersion || 0;
++  if (content.cachedOffset !== void 0 && content.cachedSize === size && content.cachedVersion === version && content.cachedContainerId === containerId && content.element.isConnected) {
++    return content.cachedOffset;
++  }
++  const row = getReflowRowElement(ctx, anchor.key);
++  const rowRect = row && content.element.isConnected && row.contains(content.element) ? getElementRect(row) : void 0;
++  const rect = rowRect ? getElementRect(content.element) : void 0;
++  if (!rect) {
++    reflow.content = void 0;
++    return void 0;
++  }
++  const offset = rect.top - rowRect.top + content.fraction * rect.height;
++  content.cachedOffset = offset;
++  content.cachedSize = size;
++  content.cachedVersion = version;
++  content.cachedContainerId = containerId;
++  return offset;
++}
++function getReflowInRowOffset(ctx, anchor, index) {
++  const { reflow } = anchor;
++  const size = getReflowRowSize(ctx, index);
++  if (reflow.fixedOffset !== void 0) return Math.min(Math.max(0, reflow.fixedOffset), size);
++  const contentOffset = getReflowContentOffset(ctx, anchor, size);
++  const offset = contentOffset !== void 0 ? Math.min(Math.max(0, contentOffset), size) : reflow.fraction * size;
++  if (reflow.measured) reflow.resolvedOffset = offset;
++  return offset;
++}
++// The fraction is read from the area on screen before the change; the anchor then holds those
++// words on the line of the new area (both are { topOffset, bottomOffset, position }). `content` is
++// the passage findReflowContent read under that line in render.
++function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea, content) {
++  const state = ctx.state;
++  const { data } = state.props;
++  if (!canCaptureReflowAnchor(ctx)) return;
 +  const scroll = state.scroll;
 +  const minScroll = -getContentInsetTop(ctx);
 +  const overflows = getScrollRangeEnd(ctx) > minScroll + EDGE_POSITION_EPSILON;
@@ -184,13 +319,14 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +    index = data.length - 1;
 +    reflow = { edge: "end" };
 +  } else {
-+    const line = scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
-+    index = findReflowAnchorIndex(state, line);
-+    if (index === void 0) return;
++    const reading = getReflowReadingRow(ctx, readingArea);
++    if (!reading) return;
++    index = reading.index;
 +    const size = getReflowRowSize(ctx, index);
-+    const fraction = size > 0 ? Math.min(1, Math.max(0, (line - state.positions[index]) / size)) : 0;
++    const fraction = size > 0 ? Math.min(1, Math.max(0, reading.inRowOffset / size)) : 0;
 +    const { bottomOffset, position = 0, topOffset = 0 } = targetArea;
-+    reflow = { bottomOffset, fraction, position, topOffset };
++    const isOnLine = (content == null ? void 0 : content.key) === getId(state, index) && Math.abs(content.inRowOffset - reading.inRowOffset) <= REFLOW_EDGE_EPSILON;
++    reflow = { bottomOffset, content: isOnLine ? content : void 0, fraction, position, topOffset };
 +  }
 +  const anchorPosition = state.positions[index];
 +  state.visibleContentAnchor = {
@@ -211,15 +347,13 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +  const index = state.indexByKey.get(anchor.key);
 +  const position = index !== void 0 ? state.positions[index] : void 0;
 +  if (position === void 0) return void 0;
-+  const size = getReflowRowSize(ctx, index);
-+  const inRowOffset = reflow.fixedOffset !== void 0 ? Math.min(reflow.fixedOffset, size) : reflow.fraction * size;
-+  const target = position + getStartOffsetAdjustment(ctx) + inRowOffset - getReflowViewportOffset(ctx, reflow);
++  const target = position + getStartOffsetAdjustment(ctx) + getReflowInRowOffset(ctx, anchor, index) - getReflowViewportOffset(ctx, reflow);
 +  return Math.max(minScroll, Math.min(target, getScrollRangeEnd(ctx)));
 +}
  function prepareMVCP(ctx, dataChanged, adjustmentSource) {
    var _a3, _b, _c;
    const state = ctx.state;
-@@ -1867,7 +2045,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+@@ -1867,7 +2179,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
    const scrollTarget = scrollingTo == null ? void 0 : scrollingTo.index;
    const scrollingToViewPosition = scrollingTo == null ? void 0 : scrollingTo.viewPosition;
    const isEndAnchoredScrollTarget = scrollTarget !== void 0 && state.props.data.length > 0 && scrollTarget >= state.props.data.length - 1 && (scrollingToViewPosition != null ? scrollingToViewPosition : 0) > 0;
@@ -228,7 +362,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
      state.visibleContentAnchor = void 0;
    }
    const explicitAnchor = state.visibleContentAnchor;
-@@ -1960,6 +2138,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+@@ -1960,6 +2272,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
            }
          }
        }
@@ -243,7 +377,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        if (!skipTargetAnchor && targetId !== void 0 && prevPosition !== void 0) {
          const targetIndex = indexByKey.get(targetId);
          const newPosition = targetIndex !== void 0 ? positions[targetIndex] : void 0;
-@@ -2125,7 +2311,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
+@@ -2125,7 +2445,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
    return Platform.OS === "web" && newScroll < previousComparableScroll - 1 && !state.pendingNativeMVCPAdjust && (!scrollingTo || (scrollingTo.isInitialScroll || scrollingTo.isScrollToEnd) && newScroll < ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset) - 1) && (!hasActiveInitialScroll(state) && !scrollingTo || newScroll < (previousNativeScroll != null ? previousNativeScroll : newScroll) - 1);
  }
  function updateScroll(ctx, newScroll, forceUpdate, options) {
@@ -252,7 +386,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
    const state = ctx.state;
    const { ignoreScrollFromMVCP, lastScrollAdjustForHistory, scrollAdjustHandler, scrollHistory, scrollingTo } = state;
    const prevScroll = state.scroll;
-@@ -2180,7 +2366,11 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+@@ -2180,7 +2500,12 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
      }
    }
    if (isUserScrollEvent) {
@@ -261,11 +395,12 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +    if (!isReflowScrollSettlement(ctx, newScroll, prevScroll, options == null ? void 0 : options.nativeGeometryChanged)) {
 +      if ((_f = state.visibleContentAnchor) == null ? void 0 : _f.reflow) stopIgnoringScrollFromMVCP(state);
 +      state.visibleContentAnchor = void 0;
++      if (!(options == null ? void 0 : options.nativeGeometryChanged)) state.reflowLengthBeforeLayout = void 0;
 +    }
      if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
        state.endFollowInterrupted = false;
        if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -5677,6 +5867,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+@@ -5677,6 +6002,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
      props: { data, horizontal, getItemType, getFixedItemSize }
    } = state;
    if (!data) return 0;
@@ -273,7 +408,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
    const index = indexByKey.get(itemKey);
    const itemData = data[index];
    let itemType = resolvedMeasurementItem == null ? void 0 : resolvedMeasurementItem.itemType;
-@@ -6892,6 +7083,7 @@ function setHeaderSize(ctx, size) {
+@@ -6892,6 +7218,7 @@ function setHeaderSize(ctx, size) {
      if (hasMeasuredOrEstimatedHeaderBaseline && shouldAdjustForHeaderSizeChange(ctx, previousHeaderSize, size)) {
        requestAdjust(ctx, size - previousHeaderSize);
      }
@@ -281,13 +416,16 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
    }
    state.didMeasureHeader = true;
    if (didChange) checkThresholds(ctx);
-@@ -7459,18 +7651,24 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7459,18 +7786,27 @@ function handleLayout(ctx, layoutParam, setCanRender) {
    const prevOtherAxisSize = state.otherAxisSize;
    const didChange = scrollLength !== state.scrollLength || otherAxisSize !== prevOtherAxisSize;
    if (didChange || hadEstimatedInitialLayout) {
-+    // T3 patch: a fold can lay the list out before the render that changes reflowKey; the
-+    // reflow capture in that render reads the line from the length that was on screen.
-+    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0) state.reflowLengthBeforeLayout = previousLength;
++    // T3 patch: a fold or rotation can lay the list out before the render that changes reflowKey;
++    // only cross-axis resizes record the pre-change length so height-only resizes (e.g. keyboard)
++    // never leave a stale viewport length behind.
++    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0 && prevOtherAxisSize > 0 && otherAxisSize !== prevOtherAxisSize) {
++      state.reflowLengthBeforeLayout = previousLength;
++    }
      state.scrollLength = scrollLength;
      state.otherAxisSize = otherAxisSize;
      updateContentMetricsState(ctx);
@@ -308,7 +446,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
      }
      const scrollTarget = state.scrollingTo;
      if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
-@@ -8209,9 +8407,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8209,9 +8545,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
    };
    const refScroller = state.refScroller;
    const clearCaches = (options) => {
@@ -322,7 +460,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
        const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
        if (index !== void 0) {
-@@ -8243,11 +8443,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8243,11 +8581,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        state.columnSpans.length = 0;
      }
      triggerMountedContainerLayouts(ctx);
@@ -340,7 +478,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
      if (didChange && follow) {
        const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
        if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
-@@ -8288,7 +8493,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8631,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -352,7 +490,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
-@@ -8325,10 +8533,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8325,10 +8671,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      reportViewabilityInsetEndInternal: (inset) => {
        var _a3;
        const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
@@ -366,7 +504,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8641,6 +8851,19 @@ var LegendList = typedMemo(
+@@ -8641,6 +8989,20 @@ var LegendList = typedMemo(
      return /* @__PURE__ */ React2__namespace.createElement(StateProvider, null, /* @__PURE__ */ React2__namespace.createElement(LegendListInner, { ...processedProps, ref: forwardedRef }));
    })
  );
@@ -377,6 +515,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +  state.userScrollContentSize = void 0;
 +  state.scheduledWork.cancel("endFollowRearm");
 +  state.isDragging = true;
++  state.reflowLengthBeforeLayout = void 0;
 +  stopIgnoringScrollFromMVCP(state);
 +  interruptUserScroll(ctx);
 +  (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
@@ -386,7 +525,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
  var LegendListInner = typedForwardRef(function LegendListInner2(props, forwardedRef) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
    React2.useEffect(subscribeScreenReader, []);
-@@ -8723,6 +8946,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8723,6 +9085,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -397,7 +536,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9280,6 +9507,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9280,6 +9646,25 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -411,18 +550,11 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
 +  };
 +  const previousReflowArea = React2.useRef(reflowArea);
 +  const previousReflowKey = React2.useRef({ dataKey, reflowKey });
++  // Read in render: by the time an effect runs, the commit has laid the rows out again.
++  const reflowContent = !isFirstLocal && isReflowKeyChange(previousReflowKey.current, reflowKey, dataKey) && canCaptureReflowAnchor(ctx) ? findReflowContent(ctx, getReflowCaptureArea(ctx, previousReflowArea.current)) : void 0;
 +  React2.useLayoutEffect(() => {
-+    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
-+    const { reflowLengthBeforeLayout } = ctx.state;
-+    captureReflowAnchor(
-+      ctx,
-+      { ...previousReflowArea.current, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : ctx.state.scrollLength },
-+      reflowArea
-+    );
++    commitReflowKey(ctx, previousReflowKey, reflowKey, dataKey, isFirstLocal, previousReflowArea.current, reflowArea, reflowContent);
 +  }, [reflowKey, dataKey]);
-+  React2.useLayoutEffect(() => {
-+    ctx.state.reflowLengthBeforeLayout = void 0;
-+  });
 +  React2.useLayoutEffect(() => {
 +    previousReflowArea.current = reflowArea;
 +    setReflowAnchorArea(ctx, reflowArea);
@@ -430,7 +562,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
    const previousGetFixedItemSize = React2.useRef(getFixedItemSize);
    React2.useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9290,7 +9543,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9290,7 +9675,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -443,7 +575,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9372,17 +9629,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9372,17 +9761,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          (_b2 = (_a4 = state.props).onMomentumScrollEnd) == null ? void 0 : _b2.call(_a4, event);
        },
        onScroll: (event) => onScroll(ctx, event),
@@ -463,7 +595,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118
        onScrollEndDrag: (event) => {
          var _a4, _b2;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f872de5f033 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..059ba7c538aa1cddaa63e609fba84c824d6c42db 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -476,7 +608,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -1815,6 +1816,183 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+@@ -1815,6 +1816,317 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
    }
    return false;
  }
@@ -498,7 +630,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +function findReflowAnchorIndex(state, line) {
 +  const { positions } = state;
 +  let low = 0;
-+  let high = state.props.data.length - 1;
++  let high = positions.length - 1;
 +  let match = 0;
 +  while (low <= high) {
 +    const mid = Math.floor((low + high) / 2);
@@ -528,7 +660,10 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +// The anchored row reported its size after the anchor was taken, so it has rewrapped.
 +function noteReflowRowMeasured(state, itemKey) {
 +  const anchor = state.visibleContentAnchor;
-+  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) anchor.reflow.measured = true;
++  if ((anchor == null ? void 0 : anchor.reflow) && anchor.key === itemKey) {
++    anchor.reflow.measured = true;
++    anchor.reflow.measureVersion = (anchor.reflow.measureVersion || 0) + 1;
++  }
 +}
 +// Same-list data updates (a streaming turn renders new row objects under the same keys) keep the
 +// anchor while its row is still there; a new dataKey or a removed row ends it. Once the row has
@@ -544,7 +679,10 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +    return false;
 +  }
 +  if (reflow.edge) return !reflow.measured && index === (reflow.edge === "start" ? 0 : data.length - 1);
-+  if (reflow.measured && reflow.fixedOffset === void 0) reflow.fixedOffset = reflow.fraction * getReflowRowSize(ctx, index);
++  if (reflow.measured && reflow.fixedOffset === void 0) {
++    reflow.fixedOffset = reflow.resolvedOffset !== void 0 ? reflow.resolvedOffset : getReflowInRowOffset(ctx, anchor, index);
++    reflow.content = void 0;
++  }
 +  return true;
 +}
 +// Native echoes of a reflow adjustment (sub-dp rounding, the Android clamp to the new end, a
@@ -577,15 +715,25 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +// Nullish keys (geometry not known yet, e.g. mid fold) neither anchor nor replace the last known
 +// key, so width -> undefined -> new width still anchors on the new width. Keys are scoped to the
 +// shown list: another dataKey starts over from its own key instead of reflowing.
++function isReflowKeyChange(previous, reflowKey, dataKey) {
++  return previous.dataKey === dataKey && reflowKey != null && previous.reflowKey != null && previous.reflowKey !== reflowKey;
++}
 +function advanceReflowKey(previousRef, reflowKey, dataKey) {
 +  const previous = previousRef.current;
-+  if (previous.dataKey !== dataKey) {
-+    previousRef.current = { dataKey, reflowKey };
-+    return false;
++  const didChange = isReflowKeyChange(previous, reflowKey, dataKey);
++  if (previous.dataKey !== dataKey || reflowKey != null) previousRef.current = { dataKey, reflowKey };
++  return didChange;
++}
++function commitReflowKey(ctx, previousRef, reflowKey, dataKey, isFirstLocal, previousArea, reflowArea, reflowContent) {
++  const dataKeyChanged = previousRef.current.dataKey !== dataKey;
++  const didChange = advanceReflowKey(previousRef, reflowKey, dataKey);
++  if (didChange && !isFirstLocal) {
++    captureReflowAnchor(ctx, getReflowCaptureArea(ctx, previousArea), reflowArea, reflowContent);
 +  }
-+  if (reflowKey == null) return false;
-+  previousRef.current = { dataKey, reflowKey };
-+  return previous.reflowKey != null && previous.reflowKey !== reflowKey;
++  if (didChange || dataKeyChanged) {
++    ctx.state.reflowLengthBeforeLayout = void 0;
++  }
++  return didChange;
 +}
 +// A new reading area (app bar, composer or position) moves the line the held words belong on.
 +function setReflowAnchorArea(ctx, area) {
@@ -604,15 +752,134 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +  state.ignoreScrollFromMVCPIgnored = false;
 +  state.scheduledWork.cancel("ignoreScrollFromMVCP");
 +}
-+// The fraction is read from the area on screen before the change; the anchor then holds those
-+// words on the line of the new area (both are { topOffset, bottomOffset, position }).
-+function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea) {
++function canCaptureReflowAnchor(ctx) {
 +  var _a3;
 +  const state = ctx.state;
-+  const { data } = state.props;
-+  if (!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !data.length || peek$(ctx, "isFollowingEnd")) {
-+    return;
++  return !(!state.didFinishInitialScroll || state.isDragging || state.isMomentumScrolling || state.freshDataTransitionEpoch !== state.handledFreshDataTransitionEpoch || state.scrollingTo || ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) || state.props.horizontal || !state.props.data.length || peek$(ctx, "isFollowingEnd"));
++}
++// The area that was on screen before the change: a fold can lay the list out before the render
++// that changes reflowKey, so its length is the one handleLayout replaced.
++function getReflowCaptureArea(ctx, area) {
++  const { reflowLengthBeforeLayout, scrollLength } = ctx.state;
++  return { ...area, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : scrollLength };
++}
++function getReflowReadingRow(ctx, readingArea) {
++  const state = ctx.state;
++  const line = state.scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
++  const index = findReflowAnchorIndex(state, line);
++  return index === void 0 ? void 0 : { index, inRowOffset: line - state.positions[index] };
++}
++function getReflowRowElement(ctx, key) {
++  var _a3, _b;
++  const containerId = ctx.state.containerItemKeys.get(key);
++  if (containerId === void 0 || peek$(ctx, `containerItemKey${containerId}`) !== key) return void 0;
++  const row = (_b = (_a3 = ctx.viewRefs) == null ? void 0 : _a3.get(containerId)) == null ? void 0 : _b.current;
++  return typeof (row == null ? void 0 : row.getBoundingClientRect) === "function" ? row : void 0;
++}
++// Read the committed key matching `state.positions` without reading uncommitted `state.props.data`
++// or mutating `state.idCache` during render.
++function getCommittedKeyAtIndex(state, index) {
++  const cached = state.idCache[index];
++  if (cached !== void 0 && cached !== null && state.indexByKey.get(cached) === index) {
++    return cached;
 +  }
++  for (const [key, idx] of state.indexByKey) {
++    if (idx === index) return key;
++  }
++  return void 0;
++}
++function getElementRect(element) {
++  if (!element || typeof element.getBoundingClientRect !== "function") return void 0;
++  let rect;
++  try {
++    rect = element.getBoundingClientRect();
++  } catch {
++    return void 0;
++  }
++  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.height) || !(rect.height > 0)) return void 0;
++  if (rect.width !== void 0 && (!Number.isFinite(rect.width) || !(rect.width > 0))) return void 0;
++  return rect;
++}
++// A row's size cannot say where a passage in it went: the paragraphs above it rewrap while a code
++// block or an unchanged paragraph keeps its height. So the render that changes reflowKey reads the
++// host views under the reading line (React Native's synchronous DOM APIs), before its commit lays
++// the rows out again, and the anchor holds the deepest content-wide one. Text inside one native
++// view has no host views of its own, so a line there holds its fraction of that view.
++function findReflowContent(ctx, readingArea) {
++  const state = ctx.state;
++  const reading = getReflowReadingRow(ctx, readingArea);
++  if (!reading) return void 0;
++  const key = getCommittedKeyAtIndex(state, reading.index);
++  if (key === void 0) return void 0;
++  const row = getReflowRowElement(ctx, key);
++  const knownSize = state.sizesKnown.get(key);
++  if (!row || knownSize === void 0) return void 0;
++  const rowRect = getElementRect(row);
++  if (!rowRect) return void 0;
++  // A fold lays the rows out before this render: the host views no longer match the list's line.
++  if (Math.abs(rowRect.height - knownSize) > REFLOW_EDGE_EPSILON) return void 0;
++  const minContentWidth = rowRect.width !== void 0 ? rowRect.width * 0.5 : 0;
++  const lineY = rowRect.top + reading.inRowOffset;
++  let match;
++  for (let parent = row; parent; ) {
++    const { children } = parent;
++    let next;
++    for (let i = 0; children && i < children.length; i++) {
++      const element = children[i];
++      const rect = getElementRect(element);
++      // The smallest content-wide box under the line: ignores full-row overlays and narrow side badges.
++      if (rect && (rect.width === void 0 || rect.width >= minContentWidth) && rect.top <= lineY && lineY < rect.top + rect.height && (!next || rect.height < next.rect.height)) {
++        next = { element, rect };
++      }
++    }
++    if (next) match = next;
++    parent = next == null ? void 0 : next.element;
++  }
++  if (!match) return void 0;
++  return { element: match.element, fraction: (lineY - match.rect.top) / match.rect.height, inRowOffset: reading.inRowOffset, key };
++}
++// Where the held passage sits in its row now. Cached per measured layout so scroll settlements and
++// inset recentering do not repeat synchronous Fabric reads; a recycled container, a remounted view
++// or an invalid rect gives it up for good, and the anchor falls back to the row fraction.
++function getReflowContentOffset(ctx, anchor, size) {
++  const { reflow } = anchor;
++  const { content } = reflow;
++  if (!content) return void 0;
++  const containerId = ctx.state.containerItemKeys.get(anchor.key);
++  const version = reflow.measureVersion || 0;
++  if (content.cachedOffset !== void 0 && content.cachedSize === size && content.cachedVersion === version && content.cachedContainerId === containerId && content.element.isConnected) {
++    return content.cachedOffset;
++  }
++  const row = getReflowRowElement(ctx, anchor.key);
++  const rowRect = row && content.element.isConnected && row.contains(content.element) ? getElementRect(row) : void 0;
++  const rect = rowRect ? getElementRect(content.element) : void 0;
++  if (!rect) {
++    reflow.content = void 0;
++    return void 0;
++  }
++  const offset = rect.top - rowRect.top + content.fraction * rect.height;
++  content.cachedOffset = offset;
++  content.cachedSize = size;
++  content.cachedVersion = version;
++  content.cachedContainerId = containerId;
++  return offset;
++}
++function getReflowInRowOffset(ctx, anchor, index) {
++  const { reflow } = anchor;
++  const size = getReflowRowSize(ctx, index);
++  if (reflow.fixedOffset !== void 0) return Math.min(Math.max(0, reflow.fixedOffset), size);
++  const contentOffset = getReflowContentOffset(ctx, anchor, size);
++  const offset = contentOffset !== void 0 ? Math.min(Math.max(0, contentOffset), size) : reflow.fraction * size;
++  if (reflow.measured) reflow.resolvedOffset = offset;
++  return offset;
++}
++// The fraction is read from the area on screen before the change; the anchor then holds those
++// words on the line of the new area (both are { topOffset, bottomOffset, position }). `content` is
++// the passage findReflowContent read under that line in render.
++function captureReflowAnchor(ctx, readingArea = {}, targetArea = readingArea, content) {
++  const state = ctx.state;
++  const { data } = state.props;
++  if (!canCaptureReflowAnchor(ctx)) return;
 +  const scroll = state.scroll;
 +  const minScroll = -getContentInsetTop(ctx);
 +  const overflows = getScrollRangeEnd(ctx) > minScroll + EDGE_POSITION_EPSILON;
@@ -625,13 +892,14 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +    index = data.length - 1;
 +    reflow = { edge: "end" };
 +  } else {
-+    const line = scroll - getStartOffsetAdjustment(ctx) + getReflowViewportOffset(ctx, readingArea);
-+    index = findReflowAnchorIndex(state, line);
-+    if (index === void 0) return;
++    const reading = getReflowReadingRow(ctx, readingArea);
++    if (!reading) return;
++    index = reading.index;
 +    const size = getReflowRowSize(ctx, index);
-+    const fraction = size > 0 ? Math.min(1, Math.max(0, (line - state.positions[index]) / size)) : 0;
++    const fraction = size > 0 ? Math.min(1, Math.max(0, reading.inRowOffset / size)) : 0;
 +    const { bottomOffset, position = 0, topOffset = 0 } = targetArea;
-+    reflow = { bottomOffset, fraction, position, topOffset };
++    const isOnLine = (content == null ? void 0 : content.key) === getId(state, index) && Math.abs(content.inRowOffset - reading.inRowOffset) <= REFLOW_EDGE_EPSILON;
++    reflow = { bottomOffset, content: isOnLine ? content : void 0, fraction, position, topOffset };
 +  }
 +  const anchorPosition = state.positions[index];
 +  state.visibleContentAnchor = {
@@ -652,15 +920,13 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +  const index = state.indexByKey.get(anchor.key);
 +  const position = index !== void 0 ? state.positions[index] : void 0;
 +  if (position === void 0) return void 0;
-+  const size = getReflowRowSize(ctx, index);
-+  const inRowOffset = reflow.fixedOffset !== void 0 ? Math.min(reflow.fixedOffset, size) : reflow.fraction * size;
-+  const target = position + getStartOffsetAdjustment(ctx) + inRowOffset - getReflowViewportOffset(ctx, reflow);
++  const target = position + getStartOffsetAdjustment(ctx) + getReflowInRowOffset(ctx, anchor, index) - getReflowViewportOffset(ctx, reflow);
 +  return Math.max(minScroll, Math.min(target, getScrollRangeEnd(ctx)));
 +}
  function prepareMVCP(ctx, dataChanged, adjustmentSource) {
    var _a3, _b, _c;
    const state = ctx.state;
-@@ -1846,7 +2024,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+@@ -1846,7 +2158,7 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
    const scrollTarget = scrollingTo == null ? void 0 : scrollingTo.index;
    const scrollingToViewPosition = scrollingTo == null ? void 0 : scrollingTo.viewPosition;
    const isEndAnchoredScrollTarget = scrollTarget !== void 0 && state.props.data.length > 0 && scrollTarget >= state.props.data.length - 1 && (scrollingToViewPosition != null ? scrollingToViewPosition : 0) > 0;
@@ -669,7 +935,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
      state.visibleContentAnchor = void 0;
    }
    const explicitAnchor = state.visibleContentAnchor;
-@@ -1939,6 +2117,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+@@ -1939,6 +2251,14 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
            }
          }
        }
@@ -684,7 +950,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
        if (!skipTargetAnchor && targetId !== void 0 && prevPosition !== void 0) {
          const targetIndex = indexByKey.get(targetId);
          const newPosition = targetIndex !== void 0 ? positions[targetIndex] : void 0;
-@@ -2104,7 +2290,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
+@@ -2104,7 +2424,7 @@ function isWebScrollAwayFromEnd(ctx, newScroll, previousComparableScroll, previo
    return Platform.OS === "web" && newScroll < previousComparableScroll - 1 && !state.pendingNativeMVCPAdjust && (!scrollingTo || (scrollingTo.isInitialScroll || scrollingTo.isScrollToEnd) && newScroll < ((_a3 = scrollingTo.targetOffset) != null ? _a3 : scrollingTo.offset) - 1) && (!hasActiveInitialScroll(state) && !scrollingTo || newScroll < (previousNativeScroll != null ? previousNativeScroll : newScroll) - 1);
  }
  function updateScroll(ctx, newScroll, forceUpdate, options) {
@@ -693,7 +959,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
    const state = ctx.state;
    const { ignoreScrollFromMVCP, lastScrollAdjustForHistory, scrollAdjustHandler, scrollHistory, scrollingTo } = state;
    const prevScroll = state.scroll;
-@@ -2159,7 +2345,11 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+@@ -2159,7 +2479,12 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
      }
    }
    if (isUserScrollEvent) {
@@ -702,11 +968,12 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +    if (!isReflowScrollSettlement(ctx, newScroll, prevScroll, options == null ? void 0 : options.nativeGeometryChanged)) {
 +      if ((_f = state.visibleContentAnchor) == null ? void 0 : _f.reflow) stopIgnoringScrollFromMVCP(state);
 +      state.visibleContentAnchor = void 0;
++      if (!(options == null ? void 0 : options.nativeGeometryChanged)) state.reflowLengthBeforeLayout = void 0;
 +    }
      if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
        state.endFollowInterrupted = false;
        if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
-@@ -5656,6 +5846,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+@@ -5656,6 +5981,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
      props: { data, horizontal, getItemType, getFixedItemSize }
    } = state;
    if (!data) return 0;
@@ -714,7 +981,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
    const index = indexByKey.get(itemKey);
    const itemData = data[index];
    let itemType = resolvedMeasurementItem == null ? void 0 : resolvedMeasurementItem.itemType;
-@@ -6871,6 +7062,7 @@ function setHeaderSize(ctx, size) {
+@@ -6871,6 +7197,7 @@ function setHeaderSize(ctx, size) {
      if (hasMeasuredOrEstimatedHeaderBaseline && shouldAdjustForHeaderSizeChange(ctx, previousHeaderSize, size)) {
        requestAdjust(ctx, size - previousHeaderSize);
      }
@@ -722,13 +989,16 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
    }
    state.didMeasureHeader = true;
    if (didChange) checkThresholds(ctx);
-@@ -7438,18 +7630,24 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7438,18 +7765,27 @@ function handleLayout(ctx, layoutParam, setCanRender) {
    const prevOtherAxisSize = state.otherAxisSize;
    const didChange = scrollLength !== state.scrollLength || otherAxisSize !== prevOtherAxisSize;
    if (didChange || hadEstimatedInitialLayout) {
-+    // T3 patch: a fold can lay the list out before the render that changes reflowKey; the
-+    // reflow capture in that render reads the line from the length that was on screen.
-+    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0) state.reflowLengthBeforeLayout = previousLength;
++    // T3 patch: a fold or rotation can lay the list out before the render that changes reflowKey;
++    // only cross-axis resizes record the pre-change length so height-only resizes (e.g. keyboard)
++    // never leave a stale viewport length behind.
++    if (state.reflowLengthBeforeLayout === void 0 && previousLength > 0 && prevOtherAxisSize > 0 && otherAxisSize !== prevOtherAxisSize) {
++      state.reflowLengthBeforeLayout = previousLength;
++    }
      state.scrollLength = scrollLength;
      state.otherAxisSize = otherAxisSize;
      updateContentMetricsState(ctx);
@@ -749,7 +1019,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
      }
      const scrollTarget = state.scrollingTo;
      if (scrollLength !== previousLength && (scrollTarget == null ? void 0 : scrollTarget.viewPositionFallback) && !scrollTarget.isInitialScroll && scrollTarget.index !== void 0) {
-@@ -8188,9 +8386,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8188,9 +8524,11 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
    };
    const refScroller = state.refScroller;
    const clearCaches = (options) => {
@@ -763,7 +1033,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
        const viewportStart = state.scroll - getStartOffsetAdjustment(ctx);
        const index = findVisibleItemIndex(ctx, viewportStart, viewportStart + state.scrollLength);
        if (index !== void 0) {
-@@ -8222,11 +8422,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8222,11 +8560,16 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        state.columnSpans.length = 0;
      }
      triggerMountedContainerLayouts(ctx);
@@ -781,7 +1051,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
      if (didChange && follow) {
        const didRetargetInitial = retargetActiveInitialScrollAtEnd(ctx);
        if (!didRetargetInitial) doMaintainScrollAtEnd(ctx);
-@@ -8267,7 +8472,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8610,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -793,7 +1063,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
-@@ -8304,10 +8512,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8304,10 +8650,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
      reportViewabilityInsetEndInternal: (inset) => {
        var _a3;
        const next = Number.isFinite(inset) ? Math.max(0, inset) : 0;
@@ -807,7 +1077,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8620,6 +8830,19 @@ var LegendList = typedMemo(
+@@ -8620,6 +8968,20 @@ var LegendList = typedMemo(
      return /* @__PURE__ */ React2.createElement(StateProvider, null, /* @__PURE__ */ React2.createElement(LegendListInner, { ...processedProps, ref: forwardedRef }));
    })
  );
@@ -818,6 +1088,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +  state.userScrollContentSize = void 0;
 +  state.scheduledWork.cancel("endFollowRearm");
 +  state.isDragging = true;
++  state.reflowLengthBeforeLayout = void 0;
 +  stopIgnoringScrollFromMVCP(state);
 +  interruptUserScroll(ctx);
 +  (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
@@ -827,7 +1098,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
  var LegendListInner = typedForwardRef(function LegendListInner2(props, forwardedRef) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
    useEffect(subscribeScreenReader, []);
-@@ -8702,6 +8925,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8702,6 +9064,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -838,7 +1109,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9259,6 +9486,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9259,6 +9625,25 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -852,18 +1123,11 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
 +  };
 +  const previousReflowArea = useRef(reflowArea);
 +  const previousReflowKey = useRef({ dataKey, reflowKey });
++  // Read in render: by the time an effect runs, the commit has laid the rows out again.
++  const reflowContent = !isFirstLocal && isReflowKeyChange(previousReflowKey.current, reflowKey, dataKey) && canCaptureReflowAnchor(ctx) ? findReflowContent(ctx, getReflowCaptureArea(ctx, previousReflowArea.current)) : void 0;
 +  useLayoutEffect(() => {
-+    if (!advanceReflowKey(previousReflowKey, reflowKey, dataKey) || isFirstLocal) return;
-+    const { reflowLengthBeforeLayout } = ctx.state;
-+    captureReflowAnchor(
-+      ctx,
-+      { ...previousReflowArea.current, scrollLength: reflowLengthBeforeLayout != null ? reflowLengthBeforeLayout : ctx.state.scrollLength },
-+      reflowArea
-+    );
++    commitReflowKey(ctx, previousReflowKey, reflowKey, dataKey, isFirstLocal, previousReflowArea.current, reflowArea, reflowContent);
 +  }, [reflowKey, dataKey]);
-+  useLayoutEffect(() => {
-+    ctx.state.reflowLengthBeforeLayout = void 0;
-+  });
 +  useLayoutEffect(() => {
 +    previousReflowArea.current = reflowArea;
 +    setReflowAnchorArea(ctx, reflowArea);
@@ -871,7 +1135,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
    const previousGetFixedItemSize = useRef(getFixedItemSize);
    useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9269,7 +9522,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9269,7 +9654,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -884,7 +1148,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f87
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9351,17 +9608,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9351,17 +9740,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          (_b2 = (_a4 = state.props).onMomentumScrollEnd) == null ? void 0 : _b2.call(_a4, event);
        },
        onScroll: (event) => onScroll(ctx, event),

@@ -12,6 +12,15 @@ interface Row {
   readonly id: string;
   readonly height: Readonly<Record<Width, number>>;
   readonly fixed?: true;
+  /** The row's host views, top to bottom, summing to its height. */
+  readonly blocks?: ReadonlyArray<Readonly<Record<Width, number>>>;
+}
+
+interface ReflowContent {
+  readonly key: string;
+  readonly element: HostView;
+  readonly fraction: number;
+  readonly inRowOffset: number;
 }
 
 interface ReflowAnchor {
@@ -25,6 +34,7 @@ interface ReflowAnchor {
     readonly position?: number;
     readonly measured?: boolean;
     readonly fixedOffset?: number;
+    readonly content?: ReflowContent;
   };
 }
 
@@ -67,6 +77,35 @@ interface FeedState {
 interface FeedCtx {
   readonly values: Map<string, unknown>;
   readonly state: FeedState;
+  viewRefs?: Map<number, { readonly current: HostView }>;
+}
+
+type HostLayout = () => { readonly top: number; readonly height: number; readonly width?: number };
+
+// The slice of React Native's DOM APIs the list reads from a container's host views.
+class HostView {
+  mounted = true;
+  reads = 0;
+  readonly children: HostView[] = [];
+  constructor(
+    private readonly layout: HostLayout,
+    private readonly parent?: HostView,
+  ) {}
+  append(layout: HostLayout): HostView {
+    const child = new HostView(layout, this);
+    this.children.push(child);
+    return child;
+  }
+  get isConnected(): boolean {
+    return this.mounted && (this.parent?.isConnected ?? true);
+  }
+  getBoundingClientRect() {
+    this.reads += 1;
+    return this.layout();
+  }
+  contains(other: HostView): boolean {
+    return other === this || (other.parent !== undefined && this.contains(other.parent));
+  }
 }
 
 interface CaptureOptions {
@@ -85,7 +124,13 @@ interface ListInternals {
     ctx: FeedCtx,
     readingArea: CaptureOptions,
     targetArea?: CaptureOptions,
+    content?: ReflowContent,
   ) => void;
+  readonly findReflowContent: (
+    ctx: FeedCtx,
+    readingArea: CaptureOptions,
+  ) => ReflowContent | undefined;
+  readonly getReflowCaptureArea: (ctx: FeedCtx, area: CaptureOptions) => CaptureOptions;
   readonly calculateItemsInView: (ctx: FeedCtx, options: CalculateOptions) => void;
   readonly noteReflowRowMeasured: (state: FeedState, itemKey: string) => void;
   readonly prepareMVCP: (
@@ -119,10 +164,22 @@ interface ListInternals {
     reflowKey: unknown,
     dataKey: unknown,
   ) => boolean;
+  readonly commitReflowKey: (
+    ctx: FeedCtx,
+    previousRef: ReflowKeyRef,
+    reflowKey: unknown,
+    dataKey: unknown,
+    isFirstLocal: boolean,
+    previousArea: CaptureOptions,
+    reflowArea: CaptureOptions,
+    reflowContent?: ReflowContent,
+  ) => boolean;
 }
 
 const internalNames = [
   "captureReflowAnchor",
+  "findReflowContent",
+  "getReflowCaptureArea",
   "calculateItemsInView",
   "noteReflowRowMeasured",
   "prepareMVCP",
@@ -132,6 +189,7 @@ const internalNames = [
   "handleLayout",
   "handleScrollBeginDrag",
   "advanceReflowKey",
+  "commitReflowKey",
 ] as const;
 const android = loadPatchedListInternals<ListInternals>(internalNames, "android");
 const ios = loadPatchedListInternals<ListInternals>(internalNames, "ios");
@@ -221,6 +279,7 @@ function createFeed({
     positionListeners: new Map(),
     scrollAxisGap: 0,
     containerLayoutTriggers: new Map(),
+    viewRefs: undefined as Map<number, { readonly current: HostView }> | undefined,
     state: {
       didFinishInitialScroll: true,
       didContainersLayout: true,
@@ -377,6 +436,85 @@ function nativeScroll(feed: Feed, scroll: number, nativeGeometryChanged = false)
     fromNativeScrollEvent: true,
     nativeGeometryChanged,
   });
+}
+
+// An assistant reply whose opening paragraph keeps its 200 dp at both widths while the paragraphs
+// below it rewrap: 1,200 dp in the split pane, 600 dp full screen.
+const reply: Row = {
+  id: "reply-7",
+  height: { split: 1200, full: 600 },
+  blocks: [
+    { split: 200, full: 200 },
+    { split: 1000, full: 400 },
+  ],
+};
+// A report whose intro rewraps above a code block that keeps its 400 dp.
+const report: Row = {
+  id: "report-9",
+  height: { split: 1900, full: 1200 },
+  blocks: [
+    { split: 600, full: 300 },
+    { split: 400, full: 400 },
+    { split: 900, full: 500 },
+  ],
+};
+const passageThread = thread.map((row) =>
+  row.id === "assistant-7" ? reply : row.id === "assistant-9" ? report : row,
+);
+
+// Each row's container and blocks (a row without blocks is one native markdown view), laid out at
+// `host.width`, which the commit that changes the width moves ahead of the list's measurements.
+// `overlay` adds a view spanning the row; `sideBadge` adds a narrow floating control crossing the line.
+function mountHostViews(feed: Feed, { overlay = false, sideBadge = false } = {}) {
+  const { ctx } = feed;
+  const { state, values } = ctx;
+  const host = { width: feed.width };
+  const views = new Map<string, { readonly row: HostView; readonly blocks: HostView[] }>();
+  const viewRefs = new Map<number, { readonly current: HostView }>();
+  const rowWidth = () => (host.width === "full" ? 800 : 400);
+  state.containerItemKeys = new Map();
+  state.props.data.forEach((row, index) => {
+    const blocks = row.blocks ?? [row.height];
+    const height = () => blocks.reduce((sum, block) => sum + block[host.width], 0);
+    const top = () => state.positions[state.indexByKey.get(row.id)!]! - state.scroll;
+    const rowView = new HostView(() => ({ top: top(), height: height(), width: rowWidth() }));
+    if (overlay) rowView.append(() => ({ top: top(), height: height(), width: rowWidth() }));
+    if (sideBadge) rowView.append(() => ({ top: top() + 68, height: 28, width: 28 }));
+    const blockViews = blocks.map((block, blockIndex) =>
+      rowView.append(() => ({
+        top: top() + blocks.slice(0, blockIndex).reduce((sum, b) => sum + b[host.width], 0),
+        height: block[host.width],
+        width: rowWidth(),
+      })),
+    );
+    viewRefs.set(index, { current: rowView });
+    state.containerItemKeys.set(row.id, index);
+    values.set(`containerItemKey${index}`, row.id);
+    views.set(row.id, { row: rowView, blocks: blockViews });
+  });
+  ctx.viewRefs = viewRefs;
+  return { host, views };
+}
+
+const readingArea = { topOffset: barInset, position: 0.5 };
+
+// The render that changes the width reads the passage under the line, its commit lays the host
+// views out at the new width, then the capture effect runs and the rows re-measure.
+function reflowWithHostViews(feed: Feed, host: { width: Width }, width: Width) {
+  const content = feed.internals.findReflowContent(feed.ctx, readingArea);
+  host.width = width;
+  feed.internals.captureReflowAnchor(feed.ctx, readingArea, readingArea, content);
+  feed.width = width;
+  measurePass(feed, width);
+  return content;
+}
+
+// How far into the row the middle of the reading area is, in dp.
+function lineInRow(feed: Feed, id: string) {
+  const { state } = feed.ctx;
+  return (
+    state.scroll - startOffset(feed) + readingOffset - state.positions[state.indexByKey.get(id)!]!
+  );
 }
 
 describe("patched LegendList reflow anchor", () => {
@@ -601,6 +739,154 @@ describe("patched LegendList reflow anchor", () => {
     expect(lineInMessage(), "a row above grew too").toBeCloseTo(held, 6);
   });
 
+  it("holds a line in an unchanged opening paragraph at its dp offset, not its row fraction", () => {
+    const feed = createFeed({ width: "split", data: passageThread });
+    const { host, views } = mountHostViews(feed, { overlay: true, sideBadge: true });
+    scrollToContent(feed, reply.id, 80 / 1200);
+
+    const content = reflowWithHostViews(feed, host, "full");
+
+    expect(
+      content?.fraction,
+      "read from the opening paragraph, not the overlay or narrow side badge",
+    ).toBeCloseTo(0.4);
+    expect(contentAt(feed).id).toBe(reply.id);
+    expect(lineInRow(feed, reply.id)).toBeCloseTo(80, 6);
+
+    // Scroll settlement reuses the cached content offset without repeating synchronous DOM reads.
+    const readsBeforeSettlement = views.get(reply.id)!.blocks[0]!.reads;
+    nativeScroll(feed, feed.ctx.state.scroll + 0.5);
+    expect(views.get(reply.id)!.blocks[0]!.reads).toBe(readsBeforeSettlement);
+
+    // Without host views to read, the row fraction is all there is: 80 of 1,200 dp is 40 of 600.
+    const unread = createFeed({ width: "split", data: passageThread });
+    scrollToContent(unread, reply.id, 80 / 1200);
+    reflow(unread, "full");
+    expect(lineInRow(unread, reply.id)).toBeCloseTo(40, 6);
+  });
+
+  it("follows a code block down as the paragraphs above it in the message rewrap", () => {
+    const feed = createFeed({ width: "full", data: passageThread });
+    const { host } = mountHostViews(feed);
+    // 100 dp into the code block, which starts 300 dp into the report.
+    scrollToContent(feed, report.id, 400 / 1200);
+
+    reflowWithHostViews(feed, host, "split");
+
+    // The intro grew from 300 to 600 dp; the row fraction would land at 633 dp, in the intro.
+    expect(lineInRow(feed, report.id)).toBeCloseTo(700, 6);
+  });
+
+  it("falls back to the row fraction when the passage cannot be read or is gone", () => {
+    // A fold laid the host views out before the render that reads them.
+    const ahead = createFeed({ width: "split", data: passageThread });
+    const aheadHost = mountHostViews(ahead).host;
+    scrollToContent(ahead, reply.id, 80 / 1200);
+    aheadHost.width = "full";
+    expect(ahead.internals.findReflowContent(ahead.ctx, readingArea)).toBeUndefined();
+    reflow(ahead, "full");
+    expect(lineInRow(ahead, reply.id)).toBeCloseTo(40, 6);
+
+    // The paragraph remounts after the commit (a streaming edit re-keys it).
+    const remounted = createFeed({ width: "split", data: passageThread });
+    const { host, views } = mountHostViews(remounted);
+    scrollToContent(remounted, reply.id, 80 / 1200);
+    const content = remounted.internals.findReflowContent(remounted.ctx, readingArea);
+    host.width = "full";
+    remounted.internals.captureReflowAnchor(remounted.ctx, readingArea, readingArea, content);
+    views.get(reply.id)!.blocks[0]!.mounted = false;
+    remounted.width = "full";
+    measurePass(remounted, "full");
+    expect(remounted.ctx.state.visibleContentAnchor?.reflow?.content).toBeUndefined();
+    expect(lineInRow(remounted, reply.id)).toBeCloseTo(40, 6);
+  });
+
+  it("gives the passage up to a recycled container, and holds its dp place through streaming", () => {
+    const recycled = createFeed({ width: "split", data: passageThread });
+    const recycledHost = mountHostViews(recycled).host;
+    scrollToContent(recycled, reply.id, 80 / 1200);
+    reflowWithHostViews(recycled, recycledHost, "full");
+    // Another row's container now shows the reply; the held view belongs to the old one.
+    recycled.ctx.state.containerItemKeys.set(reply.id, 0);
+    recycled.ctx.values.set("containerItemKey0", reply.id);
+    measurePass(recycled, "full");
+    expect(recycled.ctx.state.visibleContentAnchor?.reflow?.content).toBeUndefined();
+    expect(lineInRow(recycled, reply.id)).toBeCloseTo(40, 6);
+
+    const streaming = createFeed({ width: "split", data: passageThread });
+    const { host, views } = mountHostViews(streaming);
+    scrollToContent(streaming, reply.id, 80 / 1200);
+    reflowWithHostViews(streaming, host, "full");
+    // The reply streams on below the line, then re-keys its opening paragraph.
+    setData(
+      streaming.ctx,
+      streaming.ctx.state.props.data.map((row) =>
+        row.id === reply.id ? { ...row, height: { ...row.height, full: 900 } } : { ...row },
+      ),
+    );
+    measurePass(streaming, "full", undefined, true);
+    expect(streaming.ctx.state.visibleContentAnchor?.reflow?.fixedOffset).toBeCloseTo(80, 6);
+    views.get(reply.id)!.blocks[0]!.mounted = false;
+    measurePass(streaming, "full", () => false);
+    expect(lineInRow(streaming, reply.id)).toBeCloseTo(80, 6);
+
+    // A single growing markdown host-view (streaming appended below the reading line) must hold
+    // its settled dp offset (300 dp) instead of rescaling by the host view's fraction (450 dp).
+    const singleHostRow: Row = { id: "single-md", height: { split: 1200, full: 600 } };
+    const singleData = thread.map((row) => (row.id === "assistant-7" ? singleHostRow : row));
+    const growing = createFeed({ width: "split", data: singleData });
+    const growingHost = mountHostViews(growing).host;
+    scrollToContent(growing, singleHostRow.id, 0.5);
+    reflowWithHostViews(growing, growingHost, "full");
+    expect(lineInRow(growing, singleHostRow.id)).toBeCloseTo(300, 6);
+
+    // Grow the host view (as Fabric does during commit) before prepareMVCP locks fixedOffset.
+    (singleHostRow.height as { full: number }).full = 900;
+    setData(
+      growing.ctx,
+      growing.ctx.state.props.data.map((row) =>
+        row.id === singleHostRow.id ? { ...row, height: { split: 1200, full: 900 } } : { ...row },
+      ),
+    );
+    measurePass(growing, "full", undefined, true);
+    expect(growing.ctx.state.visibleContentAnchor?.reflow?.fixedOffset).toBeCloseTo(300, 6);
+    expect(growing.ctx.state.visibleContentAnchor?.reflow?.content).toBeUndefined();
+    expect(lineInRow(growing, singleHostRow.id)).toBeCloseTo(300, 6);
+  });
+
+  it("reads committed keys without mutating idCache when data prepends in the same render", () => {
+    const feed = createFeed({ width: "split", data: passageThread });
+    mountHostViews(feed);
+    scrollToContent(feed, reply.id, 80 / 1200);
+    const idCacheBefore = [...feed.ctx.state.idCache];
+
+    // Simulate render-time data prepend before useLayoutEffect recalculates positions and indexByKey.
+    feed.ctx.state.props.data = [
+      { id: "prepended-0", height: { split: 100, full: 80 } },
+      ...feed.ctx.state.props.data,
+    ];
+    const content = feed.internals.findReflowContent(feed.ctx, readingArea);
+
+    expect(content?.key).toBe(reply.id);
+    expect(feed.ctx.state.idCache).toEqual(idCacheBefore);
+  });
+
+  it("falls back safely if a host view throws or reports a non-finite rect", () => {
+    const feed = createFeed({ width: "split", data: passageThread });
+    const { host, views } = mountHostViews(feed);
+    scrollToContent(feed, reply.id, 80 / 1200);
+    const content = feed.internals.findReflowContent(feed.ctx, readingArea);
+    host.width = "full";
+    feed.internals.captureReflowAnchor(feed.ctx, readingArea, readingArea, content);
+    views.get(reply.id)!.blocks[0]!.getBoundingClientRect = () => {
+      throw new Error("detached host view");
+    };
+    feed.width = "full";
+    measurePass(feed, "full");
+    expect(feed.ctx.state.visibleContentAnchor?.reflow?.content).toBeUndefined();
+    expect(lineInRow(feed, reply.id)).toBeCloseTo(40, 6);
+  });
+
   it("does not follow new or growing end rows after a reflow while not following the end", () => {
     const feed = createFeed({ width: "full", isAtEnd: true });
     feed.ctx.state.scroll = maxScroll(feed);
@@ -639,14 +925,67 @@ describe("patched LegendList reflow anchor", () => {
   it("reads the line from the pane height on screen when the fold lays the list out first", () => {
     const feed = createFeed({ width: "full" });
     scrollToContent(feed, "assistant-3", 0.4);
+    const previous: ReflowKeyRef = { current: { dataKey: "thread-a", reflowKey: "800:m" } };
 
     feed.internals.handleLayout(feed.ctx, { x: 0, y: 0, width: 400, height: 600 }, () => {});
-    capture(feed, { scrollLength: feed.ctx.state.reflowLengthBeforeLayout });
+    // Intermediate commits before the new reflowKey arrives must not drop the pre-fold height.
+    expect(
+      feed.internals.commitReflowKey(
+        feed.ctx,
+        previous,
+        undefined,
+        "thread-a",
+        false,
+        readingArea,
+        readingArea,
+      ),
+    ).toBe(false);
+    expect(feed.ctx.state.reflowLengthBeforeLayout).toBe(scrollLength);
+
+    expect(
+      feed.internals.commitReflowKey(
+        feed.ctx,
+        previous,
+        "400:m",
+        "thread-a",
+        false,
+        readingArea,
+        readingArea,
+      ),
+    ).toBe(true);
+    expect(feed.ctx.state.reflowLengthBeforeLayout).toBeUndefined();
     feed.width = "split";
     measurePass(feed, "split");
 
     expect(contentAt(feed, readingOffsetFor(600)).id).toBe("assistant-3");
     expect(contentAt(feed, readingOffsetFor(600)).fraction).toBeCloseTo(0.4, 6);
+
+    // An independent height-only layout (same width) must not leave a stale pre-layout height.
+    const resized = createFeed({ width: "full" });
+    resized.internals.handleLayout(resized.ctx, { x: 0, y: 0, width: 800, height: 600 }, () => {});
+    expect(resized.ctx.state.reflowLengthBeforeLayout).toBeUndefined();
+    scrollToContent(resized, "assistant-3", 0.4, readingOffsetFor(600));
+    const resizedPrev: ReflowKeyRef = { current: { dataKey: "thread-a", reflowKey: "800:m" } };
+    resized.internals.commitReflowKey(
+      resized.ctx,
+      resizedPrev,
+      "400:m",
+      "thread-a",
+      false,
+      readingArea,
+      readingArea,
+    );
+    resized.width = "split";
+    measurePass(resized, "split");
+    expect(contentAt(resized, readingOffsetFor(600)).id).toBe("assistant-3");
+    expect(contentAt(resized, readingOffsetFor(600)).fraction).toBeCloseTo(0.4, 6);
+
+    // A user drag after a fold invalidates the saved pre-fold height.
+    const dragged = createFeed({ width: "full" });
+    dragged.internals.handleLayout(dragged.ctx, { x: 0, y: 0, width: 400, height: 600 }, () => {});
+    expect(dragged.ctx.state.reflowLengthBeforeLayout).toBe(scrollLength);
+    dragged.internals.handleScrollBeginDrag(dragged.ctx, {});
+    expect(dragged.ctx.state.reflowLengthBeforeLayout).toBeUndefined();
   });
 
   it("re-centers late header and inset changes through the real calculateItemsInView", () => {
