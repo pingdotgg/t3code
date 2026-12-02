@@ -398,9 +398,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
             ...translatableMessage(
-              msg("{host} did not confirm the message within 60 seconds.", {
-                host: supervisor.target.label,
-              }),
+              msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
             ),
           }),
         ),
