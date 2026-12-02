@@ -179,7 +179,8 @@ export function threadStatusDigest(input: {
 }): ThreadStatusDigest {
   const { shell } = input;
   const brief = shell.brief ?? null;
-  const providerGoal = shell.goal?.status === "active" ? shell.goal.objective : null;
+  const providerGoal =
+    shell.goal?.status === "active" ? threadStatusLine(shell.goal.objective) : null;
   const pullRequests = [...visibleThreadPullRequests(shell.pullRequests ?? [])]
     .sort(
       (left, right) =>
@@ -229,7 +230,7 @@ export function threadStatusDigest(input: {
   };
 }
 
-function formatAge(ms: number): string {
+export function formatAge(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;

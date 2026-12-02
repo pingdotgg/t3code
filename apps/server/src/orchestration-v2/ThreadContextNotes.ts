@@ -9,7 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { formatThreadLink, threadLinkRefs } from "@t3tools/shared/threadLinks";
-import { pullRequestStatusText, threadStatusDigest } from "@t3tools/shared/threadStatus";
+import { formatAge, pullRequestStatusText, threadStatusDigest } from "@t3tools/shared/threadStatus";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -109,6 +109,9 @@ function projectThreadLine(shell: OrchestrationV2ThreadShell, link: string, nowM
     shell.branch === null ? null : `branch ${shell.branch}`,
     digest.goal === null ? null : `goal: ${digest.goal}`,
     digest.next === null ? null : `next: ${digest.next}`,
+    digest.briefAgeMs === null || (digest.goal === null && digest.next === null)
+      ? null
+      : `brief ${formatAge(digest.briefAgeMs)}`,
     ...digest.pullRequests
       .filter((pullRequest) => pullRequest.state === "open")
       .map(pullRequestStatusText),

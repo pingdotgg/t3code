@@ -168,6 +168,7 @@ describe("threadContextNotes", () => {
       assert.include(registry, "Fix flaky sync test");
       assert.include(registry, "branch fix/flaky-sync");
       assert.include(registry, "goal: Sync test passes 100 runs");
+      assert.include(registry, "brief 1h ago");
       assert.notInclude(registry, "Own thread");
       assert.isUndefined(
         (yield* notesFor({ ordinal: 2 })).find((note) => note.key === "t3_project_threads"),

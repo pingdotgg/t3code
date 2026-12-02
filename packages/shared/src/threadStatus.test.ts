@@ -143,6 +143,14 @@ describe("threadStatusDigest", () => {
     ).toBe("needs_you");
   });
 
+  it("caps a long provider goal like the other fields", () => {
+    const digest = threadStatusDigest({
+      shell: shell({ goal: { objective: "x".repeat(500), status: "active" } }),
+      nowMs: NOW,
+    });
+    expect(digest.goal?.length).toBeLessThanOrEqual(160);
+  });
+
   it("falls back to the provider goal when the agent set no brief", () => {
     const digest = threadStatusDigest({
       nowMs: NOW,
