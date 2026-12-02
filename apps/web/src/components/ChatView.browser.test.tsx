@@ -1457,6 +1457,52 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
+it("the Workspace shortcut closes the Permissions menu before opening", async () => {
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using _status = answerRpc(WS_METHODS.subscribeVcsStatus, () =>
+    Stream.concat(
+      Stream.make({
+        _tag: "snapshot" as const,
+        local: {
+          isRepo: true,
+          hasPrimaryRemote: false,
+          isDefaultRef: true,
+          refName: "main",
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+        },
+        remote: null,
+      }),
+      Stream.never,
+    ),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-workspace-shortcut");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-workspace-shortcut"),
+      worktreePath: "/workspace/shortcut-test",
+    });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByRole("button", { name: /^Permissions: / }).click();
+  const permissions = page.getByText("Allow commands and edits without prompts.").last();
+  await expect.element(permissions).toBeVisible();
+
+  await userEvent.keyboard("{Meta>}{Shift>}x{/Shift}{/Meta}");
+
+  await expect.element(page.getByText("New worktree", { exact: true })).toBeVisible();
+  await expect.element(permissions).not.toBeInTheDocument();
+});
+
 it("a new thread on a branch with changes opens them from thread details", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
