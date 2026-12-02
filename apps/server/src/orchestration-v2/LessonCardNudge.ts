@@ -19,15 +19,21 @@ import { ACTIVE_RUN_STATUSES } from "./ThreadManagementService.ts";
 const LESSON_CARD_NUDGE_TEXT =
   "The learner has nothing to answer: your last reply ended without a card. Ask one card now (quiz_card or question_card) that applies what you just taught to a new case, and write that case out in full in the card's reply. If the learner asked to stop or not to be quizzed, reply with one short line instead.";
 
+// Walk r15: tutors close with "Tell me which you'd like" or "next time", rarely a "?".
+const INVITES_REPLY =
+  /\?|\b(?:tell me|let me know|say so|reply with|your call|would you like|do you want|want me to|next time|for today|see you)\b/iu;
+const ASKS_TO_STOP =
+  /\b(?:stop here|stop for (?:today|now)|let'?s stop|i(?:'ll| will) stop|enough for (?:today|now)|that'?s enough|done for (?:today|now)|call it a day|no more (?:cards|questions|quiz\w*)|(?:don'?t|do not) quiz me)\b/iu;
+
 type NudgeMessage = Pick<
   OrchestrationV2ConversationMessage,
-  "id" | "role" | "text" | "createdBy" | "creationSource"
+  "id" | "runId" | "role" | "text" | "createdBy" | "creationSource"
 >;
 
 /**
- * A lesson run the learner started ended with no card open. Runs started by a server message,
- * the nudge's own included, never qualify, so a lesson is nudged at most once per learner turn.
- * A learner turn continued after a server restart is one of those, and is never nudged.
+ * A lesson run the learner started ended with no card open and nothing else to answer. Runs
+ * started by a server message, the nudge's own included, never qualify, so a lesson is nudged at
+ * most once per learner turn. A learner turn continued after a server restart is one of those.
  */
 export function shouldNudgeLessonCard(input: {
   readonly thread: {
@@ -37,12 +43,15 @@ export function shouldNudgeLessonCard(input: {
     readonly archivedAt: unknown;
     readonly deletedAt: unknown;
   };
-  readonly completedRun: Pick<OrchestrationV2Run, "userMessageId">;
+  readonly completedRun: Pick<OrchestrationV2Run, "id" | "userMessageId">;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "status">>;
   readonly messages: ReadonlyArray<NudgeMessage>;
 }): boolean {
   const { thread, completedRun, runs, messages } = input;
   const started = messages.find((message) => message.id === completedRun.userMessageId);
+  const reply = messages.findLast(
+    (message) => message.role === "assistant" && message.runId === completedRun.id,
+  );
   return (
     thread.lesson !== undefined &&
     thread.sideChat === undefined &&
@@ -51,12 +60,37 @@ export function shouldNudgeLessonCard(input: {
     thread.deletedAt === null &&
     started !== undefined &&
     !(started.createdBy === "agent" && started.creationSource === "server") &&
+    !ASKS_TO_STOP.test(started.text) &&
+    !INVITES_REPLY.test(reply?.text.trim().slice(-300) ?? "") &&
     !runs.some(
       (run) =>
         run.status === "queued" || ACTIVE_RUN_STATUSES.some((status) => status === run.status),
     ) &&
     openLessonCardItemId(messages) === undefined
   );
+}
+
+/** A notification shows as a quiet row; the model still reads the text. */
+export function lessonCardNudgeCommand(
+  threadId: OrchestrationV2Run["threadId"],
+  runId: OrchestrationV2Run["id"],
+) {
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`server:lesson-card-nudge:${threadId}:${runId}`),
+    messageId: MessageId.make(`message:lesson-card-nudge:${threadId}:${runId}`),
+    threadId,
+    text: LESSON_CARD_NUDGE_TEXT,
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Asked for a practice card",
+    },
+    attachments: [],
+    createdBy: "agent",
+    creationSource: "server",
+    dispatchMode: { type: "queue_after_active" },
+  } as const;
 }
 
 export const make = Effect.gen(function* () {
@@ -71,18 +105,7 @@ export const make = Effect.gen(function* () {
       yield* Effect.sleep("5 seconds");
       const records = yield* projections.getThreadRecords(threadId, ["runs", "messages"]);
       if (!shouldNudgeLessonCard({ ...records, completedRun })) return;
-      const runId = completedRun.id;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:lesson-card-nudge:${threadId}:${runId}`),
-        messageId: MessageId.make(`message:lesson-card-nudge:${threadId}:${runId}`),
-        threadId,
-        text: LESSON_CARD_NUDGE_TEXT,
-        attachments: [],
-        createdBy: "agent",
-        creationSource: "server",
-        dispatchMode: { type: "queue_after_active" },
-      });
+      yield* orchestrator.dispatch(lessonCardNudgeCommand(threadId, completedRun.id));
     },
     (effect, threadId) =>
       effect.pipe(
