@@ -3471,16 +3471,22 @@ export const layerWsRpc = (
             | ProjectService.ProjectService
             | ThreadManagementService.ThreadManagementService
           >((queue) =>
-            (input.featureBranch
-              ? assertCheckoutIdle("GitWorkflowService.runStackedAction", input.cwd)
-              : Effect.void
-            ).pipe(
-              Effect.andThen(
+            Effect.context<
+              | GitWorkflowService.GitWorkflowService
+              | ProjectService.ProjectService
+              | ThreadManagementService.ThreadManagementService
+            >().pipe(
+              Effect.flatMap((services) =>
                 gitWorkflow.runStackedAction(input, {
                   actionId: input.actionId,
                   progressReporter: {
                     publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
                   },
+                  // Checked once the branch name is ready: preparing it can take a while.
+                  beforeCheckout: assertCheckoutIdle(
+                    "GitWorkflowService.runStackedAction",
+                    input.cwd,
+                  ).pipe(Effect.provide(services)),
                 }),
               ),
               Effect.matchCauseEffect({
