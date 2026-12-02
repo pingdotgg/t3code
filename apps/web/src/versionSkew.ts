@@ -108,11 +108,8 @@ export function manualServerUpdateCommand(
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   if (installation?.kind === "npm-global") {
     if (/\s$/.test(installation.prefix)) {
-      // npm trims --prefix before env expansion, so keep whitespace-ending prefixes in a scoped env var.
-      const prefixArg = installation.prefix.startsWith("/")
-        ? "'/${T3_UPDATE_PREFIX}'"
-        : "'${T3_UPDATE_PREFIX}'";
-      return `T3_UPDATE_PREFIX=${quote(installation.prefix)} npm install --global --prefix ${prefixArg} t3@${targetVersion}`;
+      // npm trims --prefix before expanding env vars in it; the leading "/" keeps the trim off the prefix.
+      return `T3_UPDATE_PREFIX=${quote(installation.prefix)} npm install --global --prefix '/\${T3_UPDATE_PREFIX}' t3@${targetVersion}`;
     }
     return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
   }
