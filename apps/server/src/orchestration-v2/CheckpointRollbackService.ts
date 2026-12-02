@@ -625,9 +625,9 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
           // Serialize the native inventory and the projection commit with local turns and forks.
-          const serialized = threadCommands
-            .withLock(input.threadId, execute(input))
-            .pipe(Effect.flatMap((cleanup) => cleanup));
+          const serialized = Effect.flatten(
+            threadCommands.withLock(input.threadId, execute(input)),
+          );
           if (thread.worktreePath === null) return yield* serialized;
           const worktreePath = path.resolve(thread.worktreePath);
           const rollback = withWorkspaceLease(worktreePath, serialized);
