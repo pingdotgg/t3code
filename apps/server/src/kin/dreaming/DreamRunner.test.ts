@@ -7,17 +7,21 @@ import {
   KinTriggerFireId,
   KinTriggerId,
   ThreadId,
+  VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Clock from "effect/Clock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
@@ -117,6 +121,7 @@ const fixture = <A, E>(
   >,
   /** More item files on the default branch before the night starts. */
   seeded: Readonly<Record<string, string>> = {},
+  wrapGit?: (run: Vcs.VcsProcess["Service"]["run"]) => Vcs.VcsProcess["Service"]["run"],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -279,6 +284,7 @@ const fixture = <A, E>(
         }),
       ),
       Layer.provide(Layer.succeed(Writer.MemoryWriterHooks, { notify: () => Effect.void })),
+      Layer.provide(Layer.succeed(Vcs.VcsProcess, { run: wrapGit?.(vcs.run) ?? vcs.run })),
     );
     const writer = Layer.effect(
       Writer.MemoryWriter,
@@ -949,6 +955,90 @@ it.live.each([
       expect(yield* git(root, ["ls-remote", "--heads", remote])).not.toContain("dream/");
     }),
   ),
+);
+
+it.effect.each([
+  { name: "retries two failed pushes and publishes the commit", failures: 2 },
+  { name: "returns the last error after three failed pushes", failures: 3 },
+])("commitDream $name", ({ failures }) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const delays = yield* Queue.unbounded<number>();
+    let attempts = 0;
+    const branch = "dream/2026-11-08";
+    yield* fixture(
+      ({ git, remote, root }) =>
+        Effect.gen(function* () {
+          const writer = yield* Writer.MemoryWriter;
+          const { head } = yield* writer.dreamBase(orgId);
+          const push = yield* writer
+            .commitDream(orgId, {
+              branch,
+              base: head,
+              files: new Map([["claims/new.md", newClaim()]]),
+              message: "kin(dream): fixture",
+            })
+            .pipe(
+              Effect.provideService(Clock.Clock, {
+                ...clock,
+                sleep: (duration) =>
+                  Queue.offer(delays, Duration.toMillis(duration)).pipe(
+                    Effect.andThen(clock.sleep(duration)),
+                  ),
+              }),
+              Effect.result,
+              Effect.forkScoped,
+            );
+
+          for (const delay of [2_000, 8_000]) {
+            expect(yield* Effect.raceFirst(Queue.take(delays), Fiber.join(push))).toBe(delay);
+            yield* TestClock.adjust(delay);
+          }
+          const result = yield* Effect.raceFirst(
+            Fiber.join(push),
+            Queue.take(delays).pipe(
+              Effect.flatMap((delay) => Effect.die(`Unexpected retry delay: ${delay}`)),
+            ),
+          );
+          if (failures === 2) {
+            expect(result._tag).toBe("Success");
+            if (result._tag === "Success")
+              expect(yield* git(root, ["--git-dir", remote, "rev-parse", branch])).toBe(
+                result.success.commit,
+              );
+          } else {
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: {
+                _tag: "MemorySyncConflict",
+                operation: "push",
+                reason: "Dream branch push rejected",
+                cause: {
+                  _tag: "MemoryError",
+                  cause: { _tag: "VcsProcessTimeoutError", argumentCount: 3 },
+                },
+              },
+            });
+            expect(yield* git(root, ["ls-remote", "--heads", remote, branch])).toBe("");
+          }
+          expect(attempts).toBe(3);
+        }),
+      {},
+      (run) =>
+        Effect.fn("DreamRunnerTest.push")(function* (input) {
+          if (!input.args.includes("push") || !input.args.at(-1)?.endsWith(`:refs/heads/${branch}`))
+            return yield* TestClock.withLive(run(input));
+          if (++attempts > failures) return yield* TestClock.withLive(run(input));
+          return yield* new VcsProcessTimeoutError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            argumentCount: attempts,
+            timeoutMs: 30_000,
+          });
+        }),
+    );
+  }),
 );
 
 it.live("while a dream runs, a second run is busy and drain fails only stale rows", () =>

@@ -29,6 +29,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1583,6 +1584,19 @@ const make = Effect.gen(function* () {
               repo.repoUrl,
               `+${commit}:refs/heads/${input.branch}`,
             ]).pipe(
+              Effect.retry(($) =>
+                $(Schedule.exponential("2 seconds", 4)).pipe(
+                  Schedule.upTo({ times: 2 }),
+                  Schedule.tap(({ attempt, input: error }) =>
+                    Effect.logWarning("Kin dream push failed; retrying", {
+                      orgId,
+                      branch: input.branch,
+                      attempt,
+                      errorTag: error._tag,
+                    }),
+                  ),
+                ),
+              ),
               Effect.mapError(
                 (cause) =>
                   new MemorySyncConflict({
