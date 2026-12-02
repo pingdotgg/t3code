@@ -928,11 +928,7 @@ const fileCases = [
   { state: "reattached", marker: true, expired: false, expectedId: "stashed-report" },
 ];
 
-it.each(fileCases)("keeps one file chip when the file is $state", async ({
-  marker,
-  expired,
-  expectedId,
-}) => {
+it.each(fileCases)("keeps one chip for a $state file", async ({ marker, expired, expectedId }) => {
   const target = DraftId.make("stash-restore-duplicate-file");
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
