@@ -5910,5 +5910,7 @@
   "564280513bb598a8": "Pen configure les agents de programmation compatibles.",
   "4cdc6c2219c3a998": "Gardez {app} ouvert avec un fichier de conception sur la machine de {environment}.",
   "644ae6cab5ccec85": "Sur la machine de {environment}, ouvrez {menu} dans Pen et activez votre agent.",
-  "fc6ae0b3875ef15f": "Avec un fichier {extension} ouvert dans Pen, démarrez un fil dans {environment} et demandez à l’agent d’utiliser Pen."
+  "fc6ae0b3875ef15f": "Avec un fichier {extension} ouvert dans Pen, démarrez un fil dans {environment} et demandez à l’agent d’utiliser Pen.",
+  "699a970c7143b72f": "Canevas de design lu",
+  "d76623a6d42d1439": "Tentative de lecture du canevas de design"
 }

@@ -89,6 +89,7 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
+  | "canvas-read"
   | "send-to-user";
 
 export interface T3McpToolDefinition {
@@ -455,7 +456,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
-  canvas_read: tool(["Read", "Reading", "Read", "the design canvas"], "html-preview"),
+  canvas_read: tool(["Read", "Reading", "Read", "the design canvas"], "canvas-read"),
   canvas_screenshot: tool(["Capture", "Capturing", "Captured", "a canvas frame"], "html-preview"),
   canvas_show: tool(["Show", "Showing", "Showed", "a canvas frame"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),

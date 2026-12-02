@@ -13345,5 +13345,7 @@
   "4cdc6c2219c3a998": "Lass {app} auf dem Rechner für {environment} mit einer Designdatei geöffnet.",
   "644ae6cab5ccec85": "Öffne in Pen auf dem Rechner für {environment} das Menü {menu} und aktiviere deinen Agenten.",
   "fc6ae0b3875ef15f": "Lass eine {extension}-Datei in Pen geöffnet, starte einen Thread in {environment} und bitte den Agenten, Pen zu verwenden.",
-  "f2e393e1419f8c99": "Doku"
+  "f2e393e1419f8c99": "Doku",
+  "699a970c7143b72f": "Design-Leinwand gelesen",
+  "d76623a6d42d1439": "Versucht, die Design-Leinwand zu lesen"
 }

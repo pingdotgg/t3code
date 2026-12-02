@@ -5910,5 +5910,7 @@
   "564280513bb598a8": "Pen configura los agentes de programación compatibles.",
   "4cdc6c2219c3a998": "Mantén {app} abierto con un archivo de diseño en el equipo de {environment}.",
   "644ae6cab5ccec85": "Abre {menu} en Pen en el equipo de {environment} y activa tu agente.",
-  "fc6ae0b3875ef15f": "Con un archivo {extension} abierto en Pen, inicia un hilo en {environment} y pídele al agente que use Pen."
+  "fc6ae0b3875ef15f": "Con un archivo {extension} abierto en Pen, inicia un hilo en {environment} y pídele al agente que use Pen.",
+  "699a970c7143b72f": "Leyó el lienzo de diseño",
+  "d76623a6d42d1439": "Intentó leer el lienzo de diseño"
 }

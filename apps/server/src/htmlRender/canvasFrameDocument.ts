@@ -1,8 +1,18 @@
+// A srcdoc frame inherits its parent's base URL, so without this a link to #section leaves the frame.
+function withSrcdocBase(html: string) {
+  if (/<base\b/i.test(html)) return html;
+  const base = '<base href="about:srcdoc">';
+  const head = /<head\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  if (!head) return base + html;
+  const at = head.index + head[0].length;
+  return html.slice(0, at) + base + html.slice(at);
+}
+
 export function wrapCanvasFrame(
   html: string,
   { width, height }: { width: number; height: number },
 ) {
-  const srcdoc = html
+  const srcdoc = withSrcdocBase(html)
     .replace(
       /(<style id="t3-theme">[^<]*<\/style>)/,
       "$1<style>html{all:revert}body{margin:revert}</style>",

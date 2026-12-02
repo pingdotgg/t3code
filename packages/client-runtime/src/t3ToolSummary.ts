@@ -865,6 +865,12 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "canvas-read": {
+      label = done
+        ? resolve(msg("Read the design canvas"))
+        : resolve(msg("Tried to read the design canvas"));
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

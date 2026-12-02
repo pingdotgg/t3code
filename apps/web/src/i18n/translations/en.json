@@ -13354,5 +13354,7 @@
   "4cdc6c2219c3a998": "Keep {app} open with a design file on the machine for {environment}.",
   "644ae6cab5ccec85": "In Pen on the machine for {environment}, open {menu} and turn on your agent.",
   "fc6ae0b3875ef15f": "With a {extension} file open in Pen, start a thread on {environment} and ask the agent to use Pen.",
-  "f2e393e1419f8c99": "Docs"
+  "f2e393e1419f8c99": "Docs",
+  "699a970c7143b72f": "Read the design canvas",
+  "d76623a6d42d1439": "Tried to read the design canvas"
 }

@@ -13352,5 +13352,7 @@
   "4cdc6c2219c3a998": "Håll {app} öppet med en designfil på datorn för {environment}.",
   "644ae6cab5ccec85": "Öppna {menu} i Pen på datorn för {environment} och aktivera din agent.",
   "fc6ae0b3875ef15f": "Med en {extension}-fil öppen i Pen, starta en tråd i {environment} och be agenten att använda Pen.",
-  "f2e393e1419f8c99": "Dokumentation"
+  "f2e393e1419f8c99": "Dokumentation",
+  "699a970c7143b72f": "Läste designytan",
+  "d76623a6d42d1439": "Försökte läsa designytan"
 }

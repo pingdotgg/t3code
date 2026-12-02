@@ -13345,5 +13345,7 @@
   "4cdc6c2219c3a998": "Mantenha o {app} aberto com um arquivo de design na máquina do ambiente {environment}.",
   "644ae6cab5ccec85": "Na máquina do ambiente {environment}, abra {menu} no Pen e ative seu agente.",
   "fc6ae0b3875ef15f": "Com um arquivo {extension} aberto no Pen, inicie uma thread no ambiente {environment} e peça ao agente para usar o Pen.",
-  "f2e393e1419f8c99": "Documentação"
+  "f2e393e1419f8c99": "Documentação",
+  "699a970c7143b72f": "Leu a tela de design",
+  "d76623a6d42d1439": "Tentou ler a tela de design"
 }

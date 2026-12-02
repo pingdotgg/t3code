@@ -13353,5 +13353,7 @@
   "4cdc6c2219c3a998": "Zostaw otwarty plik projektu w {app} na komputerze środowiska {environment}.",
   "644ae6cab5ccec85": "Na komputerze środowiska {environment} otwórz w Pen menu {menu} i włącz swojego agenta.",
   "fc6ae0b3875ef15f": "Otwórz plik {extension} w Pen, rozpocznij wątek w środowisku {environment} i poproś agenta o użycie Pen.",
-  "f2e393e1419f8c99": "Dokumentacja"
+  "f2e393e1419f8c99": "Dokumentacja",
+  "699a970c7143b72f": "Odczytano płótno projektu",
+  "d76623a6d42d1439": "Próbowano odczytać płótno projektu"
 }
