@@ -4009,6 +4009,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   runId={activeThread?.runtime?.activeRunId ?? null}
                   hasSendableContent={hasMessageToSend}
                   isEditingQueuedMessage={isEditingQueuedMessage}
+                  isSendHeld={sendHeld}
                   onInterrupt={handleInterruptPrimaryActionStable}
                 >
                   <button

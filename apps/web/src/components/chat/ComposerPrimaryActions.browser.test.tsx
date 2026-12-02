@@ -167,19 +167,25 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
-  const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
+  const collapsed = (
+    overrides: { canInterrupt?: boolean; hasSendableContent?: boolean; isSendHeld?: boolean } = {},
+  ) => (
     <CollapsedComposerStopAction
       canOperateThread
       canInterrupt={overrides.canInterrupt ?? true}
       runId="run"
       hasSendableContent={overrides.hasSendableContent ?? false}
       isEditingQueuedMessage={false}
+      isSendHeld={overrides.isSendHeld ?? false}
       onInterrupt={onInterrupt}
     >
       <button type="button">Send message</button>
     </CollapsedComposerStopAction>
   );
   await using screen = await render(collapsed({ hasSendableContent: true }));
+  await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+  // A send queued behind dictation keeps the held send button, even with an empty draft.
+  await screen.rerender(collapsed({ isSendHeld: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(collapsed());
   await act(() =>
