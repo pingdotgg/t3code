@@ -6793,20 +6793,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       )(function* (repositoryPath) {
         // Probes fail rather than read as "nothing to do", so recovery keeps its retry.
         if (!(yield* hasGitmodules(repositoryPath))) return;
-        const listed = yield* executeGit(
-          "GitVcsDriver.createWorktree.listSubmodules",
-          repositoryPath,
+        const listInput = {
+          operation: "GitVcsDriver.createWorktree.listSubmodules",
+          cwd: repositoryPath,
           // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
-          ["config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
-          { allowNonZeroExit: true },
-        );
+          args: [
+            "config",
+            "-z",
+            "--blob",
+            "HEAD:.gitmodules",
+            "--get-regexp",
+            "^submodule\\..*\\.path$",
+          ],
+        };
+        const listed = yield* executeGit(listInput.operation, listInput.cwd, listInput.args, {
+          allowNonZeroExit: true,
+        });
         // Exit 1 means no submodule declares a path.
         if (listed.exitCode !== 0 && listed.exitCode !== 1) {
+          const reason = classifyGitFailure(listed.stderr);
           return yield* new GitCommandError({
-            operation: "GitVcsDriver.createWorktree.listSubmodules",
-            command: "git config --blob HEAD:.gitmodules",
-            cwd: repositoryPath,
-            detail: listed.stderr.trim() || `git config exited with ${listed.exitCode}`,
+            ...gitCommandContext(listInput),
+            ...(reason === null ? {} : { reason }),
+            detail: gitFailureDetail(reason),
+            exitCode: listed.exitCode,
+            stdoutLength: listed.stdout.length,
+            stderrLength: listed.stderr.length,
           });
         }
         // Records are "submodule.<name>.path\n<path>".
