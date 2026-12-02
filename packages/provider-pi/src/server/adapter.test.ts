@@ -3885,7 +3885,11 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("shows the members of an async pi-subagents workflow as running subagents", () =>
+  it.effect.each([
+    { run: "failed", step: "running", statuses: ["failed"] },
+    { run: "failed", step: "paused", statuses: ["failed", "waiting"] },
+    { run: "paused", step: "failed", statuses: ["failed", "failed"] },
+  ])("tracks an async pi-subagents workflow with a $run run and a $step step", (snapshot) =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const { runtime, takeEvent } = yield* openRuntime(fake);
@@ -4001,14 +4005,31 @@ describe("PiAdapterV2", () => {
         yield* runtime.hasPendingBackgroundWorkForThread!(otherThread, { includeSubagents: true }),
       );
       assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
-      // pi-subagents can mark the run settled one snapshot before the member that ran last.
-      yield* emitSnapshot("failed", "running", "failed");
+      yield* emitSnapshot(snapshot.run, snapshot.step, "failed");
+      const beforeSettlement = {
+        ...(yield* collect("marker-2")),
+        hasPendingBackgroundWork: yield* runtime.hasPendingBackgroundWork!,
+      };
       yield* emitSnapshot("failed", "complete", "failed");
-      assert.deepEqual(yield* collect("marker-2"), {
-        statuses: ["completed", "failed"],
-        pending: [false],
-      });
-      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+      const afterSettlement = {
+        ...(yield* collect("marker-3")),
+        hasPendingBackgroundWork: yield* runtime.hasPendingBackgroundWork!,
+      };
+      assert.deepEqual(
+        { beforeSettlement, afterSettlement },
+        {
+          beforeSettlement: {
+            statuses: snapshot.statuses,
+            pending: [],
+            hasPendingBackgroundWork: true,
+          },
+          afterSettlement: {
+            statuses: ["completed"],
+            pending: [false],
+            hasPendingBackgroundWork: false,
+          },
+        },
+      );
       assert.isFalse(
         yield* runtime.hasPendingBackgroundWorkForThread!(providerThread, {
           includeSubagents: true,
