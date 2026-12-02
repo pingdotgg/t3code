@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 
-import { shouldNudgeLessonCard } from "./LessonCardNudge.ts";
+import { lessonCardNudgeCommand, shouldNudgeLessonCard } from "./LessonCardNudge.ts";
 
 const thread = {
   lesson: { topic: "Hash maps", depth: "working", purpose: "outcome" },
@@ -12,6 +12,7 @@ const thread = {
 } as const;
 const learnerMessage = {
   id: MessageId.make("learner-message"),
+  runId: null,
   role: "user",
   text: "Teach me this",
   createdBy: "user",
@@ -55,5 +56,64 @@ describe("shouldNudgeLessonCard", () => {
     ).toBe(false);
     expect(shouldNudgeLessonCard(input({ thread: { ...thread, lesson: undefined } }))).toBe(false);
     expect(shouldNudgeLessonCard(input({ runs: [run, { status: "queued" }] }))).toBe(false);
+  });
+
+  // Walk r15: every nudge followed a reply that already asked something or closed the lesson.
+  it.each([
+    ["ends with a teaching statement", "Friction always opposes the sliding.", true],
+    [
+      "asks a rhetorical question mid-way",
+      "So what happens at the top? The velocity is zero there, so the block stops.",
+      true,
+    ],
+    [
+      "lists long options",
+      `When you're ready, tell me which of these you want next:\n${"- **Practise:** mixed ramp problems with friction and angles, one at a time.\n".repeat(5)}`,
+      false,
+    ],
+    ["asks a plain question", "Which force points into the ramp?", false],
+    [
+      "offers a choice",
+      "Next step: practise, or move on to rewards.\n\nTell me which you'd like.",
+      false,
+    ],
+    [
+      "lists options",
+      "When you're ready, tell me which of these you want next:\n- **Practise:** mixed ramp problems.\n- **Learn:** blocks at rest.",
+      false,
+    ],
+    ["asks for a reply", "Reply with your answer, or tell me to retry the card.", false],
+    ["offers a retry", "If you want me to try the helper anyway, say so.", false],
+    ["wraps up", "I can cover it next time, or run a mixed practice set.", false],
+  ])("after a reply that %s: %s", (_case, reply, nudges) => {
+    const assistant = {
+      ...learnerMessage,
+      id: MessageId.make("tutor-reply"),
+      role: "assistant",
+      runId: run.id,
+      text: reply,
+    } as const;
+    expect(shouldNudgeLessonCard(input({ messages: [learnerMessage, assistant] }))).toBe(nudges);
+  });
+
+  it("does not nudge after the learner asks to stop", () => {
+    for (const text of [
+      "thats enough for today, thanks. i will stop here",
+      "Let's stop here",
+      "ok stop",
+    ]) {
+      expect(shouldNudgeLessonCard(input({ messages: [{ ...learnerMessage, text }] }))).toBe(false);
+    }
+    for (const text of [
+      "My thinking: the block slides up, stops for an instant, then slides back down",
+      "That's enough friction to stop the block",
+    ]) {
+      expect(shouldNudgeLessonCard(input({ messages: [{ ...learnerMessage, text }] }))).toBe(true);
+    }
+  });
+
+  it("sends the nudge as a quiet system notification, not a learner bubble", () => {
+    const command = lessonCardNudgeCommand(ThreadId.make("lesson"), run.id);
+    expect(command.notification.source).toEqual({ kind: "system" });
   });
 });
