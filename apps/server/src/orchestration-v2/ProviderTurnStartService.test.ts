@@ -2742,7 +2742,10 @@ effectIt.effect.each([
       ).toEqual(forks ? ["side-chat-parent-turn-1"] : undefined);
       if (forks) {
         expect(harness.forkThread).toHaveBeenCalledWith(
-          expect.objectContaining({ providerTurnId: "side-chat-parent-turn-1" }),
+          expect.objectContaining({
+            providerTurnId: "side-chat-parent-turn-1",
+            message: expect.objectContaining({ text: "What is the main thread doing?" }),
+          }),
         );
       }
       expect(harness.projection().contextTransfers).toMatchObject([

@@ -1,3 +1,4 @@
+import type { VcsStatusResult } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -55,6 +56,8 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
               revision !== null || detail !== undefined;
           revisions.set(query, revision);
           if (detail !== undefined) details.set(query, detail);
+          // A first read before its status loads: the status that arrives may be newer.
+          else if (!details.has(query)) details.set(query, null);
           const value = get(query);
           // Deferred: this builds while React renders, and a refresh would synchronously
           // re-render the query's other readers, which React rejects.
@@ -107,3 +110,31 @@ export function revisionedQuery<A>(
   if (revision === undefined && options.startedUnder === undefined) return query;
   return revisionedFamily(query)(JSON.stringify({ revision, ...options })) as Atom.Atom<A>;
 }
+
+/**
+ * A `detail` for a working-tree diff read: a commit or checkout from the Git menu changes Git
+ * status but not the workspace mutation id, so the Uncommitted list follows status as well.
+ */
+export const workingTreeStatusRevision = (status: VcsStatusResult | null | undefined) =>
+  status
+    ? JSON.stringify([
+        status.refName,
+        status.workingTree.insertions,
+        status.workingTree.deletions,
+        status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
+      ])
+    : undefined;
+
+/**
+ * A `detail` for a branch-range diff read: a checkout or pull outside a turn changes Git status
+ * but not the workspace mutation id. Every reader of that query passes the same detail.
+ */
+export const branchChangesStatusRevision = (status: VcsStatusResult | null | undefined) =>
+  status
+    ? JSON.stringify([
+        workingTreeStatusRevision(status),
+        status.branchChanges?.baseRef,
+        status.branchChanges?.insertions,
+        status.branchChanges?.deletions,
+      ])
+    : undefined;
