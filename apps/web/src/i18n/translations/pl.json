@@ -12241,6 +12241,7 @@
     }
   ],
   "e7f35f60e6229cf5": "Aplikacja desktopowa",
+  "16203ae7ad6bf2e4": "Nic do zaktualizowania",
   "77be1b7e2a1d3d31": "{count, plural, one {Zaktualizować {count} maszynę?} few {Zaktualizować {count} maszyny?} many {Zaktualizować {count} maszyn?} other {Zaktualizować {count} maszyn?}}",
   "e4892b21e88abb60": "{count, plural, one {{count} aktualizacja dostawcy} few {{count} aktualizacje dostawców} many {{count} aktualizacji dostawców} other {{count} aktualizacji dostawców}}",
   "36d530903a763a14": "Sprawdzanie dodatkowych…",
