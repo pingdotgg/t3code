@@ -483,7 +483,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
-    let complete = true;
     let cursors: PullRequestListCursors | undefined;
     do {
       const page: PullRequestPage = yield* forge.pullRequests.listPage({
@@ -494,18 +493,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
-      complete &&= page.complete;
       const oldest = Math.min(
         ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
       );
       cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
     } while (cursors !== undefined);
-    return { entries: read, complete };
+    return read;
   });
   /**
    * The mark only moves when one opens, so reading back to it each look rereads every old one
-   * updated since. Most looks stop at the newest update seen two looks ago instead, which gives a
-   * host one look to list a row late; every `LOOK_BACK_EVERY` one reads back to the mark for rows
+   * updated since. Most looks stop after the newest update seen two looks ago instead, which gives
+   * a host one look to list a row late; every `LOOK_BACK_EVERY` one reads back to the mark for rows
    * listed later still. Kept in the host's time and in memory: a restart reads back to the mark.
    */
   const pullRequestLooks = new Map<
@@ -538,31 +536,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           looked === undefined || at - looked.lookedBackAt >= Duration.toMillis(LOOK_BACK_EVERY);
         const found =
           trigger.kind === "issues"
-            ? Effect.map(
-                forge.issues.list({
-                  project: trigger.project,
-                  // Closed ones too: an item can open and close between two looks.
-                  state: "all",
-                  sort: "created",
-                  limit: LOOK_AT_MOST,
-                  labels: trigger.labels,
-                  query: trigger.query,
-                }),
-                (entries) => ({ entries, complete: true }),
-              )
+            ? forge.issues.list({
+                project: trigger.project,
+                // Closed ones too: an item can open and close between two looks.
+                state: "all",
+                sort: "created",
+                limit: LOOK_AT_MOST,
+                labels: trigger.labels,
+                query: trigger.query,
+              })
             : pullRequestsUpdatedSince(
                 trigger,
-                lookBack ? sinceMillis : Math.max(sinceMillis, looked.readSince),
+                // Past that moment, not from it: any number of rows can share it, all read twice.
+                lookBack ? sinceMillis : Math.max(sinceMillis, looked.readSince + 1),
               );
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* ({
-              entries,
-              complete,
-            }: {
-              readonly entries: ReadonlyArray<Issue | PullRequest>;
-              readonly complete: boolean;
-            }) {
+            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -613,11 +603,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 }
                 // A look that did not read every row back to the mark may be missing an earlier
                 // opening: the mark stays.
-                if (complete && (trigger.kind === "issues" || lookBack)) {
+                if (trigger.kind === "issues" || lookBack) {
                   yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
                 }
               }
-              if (trigger.kind === "pullRequests" && complete) {
+              if (trigger.kind === "pullRequests") {
                 const before = looked?.newest ?? sinceMillis;
                 pullRequestLooks.set(id, {
                   readSince: before,

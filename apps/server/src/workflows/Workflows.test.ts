@@ -977,7 +977,7 @@ const asTheServerReads = <A>(answer: () => A) =>
 const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
-  const pullRequestPages = { read: 0, complete: true };
+  const pullRequestPages = { read: 0 };
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -1009,7 +1009,6 @@ const fakeForge = () => {
             return {
               entries: sorted.slice(from, to),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
-              complete: pullRequestPages.complete,
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
@@ -2563,13 +2562,10 @@ it.effect("pull request looks stop rereading old updates, and still find one lis
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
+        // Updated in one moment, as a bulk change leaves them: none is older than the newest.
         for (let number = 1; number <= 250; number++) {
           forge.openPullRequests.push(
-            pullRequestAt(
-              number,
-              "1969-12-01T00:00:00.000Z",
-              DateTime.formatIso(DateTime.makeUnsafe(60_000 + number * 100)),
-            ),
+            pullRequestAt(number, "1969-12-01T00:00:00.000Z", "1970-01-01T00:01:25.000Z"),
           );
         }
         // The engine's own sweep looks as the minute passes; the sweep here waits for it.
@@ -2598,35 +2594,6 @@ it.effect("pull request looks stop rereading old updates, and still find one lis
         assert.strictEqual(yield* pagesRead, 3);
         assert.deepStrictEqual(yield* started, [1000, 3000]);
         assert.strictEqual(yield* pagesRead, 1);
-      }),
-      [reviewOpened],
-    );
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect("a pull request missing from a partial listing still starts a run when it is read", () =>
-  Effect.gen(function* () {
-    const { boot, forge } = yield* harness();
-    yield* boot(
-      Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        yield* workflows.sweep;
-        forge.pullRequestPages.complete = false;
-        forge.openPullRequests.push(
-          pullRequestAt(2000, "1970-01-01T00:00:45.000Z", "1970-01-01T00:00:45.000Z"),
-        );
-        yield* TestClock.adjust("1 minute");
-        yield* workflows.sweep;
-        forge.pullRequestPages.complete = true;
-        forge.openPullRequests.push(
-          pullRequestAt(1000, "1970-01-01T00:00:30.000Z", "1970-01-01T00:00:30.000Z"),
-        );
-        yield* TestClock.adjust("1 minute");
-        yield* workflows.sweep;
-        const results = yield* Effect.forEach(yield* workflows.list(), (run) =>
-          Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
-        );
-        assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
       }),
       [reviewOpened],
     );
