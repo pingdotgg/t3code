@@ -7986,6 +7986,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     { localBranch: "rewritten-fetched", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "wrong-ref", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "stale-head", expectedHead: "local", isOnPullRequestHead: false },
+    { localBranch: "settled-head", expectedHead: "local", isOnPullRequestHead: true },
+    { localBranch: "settled-moved", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "checkout-race", expectedHead: "pull request", isOnPullRequestHead: true },
   ] as const)(
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
@@ -7996,6 +7998,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const remoteDir = yield* createBareRemote();
         yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
         yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const settledHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         yield* runGit(repoDir, ["checkout", "-b", "feature/pr-existing"]);
         NodeFS.writeFileSync(NodePath.join(repoDir, "existing.txt"), "pushed\n");
         yield* runGit(repoDir, ["add", "existing.txt"]);
@@ -8005,13 +8008,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "My unpublished commit"]);
-        } else if (!localBranch.startsWith("rewritten")) {
+        } else if (localBranch !== "settled-moved" && !localBranch.startsWith("rewritten")) {
           yield* runGit(repoDir, ["checkout", "-b", "author-push"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "authored.txt"), "authored\n");
           yield* runGit(repoDir, ["add", "authored.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "New PR head commit"]);
           yield* runGit(repoDir, ["push", "origin", "author-push:feature/pr-existing"]);
-        } else {
+        } else if (localBranch !== "settled-moved") {
           const staleHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
           yield* runGit(repoDir, ["checkout", "-b", "author-rewrite"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "existing.txt"), "rewritten\n");
@@ -8061,8 +8064,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               url: "https://github.com/pingdotgg/codething-mvp/pull/88",
               baseRefName: "main",
               headRefName: "feature/pr-existing",
-              state: "open",
-              headSha: localBranch === "stale-head" ? localHead : pullHead,
+              state: localBranch.startsWith("settled") ? "merged" : "open",
+              headSha:
+                localBranch === "settled-moved"
+                  ? settledHead
+                  : localBranch.endsWith("-head")
+                    ? localHead
+                    : pullHead,
               isCrossRepository: false,
               headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
               headRepositoryOwnerLogin: "pingdotgg",
