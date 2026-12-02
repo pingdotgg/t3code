@@ -8,11 +8,11 @@ afterEach(() => {
 });
 
 describe("hasCloudPublicConfig", () => {
-  it("defaults to the hosted OpenConnect relay when relay URL is not configured", () => {
+  it("returns null when relay URL is not configured", () => {
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "");
 
-    expect(resolveCloudPublicConfig().relayUrl).toBe("https://relay.mvneves.dev");
-    expect(hasCloudPublicConfig()).toBe(true);
+    expect(resolveCloudPublicConfig().relayUrl).toBeNull();
+    expect(hasCloudPublicConfig()).toBe(false);
   });
 
   it("returns false when relay URL is explicitly opted out with none", () => {

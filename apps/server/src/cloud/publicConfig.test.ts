@@ -39,9 +39,15 @@ it.effect("rejects malformed or insecure hosted app URLs", () =>
   }),
 );
 
-it.effect("defaults relay URL to DEFAULT_OPENCONNECT_RELAY_URL and honors MNCODE_RELAY_URL", () =>
+it.effect("requires relay URL when unconfigured by default and honors MNCODE_RELAY_URL", () =>
   Effect.gen(function* () {
-    assert.equal(yield* makeRelayUrlConfig().pipe(provideEnv({})), DEFAULT_OPENCONNECT_RELAY_URL);
+    assert.equal(DEFAULT_OPENCONNECT_RELAY_URL, "");
+    const unset = yield* makeRelayUrlConfig().pipe(provideEnv({}), Effect.result);
+    assert.isTrue(Result.isFailure(unset));
+    assert.equal(
+      yield* makeRelayUrlConfig("https://fallback.example.test/").pipe(provideEnv({})),
+      "https://fallback.example.test",
+    );
     assert.equal(
       yield* makeRelayUrlConfig().pipe(
         provideEnv({
@@ -85,10 +91,15 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
   );
 });
 
-it("enables cloud config by default and supports overrides or explicit opt-out", () => {
-  assert.isTrue(resolveHasCloudPublicConfig({}));
-  assert.isFalse(resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "none" }));
-  assert.isFalse(resolveHasCloudPublicConfig({ MNCODE_RELAY_URL: "disabled" }));
+it("disables cloud config when unconfigured and supports overrides or explicit opt-out", () => {
+  assert.isFalse(resolveHasCloudPublicConfig({}));
+  assert.isTrue(resolveHasCloudPublicConfig({}, "https://relay.example.test"));
+  assert.isFalse(
+    resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "none" }, "https://relay.example.test"),
+  );
+  assert.isFalse(
+    resolveHasCloudPublicConfig({ MNCODE_RELAY_URL: "disabled" }, "https://relay.example.test"),
+  );
   assert.isTrue(
     resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "https://relay.example.test" }, ""),
   );

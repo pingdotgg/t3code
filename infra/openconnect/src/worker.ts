@@ -35,7 +35,7 @@ const ENDPOINT_KEY_REGEX = /^[0-9a-f]{16}$/u;
 const MAX_WEBHOOK_BODY_BYTES = 1_048_576;
 const INTERNAL_HEADER = "x-openconnect-internal";
 const DEFAULT_RELEASE_VERSION = "0.1.13-pr.16076.44";
-const DEFAULT_APPLE_APP_IDS = ["Q96FUTC5G8.dev.mvneves.mncode"];
+const DEFAULT_APPLE_APP_IDS: ReadonlyArray<string> = [];
 const DPOP_EXCHANGE_SCOPES = new Set([
   "environment:connect",
   "environment:status",

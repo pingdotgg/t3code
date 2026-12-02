@@ -28,10 +28,11 @@ describe("normalizeSecureRelayUrl", () => {
 });
 
 describe("resolveConfiguredRelayUrl", () => {
-  it("defaults to DEFAULT_OPENCONNECT_RELAY_URL when unset or blank", () => {
-    expect(resolveConfiguredRelayUrl(undefined)).toBe(DEFAULT_OPENCONNECT_RELAY_URL);
-    expect(resolveConfiguredRelayUrl("")).toBe(DEFAULT_OPENCONNECT_RELAY_URL);
-    expect(resolveConfiguredRelayUrl("   ")).toBe(DEFAULT_OPENCONNECT_RELAY_URL);
+  it("returns null when unset or blank and DEFAULT_OPENCONNECT_RELAY_URL is empty", () => {
+    expect(DEFAULT_OPENCONNECT_RELAY_URL).toBe("");
+    expect(resolveConfiguredRelayUrl(undefined)).toBeNull();
+    expect(resolveConfiguredRelayUrl("")).toBeNull();
+    expect(resolveConfiguredRelayUrl("   ")).toBeNull();
   });
 
   it.each(["none", "NONE", " disabled ", "Off"])("opts out with %j", (value) => {

@@ -1,2 +1,4 @@
 .wrangler/
 .dev.vars
+wrangler.local.jsonc
+cloudflare.config.ts

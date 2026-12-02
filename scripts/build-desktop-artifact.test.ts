@@ -617,7 +617,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.nestedPropertyVal(
         yield* createBuildConfig("linux", "AppImage", "0.0.37", false, false, undefined, undefined),
         "linux.maintainer",
-        "mncode <dev@mvneves.dev>",
+        "mncode <maintainers@example.com>",
       );
     }).pipe(
       Effect.provide(

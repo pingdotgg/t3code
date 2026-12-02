@@ -1,4 +1,4 @@
-export const DEFAULT_OPENCONNECT_RELAY_URL = "https://relay.mvneves.dev";
+export const DEFAULT_OPENCONNECT_RELAY_URL = "";
 
 const DISABLED_RELAY_URL_VALUES = new Set(["none", "disabled", "off"]);
 

@@ -36,7 +36,7 @@ describe("resolveCloudPublicConfig", () => {
     });
   });
 
-  it("defaults to the hosted OpenConnect relay when unconfigured and allows opting out with none or null", () => {
+  it("returns null when unconfigured and allows opting out with none or null", () => {
     mockConstants.expoConfig.extra = {
       relay: { url: "https://relay.example.test" },
     };
@@ -44,8 +44,8 @@ describe("resolveCloudPublicConfig", () => {
     expect(hasCloudPublicConfig()).toBe(true);
 
     mockConstants.expoConfig.extra = {};
-    expect(resolveCloudPublicConfig().relay.url).toBe("https://relay.mvneves.dev");
-    expect(hasCloudPublicConfig()).toBe(true);
+    expect(resolveCloudPublicConfig().relay.url).toBeNull();
+    expect(hasCloudPublicConfig()).toBe(false);
 
     mockConstants.expoConfig.extra = {
       relay: { url: "none" },

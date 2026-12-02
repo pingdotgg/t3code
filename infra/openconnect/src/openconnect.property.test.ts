@@ -1169,19 +1169,31 @@ describe("OpenConnect Security & Property Invariants (OC-01..05, AASA)", () => {
     expect(defaultAasa.status).toBe(200);
     expect(defaultAasa.headers.get("cache-control")).toBe("public, max-age=300");
     expect(await defaultAasa.json()).toEqual({
-      webcredentials: { apps: ["Q96FUTC5G8.dev.mvneves.mncode"] },
+      webcredentials: { apps: [] },
+    });
+
+    const singleOverrideAasa = await handler(
+      new Request("https://relay.example.com/.well-known/apple-app-site-association"),
+      {
+        ...env,
+        OPENCONNECT_APPLE_APP_IDS: "TEAMID1234.com.example.mncode",
+      },
+    );
+    expect(singleOverrideAasa.status).toBe(200);
+    expect(await singleOverrideAasa.json()).toEqual({
+      webcredentials: { apps: ["TEAMID1234.com.example.mncode"] },
     });
 
     const overrideAasa = await handler(
       new Request("https://relay.example.com/.well-known/apple-app-site-association"),
       {
         ...env,
-        OPENCONNECT_APPLE_APP_IDS: "TEAM1.dev.mvneves.mncode, TEAM2.dev.mvneves.beta",
+        OPENCONNECT_APPLE_APP_IDS: "TEAMID1234.com.example.mncode, TEAMID5678.com.example.beta",
       },
     );
     expect(overrideAasa.status).toBe(200);
     expect(await overrideAasa.json()).toEqual({
-      webcredentials: { apps: ["TEAM1.dev.mvneves.mncode", "TEAM2.dev.mvneves.beta"] },
+      webcredentials: { apps: ["TEAMID1234.com.example.mncode", "TEAMID5678.com.example.beta"] },
     });
 
     const userId = "usr_aasa";

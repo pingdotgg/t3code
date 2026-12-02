@@ -1,7 +1,9 @@
+// Template Wrangler configuration for OpenConnect.
+// Copy to gitignored `wrangler.local.jsonc` for personal Cloudflare deployments
+// (`wrangler deploy -c wrangler.local.jsonc --env=""`).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "openconnect-relay",
-  "account_id": "534f5829e05a9a48adc018820257451c",
   "main": "src/worker.ts",
   "compatibility_date": "2026-05-22",
   "compatibility_flags": ["nodejs_compat"],
@@ -17,27 +19,27 @@
     },
   },
   "vars": {
-    "OPENCONNECT_RELAY_ORIGIN": "https://relay.mvneves.dev",
-    "OPENCONNECT_ENV_DOMAIN": "mvneves.app",
-    "OPENCONNECT_APP_ORIGINS": "https://mvneves.dev,https://relay.mvneves.dev,http://localhost:3773,http://127.0.0.1:3773,http://localhost:5733,http://127.0.0.1:5733",
-    "OPENCONNECT_RP_ID": "mvneves.dev",
+    "OPENCONNECT_RELAY_ORIGIN": "https://relay.example.com",
+    "OPENCONNECT_ENV_DOMAIN": "env.example.com",
+    "OPENCONNECT_APP_ORIGINS": "https://example.com,https://relay.example.com,http://localhost:3773,http://127.0.0.1:3773,http://localhost:5733,http://127.0.0.1:5733",
+    "OPENCONNECT_RP_ID": "example.com",
     "OPENCONNECT_RP_NAME": "mncode OpenConnect",
     "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
     "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
     "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.44",
   },
   // Two-origin routing:
-  // 1. Control & identity plane on relay.mvneves.dev
-  // 2. Per-environment wildcard subdomain origin on *.mvneves.app (1st-level wildcard = $0 Free Universal SSL)
+  // 1. Control & identity plane on relay.example.com
+  // 2. Per-environment wildcard subdomain origin on *.env.example.com (1st-level wildcard = $0 Free Universal SSL)
   "routes": [
-    { "pattern": "relay.mvneves.dev/*", "zone_name": "mvneves.dev" },
-    { "pattern": "*.mvneves.app/*", "zone_name": "mvneves.app" },
+    { "pattern": "relay.example.com/*", "zone_name": "example.com" },
+    { "pattern": "*.env.example.com/*", "zone_name": "env.example.com" },
   ],
   "d1_databases": [
     {
       "binding": "INDEX_DB",
       "database_name": "openconnect-index",
-      "database_id": "45508b52-89d1-47a1-b914-17c9a29c3a45",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
       "migrations_dir": "migrations/d1",
     },
   ],
@@ -73,10 +75,10 @@
         "crons": [],
       },
       "vars": {
-        "OPENCONNECT_RELAY_ORIGIN": "https://openconnect-relay-staging.mvneves.workers.dev",
-        "OPENCONNECT_ENV_DOMAIN": "staging.mvneves.app",
-        "OPENCONNECT_APP_ORIGINS": "https://openconnect-relay-staging.mvneves.workers.dev,http://localhost:5733,http://127.0.0.1:5733",
-        "OPENCONNECT_RP_ID": "openconnect-relay-staging.mvneves.workers.dev",
+        "OPENCONNECT_RELAY_ORIGIN": "https://openconnect-relay-staging.example.workers.dev",
+        "OPENCONNECT_ENV_DOMAIN": "staging-env.example.com",
+        "OPENCONNECT_APP_ORIGINS": "https://openconnect-relay-staging.example.workers.dev,http://localhost:5733,http://127.0.0.1:5733",
+        "OPENCONNECT_RP_ID": "openconnect-relay-staging.example.workers.dev",
         "OPENCONNECT_RP_NAME": "mncode OpenConnect (Staging)",
         "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
         "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
@@ -86,7 +88,7 @@
         {
           "binding": "INDEX_DB",
           "database_name": "openconnect-index-staging",
-          "database_id": "64710b12-2059-4aaa-8ec0-4bc60e4e614c",
+          "database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
           "migrations_dir": "migrations/d1",
         },
       ],
