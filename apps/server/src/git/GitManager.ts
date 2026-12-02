@@ -4151,11 +4151,15 @@ export const make = Effect.gen(function* () {
         // following it would move the checkout onto main and call that the pull request.
         const refreshed = yield* changeRequestHeadRef(worktreePath, pullRequest.number).pipe(
           Effect.flatMap((ref) => gitCore.fetchRefCommit({ cwd: worktreePath, ref })),
-          // A host that publishes no head ref leaves the remote-tracking branch,
-          // taken only where it is the head branch's own rather than whatever the checkout
-          // happened to be cut from.
+          // A host that publishes no head ref leaves the recorded head, since the source branch
+          // can move on after a merge. Without one, the remote-tracking branch is taken only
+          // where it is the head branch's own rather than whatever the checkout was cut from.
           Effect.catch(() =>
             Effect.gen(function* () {
+              const recordedHead = pullRequestSummary.headSha;
+              if (recordedHead !== undefined && isCommitSha(recordedHead)) {
+                return yield* gitCore.resolveCommit({ cwd: worktreePath, revision: recordedHead });
+              }
               const details = yield* gitCore.statusDetails(worktreePath);
               if (
                 details.upstreamRef === null ||
