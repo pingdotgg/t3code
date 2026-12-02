@@ -3279,6 +3279,20 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
+// Only compaction can be omitted without dropping a retained user prompt.
+const claudeCursorBeforeCompaction = (
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  compactionTurn: OrchestrationV2ProviderTurn,
+  message: ProviderAdapter.ProviderAdapterV2ForkThreadInput["message"],
+): string | null => {
+  if (message === undefined || !isCompactionCommandMessage(message)) return null;
+  const earlierTurn = turns
+    .filter((turn) => turn.ordinal < compactionTurn.ordinal)
+    .toSorted((left, right) => left.ordinal - right.ordinal)
+    .at(-1);
+  return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
+};
+
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
@@ -3310,6 +3324,15 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpT
     if (sourceTurns.length === boundaryIndex + 1) {
       // Rollback pins the head but leaves the rolled-back turns in Claude's transcript.
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
+    }
+
+    const compactionCursor = claudeCursorBeforeCompaction(
+      sourceTurns,
+      sourceTurns[boundaryIndex]!,
+      input.message,
+    );
+    if (compactionCursor !== null) {
+      return compactionCursor;
     }
 
     return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
@@ -3348,16 +3371,13 @@ const resolveClaudeRollbackResumeSessionAt = Effect.fn(
         return null;
       }
 
-      // Only compaction can be omitted without dropping a retained user prompt.
-      if (target.message !== undefined && isCompactionCommandMessage(target.message)) {
-        const earlierTurn = input.providerThreadTurns
-          .filter((turn) => turn.ordinal < target.providerTurn.ordinal)
-          .toSorted((left, right) => left.ordinal - right.ordinal)
-          .at(-1);
-        const earlierCursor = earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
-        if (earlierCursor != null) {
-          return earlierCursor;
-        }
+      const compactionCursor = claudeCursorBeforeCompaction(
+        input.providerThreadTurns,
+        target.providerTurn,
+        target.message,
+      );
+      if (compactionCursor !== null) {
+        return compactionCursor;
       }
 
       return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({

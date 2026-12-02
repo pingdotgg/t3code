@@ -19,7 +19,7 @@ import {
   type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
@@ -240,31 +240,99 @@ function stackBadgeLabel(
   switch (state) {
     case "open":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, open`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, open`,
+          },
+        )}`,
       );
     case "draft":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, draft`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, draft`,
+          },
+        )}`,
       );
     case "closed":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, closed`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, closed`,
+          },
+        )}`,
       );
     case "merged":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, merged`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, merged`,
+          },
+        )}`,
       );
   }
 }
@@ -278,31 +346,43 @@ function moreLinkedBadgeLabel(
   switch (state) {
     case "open":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall open} other {{tooltip}, and {others} more linked; overall open}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall open`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall open`,
+          },
+        )}`,
       );
     case "draft":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall draft} other {{tooltip}, and {others} more linked; overall draft}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall draft`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall draft`,
+          },
+        )}`,
       );
     case "closed":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall closed} other {{tooltip}, and {others} more linked; overall closed}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall closed`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall closed`,
+          },
+        )}`,
       );
     case "merged":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall merged} other {{tooltip}, and {others} more linked; overall merged}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall merged`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall merged`,
+          },
+        )}`,
       );
   }
 }
@@ -317,49 +397,37 @@ function prStatusLabels(
     case "open":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} open", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} open`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Open", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Open`,
         ),
       };
     case "draft":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} draft", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} draft`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Draft", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Draft`,
         ),
       };
     case "closed":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} closed", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} closed`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Closed", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Closed`,
         ),
       };
     case "merged":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} merged", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} merged`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Merged", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Merged`,
         ),
       };
   }
@@ -399,10 +467,14 @@ function resolveThreadPullRequestBadgePresentation(
   const tooltip =
     status?.tooltip ??
     resolve(
-      msg("{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending", {
-        term: changeRequestTermKind(terminology),
-        number,
-      }),
+      msg`${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "MR",
+          cr: "change request",
+          other: "PR",
+        },
+      )} #${{ number }}, status pending`,
     );
   if (badge?.kind === "pull-request" && badge.others > 0) {
     const aggregate = PULL_REQUEST_STATE_PRESENTATION[badge.state];
@@ -769,7 +841,7 @@ export function prStatusIndicator(
     label,
     colorClass: state.toneClassName,
     Icon: state.Icon,
-    tooltip: resolve(msg("{tooltipLead}: {title}", { tooltipLead, title: pr.title })),
+    tooltip: resolve(msg`${{ tooltipLead }}: ${{ title: pr.title }}`),
     tooltipLead,
     tooltipTitle: pr.title,
     url: pr.url,
@@ -877,10 +949,13 @@ export function ThreadTerminalStatusButton({
   const terminalId = terminalIds[0];
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds, messages);
-  const label = gt(
-    "{count, plural, one {{count} terminal process running. Open terminal} other {{count} terminal processes running. Open terminal}}",
+  const label = gt`${plural(
     { count: terminalIds.length },
-  );
+    {
+      one: part`${{ count: terminalIds.length }} terminal process running. Open terminal`,
+      other: part`${{ count: terminalIds.length }} terminal processes running. Open terminal`,
+    },
+  )}`;
   return (
     <SharedTooltipTrigger
       render={
@@ -925,8 +1000,8 @@ export function ThreadWorktreeIndicator({
 
   const displayPath = formatWorktreePathForDisplay(worktreePath);
   const tooltip = thread.branch
-    ? gt("Worktree: {path} ({branch})", { path: displayPath, branch: thread.branch })
-    : gt("Worktree: {path}", { path: displayPath });
+    ? gt`Worktree: ${{ path: displayPath }} (${{ branch: thread.branch }})`
+    : gt`Worktree: ${{ path: displayPath }}`;
 
   return (
     <SharedTooltipTrigger
@@ -1089,13 +1164,14 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       {pendingLink ? (
         <PullRequestGlyph.pullRequest
           className="size-3 text-muted-foreground"
-          aria-label={gt(
-            "{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending",
+          aria-label={gt`${select(
+            { term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)) },
             {
-              term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)),
-              number: pendingLink.number,
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
             },
-          )}
+          )} #${{ number: pendingLink.number }}, status pending`}
         />
       ) : null}
       {threadStatus ? <ThreadStatusLabel status={threadStatus} /> : null}
@@ -1115,7 +1191,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
   const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? gt("Remote", { $context: "machine location" }))
+    ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
     : null;
   const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
@@ -1147,7 +1223,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         <SharedTooltipTrigger
           render={
             <span
-              aria-label={threadEnvironmentLabel ?? gt("Remote", { $context: "machine location" })}
+              aria-label={threadEnvironmentLabel ?? gt({ context: "machine location" })`Remote`}
               className="inline-flex items-center justify-center"
             />
           }

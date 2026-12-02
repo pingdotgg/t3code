@@ -56,14 +56,14 @@ export interface PreviewThread {
 const TITLES = [
   msg("Add dynamic workflows to mobile"),
   msg("Quick question about the sidebar"),
-  msg("Fix the flaky deploy check", { $context: "sample thread title" }),
-  msg("Rename the settings sections", { $context: "sample thread title" }),
-  msg("Speed up the build cache", { $context: "sample thread title" }),
-  msg("Review the onboarding copy", { $context: "sample thread title" }),
-  msg("Upgrade the editor to the new API", { $context: "sample thread title" }),
-  msg("Find out why the sidebar jumps when the window is resized in split view", {
-    $context: "sample thread title, deliberately long",
-  }),
+  msg({ context: "sample thread title" })`Fix the flaky deploy check`,
+  msg({ context: "sample thread title" })`Rename the settings sections`,
+  msg({ context: "sample thread title" })`Speed up the build cache`,
+  msg({ context: "sample thread title" })`Review the onboarding copy`,
+  msg({ context: "sample thread title" })`Upgrade the editor to the new API`,
+  msg({
+    context: "sample thread title, deliberately long",
+  })`Find out why the sidebar jumps when the window is resized in split view`,
 ] as const;
 
 const BRANCHES = [
