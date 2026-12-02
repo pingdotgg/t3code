@@ -5240,12 +5240,15 @@ export function claudeMcpElicitationAcceptance(
   return { action: "accept", content };
 }
 
+type ClaudeUserInputResponse = Required<Pick<AskUserQuestionInput, "answers">> &
+  Pick<AskUserQuestionInput, "annotations">;
+
 const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(function* (
-  answers: Deferred.Deferred<ProviderUserInputAnswers>,
+  answers: Deferred.Deferred<ClaudeUserInputResponse>,
   signal: AbortSignal,
 ) {
-  const cancellation = Effect.callback<ProviderUserInputAnswers>((resume) => {
-    const abort = () => resume(Effect.succeed({}));
+  const cancellation = Effect.callback<ClaudeUserInputResponse>((resume) => {
+    const abort = () => resume(Effect.succeed({ answers: {} }));
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
     return Effect.sync(() => signal.removeEventListener("abort", abort));
@@ -6087,7 +6090,7 @@ type PendingClaudeRuntimeRequest =
     }
   | {
       readonly type: "user_input";
-      readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
+      readonly answers: Deferred.Deferred<ClaudeUserInputResponse>;
     };
 
 export function claudeUserInputQuestions(
@@ -13719,7 +13722,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (toolName === "AskUserQuestion") {
-            const questions = claudeUserInputQuestions(nativeToolInput);
+            const questions = claudeUserInputQuestions(nativeToolInput).map((question) =>
+              options?.startToolCall !== false && question.options.length > 0
+                ? { ...question, supportsNote: true }
+                : question,
+            );
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -13731,7 +13738,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               requestKind: "user_input",
               questions,
             });
-            const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+            const answers = yield* Deferred.make<ClaudeUserInputResponse>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -13782,7 +13789,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   behavior: "allow",
                   updatedInput: {
                     questions: toolInput.questions,
-                    answers: claudeSdkUserInputAnswers(resolvedAnswers),
+                    ...resolvedAnswers,
                   },
                   toolUseID: callbackOptions.toolUseID,
                 } satisfies PermissionResult);
@@ -16269,7 +16276,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 });
               }
               if (pending.type === "user_input") {
-                yield* Deferred.succeed(pending.answers, requestInput.answers ?? {});
+                const notes = Object.entries(requestInput.notesByQuestionId ?? {});
+                yield* Deferred.succeed(pending.answers, {
+                  answers: claudeSdkUserInputAnswers(requestInput.answers ?? {}),
+                  ...(notes.length > 0
+                    ? {
+                        annotations: Object.fromEntries(
+                          notes.map(([question, note]) => [question, { notes: note }]),
+                        ),
+                      }
+                    : {}),
+                });
                 return;
               }
               if (requestInput.decision === undefined) {

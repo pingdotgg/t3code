@@ -5406,6 +5406,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
                 description: nonEmptyText(option.description, option.label),
               })) ?? [],
+            ...((question.options?.length ?? 0) > 0 ? { supportsNote: true } : {}),
           }));
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CODEX_PROVIDER,
@@ -9699,7 +9700,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ),
                   });
                 }
-                yield* Deferred.succeed(pending.answers, requestInput.answers);
+                const notes = requestInput.notesByQuestionId;
+                const answers = requestInput.answers;
+                const withNotes = notes
+                  ? Object.fromEntries(
+                      Object.entries(answers).map(([id, answer]) => [
+                        id,
+                        Object.hasOwn(notes, id)
+                          ? [...answerValueToStrings(answer), `user_note: ${notes[id]}`]
+                          : answer,
+                      ]),
+                    )
+                  : answers;
+                yield* Deferred.succeed(pending.answers, withNotes);
                 return;
               }
               if (requestInput.decision === undefined) {
