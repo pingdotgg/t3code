@@ -2,12 +2,14 @@ import {
   type ChatAttachment,
   CommandId,
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -102,11 +104,80 @@ export function goalCommandStopsActiveRun(
   }
 }
 
+export function isAutomaticWakeMessage(
+  message:
+    | Pick<
+        OrchestrationV2ConversationMessage,
+        "notification" | "delegatedCompletion" | "scheduledTaskId"
+      >
+    | undefined,
+): boolean {
+  return (
+    message !== undefined &&
+    (message.notification !== undefined ||
+      message.delegatedCompletion !== undefined ||
+      message.scheduledTaskId !== undefined)
+  );
+}
+
+function isPendingHumanRuntimeRequest(
+  request: Pick<
+    OrchestrationV2ThreadProjection["runtimeRequests"][number],
+    "kind" | "status" | "responseCapability"
+  >,
+): boolean {
+  return (
+    request.status === "pending" &&
+    request.kind !== "dynamic_tool_call" &&
+    request.kind !== "auth_refresh" &&
+    request.responseCapability.type !== "message"
+  );
+}
+
+/** Whether `runId` is blocked waiting on a human approval, question, or secret request. */
+export function hasPendingHumanRuntimeRequest(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "nodes" | "providerTurns" | "runtimeRequests" | "turnItems"
+  >,
+  runId: RunId,
+): boolean {
+  const target = projection.runs.find((run) => run.id === runId);
+  const nodes = projection.nodes ?? [];
+  const providerTurns = projection.providerTurns ?? [];
+  const hasRuntimeRequest = (projection.runtimeRequests ?? []).some((request) => {
+    if (!isPendingHumanRuntimeRequest(request)) return false;
+    const node = nodes.find((candidate) => candidate.id === request.nodeId);
+    if (node !== undefined && node.runId !== null && node.runId !== runId) {
+      const onTargetAttempt =
+        request.providerTurnId !== null &&
+        target?.activeAttemptId != null &&
+        providerTurns.some(
+          (turn) =>
+            turn.id === request.providerTurnId && turn.runAttemptId === target.activeAttemptId,
+        );
+      if (!onTargetAttempt) return false;
+    }
+    return true;
+  });
+  if (hasRuntimeRequest) return true;
+  return (projection.turnItems ?? []).some(
+    (item) =>
+      item.type === "secret_request" && item.runId === runId && item.secretStatus === "pending",
+  );
+}
+
 export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+    | "dispatchMode"
+    | "deliveryIntent"
+    | "text"
+    | "attachments"
+    | "notification"
+    | "delegatedCompletion"
+    | "scheduledTaskId"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
@@ -114,10 +185,17 @@ export function resolveMessageDispatch(
     message.dispatchMode,
     message.deliveryIntent,
   );
+  if (mode.type !== "steer_active") return mode;
   // A provider runs a steered command in place of the turn's task, so commands wait.
-  return mode.type === "steer_active" && isSlashCommand(message)
-    ? { type: "queue_after_active" }
-    : mode;
+  if (isSlashCommand(message)) return { type: "queue_after_active" };
+  // Steering a turn waiting on human input can cancel the open prompt (e.g. Antigravity ask_question).
+  if (
+    isAutomaticWakeMessage(message) &&
+    hasPendingHumanRuntimeRequest(projection, mode.targetRunId)
+  ) {
+    return { type: "queue_after_active" };
+  }
+  return mode;
 }
 
 /** How a message joins active work when it is free to steer. */

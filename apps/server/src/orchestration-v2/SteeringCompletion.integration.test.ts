@@ -16,6 +16,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
+  ScheduledTaskId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
   TurnItemId,
@@ -3699,5 +3700,311 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
         ),
       ),
     );
+  }),
+);
+
+// regression: #26841 an automatic wake steered into pending human input cancels the open prompt
+it.effect.each([
+  { requestKind: "user_input", wakeKind: "delegated_completion" },
+  { requestKind: "secret_request", wakeKind: "delegated_completion" },
+  { requestKind: "user_input", wakeKind: "scheduled_wake" },
+  { requestKind: "secret_request", wakeKind: "scheduled_wake" },
+] as const)(
+  "queues $wakeKind while $requestKind is pending and starts it after the turn completes",
+  ({ requestKind, wakeKind }) =>
+    Effect.gen(function* () {
+      const name = `queue-wake-${requestKind}-${wakeKind}`;
+      const { events, started, steered, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness(name);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const session = initial.providerSessions[0]!;
+        const firstTurn = initial.providerTurns[0]!;
+        const now = yield* DateTime.now;
+
+        const requestId = RuntimeRequestId.make(`request:${name}`);
+        const secretItemId = TurnItemId.make(`secret:${name}`);
+        if (requestKind === "secret_request") {
+          yield* orchestrator.dispatch({
+            type: "secret_request.record",
+            commandId: CommandId.make(`secret-open:${name}`),
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            turnItemId: secretItemId,
+            label: "API key",
+            reason: "Needed to run the check",
+            secretStatus: "pending",
+          });
+        } else {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`event:request:${name}`),
+                type: "runtime-request.updated",
+                threadId,
+                runId: first.runId,
+                nodeId: first.rootNodeId,
+                occurredAt: now,
+                payload: {
+                  id: requestId,
+                  nodeId: first.rootNodeId,
+                  providerTurnId: firstTurn.id,
+                  nativeRequestRef: null,
+                  kind: requestKind,
+                  status: "pending",
+                  responseCapability: { type: "live", providerSessionId: session.id },
+                  createdAt: now,
+                  resolvedAt: null,
+                },
+              },
+            ],
+          });
+        }
+
+        const wakeMessageId = MessageId.make(`message:wake:${name}`);
+        const taskId = NodeId.make(`task:${name}`);
+        if (wakeKind === "delegated_completion") {
+          const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.id === first.runId,
+          )!;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`event:cohort:${name}`),
+                type: "run.updated",
+                threadId,
+                runId: first.runId,
+                occurredAt: now,
+                payload: {
+                  ...parentRun,
+                  delegatedCompletion: {
+                    disposition: "open",
+                    nextGeneration: 2,
+                    delivery: { generation: 1, messageId: wakeMessageId, taskIds: [taskId] },
+                  },
+                },
+              },
+              {
+                id: EventId.make(`event:subagent:${name}`),
+                type: "subagent.updated",
+                threadId,
+                runId: first.runId,
+                nodeId: taskId,
+                occurredAt: now,
+                payload: {
+                  id: taskId,
+                  threadId,
+                  runId: first.runId,
+                  parentNodeId: first.rootNodeId,
+                  origin: "app_owned",
+                  createdBy: "agent",
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerThreadId: null,
+                  childThreadId: null,
+                  nativeTaskRef: null,
+                  prompt: "Child task",
+                  title: "Child task",
+                  model: null,
+                  completionWake: "always",
+                  completionDelivery: { state: "claimed", observedByRunId: null },
+                  status: "completed",
+                  result: "child finished",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        }
+
+        const wakeText = `wake payload for ${wakeKind}`;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`wake:${name}`),
+          threadId,
+          messageId: wakeMessageId,
+          text: wakeText,
+          attachments: [],
+          dispatchMode:
+            wakeKind === "scheduled_wake"
+              ? { type: "start_immediately" }
+              : { type: "queue_after_active" },
+          ...(wakeKind === "scheduled_wake"
+            ? {
+                deliveryIntent: "auto" as const,
+                scheduledTaskId: ScheduledTaskId.make(`scheduled:${name}`),
+              }
+            : {}),
+          ...(wakeKind === "delegated_completion"
+            ? {
+                delegatedCompletion: {
+                  parentRunId: first.runId,
+                  generation: 1,
+                  taskIds: [taskId],
+                },
+              }
+            : {}),
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* worker.drain();
+
+        const whileWaiting = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(steered, []);
+        assert.lengthOf(started, 1);
+        const queuedRun = whileWaiting.runs.find((run) => run.userMessageId === wakeMessageId);
+        assert.equal(queuedRun?.status, "queued");
+        if (requestKind === "secret_request") {
+          const secret = whileWaiting.turnItems.find((item) => item.id === secretItemId);
+          assert.equal(secret?.type === "secret_request" ? secret.secretStatus : null, "pending");
+        } else {
+          const pending = whileWaiting.runtimeRequests.find((req) => req.id === requestId);
+          assert.equal(pending?.status, "pending");
+        }
+
+        // Answer the human request, then complete the active turn.
+        if (requestKind === "secret_request") {
+          yield* orchestrator.dispatch({
+            type: "secret_request.record",
+            commandId: CommandId.make(`secret-save:${name}`),
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            turnItemId: secretItemId,
+            label: "API key",
+            reason: "Needed to run the check",
+            secretStatus: "saved",
+          });
+        } else {
+          yield* orchestrator.dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make(`respond:${name}`),
+            threadId,
+            requestId,
+            answers: { q1: "yes" },
+          });
+        }
+        yield* worker.drain();
+
+        const completedAt = yield* DateTime.now;
+        const secondTurnRunning = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider-turn.updated" &&
+              event.payload.status === "running" &&
+              event.payload.runAttemptId !== first.attemptId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const firstSettled = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === first.runId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...firstTurn, status: "completed", completedAt },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: first.providerThread.id,
+          providerTurnId: firstTurn.id,
+          runOrdinal: first.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(firstSettled);
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        yield* Fiber.join(secondTurnRunning);
+
+        assert.deepEqual(steered, []);
+        assert.lengthOf(started, 2);
+        assert.equal(started[1]?.message.messageId, wakeMessageId);
+        if (wakeKind === "delegated_completion") {
+          assert.include(started[1]?.message.text ?? "", String(taskId));
+        } else {
+          assert.include(started[1]?.message.text ?? "", wakeText);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect("still steers an explicit user message while user_input is pending", () =>
+  Effect.gen(function* () {
+    const name = "user-steer-pending";
+    const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(name);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const session = initial.providerSessions[0]!;
+      const firstTurn = initial.providerTurns[0]!;
+      const now = yield* DateTime.now;
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`event:request:${name}`),
+            type: "runtime-request.updated",
+            threadId,
+            runId: first.runId,
+            nodeId: first.rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make(`request:${name}`),
+              nodeId: first.rootNodeId,
+              providerTurnId: firstTurn.id,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "live", providerSessionId: session.id },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`user-steer:${name}`),
+        threadId,
+        messageId: MessageId.make(`message:user-steer:${name}`),
+        text: "never mind, do B instead",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(steered, ["never mind, do B instead"]);
+      assert.lengthOf(started, 1);
+    }).pipe(Effect.provide(layer));
   }),
 );

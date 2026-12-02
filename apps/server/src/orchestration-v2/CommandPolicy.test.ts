@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
+  NodeId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
@@ -9,7 +10,10 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -259,6 +263,278 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
       "restart",
     ),
     { type: "restart_active", targetRunId: activeRunId },
+  );
+});
+
+// regression: #26841 an automatic wake steered into a run awaiting a human cancels its prompt
+it.each([
+  [
+    "user_input",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:question"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+  [
+    "command approval",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:approval"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+  [
+    "secret_request",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      turnItems: [
+        {
+          id: TurnItemId.make("item:secret"),
+          runId: activeRunId,
+          type: "secret_request",
+          status: "waiting",
+          secretStatus: "pending",
+        },
+      ],
+    }),
+  ],
+] as const)(
+  "queues automatic wakes but allows explicit user messages while %s is pending",
+  (_, withPendingRequest) => {
+    const projection = withPendingRequest(
+      dispatchProjection(baseCapabilities),
+    ) as unknown as OrchestrationV2ThreadProjection;
+    const automaticWakes = [
+      {
+        delegatedCompletion: {
+          parentRunId: activeRunId,
+          generation: 1,
+          taskIds: [NodeId.make("task:child")],
+        },
+      },
+      {
+        notification: {
+          source: { kind: "monitor" as const },
+          outcome: "updated" as const,
+          summary: "PR updated",
+        },
+      },
+      {
+        scheduledTaskId: ScheduledTaskId.make("scheduled:wake"),
+      },
+    ];
+    for (const wake of automaticWakes) {
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatch(projection, {
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          text: "wake",
+          attachments: [],
+          ...wake,
+        }),
+        { type: "queue_after_active" },
+      );
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatch(projection, {
+          dispatchMode: { type: "steer_active", targetRunId: activeRunId },
+          text: "wake",
+          attachments: [],
+          ...wake,
+        }),
+        { type: "queue_after_active" },
+      );
+    }
+    for (const deliveryIntent of ["auto", "steer"] as const) {
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatch(projection, {
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent,
+          text: "explicit user follow-up",
+          attachments: [],
+        }),
+        { type: "steer_active", targetRunId: activeRunId },
+      );
+    }
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatch(projection, {
+        dispatchMode: { type: "steer_active", targetRunId: activeRunId },
+        text: "explicit user steer",
+        attachments: [],
+      }),
+      { type: "steer_active", targetRunId: activeRunId },
+    );
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatch(projection, {
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "restart",
+        text: "explicit user restart",
+        attachments: [],
+      }),
+      { type: "restart_active", targetRunId: activeRunId },
+    );
+  },
+);
+
+it.each([
+  [
+    "dynamic_tool_call",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:tool"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "dynamic_tool_call",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+  [
+    "auth_refresh",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:auth"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "auth_refresh",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+  [
+    "async message user_input",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:async-question"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+        },
+      ],
+    }),
+  ],
+  [
+    "resolved user_input",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:resolved"),
+          nodeId: NodeId.make("node:active"),
+          providerTurnId: null,
+          kind: "user_input",
+          status: "resolved",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+  [
+    "saved secret_request",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      turnItems: [
+        {
+          id: TurnItemId.make("item:secret-saved"),
+          runId: activeRunId,
+          type: "secret_request",
+          status: "completed",
+          secretStatus: "saved",
+        },
+      ],
+    }),
+  ],
+  [
+    "other run secret_request",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      turnItems: [
+        {
+          id: TurnItemId.make("item:secret-other"),
+          runId: RunId.make("other-run"),
+          type: "secret_request",
+          status: "waiting",
+          secretStatus: "pending",
+        },
+      ],
+    }),
+  ],
+  [
+    "other run runtimeRequest",
+    (base: OrchestrationV2ThreadProjection) => ({
+      ...base,
+      nodes: [{ id: NodeId.make("node:other"), runId: RunId.make("other-run") }],
+      runtimeRequests: [
+        {
+          id: RuntimeRequestId.make("req:other"),
+          nodeId: NodeId.make("node:other"),
+          providerTurnId: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("command-policy-provider-session"),
+          },
+        },
+      ],
+    }),
+  ],
+] as const)("still steers automatic wakes when only %s is present", (_, withNonBlockingRequest) => {
+  const projection = withNonBlockingRequest(
+    dispatchProjection(baseCapabilities),
+  ) as unknown as OrchestrationV2ThreadProjection;
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatch(projection, {
+      dispatchMode: { type: "start_immediately" },
+      deliveryIntent: "auto",
+      text: "wake",
+      attachments: [],
+      scheduledTaskId: ScheduledTaskId.make("scheduled:wake"),
+    }),
+    { type: "steer_active", targetRunId: activeRunId },
   );
 });
 
