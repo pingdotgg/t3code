@@ -158,16 +158,18 @@ async function odfHtml(
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
 ): Promise<string> {
+  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideNumber ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text")
+  if (node.name === "#text" || slideNumber)
     return pipe(
-      text(node),
+      slideNumber ? String(odfSlide) : text(node),
       escape,
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
@@ -177,8 +179,6 @@ async function odfHtml(
       `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
     );
   if (node.name === "text:line-break") return boundedMarkup("<br>");
-  if (node.name === "text:page-number" && odfSlide && text(node) === "<number>")
-    return boundedMarkup(String(odfSlide));
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
     const fieldHidden = odfFieldHidden(node);
