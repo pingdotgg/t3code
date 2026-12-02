@@ -2810,7 +2810,7 @@ it.effect(
         expect(yield* Queue.take(starts)).toMatchObject({
           maxWidth: 1280,
           maxHeight: 800,
-          quality: 58,
+          quality: 50,
         });
 
         // Trigger mayHaveDropped (framesInFlight >= 2) and keep emitting 30 fps frames.

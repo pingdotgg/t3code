@@ -114,7 +114,7 @@ const SCREENCAST_ACTIVE_WINDOW_MS = 500;
 const SCREENCAST_SETTLE_MS = 250;
 const SCREENCAST_MOTION_EVENTS = 2;
 const SCREENCAST_MOTION_WINDOW_MS = 200;
-const SCREENCAST_MOTION_QUALITY = 58;
+const SCREENCAST_MOTION_QUALITY = 50;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
