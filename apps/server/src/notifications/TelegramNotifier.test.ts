@@ -37,6 +37,7 @@ import { TelegramRemoteControl } from "./TelegramRemoteControl.ts";
 import {
   diffWorkflowRuns,
   make as makeTelegramNotifier,
+  telegramNotificationForRunReport,
   telegramNotificationFor,
 } from "./TelegramNotifier.ts";
 
@@ -879,4 +880,42 @@ describe("TelegramNotifier remote control delivery", () => {
       assert.deepEqual(result, { chats: [{ id: "-1", title: "FromApi", type: "private" }] });
     }),
   );
+});
+
+describe("telegramNotificationForRunReport", () => {
+  const report = (overrides: Record<string, unknown>) =>
+    ({
+      id: "report-1",
+      dedupeKey: "key-1",
+      sourceKind: "scheduled_task",
+      sourceId: "task-1",
+      title: "Nightly sweep",
+      outcome: "delivered",
+      summary: "Shipped three fixes.",
+      evidence: [{ label: "Thread", kind: "thread", reference: "thread-1" }],
+      notifiedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    }) as never;
+
+  it("returns null for nothing_new reports", () => {
+    assert.isNull(telegramNotificationForRunReport(report({ outcome: "nothing_new" })));
+  });
+
+  it("returns null for already-notified reports", () => {
+    assert.isNull(
+      telegramNotificationForRunReport(report({ notifiedAt: "2026-01-01T00:00:00.000Z" })),
+    );
+  });
+
+  it("formats delivered, needs_you and failed reports with outcome and evidence", () => {
+    for (const outcome of ["delivered", "needs_you", "failed"] as const) {
+      const text = telegramNotificationForRunReport(report({ outcome }));
+      assert.isNotNull(text);
+      assert.include(text, "Nightly sweep");
+      assert.include(text, "Shipped three fixes.");
+      assert.include(text, "thread-1");
+    }
+  });
 });

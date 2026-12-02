@@ -17,7 +17,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { InboxIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -365,7 +365,9 @@ export function BotExceptionsInboxPanel(props: BotExceptionsInboxPanelProps) {
             onClick={() => setDismissed(restoreDismissedExceptions())}
           >
             <RotateCcwIcon className="size-3" />
-            <T>Restore dismissed ({snapshot.dismissedCount})</T>
+            <T>
+              Restore dismissed (<Var>{snapshot.dismissedCount}</Var>)
+            </T>
           </Button>
         ) : null}
       </div>

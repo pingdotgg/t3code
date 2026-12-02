@@ -63,6 +63,18 @@ function makePreferencesState(
   );
 }
 
+describe("decisionCardsEnabled preference", () => {
+  it("sanitizePreferences preserves decisionCardsEnabled and drops non-booleans", () => {
+    expect(
+      MobilePreferences.sanitizePreferences({ decisionCardsEnabled: true }).decisionCardsEnabled,
+    ).toBe(true);
+    expect(
+      MobilePreferences.sanitizePreferences({ decisionCardsEnabled: "yes" as unknown as boolean })
+        .decisionCardsEnabled,
+    ).toBeUndefined();
+  });
+});
+
 describe("mobile preferences state", () => {
   it.effect("preserves an optimistic patch when the initial load finishes later", () =>
     Effect.gen(function* () {
@@ -104,6 +116,40 @@ describe("mobile preferences state", () => {
       expect(Exit.isFailure(saveResult)).toBe(false);
 
       unmountPreferences();
+      registry.dispose();
+    }),
+  );
+
+  it("sanitizePreferences preserves botMemoryMarkdownEditorEnabled and drops non-booleans", () => {
+    const preserved = MobilePreferences.sanitizePreferences({
+      botMemoryMarkdownEditorEnabled: true,
+    });
+    expect(preserved.botMemoryMarkdownEditorEnabled).toBe(true);
+    const dropped = MobilePreferences.sanitizePreferences({
+      botMemoryMarkdownEditorEnabled: "yes" as unknown as boolean,
+    });
+    expect(dropped.botMemoryMarkdownEditorEnabled).toBeUndefined();
+  });
+
+  it.effect("persists botMemoryMarkdownEditorEnabled patches like any other preference", () =>
+    Effect.gen(function* () {
+      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
+        Effect.succeed(patch),
+      );
+      const state = makePreferencesState({
+        load: Effect.succeed({}),
+        savePatch,
+      });
+      const registry = AtomRegistry.make();
+      registry.mount(state.preferencesAtom);
+      const before = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(before.botMemoryMarkdownEditorEnabled).toBeUndefined();
+      yield* Effect.exit(
+        state.savePreferences.run(registry, { botMemoryMarkdownEditorEnabled: true }),
+      );
+      expect(savePatch).toHaveBeenCalledWith({ botMemoryMarkdownEditorEnabled: true });
       registry.dispose();
     }),
   );
@@ -206,6 +252,66 @@ describe("mobile preferences state", () => {
         baseFontSize: 16,
       });
       unmount();
+      registry.dispose();
+    }),
+  );
+
+  it.effect("round-trips scheduledTaskQuickAddEnabled as a boolean and defaults unset", () =>
+    Effect.gen(function* () {
+      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
+        Effect.succeed(patch),
+      );
+      const state = makePreferencesState({
+        load: Effect.succeed({ baseFontSize: 16 }),
+        savePatch,
+      });
+      const registry = AtomRegistry.make();
+      const unmountPreferences = registry.mount(state.preferencesAtom);
+
+      const initial = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(initial.scheduledTaskQuickAddEnabled ?? false).toBe(false);
+
+      yield* state.savePreferences.run(registry, { scheduledTaskQuickAddEnabled: true });
+
+      const saved = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(saved.scheduledTaskQuickAddEnabled).toBe(true);
+      expect(savePatch).toHaveBeenCalledWith({ scheduledTaskQuickAddEnabled: true });
+
+      unmountPreferences();
+      registry.dispose();
+    }),
+  );
+
+  it.effect("round-trips inFlightPanelEnabled as a boolean and defaults unset", () =>
+    Effect.gen(function* () {
+      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
+        Effect.succeed(patch),
+      );
+      const state = makePreferencesState({
+        load: Effect.succeed({ baseFontSize: 16 }),
+        savePatch,
+      });
+      const registry = AtomRegistry.make();
+      const unmountPreferences = registry.mount(state.preferencesAtom);
+
+      const initial = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(initial.inFlightPanelEnabled ?? false).toBe(false);
+
+      yield* state.savePreferences.run(registry, { inFlightPanelEnabled: true });
+
+      const saved = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(saved.inFlightPanelEnabled).toBe(true);
+      expect(savePatch).toHaveBeenCalledWith({ inFlightPanelEnabled: true });
+
+      unmountPreferences();
       registry.dispose();
     }),
   );
