@@ -770,13 +770,14 @@ const program = Effect.gen(function* () {
         const thread = yield* runtime.resumeThread({ providerThread: planThread });
         yield* turn(runtime, thread, 106, "CODEY_AFTER_PLAN");
         const sent = requests.at(-1);
-        const names = (sent?.tools as Array<{ function: { name: string } }>).map(
+        NodeAssert.ok(sent && Array.isArray(sent.tools));
+        const names = (sent.tools as Array<{ function: { name: string } }>).map(
           (tool) => tool.function.name,
         );
         NodeAssert.ok(names.includes("write"));
         NodeAssert.ok(!names.includes("https_read"));
         NodeAssert.match(
-          JSON.stringify(sent?.messages),
+          JSON.stringify(sent.messages),
           /Read the project, then verify the result/,
         );
       }),
