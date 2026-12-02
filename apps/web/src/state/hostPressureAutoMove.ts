@@ -118,7 +118,10 @@ export function startHostPressureAutoMove(): void {
               const now = appAtomRegistry
                 .get(environmentPresentations.serverConfigsAtom)
                 .get(environmentId)?.hostPressure;
+              const { loadBalancingEnabled, loadBalancingAutoMove } = getClientSettings();
               return (
+                loadBalancingEnabled &&
+                loadBalancingAutoMove &&
                 now !== undefined &&
                 overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp)) &&
                 canAutoMove(shellOf(threadId))
