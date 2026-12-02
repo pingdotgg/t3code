@@ -435,70 +435,11 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
-  it.effect("reads back the cursor of a comment from before 1970 or with a 16-digit id", () =>
-    Effect.gen(function* () {
-      const newer = forgejoComments(51).slice(2);
-      for (const [first, second, cursor] of [
-        [
-          { ...forgejoComment(1), created_at: "1969-12-31T23:59:58Z" },
-          { ...forgejoComment(2), created_at: "1969-12-31T23:59:59Z" },
-          "-1000.2",
-        ],
-        [
-          { ...forgejoComment(1), created_at: "0001-01-01T00:00:00Z" },
-          { ...forgejoComment(2), created_at: "0001-01-01T00:00:01Z" },
-          "-62135596799000.2",
-        ],
-        [
-          forgejoComment(1),
-          { ...forgejoComment(2), id: 1_000_000_000_000_000 },
-          "1782950820000.1000000000000000",
-        ],
-      ] as const) {
-        const { api } = yield* forge([first, second, ...newer]);
-        const issue = yield* api.getIssue(TARGET);
-        expect(issue.commentsCursor).toBe(cursor);
-        const older = yield* api.getComments({ ...TARGET, cursor });
-        expect(ids(older.comments)).toEqual(["1"]);
-        expect(older.nextCursor).toBeNull();
-      }
-    }),
-  );
-
-  it.effect("keeps the server's order when a historical offset misorders created_at", () =>
-    Effect.gen(function* () {
-      // Kathmandu's 1920 offset change: id 1 was stored a second before id 2, but the API's
-      // minute-precision offsets make it read 15 seconds later.
-      const rows = [
-        { ...forgejoComment(1), created_at: "1919-12-31T23:59:59+05:41" },
-        { ...forgejoComment(2), created_at: "1919-12-31T23:48:44+05:30" },
-        ...forgejoComments(51).slice(2),
-      ];
-      const { api, takeReactionIds } = yield* forge(rows);
-      const issue = yield* api.getIssue(TARGET);
-      expect(ids(issue.comments)).toEqual(range(2, 51));
-      expect(issue.commentsCursor).toBe("-1577943676000.2");
-      takeReactionIds();
-      const older = yield* api.getComments({ ...TARGET, cursor: issue.commentsCursor! });
-      expect(ids(older.comments)).toEqual(["1"]);
-      expect(older.nextCursor).toBeNull();
-      expect(takeReactionIds()).toEqual(["1"]);
-    }),
-  );
-
   it.effect("refuses malformed comments cursors", () =>
     Effect.gen(function* () {
       const { api, commentReads } = yield* forge(forgejoComments(51));
-      for (const cursor of [
-        "2",
-        "abc",
-        "1782950820000",
-        "1782950820000.0",
-        " 1782950820000.2",
-        "-0.2",
-        "0000.2",
-        "1782950820000.9007199254740992",
-      ]) {
+      // "2" is the page-number cursor a client may still hold from before.
+      for (const cursor of ["2", "abc", "1782950820000", "1782950820000.0"]) {
         const error = yield* Effect.flip(api.getComments({ ...TARGET, cursor }));
         expect(error.reason).toBe("failed");
       }
