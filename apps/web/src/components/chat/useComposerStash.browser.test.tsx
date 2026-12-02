@@ -4,6 +4,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -922,11 +923,16 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
 });
 
 const fileCases = [
-  { state: "attached", expired: false },
-  { state: "waiting to be reattached", expired: true },
+  { state: "attached", marker: false, expired: false, expectedId: "held-report" },
+  { state: "expired", marker: true, expired: true, expectedId: "held-report" },
+  { state: "reattached", marker: true, expired: false, expectedId: "stashed-report" },
 ];
 
-it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expired }) => {
+it.each(fileCases)("keeps one file chip when the file is $state", async ({
+  marker,
+  expired,
+  expectedId,
+}) => {
   const target = DraftId.make("stash-restore-duplicate-file");
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
@@ -944,7 +950,7 @@ it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expir
     name: "report.pdf",
     mimeType: "application/pdf",
     sizeBytes: 4,
-    file: expired ? null : new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
+    file: marker ? null : new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
   };
   useComposerDraftStore.getState().addFiles(target, [held], { appendReference: true });
   usePromptStashStore.getState().stashEntry({
@@ -988,9 +994,10 @@ it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expir
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
-  const chipIds = collectInlineContextIds(draft.prompt);
-  const fileIds = new Set(draft.files.map((file) => `file_${file.id}`));
-  expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
+  expect(draft.files.map((file) => file.id)).toEqual([expectedId]);
+  expect(collectComposerContextReferences(draft.prompt)).toMatchObject([
+    { contextId: `file_${expectedId}`, start: 0 },
+  ]);
 });
 
 const attachmentLimitCases = [

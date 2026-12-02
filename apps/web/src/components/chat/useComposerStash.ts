@@ -34,6 +34,7 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
+  collectInlineContextIds,
   ensureInlineContextReferences,
   formatInlineContextReference,
   removeInlineContextReference,
@@ -165,26 +166,29 @@ function planStashRestore(
     replacements.size || restoredFiles.length
       ? [...currentFiles.map((file) => replacements.get(file.id) ?? file), ...restoredFiles]
       : currentFiles;
+  if (replacements.size) {
+    const promptContextIds = new Set(collectInlineContextIds(prompt));
+    const fileReferences = new Map<string, string>();
+    for (const [id, replacement] of replacements) {
+      const markerContextId = toKindScopedComposerContextId("file", id);
+      if (!promptContextIds.has(markerContextId)) continue;
+      const reference = fileContextReference(replacement);
+      prompt = removeInlineContextReference(prompt, reference.contextId).prompt;
+      fileReferences.set(markerContextId, formatInlineContextReference(reference));
+    }
+    prompt = replaceComposerContextReferences(
+      prompt,
+      (reference) => fileReferences.get(reference.contextId) ?? reference.source,
+    );
+  }
   const keptFileIds = new Set(files.map((file) => file.id));
   for (const file of stashedFiles) {
-    if (!keptFileIds.has(file.id) && !replacements.has(file.id)) {
+    if (!keptFileIds.has(file.id)) {
       prompt = removeInlineContextReference(
         prompt,
         toKindScopedComposerContextId("file", file.id),
       ).prompt;
     }
-  }
-  if (replacements.size) {
-    const fileReferences = new Map(
-      [...replacements].map(([id, replacement]) => [
-        toKindScopedComposerContextId("file", id),
-        formatInlineContextReference(fileContextReference(replacement)),
-      ]),
-    );
-    prompt = replaceComposerContextReferences(
-      prompt,
-      (reference) => fileReferences.get(reference.contextId) ?? reference.source,
-    );
   }
   if (restoredFiles.length || replacements.size) {
     prompt = ensureInlineContextReferences(
