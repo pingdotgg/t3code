@@ -7,6 +7,9 @@ import {
   KinHostTroubleCard,
   KinOrgId,
   KinPersonId,
+  KinTriggerFireId,
+  KinTriggerFired,
+  KinTriggerId,
   KinWakeupId,
   KinWaitingId,
   type KinTroubleCause,
@@ -49,10 +52,12 @@ import { MemoryError, MemoryRecoveryHooks } from "./memory/Memory.ts";
 import * as OwnerNotices from "./lead/OwnerNotices.ts";
 import { makeMigratedSqliteLayer } from "./persistence/migratedSqlite.testkit.ts";
 import { withFixtureClock } from "./fixtureClock.testkit.ts";
+import { MEMORY_WRITE_FAILURE_WORDS } from "./memory/writeFailure.ts";
 
 const HOUR = 60 * 60 * 1000;
 const NOW = 1794009600000;
 const orgId = KinOrgId.make("org-ambermill");
+const encodeFire = Schema.encodeEffect(Schema.fromJsonString(KinTriggerFired));
 const status = (fields: { ok: boolean; lastGoodAt: number | null; error?: string }) =>
   JSON.stringify({ ranAt: NOW, bytes: null, error: "", ...fields });
 
@@ -315,6 +320,55 @@ it.effect(
         [true],
       );
     }).pipe(Effect.provide(services.pipe(withFixtureClock(DAY_START + 13 * HOUR)))),
+);
+
+it.effect.each(["recovered", "cutoff", "consumed"] as const)(
+  "holds the nightly writer warning until no retry remains (%s)",
+  (outcome) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const start = yield* Clock.currentTimeMillis;
+      const ownerDate = "2026-11-11";
+      const dueAt = "2026-11-10T20:30:00.000Z";
+      const fireId = KinTriggerFireId.make("fixture-dream");
+      const payload = yield* encodeFire({
+        fireId,
+        orgId,
+        dueAt,
+        firedAt: dueAt,
+        lateByMs: 0,
+        payload: {
+          kind: "time",
+          triggerId: KinTriggerId.make("routine:dream_full"),
+          subject: { type: "routine", routine: "dream_full" },
+        },
+      });
+      yield* sql`INSERT INTO kin_trigger_inbox (fire_id, org_id, payload_json, received_at)
+        VALUES (${fireId}, ${orgId}, ${payload}, ${Date.parse(dueAt)})`;
+      yield* sql`INSERT INTO kin_dream_runs
+        (org_id, owner_date, dream_id, full, status, branch, material_from, material_until, failure, started_at, ended_at)
+        VALUES (${orgId}, ${ownerDate}, 'fixture', 1, 'failed', ${`dream/${ownerDate}`},
+          0, ${start}, 'memory-write:dream-remote', ${Date.parse(dueAt)}, ${start})`;
+      const told = sql<{ body: string }>`SELECT body FROM kin_messages
+        WHERE org_id = ${orgId} AND message_id LIKE 'kin-dream-failed:%' ORDER BY message_id`;
+
+      yield* HostBackupCheck.check();
+      assert.deepStrictEqual(yield* told, []);
+      if (outcome === "recovered") {
+        yield* sql`UPDATE kin_dream_runs SET status = 'succeeded', head = 'abc', failure = NULL
+          WHERE org_id = ${orgId} AND owner_date = ${ownerDate}`;
+      }
+      if (outcome !== "cutoff")
+        yield* sql`UPDATE kin_trigger_inbox SET consumed_at = ${start}
+          WHERE org_id = ${orgId} AND fire_id = ${fireId}`;
+      if (outcome !== "consumed") yield* TestClock.adjust("1 hour");
+      yield* HostBackupCheck.check();
+      assert.deepStrictEqual(
+        yield* told,
+        outcome === "recovered" ? [] : [{ body: MEMORY_WRITE_FAILURE_WORDS["dream-remote"] }],
+      );
+    }).pipe(Effect.provide(services.pipe(withFixtureClock(Date.parse("2026-11-11T01:30:00Z"))))),
 );
 
 it.effect("a memory write the writer refuses every night tells the owner once per cause", () =>

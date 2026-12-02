@@ -7,17 +7,21 @@ import {
   KinTriggerFireId,
   KinTriggerId,
   ThreadId,
+  VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Clock from "effect/Clock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
@@ -117,6 +121,7 @@ const fixture = <A, E>(
   >,
   /** More item files on the default branch before the night starts. */
   seeded: Readonly<Record<string, string>> = {},
+  wrapGit?: (run: Vcs.VcsProcess["Service"]["run"]) => Vcs.VcsProcess["Service"]["run"],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -279,6 +284,7 @@ const fixture = <A, E>(
         }),
       ),
       Layer.provide(Layer.succeed(Writer.MemoryWriterHooks, { notify: () => Effect.void })),
+      Layer.provide(Layer.succeed(Vcs.VcsProcess, { run: wrapGit?.(vcs.run) ?? vcs.run })),
     );
     const writer = Layer.effect(
       Writer.MemoryWriter,
@@ -892,6 +898,116 @@ it.live(
     ),
 );
 
+const retryNight = Date.parse("2026-11-10T03:00:00Z");
+
+it.effect.each([false, true])(
+  "drain retries the same failed night after two hours (previous failures: %s)",
+  (previousFailures) =>
+    TestClock.setTime(retryNight).pipe(
+      Effect.andThen(
+        fixture(({ behave, turns, notices }) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const runner = yield* DreamRunner.DreamRunner;
+            if (previousFailures)
+              for (const date of ["2026-11-08", "2026-11-09"])
+                yield* sql`INSERT INTO kin_dream_runs
+                  (org_id, owner_date, dream_id, full, status, branch, material_from, material_until, started_at, ended_at)
+                  VALUES (${orgId}, ${date}, ${date}, 0, 'failed', ${`dream/${date}`}, 0, 0, 0, 0)`;
+            yield* seedFires([["night", "dream_full", retryNight]]);
+            behave("failed-turn");
+            yield* runner.drain(orgId);
+            expect(yield* pending()).toEqual(["night"]);
+            expect(turns).toHaveLength(1);
+            expect((yield* runRow()).at(-1)).toMatchObject({
+              status: "failed",
+              endedAt: retryNight,
+            });
+            expect(notices).toEqual([]);
+
+            yield* TestClock.adjust("1 hour");
+            yield* runner.drain(orgId);
+            expect(yield* pending()).toEqual(["night"]);
+            expect(turns).toHaveLength(1);
+
+            behave("good");
+            yield* TestClock.adjust("1 hour");
+            yield* runner.drain(orgId);
+            expect(turns).toHaveLength(2);
+            const rows = yield* runRow();
+            expect(rows).toHaveLength(previousFailures ? 3 : 1);
+            expect(rows.at(-1)).toMatchObject({ status: "succeeded", failure: null });
+            expect(yield* pending()).toEqual([]);
+            expect(notices).toEqual([]);
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("drain stops retries at 08:00 and counts three failed tries as one night", () =>
+  TestClock.setTime(retryNight).pipe(
+    Effect.andThen(
+      fixture(({ behave, turns, notices }) =>
+        Effect.gen(function* () {
+          const runner = yield* DreamRunner.DreamRunner;
+          yield* seedFires([["night", "dream_full", retryNight]]);
+          behave("failed-turn");
+          yield* runner.drain(orgId);
+          for (const tries of [2, 3]) {
+            yield* TestClock.adjust("2 hours");
+            yield* runner.drain(orgId);
+            expect(turns).toHaveLength(tries);
+            expect(yield* pending()).toEqual(["night"]);
+          }
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toHaveLength(3);
+          expect(yield* pending()).toEqual([]);
+          const rows = yield* runRow();
+          expect(rows).toHaveLength(1);
+          expect(rows[0]).toMatchObject({ status: "failed" });
+          expect(notices).toEqual([]);
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("a stale running night waits two hours from recovery before retrying", () =>
+  TestClock.setTime(retryNight).pipe(
+    Effect.andThen(
+      fixture(({ turns }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const runner = yield* DreamRunner.DreamRunner;
+          const due = retryNight - 60 * 60 * 1_000;
+          yield* seedFires([["night", "dream_full", due]]);
+          yield* sql`INSERT INTO kin_dream_runs
+            (org_id, owner_date, dream_id, full, status, branch, material_from, material_until, started_at)
+            VALUES (${orgId}, '2026-11-10', 'stale', 1, 'running', 'dream/2026-11-10', 0, ${due}, ${due})`;
+          yield* runner.drain(orgId);
+          expect(turns).toEqual([]);
+          expect(yield* pending()).toEqual(["night"]);
+          expect((yield* runRow())[0]).toMatchObject({
+            status: "failed",
+            endedAt: retryNight,
+            failure: "The server restarted during the dream",
+          });
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toEqual([]);
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toHaveLength(1);
+          expect((yield* runRow())[0]?.status).toBe("succeeded");
+          expect(yield* pending()).toEqual([]);
+        }),
+      ),
+    ),
+  ),
+);
+
 it.live.each(["paused", "over budget"] as const)(
   "drain leaves a due dream fire pending while the org is %s",
   (reason) =>
@@ -949,6 +1065,90 @@ it.live.each([
       expect(yield* git(root, ["ls-remote", "--heads", remote])).not.toContain("dream/");
     }),
   ),
+);
+
+it.effect.each([
+  { name: "retries two failed pushes and publishes the commit", failures: 2 },
+  { name: "returns the last error after three failed pushes", failures: 3 },
+])("commitDream $name", ({ failures }) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const delays = yield* Queue.unbounded<number>();
+    let attempts = 0;
+    const branch = "dream/2026-11-08";
+    yield* fixture(
+      ({ git, remote, root }) =>
+        Effect.gen(function* () {
+          const writer = yield* Writer.MemoryWriter;
+          const { head } = yield* writer.dreamBase(orgId);
+          const push = yield* writer
+            .commitDream(orgId, {
+              branch,
+              base: head,
+              files: new Map([["claims/new.md", newClaim()]]),
+              message: "kin(dream): fixture",
+            })
+            .pipe(
+              Effect.provideService(Clock.Clock, {
+                ...clock,
+                sleep: (duration) =>
+                  Queue.offer(delays, Duration.toMillis(duration)).pipe(
+                    Effect.andThen(clock.sleep(duration)),
+                  ),
+              }),
+              Effect.result,
+              Effect.forkScoped,
+            );
+
+          for (const delay of [2_000, 8_000]) {
+            expect(yield* Effect.raceFirst(Queue.take(delays), Fiber.join(push))).toBe(delay);
+            yield* TestClock.adjust(delay);
+          }
+          const result = yield* Effect.raceFirst(
+            Fiber.join(push),
+            Queue.take(delays).pipe(
+              Effect.flatMap((delay) => Effect.die(`Unexpected retry delay: ${delay}`)),
+            ),
+          );
+          if (failures === 2) {
+            expect(result._tag).toBe("Success");
+            if (result._tag === "Success")
+              expect(yield* git(root, ["--git-dir", remote, "rev-parse", branch])).toBe(
+                result.success.commit,
+              );
+          } else {
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: {
+                _tag: "MemorySyncConflict",
+                operation: "push",
+                reason: "Dream branch push rejected",
+                cause: {
+                  _tag: "MemoryError",
+                  cause: { _tag: "VcsProcessTimeoutError", argumentCount: 3 },
+                },
+              },
+            });
+            expect(yield* git(root, ["ls-remote", "--heads", remote, branch])).toBe("");
+          }
+          expect(attempts).toBe(3);
+        }),
+      {},
+      (run) =>
+        Effect.fn("DreamRunnerTest.push")(function* (input) {
+          if (!input.args.includes("push") || !input.args.at(-1)?.endsWith(`:refs/heads/${branch}`))
+            return yield* TestClock.withLive(run(input));
+          if (++attempts > failures) return yield* TestClock.withLive(run(input));
+          return yield* new VcsProcessTimeoutError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            argumentCount: attempts,
+            timeoutMs: 30_000,
+          });
+        }),
+    );
+  }),
 );
 
 it.live("while a dream runs, a second run is busy and drain fails only stale rows", () =>
