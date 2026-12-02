@@ -18,6 +18,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { mFallback, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
@@ -30,8 +32,10 @@ import {
   deriveResumableRunId,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
+  pendingProviderStartup,
   deriveThreadRuntime,
   formatModelSelectionEffort,
+  formatProviderSubagentStatus,
   formatSubagentEffort,
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
@@ -431,26 +435,120 @@ describe("thread execution presentation", () => {
         providerSessions: [{ ...session, startupPhase: "a-later-server's-phase" }],
       })?.providerStartingLabel,
     ).toBe("Starting Claude");
+    // A session shared by several threads shows its phase only on the thread it names.
+    const sharedPhase = (threadId: ThreadId) =>
+      deriveThreadActivityRun({
+        ...starting,
+        providerSessions: [{ ...session, startupPhase: "mcp", startupPhaseThreadId: threadId }],
+      })?.providerStartingLabel;
+    expect(sharedPhase(v2Projection.thread.id)).toBe("Starting Claude MCP servers");
+    expect(sharedPhase(ThreadId.make("another-thread"))).toBe("Starting Claude");
     expect(
       deriveThreadActivityRun({ ...starting, providerSessions: [] })?.providerStartingLabel,
     ).toBe("Starting");
+    // Before its session exists, the run still names its provider from the instances the client knows.
+    const unopened = deriveThreadActivityRun({ ...starting, providerSessions: [] }, [
+      { instanceId: openRun.providerInstanceId, driver: session.driver },
+    ]);
+    expect(unopened?.providerStartingLabel).toBe("Starting Claude");
+    expect(unopened?.providerStarting).toEqual({
+      instanceId: openRun.providerInstanceId,
+      driver: session.driver,
+    });
+    // A live session reaches its turn at once, so only a reported step shows before it.
+    const live = { ...starting, providerSessions: [{ ...session, status: "ready" as const }] };
+    expect(deriveThreadActivityRun(live)?.providerStartingLabel).toBeUndefined();
+    expect(
+      deriveThreadActivityRun({
+        ...live,
+        providerSessions: [{ ...session, status: "ready" as const, startupPhase: "launch" }],
+      })?.providerStartingLabel,
+    ).toBe("Starting Claude");
     expect(
       deriveThreadActivityRun({
         ...starting,
-        providerTurns: [
-          {
-            id: ProviderTurnId.make("provider-turn-starting"),
-            providerThreadId: ProviderThreadId.make("provider-thread-starting"),
-            nodeId: NodeId.make("node-starting"),
-            runAttemptId: attemptId,
-            nativeTurnRef: null,
-            ordinal: 1,
-            status: "running",
-            startedAt: now,
-            completedAt: null,
-          },
-        ],
+        providerSessions: [{ ...session, status: "stopped" as const }],
       })?.providerStartingLabel,
+    ).toBe("Starting Claude");
+    expect(pendingProviderStartup(live, openRun.providerInstanceId)).toBeNull();
+    // Another provider's live session does not launch the one a send switches to.
+    expect(pendingProviderStartup(live, ProviderInstanceId.make("other-provider"))).toEqual({
+      phase: undefined,
+    });
+    expect(pendingProviderStartup(starting, openRun.providerInstanceId)).toEqual({
+      phase: undefined,
+    });
+    expect(pendingProviderStartup(null, openRun.providerInstanceId)).toEqual({ phase: undefined });
+    // A live session whose process is gone says so before the send reaches the server.
+    expect(
+      pendingProviderStartup(
+        { ...live, providerSessions: [{ ...session, status: "ready", startupPhase: "launch" }] },
+        openRun.providerInstanceId,
+      ),
+    ).toEqual({ phase: "launch" });
+    // A step another thread's start reported does not hold this thread's send.
+    expect(
+      pendingProviderStartup(
+        {
+          ...live,
+          providerSessions: [
+            {
+              ...session,
+              status: "ready",
+              startupPhase: "mcp",
+              startupPhaseThreadId: ThreadId.make("another-thread"),
+            },
+          ],
+        },
+        openRun.providerInstanceId,
+      ),
+    ).toBeNull();
+
+    const providerTurnId = ProviderTurnId.make("provider-turn-starting");
+    const turnStarted = {
+      ...starting,
+      providerTurns: [
+        {
+          id: providerTurnId,
+          providerThreadId: ProviderThreadId.make("provider-thread-starting"),
+          nodeId: NodeId.make("node-starting"),
+          runAttemptId: attemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running" as const,
+          startedAt: now,
+          completedAt: null,
+        },
+      ],
+    };
+    expect(deriveThreadActivityRun(turnStarted)?.providerStartingLabel).toBeUndefined();
+
+    // A provider can still be preparing after its turn opens; its phase shows until the first output.
+    const connecting = {
+      ...turnStarted,
+      providerSessions: [{ ...session, startupPhase: "connecting" }],
+    };
+    expect(deriveThreadActivityRun(connecting)?.providerStartingLabel).toBe("Connecting to Claude");
+    const reasoning = {
+      id: TurnItemId.make("first-output"),
+      threadId: v2Projection.thread.id,
+      runId: openRun.id,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "reasoning" as const,
+      status: "running" as const,
+      streaming: true,
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    expect(
+      deriveThreadActivityRun({ ...connecting, turnItems: [reasoning] })?.providerStartingLabel,
     ).toBeUndefined();
   });
 
@@ -900,6 +998,42 @@ describe("presentProviderGoal", () => {
         false,
       ).usage,
     ).toBe("1m / 1m tokens");
+  });
+});
+
+// A Japanese translation of the minutes-and-seconds duration only.
+const MINUTES_AND_SECONDS = JSON.stringify([["minutes"], "m ", ["seconds"], "s"]);
+const japaneseUnits = ((message: string | Msg, values?: Parameters<M>[1]) => {
+  if (typeof message === "string" || JSON.stringify(message.tree) !== MINUTES_AND_SECONDS) {
+    return mFallback(message, values);
+  }
+  const { minutes, seconds } = { ...message.values, ...values };
+  return `${String(minutes)}分${String(seconds)}秒`;
+}) as M;
+
+describe("duration units follow the app language", () => {
+  it("in the goal usage line", () => {
+    expect(
+      presentProviderGoal(
+        { objective: "Ship the feature", status: "paused", timeUsedSeconds: 125 },
+        false,
+        japaneseUnits,
+      ).usage,
+    ).toBe("2分5秒");
+  });
+
+  it("in the provider subagent status", () => {
+    expect(
+      formatProviderSubagentStatus(
+        {
+          status: "completed",
+          startedAt: "2026-07-28T10:00:00.000Z",
+          completedAt: "2026-07-28T10:02:05.000Z",
+        },
+        0,
+        japaneseUnits,
+      ),
+    ).toBe("Completed in 2分5秒");
   });
 });
 

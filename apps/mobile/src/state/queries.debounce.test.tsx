@@ -1,4 +1,4 @@
-import { AuthFilesystemReadScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -9,7 +9,10 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   sessionAtom: {},
   searchEntriesAtom: {},
+  pendingSearchAtom: {},
+  pullRequestListAtom: {},
   searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
+  pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
   listRefs: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -23,7 +26,9 @@ vi.mock("./presentation", () => ({
     presentation: { connection: { phase: "connected", error: null } },
   }),
 }));
-vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
+vi.mock("./pull-requests", () => ({
+  composerPullRequests: { list: mocks.pullRequestList },
+}));
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
@@ -35,18 +40,55 @@ vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
       atom === mocks.sessionAtom
-        ? { authenticated: true, scopes: [AuthFilesystemReadScope] }
+        ? sessionData
         : atom === mocks.searchEntriesAtom
-          ? { entries: [{ path: "src/only-in-original.ts", kind: "file" }] }
-          : null,
+          ? searchEntriesData
+          : atom === mocks.pullRequestListAtom
+            ? pullRequestListData
+            : null,
     error: null,
-    isPending: false,
+    isPending: atom === mocks.pendingSearchAtom,
     refresh: () => {},
   }),
 }));
 
+const sessionData = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+const searchEntriesData = { entries: [{ path: "src/only-in-original.ts", kind: "file" }] };
+const pullRequestListData = {
+  entries: [
+    {
+      projectId: ProjectId.make("project-1"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 7,
+      url: "https://github.com/owner/repo/pull/7",
+      title: "Fix caf\u00e9",
+      headBranch: "fix/cafe",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      updatedAt: "2026-07-02T00:00:00Z",
+    },
+    {
+      projectId: ProjectId.make("project-1"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 8,
+      url: "https://github.com/owner/repo/pull/8",
+      title: "Έλεγχος σύνδεσης",
+      headBranch: "fix/connection",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      updatedAt: "2026-07-02T00:00:00Z",
+    },
+  ],
+  errors: [],
+};
+
 import {
   useComposerPathSearch,
+  useComposerPullRequestSearch,
   usePaginatedBranches,
   type ComposerPathSearchTarget,
 } from "./queries";
@@ -54,7 +96,8 @@ import {
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
-  mocks.searchEntries.mockClear();
+  mocks.searchEntries.mockReset();
+  mocks.searchEntries.mockImplementation((): unknown => mocks.searchEntriesAtom);
   const root = createRoot(document.createElement("div"));
   let latest: ReturnType<typeof useComposerPathSearch> | null = null;
   function Probe({ target }: { readonly target: ComposerPathSearchTarget }) {
@@ -101,7 +144,7 @@ it.each([
   expect(mocks.searchEntries).not.toHaveBeenCalled();
 
   act(() => vi.advanceTimersByTime(1));
-  expect(mocks.searchEntries).toHaveBeenCalledExactlyOnceWith({
+  expect(mocks.searchEntries).toHaveBeenLastCalledWith({
     environmentId: target.environmentId,
     input: { cwd: target.cwd, query: expected, limit: 20 },
   });
@@ -129,7 +172,7 @@ it.each([
   expect(mocks.searchEntries).not.toHaveBeenCalled();
 
   act(() => vi.advanceTimersByTime(1));
-  expect(mocks.searchEntries).toHaveBeenCalledExactlyOnceWith({
+  expect(mocks.searchEntries).toHaveBeenLastCalledWith({
     environmentId: changed.environmentId,
     input: { cwd: changed.cwd, query: changed.query.slice(0, 256), limit: 20 },
   });
@@ -148,6 +191,22 @@ it.each([
   harness.render(changed);
   expect(harness.result?.isPending).toBe(true);
   expect(harness.result?.entries).toEqual([]);
+});
+
+it("keeps the shown entries while a longer query is pending", () => {
+  using harness = setup();
+  harness.render(target);
+  act(() => vi.advanceTimersByTime(200));
+  expect(harness.result?.entries).toHaveLength(1);
+
+  mocks.searchEntries.mockImplementation((): unknown => mocks.pendingSearchAtom);
+  harness.render({ ...target, query: "srcx" });
+  act(() => vi.advanceTimersByTime(200));
+  expect(mocks.searchEntries).toHaveBeenLastCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ query: "srcx" }) }),
+  );
+  expect(harness.result?.isPending).toBe(true);
+  expect(harness.result?.entries.map((entry) => entry.path)).toEqual(["src/only-in-original.ts"]);
 });
 
 it("keeps compiled branch results stable and resets pagination for a new target or refresh", () => {
@@ -236,4 +295,90 @@ it("keeps compiled branch results stable and resets pagination for a new target 
   render(null);
   expect(current!.data).toBeNull();
   expect(current!.refs).toEqual([]);
+});
+
+it("keeps the shown branches while a new search is pending, but not for another checkout", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const registry = AtomRegistry.make();
+  const pages = Atom.family((key: string) => {
+    const [, cwd, query] = JSON.parse(key) as [string, string, string | null];
+    return Atom.make(
+      query === null
+        ? AsyncResult.success({
+            refs: [{ name: `${cwd}-all`, current: false, isDefault: false, worktreePath: null }],
+            isRepo: true,
+            hasPrimaryRemote: true,
+            nextCursor: null,
+            totalCount: 1,
+          })
+        : AsyncResult.initial(true),
+    ).pipe(Atom.keepAlive);
+  });
+  mocks.listRefs.mockImplementation(
+    ({
+      environmentId,
+      input,
+    }: {
+      environmentId: EnvironmentId;
+      input: { cwd: string; query?: string };
+    }) => pages(JSON.stringify([environmentId, input.cwd, input.query ?? null])),
+  );
+  const root = createRoot(document.createElement("div"));
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      registry.dispose();
+    },
+  };
+  let current: ReturnType<typeof usePaginatedBranches>;
+  function Probe({ target }: { target: VcsRefTarget }) {
+    const result = usePaginatedBranches(target);
+    useLayoutEffect(() => {
+      current = result;
+    });
+    return null;
+  }
+  const render = (cwd: string, query?: string) =>
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Probe target={{ environmentId: target.environmentId, cwd, query }} />
+        </RegistryContext.Provider>,
+      ),
+    );
+  render("/repo");
+  expect(current!.refs.map((ref) => ref.name)).toEqual(["/repo-all"]);
+  render("/repo", "fe");
+  expect(current!.isPending).toBe(true);
+  expect(current!.refs.map((ref) => ref.name)).toEqual(["/repo-all"]);
+  render("/other", "fe");
+  expect(current!.data).toBeNull();
+});
+
+it.each([
+  ["cafe\u0301", 7],
+  ["έλεγχοσ", 8],
+])("matches project pull requests in the composer for query %s", (query, number) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  const root = createRoot(document.createElement("div"));
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    },
+  };
+  let latest: ReturnType<typeof useComposerPullRequestSearch> | null = null;
+  function Probe({ query }: { readonly query: string }) {
+    latest = useComposerPullRequestSearch({
+      environmentId: target.environmentId,
+      projectId: ProjectId.make("project-1"),
+      repository: "owner/repo",
+      query,
+    });
+    return null;
+  }
+  act(() => root.render(<Probe query={query} />));
+  act(() => vi.advanceTimersByTime(180));
+  expect(latest!.entries.map((entry) => entry.number)).toEqual([number]);
 });

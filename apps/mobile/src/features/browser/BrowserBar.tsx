@@ -180,11 +180,11 @@ function BrowserBar(
               : "flex-row items-center gap-2 px-3"
           }
         >
-          <RoundButton icon="xmark" label={gt("Close browser")} ink={ink} onPress={props.onClose} />
+          <RoundButton icon="xmark" label={gt`Close browser`} ink={ink} onPress={props.onClose} />
           {props.canGoBack ? (
             <RoundButton
               icon="chevron.left"
-              label={gt("Back", { $context: "browser history" })}
+              label={gt({ context: "browser history" })`Back`}
               ink={ink}
               onPress={props.onBack}
             />
@@ -193,7 +193,7 @@ function BrowserBar(
           <View className="min-w-0 flex-1 items-center">
             <Glass ink={ink} className="h-11 w-full max-w-2xl flex-row items-center rounded-full">
               <TextInput
-                accessibilityLabel={gt("Address", { $context: "browser address bar" })}
+                accessibilityLabel={gt({ context: "browser address bar" })`Address`}
                 editable={props.editable}
                 // Unfocused, the field shows only the host, like Safari; editing starts from the URL.
                 value={draft ?? hostOf(props.url)}
@@ -205,7 +205,7 @@ function BrowserBar(
                   setDraft(null);
                   props.onSubmit(value);
                 }}
-                placeholder={gt("Enter a URL")}
+                placeholder={gt`Enter a URL`}
                 placeholderTextColor={themeColorWithAlpha(inkColor, 0.45)}
                 selectionColor={themeVariables["--color-primary"]}
                 autoCapitalize="none"
@@ -221,7 +221,7 @@ function BrowserBar(
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Reload page")}
+                accessibilityLabel={gt`Reload page`}
                 disabled={!props.editable}
                 onPress={props.onReload}
                 className="h-11 w-9 items-center justify-center"
@@ -238,7 +238,7 @@ function BrowserBar(
           {props.onMaximize ? (
             <RoundButton
               icon="arrow.up.left.and.arrow.down.right"
-              label={gt("Maximize page")}
+              label={gt`Maximize page`}
               ink={ink}
               onPress={props.onMaximize}
             />
@@ -255,7 +255,7 @@ function BrowserBar(
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Address {url}. Show the browser controls", { url: props.url })}
+          accessibilityLabel={gt`Address ${{ url: props.url }}. Show the browser controls`}
           onPress={props.onExpand}
         >
           <Glass ink={ink} className="h-7 justify-center rounded-full px-3.5">
