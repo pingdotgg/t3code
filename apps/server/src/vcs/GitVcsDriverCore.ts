@@ -6711,8 +6711,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ]).pipe(Effect.map((entry) => entry.length > 0));
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
     const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
-    // A probe that could not run says nothing about the submodules; report them incomplete.
-    if (probe._tag === "None") return false;
+    if (probe._tag === "None") return;
     const hasSubmodules = probe.value;
     const submoduleMode = !hasSubmodules
       ? { value: "none" as const, source: "environment" as const }
@@ -6791,7 +6790,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) => Effect.Effect<void, GitCommandError> = Effect.fn(
         "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
       )(function* (repositoryPath) {
-        // Probes fail rather than read as "nothing to do", so recovery keeps its retry.
         if (!(yield* hasGitmodules(repositoryPath))) return;
         const listInput = {
           operation: "GitVcsDriver.createWorktree.listSubmodules",
@@ -6901,7 +6899,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       });
       // Registering submodule URLs writes the shared config; the clones that follow do not.
-      return yield* runGit(
+      yield* runGit(
         "GitVcsDriver.createWorktree.initSubmodules",
         worktreePath,
         ["submodule", "init"],
@@ -6930,17 +6928,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ? progress.onSubmodulesFinished({ ok: false, detail: cause.message })
                   : Effect.void,
               ),
-              Effect.as(false),
             ),
           onSuccess: () =>
-            (progress?.onSubmodulesFinished
+            progress?.onSubmodulesFinished
               ? progress.onSubmodulesFinished({ ok: true, detail: null })
-              : Effect.void
-            ).pipe(Effect.as(true)),
+              : Effect.void,
         }),
       );
     }
-    return true;
   });
 
   const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
