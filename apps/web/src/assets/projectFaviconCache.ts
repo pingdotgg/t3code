@@ -21,15 +21,17 @@ function openDatabase() {
         request.result.createObjectStore(STORE_NAME);
       }
     });
-    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("success", () => {
+      database = Promise.resolve(request.result);
+      resolve(request.result);
+    });
     request.addEventListener("error", () => {
       database = undefined;
       reject(request.error);
     });
-    request.addEventListener("blocked", () => {
-      database = undefined;
-      reject(new Error("Project icon cache is blocked."));
-    });
+    // A blocked open stays pending until other tabs close their connections, and a new open
+    // would queue behind it. Fail fast meanwhile; its eventual success replaces the rejection.
+    request.addEventListener("blocked", () => reject(new Error("Project icon cache is blocked.")));
   }));
 }
 
