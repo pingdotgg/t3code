@@ -271,6 +271,8 @@ export const App = Html.component({
         unlistedThread: null,
         commandPaletteOpen: false,
         commandPaletteMode: "command",
+        commandPaletteWorkspaceFolder: null,
+        threadWorkspaceDialog: null,
         commandPaletteQuery: null,
         findRequest: 0,
         settingsJump: { targetId: "", request: 0 },
@@ -318,8 +320,14 @@ export const App = Html.component({
         }
         const active = activeThreadOf($.model, route);
         const viewKey = active === null ? null : threadKey(active);
+        const workspaceDialog = $.model.threadWorkspaceDialog;
         const step = $.evolve({
           route,
+          // The move dialog belongs to its thread; leaving that thread's route drops it.
+          ...(workspaceDialog !== null &&
+          (active === null || !sameThreadRef(active, workspaceDialog.thread))
+            ? { threadWorkspaceDialog: null }
+            : {}),
           ...(active !== null && viewKey !== null
             ? {
                 lastActiveThread: active,
@@ -565,6 +573,16 @@ export const App = Html.component({
       RequestedForkThread: ($, { thread }) => $.run(ForkThread.make({ thread })),
       RequestedTogglePinThread: ($, { thread, pinned }) =>
         $.run(RunThreadAction.make({ thread, action: pinned ? "pin" : "unpin" })),
+      RequestedThreadWorkspace: ($, { thread, mode }) =>
+        mode === "directory" || mode === "project-directory"
+          ? $.evolve({
+              commandPaletteOpen: true,
+              commandPaletteMode: "workspace-folder",
+              commandPaletteWorkspaceFolder: { thread, mode },
+              commandPaletteQuery: null,
+            })
+          : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
+      ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       ChangedInAppNotifications: ($, { enabled }) => $.evolve({ inAppNotifications: enabled }),
       ChangedNotificationMode: ($, { mode }) => $.evolve({ notificationMode: mode }),
       RequestedToggleTheme: ($) =>
@@ -651,6 +669,7 @@ export const App = Html.component({
         $.evolve({
           commandPaletteOpen: false,
           commandPaletteMode: "command",
+          commandPaletteWorkspaceFolder: null,
           commandPaletteQuery: null,
         }),
       RequestedOpenCommandPaletteWithQuery: ($, { query, linkedThreads }) =>

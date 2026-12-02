@@ -147,6 +147,7 @@ import {
   togglePin,
   toggledShelf,
 } from "./sidebar/sidebarUpdate.ts";
+import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 export { KeybindingListener } from "./sidebar/KeybindingListener.ts";
@@ -688,6 +689,7 @@ export const SidebarNoDeps = SidebarDef.make({
       settings: { ...settingsOf(DEFAULT_CLIENT_SETTINGS), identificationMode: "none" },
       environment: SidebarApi.DEFAULT_ENVIRONMENT_INFO,
       guestSharingEnvironments: [],
+      workspaceMoveEnvironments: [],
       drafts: [],
       previewThread: null,
       intentThread: null,
@@ -896,6 +898,8 @@ export const SidebarNoDeps = SidebarDef.make({
     ChangedEnvironment: ($, { environment }) => $.evolve({ environment }),
     ChangedGuestSharingEnvironments: ($, { environmentIds }) =>
       $.evolve({ guestSharingEnvironments: environmentIds }),
+    ChangedWorkspaceMoveEnvironments: ($, { environmentIds }) =>
+      $.evolve({ workspaceMoveEnvironments: environmentIds }),
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
     PressedDiscardDraft: ($, { key }) =>
       $.combine(
@@ -1081,6 +1085,14 @@ export const SidebarNoDeps = SidebarDef.make({
       ),
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
+      Subscription.make(
+        "workspaceMoveEnvironments",
+        workspaceMoveEnvironments.pipe(
+          Stream.map((environmentIds) =>
+            SidebarMessage.ChangedWorkspaceMoveEnvironments({ environmentIds }),
+          ),
+        ),
+      ),
       // Drafts are saved as the user types, so a new route or thread list is when they change here.
       Subscription.make(
         "projectFavicons",

@@ -5,9 +5,11 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import {
   deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
   notificationChildThreadId,
   deriveProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   historyGapSeamsByRow,
   type ThreadHistoryGapSeam,
@@ -36,6 +38,7 @@ import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-lo
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
+  missingWorkspacePath,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -410,6 +413,16 @@ export const ThreadMeta = Schema.Struct({
       ),
     }),
   ),
+  /**
+   * The folder the latest failure says is gone, and that failure's identity, which a new
+   * failure changes so the folder is checked again (apps/web's workspaceRecovery query).
+   */
+  missingWorkspace: Schema.NullOr(
+    Schema.Struct({ path: Schema.String, failureKey: Schema.String }),
+  ),
+  archived: Schema.Boolean,
+  /** A move to another machine is under way. */
+  handoffActive: Schema.Boolean,
   /** Older turns the server left out of the snapshot; "Load earlier" fetches them. */
   hasEarlier: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
@@ -442,6 +455,9 @@ export const emptyThreadMeta: ThreadMeta = {
   startsSideChats: false,
   parentLink: null,
   providerSubagent: null,
+  missingWorkspace: null,
+  archived: false,
+  handoffActive: false,
   hasEarlier: false,
   loadingEarlier: false,
   earlierError: null,
@@ -1750,6 +1766,9 @@ export function projectThreadSnapshot(
       (session) => session.providerInstanceId === projection.thread.providerInstanceId,
     )?.driver ?? projection.thread.providerInstanceId;
 
+  const runtime = deriveThreadStructureRuntime(projection);
+  const missingPath = missingWorkspacePath(runtime?.lastError);
+
   const queuedRuns = projection.runs
     .filter((run) => run.status === "queued")
     .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
@@ -1787,6 +1806,15 @@ export function projectThreadSnapshot(
               ? "subagent"
               : null,
       providerSubagent: providerSubagentOf(projection),
+      missingWorkspace:
+        missingPath === undefined
+          ? null
+          : {
+              path: missingPath,
+              failureKey: runtime?.lastErrorSource ?? latestRun?.runId ?? projection.thread.id,
+            },
+      archived: projection.thread.archivedAt != null,
+      handoffActive: !threadCanStartHandoff(projection.thread.handoff),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
     },

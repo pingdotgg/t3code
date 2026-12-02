@@ -923,6 +923,7 @@ function menuStateOf(
             compactAvailable:
               trigger.kind === "slash-command" &&
               canSendDirectly(props) &&
+              props.sendDisabledReason === undefined &&
               !props.isRunning &&
               model.attachments.length === 0 &&
               model.draft.slice(0, trigger.rangeStart).trim() === "" &&

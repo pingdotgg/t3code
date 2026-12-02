@@ -120,7 +120,9 @@ export type PaletteInputMode =
   | "new-project"
   | "clone-url"
   | "clone-repository"
-  | "clone-destination";
+  | "clone-destination"
+  /** apps/web's change-workspace-folder intent: a folder for one thread, on its machine. */
+  | "workspace-folder";
 
 /** An installed or environment-published theme the Change theme submenu lists. */
 export interface PaletteTheme {
@@ -189,6 +191,8 @@ export interface PaletteInput {
   readonly triageAvailable?: boolean | undefined;
   /** The open thread's machine has loaded its config, so it can link pull requests. */
   readonly linkPullRequestAvailable?: boolean | undefined;
+  /** The open thread's machine moves thread workspaces for this session. */
+  readonly workspaceMovesAvailable?: boolean | undefined;
   /** The applied theme and appearance setting, marked "Current" in their submenus. */
   readonly palette?: ThemePaletteId | undefined;
   readonly themeMode?: ThemeMode | undefined;
@@ -425,6 +429,7 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
       hasCompletedRun: thread.latestRunCompletedAt != null,
       canRename: false,
       snoozePresets: currentSnoozePresets(new Date(input.now), input.m),
+      canMoveWorkspace: input.workspaceMovesAvailable === true && thread.handoffActive !== true,
     },
     input.m,
   ).filter((item) => item.id !== "rename" && item.id !== "project-settings");
@@ -1038,6 +1043,8 @@ export function inputModePlaceholder(mode: PaletteInputMode, resolve: M = mFallb
       return addProjectRemoteSourcePathHint(GITHUB, resolve);
     case "clone-destination":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
+    case "workspace-folder":
+      return resolve(msg("Choose a workspace folder"));
   }
 }
 

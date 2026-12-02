@@ -17,6 +17,7 @@ import {
   CircleCheck,
   Clock,
   Copy,
+  Folder,
   FolderPlus,
   FolderTree,
   GitBranch,
@@ -329,6 +330,7 @@ export const MENU_ICONS: Record<SidebarMenuIcon, LucideIconNode> = {
   plus: MessageSquarePlus,
   "user-plus": UserPlus,
   "folder-plus": FolderPlus,
+  "move-folder": Folder,
 };
 
 /** A menu row's 16px icon, or an empty slot that keeps labels aligned. */

@@ -195,6 +195,8 @@ export const SidebarModel = Schema.Struct({
   environment: SidebarEnvironment,
   /** Environments whose guest links are on; "Share with guest" follows the thread's own. */
   guestSharingEnvironments: Schema.Array(Schema.String),
+  /** Environments that move thread workspaces for this session ("Move to project…"). */
+  workspaceMoveEnvironments: Schema.Array(Schema.String),
   drafts: Schema.Array(UnsentDraft),
   /** The row whose hover card shows. */
   previewThread: Schema.NullOr(ScopedThreadRef),
@@ -320,6 +322,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedClientSettings: { settings: SidebarSettings },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedWorkspaceMoveEnvironments: { environmentIds: Schema.Array(Schema.String) },
   FoundUnsentDrafts: { drafts: Schema.Array(UnsentDraft) },
   PressedDiscardDraft: { key: Schema.String },
   PressedOpenDraft: { key: Schema.String },
@@ -379,6 +382,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
   RequestedOpenProjectSettings: { project: ScopedProjectRef },
+  /** "Move to project…": App's dialog for the thread. */
+  RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   RequestedToggleTheme: {},
   RequestedToggleSidebar: {},
   RequestedOpenCommandPalette: {},

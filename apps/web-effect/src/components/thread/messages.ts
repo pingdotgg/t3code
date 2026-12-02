@@ -138,6 +138,16 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   SubmittedQueuedEdit: { id: Schema.String, text: Schema.String },
   CancelledQueuedEdit: {},
   PressedResumeQueue: {},
+  /** The missing-workspace warning's actions, and a check of the folder for one failure. */
+  PressedMoveWorkspace: {
+    mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
+  },
+  PressedCheckWorkspace: {},
+  CheckedWorkspace: {
+    key: Schema.String,
+    state: Schema.Literals(["present", "missing", "failed"]),
+  },
+  ReceivedWorkspaceAccess: { canMove: Schema.Boolean, scratchRoot: Schema.NullOr(Schema.String) },
   ChangedScrollPosition: { atBottom: Schema.Boolean },
   PressedScrollToBottom: {},
   PressedStartRename: {},

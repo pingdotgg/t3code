@@ -15,6 +15,7 @@ import {
   CircleCheck,
   Clock as ClockIcon,
   Copy,
+  Folder,
   FolderTree,
   GitBranch,
   Hash,
@@ -58,6 +59,7 @@ const ICONS: Partial<Record<SidebarMenuIcon, LucideNode>> = {
   refresh: RefreshCw,
   mail: MailOpen,
   folder: FolderTree,
+  "move-folder": Folder,
   timer: Timer,
   copy: Copy,
   hash: Hash,
@@ -71,6 +73,7 @@ export function threadMenuEntries(
   thread: Omit<ThreadItem, "id" | "environmentId" | "projectId" | "provider">,
   now: Date,
   m: Messages,
+  canMoveWorkspace: boolean,
 ): ReadonlyArray<SidebarMenuItem> {
   const nowIso = now.toISOString();
   const items = buildThreadMenuItems(
@@ -87,6 +90,7 @@ export function threadMenuEntries(
       hasCompletedRun: thread.latestRunCompletedAt != null,
       canRename: true,
       snoozePresets: currentSnoozePresets(now, m),
+      canMoveWorkspace,
     },
     m,
   ).filter((item) => !SIDEBAR_ONLY.has(item.id));

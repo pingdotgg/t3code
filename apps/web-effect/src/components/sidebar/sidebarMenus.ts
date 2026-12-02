@@ -24,7 +24,9 @@ export type SidebarMenuIcon =
   | "trash"
   | "plus"
   | "user-plus"
-  | "folder-plus";
+  | "folder-plus"
+  /** apps/web's plain folder, for moving a thread's workspace. */
+  | "move-folder";
 
 export interface SidebarMenuItem {
   readonly id: string;
@@ -53,6 +55,8 @@ export interface ThreadMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own server setting, so the caller checks it. */
   readonly canShareWithGuest?: boolean;
+  /** The server moves workspaces, this session may ask it to, and no machine move is under way. */
+  readonly canMoveWorkspace?: boolean;
   /** A scratch-project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   /** Servers without the opt-out ignore a per-thread auto-settle choice. */
@@ -127,6 +131,16 @@ export function buildThreadMenuItems(
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest", label: resolve(msg("Share with guest")), icon: "user-plus" as const }]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace",
+            label: resolve(msg("Move to project…")),
+            icon: "move-folder" as const,
+            disabled: state.isRunning,
+          },
+        ]
       : []),
     ...(state.projectFilter
       ? [

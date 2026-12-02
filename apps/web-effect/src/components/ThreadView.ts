@@ -18,6 +18,7 @@ import {
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
@@ -59,6 +60,7 @@ import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
+import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
@@ -94,6 +96,7 @@ import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
+import { MissingWorkspaceWarning, workspaceMoveAccess } from "./thread/threadWorkspace.ts";
 import {
   ScrollRequest,
   ThreadTimeline,
@@ -265,6 +268,16 @@ export const ThreadViewModel = Schema.Struct({
       state: Schema.Literals(["pending", "loading", "revealed"]),
     }),
   ),
+  /** Whether this machine moves thread workspaces for this session, and its scratch folder. */
+  workspaceAccess: Schema.NullOr(
+    Schema.Struct({ canMove: Schema.Boolean, scratchRoot: Schema.NullOr(Schema.String) }),
+  ),
+  /** The last check of a missing workspace folder, by `workspaceCheckKey`. */
+  workspaceCheck: Schema.NullOr(
+    Schema.Struct({ key: Schema.String, state: Schema.Literals(["present", "missing", "failed"]) }),
+  ),
+  /** Bumped by Check again. */
+  workspaceCheckNonce: Schema.Number,
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -284,6 +297,10 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** The right panel's pull request actions, routed as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
+  /** "Move to project…" and the missing-workspace recovery, for this thread. */
+  RequestedMoveThreadWorkspace: {
+    mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
+  },
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -910,6 +927,9 @@ const ThreadViewBase = Html.component({
         timestampFormat: "locale",
         composerFocus: 0,
         citationReveal: null,
+        workspaceAccess: null,
+        workspaceCheck: null,
+        workspaceCheckNonce: 0,
       });
       return step;
     },
@@ -977,6 +997,7 @@ const ThreadViewBase = Html.component({
           $.props.fallbackThread ?? placeholderThread(title),
           new Date($.model.nowMs ?? Date.now()),
           messagesFor($.reads.i18n?.locale),
+          canMoveWorkspace($.model, $.props),
         );
         return $.run(
           ...nativeMenu(items.map(nativeItem), { x, y }, (value) =>
@@ -1031,6 +1052,8 @@ const ThreadViewBase = Html.component({
             return op({ _tag: "CopyText", text: threadId });
           case "project-settings":
             return closed.emit(ThreadViewEvents.RequestedOpenProjectSettings());
+          case "move-workspace":
+            return closed.emit(ThreadViewEvents.RequestedMoveThreadWorkspace({ mode: "project" }));
           case "new-thread-on-branch":
             return closed.emit(
               ThreadViewEvents.RequestedNewThreadOnBranch({ branch: thread?.branch ?? "" }),
@@ -1339,6 +1362,7 @@ const ThreadViewBase = Html.component({
       PressedSendQueuedNow: ($, { runId }) => {
         const queued = $.model.snapshot?.meta.queued.find((entry) => entry.runId === runId);
         if (queued === undefined || queued.send === null) return $;
+        if (missingWorkspaceOf($.model, $.props) !== null) return $;
         return $.run(
           UpdateQueuedRun.make({
             threadId: $.props.threadId,
@@ -1352,6 +1376,7 @@ const ThreadViewBase = Html.component({
       PressedSendFirstQueued: ($) => {
         const first = $.model.snapshot?.meta.queued[0];
         if (first === undefined || first.send === null) return $;
+        if (missingWorkspaceOf($.model, $.props) !== null) return $;
         return $.run(
           UpdateQueuedRun.make({
             threadId: $.props.threadId,
@@ -1398,14 +1423,22 @@ const ThreadViewBase = Html.component({
       },
       CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
       PressedResumeQueue: ($) =>
-        $.run(
-          UpdateQueuedRun.make({
-            threadId: $.props.threadId,
-            runId: null,
-            action: "resume",
-            text: "",
-          }),
-        ),
+        missingWorkspaceOf($.model, $.props) !== null
+          ? $
+          : $.run(
+              UpdateQueuedRun.make({
+                threadId: $.props.threadId,
+                runId: null,
+                action: "resume",
+                text: "",
+              }),
+            ),
+      PressedMoveWorkspace: ($, { mode }) =>
+        $.emit(ThreadViewEvents.RequestedMoveThreadWorkspace({ mode })),
+      PressedCheckWorkspace: ($) => $.evolve({ workspaceCheckNonce: (nonce) => nonce + 1 }),
+      CheckedWorkspace: ($, { key, state }) => $.evolve({ workspaceCheck: { key, state } }),
+      ReceivedWorkspaceAccess: ($, { canMove, scratchRoot }) =>
+        $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
       ChangedScrollPosition: ($, { atBottom }) => $.evolve({ atBottom }),
       PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
       PressedStartRename: ($) =>
@@ -1436,6 +1469,12 @@ const ThreadViewBase = Html.component({
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
     subscriptions: ({ props, model }) => [
+      Subscription.make("workspace-access", props.environmentId, (environmentId) =>
+        workspaceMoveAccess(environmentId).pipe(
+          Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
+        ),
+      ),
+      workspaceCheckSubscription(model, props),
       Subscription.make("citation-location", props.threadId, () =>
         citationLocations.pipe(
           Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
@@ -1609,6 +1648,7 @@ const ThreadViewBase = Html.component({
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
+      const missingWorkspace = missingWorkspaceOf(model, h.props);
 
       return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
         h.section
@@ -1627,6 +1667,7 @@ const ThreadViewBase = Html.component({
                     h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
                     new Date(model.nowMs ?? Date.now()),
                     m,
+                    canMoveWorkspace(model, h.props),
                   )
                 : [],
               parentThreadId: meta?.parentThreadId ?? null,
@@ -1885,7 +1926,20 @@ const ThreadViewBase = Html.component({
                               }),
                         meta !== null &&
                           meta.queued.length > 0 &&
-                          renderQueuedMessages(h, m, model, meta),
+                          renderQueuedMessages(h, m, model, meta, missingWorkspace !== null),
+                        missingWorkspace !== null &&
+                          MissingWorkspaceWarning(h, m, {
+                            ...missingWorkspace,
+                            onChooseFolder: ThreadViewMessage.PressedMoveWorkspace({
+                              mode: missingWorkspace.changeProject
+                                ? "project-directory"
+                                : "directory",
+                            }),
+                            onContinueWithoutProject: ThreadViewMessage.PressedMoveWorkspace({
+                              mode: "scratch",
+                            }),
+                            onCheck: ThreadViewMessage.PressedCheckWorkspace(),
+                          }),
                         meta?.guestShare != null &&
                           renderGuestPendingMessages(h, m, meta.guestShare),
                       ),
@@ -1952,6 +2006,10 @@ const ThreadViewBase = Html.component({
                         modelOptions: h.props.modelOptions,
                         modelSelectionOptions: detail?.modelOptions ?? [],
                         sendsDirectly: true,
+                        // A queued message can still be edited; sending, steering or resuming waits.
+                        ...(missingWorkspace !== null && model.editingQueuedRunId === null
+                          ? { sendDisabledReason: msg("Workspace folder missing") }
+                          : {}),
                         promptHistory: derived.promptHistory,
                         promptHistoryEarlier: derived.earlierPrompts,
                         insertRequest: model.composerInsert,
@@ -2515,7 +2573,13 @@ function queuedSendLabel(m: M, send: ThreadMeta["queued"][number]["send"]) {
  * apps/web QueuedRunsControl: the queue at the end of the timeline, each message in a dashed
  * bubble where it will land, with Send now, edit and remove under it. Past three, the rest fold.
  */
-function renderQueuedMessages(h: H, m: M, model: ThreadViewModel, meta: ThreadMeta) {
+function renderQueuedMessages(
+  h: H,
+  m: M,
+  model: ThreadViewModel,
+  meta: ThreadMeta,
+  workspaceMissing: boolean,
+) {
   const total = meta.queued.length;
   const collapsible = total > QUEUE_VISIBLE_ROWS;
   const visible =
@@ -2542,6 +2606,7 @@ function renderQueuedMessages(h: H, m: M, model: ThreadViewModel, meta: ThreadMe
           ),
         ),
       meta.queueHeld &&
+        !workspaceMissing &&
         h.div.class("flex justify-end pe-1").children(
           Button(h, {
             variant: "ghost-muted",
@@ -2630,6 +2695,7 @@ function renderQueuedMessages(h: H, m: M, model: ThreadViewModel, meta: ThreadMe
                           .children(m(msg("Editing in the composer")))
                       : [
                           queued.send !== null &&
+                            !workspaceMissing &&
                             Button(h, {
                               variant: "ghost-muted",
                               size: "micro",
@@ -2948,6 +3014,71 @@ function renderHeader(
 }
 
 /** A thread the app's list has not delivered yet: enough for the title menu's rows. */
+/** apps/web's move menu rule: the machine allows it, and the thread is no subagent and not moving. */
+function canMoveWorkspace(model: ThreadViewModel, props: ThreadViewProps) {
+  const meta = model.snapshot?.meta;
+  return (
+    model.workspaceAccess?.canMove === true &&
+    (meta === undefined
+      ? props.fallbackThread?.handoffActive !== true
+      : meta.parentLink !== "subagent" && !meta.handoffActive)
+  );
+}
+
+/** The folder check one failure needs; a new failure or Check again asks again. */
+function workspaceCheckKey(model: ThreadViewModel, props: ThreadViewProps) {
+  const meta = model.snapshot?.meta;
+  const missing = meta?.missingWorkspace ?? null;
+  const path = meta?.worktreePath ?? props.fallbackThread?.worktreePath ?? props.cwd;
+  return missing === null || missing.path !== path
+    ? null
+    : JSON.stringify([path, missing.failureKey, model.workspaceCheckNonce]);
+}
+
+function workspaceCheckSubscription(model: ThreadViewModel, props: ThreadViewProps) {
+  const key = workspaceCheckKey(model, props);
+  const path = model.snapshot?.meta.missingWorkspace?.path;
+  return (
+    key !== null &&
+    path !== undefined &&
+    Subscription.make("workspace-check", key, (checkKey) =>
+      Stream.fromEffect(
+        Effect.flatMap(SidebarApi.SidebarApi, (api) => api.isDirectory(path)).pipe(
+          Effect.match({
+            onSuccess: (present) =>
+              ThreadViewMessage.CheckedWorkspace({
+                key: checkKey,
+                state: present ? "present" : "missing",
+              }),
+            onFailure: () => ThreadViewMessage.CheckedWorkspace({ key: checkKey, state: "failed" }),
+          }),
+        ),
+      ),
+    )
+  );
+}
+
+/**
+ * apps/web ChatView's missingWorkspace: the latest failure says this thread's folder is gone and
+ * the check has not found it. A failed check (no filesystem read) does not block sending.
+ */
+function missingWorkspaceOf(model: ThreadViewModel, props: ThreadViewProps) {
+  const meta = model.snapshot?.meta;
+  const key = workspaceCheckKey(model, props);
+  if (meta === undefined || meta.missingWorkspace === null || key === null) return null;
+  const check = model.workspaceCheck?.key === key ? model.workspaceCheck.state : null;
+  if (check === "present" || check === "failed") return null;
+  const worktreePath = meta.worktreePath ?? props.fallbackThread?.worktreePath ?? null;
+  return {
+    path: meta.missingWorkspace.path,
+    checking: check === null,
+    changeProject:
+      !worktreePath &&
+      !isScratchProject({ workspaceRoot: props.cwd }, model.workspaceAccess?.scratchRoot),
+    canMove: canMoveWorkspace(model, props) && !meta.archived,
+  };
+}
+
 function placeholderThread(
   title: string,
 ): Omit<ThreadItem, "id" | "environmentId" | "projectId" | "provider"> {

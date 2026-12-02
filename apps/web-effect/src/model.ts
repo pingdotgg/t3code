@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { RepositoryIdentity } from "@t3tools/contracts";
@@ -136,6 +137,8 @@ export const ThreadItem = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.String)),
   autoSettleDisabled: Schema.optional(Schema.Boolean),
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
+  /** A move to another machine is under way, so the thread stays where it is meanwhile. */
+  handoffActive: Schema.optional(Schema.Boolean),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -439,6 +442,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   snoozedAt: thread.snoozedAt != null ? formatIso(thread.snoozedAt) : null,
   autoSettleDisabled: thread.autoSettleDisabledAt != null,
   worktreePath: thread.worktreePath,
+  ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
   ...(thread.latestUserAuthoredMessageAt === undefined

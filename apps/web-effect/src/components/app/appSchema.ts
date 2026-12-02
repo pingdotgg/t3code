@@ -21,6 +21,7 @@ import {
 import { AppRoute } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
+import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
 import { SurfaceKind } from "../panel/SurfaceLauncher.ts";
 import { ThreadNotification } from "./ThreadNotifications.ts";
@@ -102,7 +103,14 @@ export const AppModel = Schema.Struct({
     "contents",
     "new-thread",
     "add-project",
+    "workspace-folder",
   ]),
+  /** The thread and folder kind the palette's "workspace-folder" mode picks for. */
+  commandPaletteWorkspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
+  /** apps/web's ThreadWorkspaceDialog: Move to project… or Continue without project. */
+  threadWorkspaceDialog: Schema.NullOr(
+    Schema.Struct({ thread: ScopedThreadRef, mode: Schema.Literals(["project", "scratch"]) }),
+  ),
   commandPaletteQuery: Schema.NullOr(
     Schema.Struct({
       query: Schema.String,
@@ -173,6 +181,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedDeleteThread: { thread: ScopedThreadRef },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  /** apps/web openThreadWorkspaceDialog: a folder pick opens the palette, the rest the dialog. */
+  RequestedThreadWorkspace: {
+    thread: ScopedThreadRef,
+    mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
+  },
+  ClosedThreadWorkspaceDialog: {},
   ChangedInAppNotifications: { enabled: Schema.Boolean },
   ChangedNotificationMode: { mode: NotificationMode },
   RequestedToggleTheme: {},

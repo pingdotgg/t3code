@@ -7,6 +7,7 @@ import {
   SourceControlProviderKind,
   type ScopedThreadRef,
   ThreadId,
+  type ThreadWorkspaceDestination,
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
@@ -37,6 +38,8 @@ import * as T3Rpc from "./T3Rpc.ts";
 export interface SidebarEnvironmentInfo {
   readonly scratchWorkspaceRoot: string | null;
   readonly canTurnIntoProject: boolean;
+  /** The server can move a thread to another project or folder on this machine. */
+  readonly threadWorkspaceMoves: boolean;
   readonly guestSharing: boolean;
   readonly autoSettleOptOut: boolean;
   readonly serverVersion: string | null;
@@ -51,6 +54,7 @@ export interface SidebarEnvironmentInfo {
 export const DEFAULT_ENVIRONMENT_INFO: SidebarEnvironmentInfo = {
   scratchWorkspaceRoot: null,
   canTurnIntoProject: false,
+  threadWorkspaceMoves: false,
   guestSharing: false,
   autoSettleOptOut: false,
   serverVersion: null,
@@ -108,6 +112,7 @@ const SIDEBAR_FAILURES = {
   searchThreadMessages: "Search failed",
   closeGuestShare: "Stop sharing failed",
   turnThreadIntoProject: "Could not turn thread into a project",
+  checkWorkspaceFolder: "Could not check the workspace folder",
   loadOlderSettled: "Could not load older threads",
   searchFiles: "File search failed",
   searchContents: "Content search failed",
@@ -129,6 +134,7 @@ class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>()("Sid
     "searchThreadMessages",
     "closeGuestShare",
     "turnThreadIntoProject",
+    "checkWorkspaceFolder",
     "loadOlderSettled",
     "searchFiles",
     "searchContents",
@@ -149,6 +155,12 @@ class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateError>()(
     return "Guest link failed";
   }
 }
+
+/** The server refused a move; the UI shows its own reason, as apps/web does. */
+export class ThreadWorkspaceMoveError extends Schema.TaggedError<ThreadWorkspaceMoveError>()(
+  "ThreadWorkspaceMoveError",
+  { threadId: ThreadId, cause: Schema.Defect() },
+) {}
 
 export class ClipboardWriteError extends Schema.TaggedError<ClipboardWriteError>()(
   "ClipboardWriteError",
@@ -247,6 +259,13 @@ export class SidebarApi extends Context.Service<
     ) => Effect.Effect<GuestShareLink, GuestShareCreateError | Environments.ClientError>;
     readonly closeGuestShare: (threadId: ThreadId) => Effect.Effect<void, SidebarError>;
     readonly turnThreadIntoProject: (threadId: ThreadId) => Effect.Effect<ProjectId, SidebarError>;
+    /** Moves the thread's next turns to another project, folder, or an empty folder. */
+    readonly moveThreadWorkspace: (input: {
+      readonly threadId: ThreadId;
+      readonly target: ThreadWorkspaceDestination;
+    }) => Effect.Effect<void, ThreadWorkspaceMoveError | Environments.ClientError>;
+    /** Whether `path` is a folder on this machine now. */
+    readonly isDirectory: (path: string) => Effect.Effect<boolean, SidebarError>;
     readonly loadOlderSettled: (input: {
       readonly before: { readonly settledAt: string; readonly threadId?: ThreadId | undefined };
       readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
@@ -510,6 +529,7 @@ const make = Effect.gen(function* () {
         (config) => ({
           scratchWorkspaceRoot: config.scratchWorkspaceRoot ?? null,
           canTurnIntoProject: config.environment.capabilities.threadProjectFromScratch === true,
+          threadWorkspaceMoves: config.environment.capabilities.threadWorkspaceMoves === true,
           guestSharing: config.settings.guestSharingEnabled === true,
           autoSettleOptOut: config.environment.capabilities.threadAutoSettleOptOut === true,
           serverVersion: config.environment.serverVersion,
@@ -552,6 +572,23 @@ const make = Effect.gen(function* () {
         ),
       );
       return result.projectId;
+    }),
+    moveThreadWorkspace: Effect.fn("SidebarApi.moveThreadWorkspace")(function* (input) {
+      const client = yield* rpc.client;
+      yield* client[WS_METHODS.threadsMoveWorkspace](input).pipe(
+        Effect.mapError(
+          (cause) => new ThreadWorkspaceMoveError({ threadId: input.threadId, cause }),
+        ),
+      );
+    }),
+    isDirectory: Effect.fn("SidebarApi.isDirectory")(function* (path: string) {
+      const client = yield* rpc.client;
+      const result = yield* client[WS_METHODS.filesystemGetMetadata]({ paths: [path] }).pipe(
+        Effect.mapError(
+          (cause) => new SidebarRequestError({ operation: "checkWorkspaceFolder", cause }),
+        ),
+      );
+      return result.entries[0]?.kind === "directory";
     }),
     loadOlderSettled: Effect.fn("SidebarApi.loadOlderSettled")(function* (input) {
       const client = yield* rpc.client;
@@ -702,6 +739,12 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     yield* Effect.void;
     // The memory server mints the new project's id.
     return ProjectId.make(`project-${threadId}`);
+  }),
+  moveThreadWorkspace: memoryNoop,
+  // Memory mode has no folders on disk.
+  isDirectory: Effect.fn("SidebarApiMemory.isDirectory")(function* (_path: string) {
+    yield* Effect.void;
+    return false;
   }),
   loadOlderSettled: Effect.fn("SidebarApiMemory.loadOlderSettled")(function* (_input: unknown) {
     yield* Effect.void;

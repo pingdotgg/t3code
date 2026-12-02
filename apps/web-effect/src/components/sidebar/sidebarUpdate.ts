@@ -455,6 +455,10 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       canRename: true,
       snoozePresets: presets,
       canShareWithGuest: ctx.model.guestSharingEnvironments.includes(thread.ref.environmentId),
+      // Subagent threads are never sidebar rows.
+      canMoveWorkspace:
+        thread.handoffActive !== true &&
+        ctx.model.workspaceMoveEnvironments.includes(thread.ref.environmentId),
       canTurnIntoProject: canTurnIntoProject(ctx, thread),
       supportsAutoSettleOptOut: ctx.model.environment.autoSettleOptOut,
     },
@@ -612,6 +616,11 @@ export function pressedMenuItem(ctx: Ctx, menuItemId: string): Outcome {
       };
     case "turn-into-project":
       return { patch: close, operations: [SidebarOperation.TurnIntoProject({ thread: ref })] };
+    case "move-workspace":
+      return {
+        patch: close,
+        events: [SidebarEvents.RequestedMoveThreadWorkspace({ thread: ref })],
+      };
     case "delete":
       return deleteThreads(ctx, [ref]);
     default:

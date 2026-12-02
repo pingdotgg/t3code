@@ -15,6 +15,7 @@ import {
   type ProjectItem,
   projectRefOf,
   sameProjectRef,
+  sameThreadRef,
   type ThreadItem,
   threadRefOf,
 } from "../../model.ts";
@@ -28,6 +29,7 @@ import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import { SidebarToggle, sidebarToggleTitle, Tip } from "../sidebar/sidebarVisuals.ts";
 import { AppRoute } from "../../routes.ts";
 import { ThreadView } from "../ThreadView.ts";
+import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { AppMessage, type AppModel, AppProps } from "./appSchema.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
@@ -389,6 +391,11 @@ export function AppView(h: AppH, model: AppModel) {
                 return AppMessage.RequestedNavigateWorkspace({ target: event.target });
               case "RequestedAddProject":
                 return AppMessage.RequestedAddProject();
+              case "RequestedMoveThreadWorkspace":
+                return AppMessage.RequestedThreadWorkspace({
+                  thread: event.thread,
+                  mode: "project",
+                });
               case "RequestedHistory":
                 return AppMessage.PressedShortcut({
                   command: event.direction === "back" ? "navigation.back" : "navigation.forward",
@@ -530,6 +537,11 @@ export function AppView(h: AppH, model: AppModel) {
                         });
                       case "RequestedDeleteThread":
                         return AppMessage.RequestedDeleteThread({ thread: shownThread });
+                      case "RequestedMoveThreadWorkspace":
+                        return AppMessage.RequestedThreadWorkspace({
+                          thread: shownThread,
+                          mode: event.mode,
+                        });
                       case "RequestedOpenProjectSettings":
                         return AppMessage.RequestedSettingsSection({
                           section: "projects",
@@ -818,6 +830,7 @@ export function AppView(h: AppH, model: AppModel) {
       ConnectDeviceNotices(h, { key: "connect-device-notices" }),
 
       Confirm.Host(h),
+      threadWorkspaceDialog(h, model),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),
 
       isElectron &&
@@ -848,6 +861,9 @@ export function AppView(h: AppH, model: AppModel) {
           props: {
             open: model.commandPaletteOpen,
             mode: model.commandPaletteMode,
+            ...(model.commandPaletteMode === "workspace-folder"
+              ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
+              : {}),
             ...(model.commandPaletteQuery !== null
               ? {
                   initialQuery: model.commandPaletteQuery.query,
@@ -922,8 +938,34 @@ export function AppView(h: AppH, model: AppModel) {
                 return AppMessage.RequestedNavigateWorkspace({ target: event.target });
               case "RequestedShowLinkedItems":
                 return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+              case "RequestedMoveThreadWorkspace":
+                return AppMessage.RequestedThreadWorkspace({
+                  thread: event.thread,
+                  mode: "project",
+                });
             }
           },
         }),
     );
+}
+
+/** apps/web ThreadWorkspaceDialogHost: keyed by thread and mode, so each open starts fresh. */
+function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppModel) {
+  const request = model.threadWorkspaceDialog;
+  if (request === null) return null;
+  const { thread } = request;
+  const shell = [...model.threads, ...model.archivedThreads].find((candidate) =>
+    sameThreadRef(threadRefOf(candidate), thread),
+  );
+  return ThreadWorkspaceDialog(h, {
+    key: `thread-workspace:${threadKey(thread)}:${request.mode}`,
+    props: {
+      thread,
+      mode: request.mode,
+      projects: model.projects.filter((project) => project.environmentId === thread.environmentId),
+      projectId: shell?.projectId ?? null,
+      worktreePath: shell?.worktreePath ?? null,
+    },
+    onEmit: () => AppMessage.ClosedThreadWorkspaceDialog(),
+  });
 }
