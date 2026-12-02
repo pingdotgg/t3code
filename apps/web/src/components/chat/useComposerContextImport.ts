@@ -179,7 +179,6 @@ export function useComposerContextImport(input: {
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
     sourceEnvironmentId: EnvironmentId,
-    importTargetKey: string,
     releaseQuestionPreparation: () => void,
   ) => {
     const fail = (reason: string) => {
@@ -266,11 +265,7 @@ export function useComposerContextImport(input: {
             sizeBytes: file.size,
           }),
       );
-    if (
-      !replacesFileMarker &&
-      (pendingThreadImportsRef.current.get(importTargetKey) ?? 0) > 0 &&
-      countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    if (!replacesFileMarker && countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       fail(m(msg("The attachment limit has been reached.")));
       return;
     }
@@ -328,7 +323,6 @@ export function useComposerContextImport(input: {
       record,
       localId,
       sourceEnvironmentId,
-      importTargetKey,
       releaseQuestionPreparation,
     ).finally(() => {
       releaseQuestionPreparation();

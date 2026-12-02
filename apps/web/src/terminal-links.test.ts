@@ -288,6 +288,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+    ["Build file '/home/dev/app/build.gradle' line: 12", "/home/dev/app/build.gradle"],
   ])("opens the quoted path at the line that follows it in %s", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([

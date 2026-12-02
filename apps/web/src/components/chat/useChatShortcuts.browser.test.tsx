@@ -426,6 +426,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     keybindings: [
       ctrlAlt("b", "rightPanel.toggle"),
       ctrlAlt("k", "rightPanel.close"),
+      ctrl("j", "terminal.toggle"),
       ctrl("x", "thread.stop", true),
     ],
     scriptKeybindings: [],
@@ -444,6 +445,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     commands: {
       "rightPanel.toggle": () => void props.ran.push("toggle"),
       "rightPanel.close": () => void props.ran.push("close"),
+      "terminal.toggle": () => void props.ran.push("terminal"),
       "thread.stop": () => void props.ran.push("stop"),
     },
     fallback: () => undefined,
@@ -487,7 +489,7 @@ it("leaves the right panel alone while a context menu has focus", async () => {
   }
 });
 
-it("leaves the right panel alone while a dialog is open", async () => {
+it("leaves the right panel and terminal alone while a dialog is open", async () => {
   const ran: string[] = [];
   const view = (dialogOpen: boolean) => (
     <>
@@ -507,6 +509,7 @@ it("leaves the right panel alone while a dialog is open", async () => {
   await using screen = await render(view(true), options);
   await expect.element(page.getByLabelText("Commit message")).toHaveFocus();
   await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await userEvent.keyboard("{Control>}j{/Control}");
   await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
   await vi.waitFor(() => expect(ran).toEqual(["stop"]));
 
@@ -516,7 +519,8 @@ it("leaves the right panel alone while a dialog is open", async () => {
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
   await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
-  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close"]));
+  await userEvent.keyboard("{Control>}j{/Control}");
+  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "terminal"]));
 });
 
 it.each(["video", "audio"] as const)(
