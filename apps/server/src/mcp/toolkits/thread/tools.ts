@@ -280,7 +280,9 @@ const FinishEstimateTool = Tool.make("t3_finish_estimate", {
   // It writes only the caller's own run, so a read-only or plan-mode agent can still estimate.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  // Claude Code defers MCP tools behind ToolSearch; agents that must load it first skip it.
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
