@@ -128,6 +128,7 @@ import {
   anytaskTaskDetailAtom,
   BOARD_POLL_INTERVAL_MS,
   collectAnytaskProjects,
+  computeRowEndIndex,
   DONE_DISPLAY_LIMIT,
   EMPTY_ANYTASK_INPUT,
   formatRelativeAge,
@@ -213,30 +214,61 @@ describe("anytaskState helpers", () => {
     expect(projects).toEqual(["alpha", "empty-project", "mid", "zebra"]);
   });
 
-  it("isolates persisted Taskboard UI state per environment", () => {
+  it("isolates Taskboard UI state per environment and keeps at most one open task", () => {
     const envA = EnvironmentId.make("env-a");
     const envB = EnvironmentId.make("env-b");
     useTaskboardUiStore.setState({
       selectedProjectByEnv: {},
-      expandedTaskIdsByEnv: {},
+      expandedTaskIdByEnv: {},
+      detailsExpandedTaskIdsByEnv: {},
       sectionOpenByEnv: {},
     });
 
     const store = useTaskboardUiStore.getState();
     store.setSelectedProject(envA, "t3code");
     store.toggleTaskExpanded(envA, "t-1");
+    store.toggleTaskDetailsExpanded(envA, "t-1");
     store.toggleSectionOpen(envA, "done");
 
     const after = useTaskboardUiStore.getState();
     expect(after.selectedProjectByEnv[envA]).toBe("t3code");
     expect(after.selectedProjectByEnv[envB]).toBeUndefined();
-    expect(after.expandedTaskIdsByEnv[envA]?.["t-1"]).toBe(true);
-    expect(after.expandedTaskIdsByEnv[envB]).toBeUndefined();
+    expect(after.expandedTaskIdByEnv[envA]).toBe("t-1");
+    expect(after.expandedTaskIdByEnv[envB]).toBeUndefined();
+    expect(after.detailsExpandedTaskIdsByEnv[envA]).toEqual({ "t-1": true });
     expect(after.sectionOpenByEnv[envA]?.done).toBe(true);
     expect(after.sectionOpenByEnv[envB]).toBeUndefined();
 
-    after.toggleTaskExpanded(envA, "t-1");
-    expect(useTaskboardUiStore.getState().expandedTaskIdsByEnv[envA]?.["t-1"]).toBeUndefined();
+    // Opening another task replaces the open one and resets Details.
+    after.toggleTaskExpanded(envA, "t-2");
+    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBe("t-2");
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+
+    after.toggleTaskDetailsExpanded(envA, "t-2");
+    after.toggleTaskExpanded(envA, "t-2");
+    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBeNull();
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+
+    after.toggleTaskExpanded(envA, "t-3");
+    after.toggleTaskDetailsExpanded(envA, "t-3");
+    after.collapseTask(envA);
+    expect(useTaskboardUiStore.getState().expandedTaskIdByEnv[envA]).toBeNull();
+    expect(useTaskboardUiStore.getState().detailsExpandedTaskIdsByEnv[envA]).toEqual({});
+  });
+
+  it("finds the last pill on the selected pill's wrapped row", () => {
+    // Container 100 wide with gap 10: rows are [40, 40] [30, 50] [90] [20].
+    const widths = [40, 40, 30, 50, 90, 20];
+    expect(computeRowEndIndex(widths, 10, 100, 0)).toBe(1);
+    expect(computeRowEndIndex(widths, 10, 100, 1)).toBe(1);
+    expect(computeRowEndIndex(widths, 10, 100, 2)).toBe(3);
+    expect(computeRowEndIndex(widths, 10, 100, 4)).toBe(4);
+    expect(computeRowEndIndex(widths, 10, 100, 5)).toBe(5);
+    // A pill wider than the container still takes a row of its own.
+    expect(computeRowEndIndex([30, 140, 30], 10, 100, 1)).toBe(1);
+    // Tiny float drift stays on the row, while a wider overshoot wraps cleanly.
+    expect(computeRowEndIndex([45, 45.04], 10, 100, 0)).toBe(1);
+    expect(computeRowEndIndex([45, 45.3], 10, 100, 0)).toBe(0);
   });
 
   it("formats relative ages concisely", () => {

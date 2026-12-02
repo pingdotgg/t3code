@@ -25,24 +25,29 @@ export const SECTION_DEFAULT_OPEN: Readonly<Record<AnytaskState, boolean>> = {
 
 interface TaskboardUiState {
   readonly selectedProjectByEnv: Readonly<Record<string, string | null>>;
-  readonly expandedTaskIdsByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
+  /** At most one open task per environment. */
+  readonly expandedTaskIdByEnv: Readonly<Record<string, string | null>>;
   readonly detailsExpandedTaskIdsByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
   readonly sectionOpenByEnv: Readonly<
     Record<string, Readonly<Partial<Record<AnytaskState, boolean>>>>
   >;
   readonly setSelectedProject: (environmentId: EnvironmentId, project: string | null) => void;
+  /** Opens `taskId`, or closes it when it is already open. Either way Details starts collapsed. */
   readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskId: string) => void;
+  readonly collapseTask: (environmentId: EnvironmentId) => void;
   readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId, taskId: string) => void;
   readonly toggleSectionOpen: (environmentId: EnvironmentId, state: AnytaskState) => void;
 }
 
+const EMPTY_DETAILS: Readonly<Record<string, true>> = {};
+
 /**
  * In-memory UI state scoped by environment so switching right-panel tabs or moving tasks between
- * sections preserves filters, expanded rows, open Details, and section states per host.
+ * sections preserves filters, the open task, open Details, and section states per host.
  */
 export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
   selectedProjectByEnv: {},
-  expandedTaskIdsByEnv: {},
+  expandedTaskIdByEnv: {},
   detailsExpandedTaskIdsByEnv: {},
   sectionOpenByEnv: {},
   setSelectedProject: (environmentId, project) =>
@@ -53,41 +58,27 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
       },
     })),
   toggleTaskExpanded: (environmentId, taskId) =>
-    set((state) => {
-      const current = state.expandedTaskIdsByEnv[environmentId] ?? {};
-      if (current[taskId]) {
-        const { [taskId]: _removed, ...rest } = current;
-        const currentDetails = state.detailsExpandedTaskIdsByEnv[environmentId];
-        if (currentDetails?.[taskId]) {
-          const { [taskId]: _removedDetails, ...restDetails } = currentDetails;
-          return {
-            expandedTaskIdsByEnv: {
-              ...state.expandedTaskIdsByEnv,
-              [environmentId]: rest,
-            },
-            detailsExpandedTaskIdsByEnv: {
-              ...state.detailsExpandedTaskIdsByEnv,
-              [environmentId]: restDetails,
-            },
-          };
-        }
-        return {
-          expandedTaskIdsByEnv: {
-            ...state.expandedTaskIdsByEnv,
-            [environmentId]: rest,
-          },
-        };
-      }
-      return {
-        expandedTaskIdsByEnv: {
-          ...state.expandedTaskIdsByEnv,
-          [environmentId]: { ...current, [taskId]: true },
-        },
-      };
-    }),
+    set((state) => ({
+      expandedTaskIdByEnv: {
+        ...state.expandedTaskIdByEnv,
+        [environmentId]: state.expandedTaskIdByEnv[environmentId] === taskId ? null : taskId,
+      },
+      detailsExpandedTaskIdsByEnv: {
+        ...state.detailsExpandedTaskIdsByEnv,
+        [environmentId]: EMPTY_DETAILS,
+      },
+    })),
+  collapseTask: (environmentId) =>
+    set((state) => ({
+      expandedTaskIdByEnv: { ...state.expandedTaskIdByEnv, [environmentId]: null },
+      detailsExpandedTaskIdsByEnv: {
+        ...state.detailsExpandedTaskIdsByEnv,
+        [environmentId]: EMPTY_DETAILS,
+      },
+    })),
   toggleTaskDetailsExpanded: (environmentId, taskId) =>
     set((state) => {
-      const current = state.detailsExpandedTaskIdsByEnv[environmentId] ?? {};
+      const current = state.detailsExpandedTaskIdsByEnv[environmentId] ?? EMPTY_DETAILS;
       if (current[taskId]) {
         const { [taskId]: _removed, ...rest } = current;
         return {
@@ -279,4 +270,31 @@ export function formatRelativeAge(isoTimestamp: string, nowMs: number = Date.now
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) return `${diffDays}d ago`;
   return new Date(parsed).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/**
+ * The index of the last pill on the wrapped row that holds `selectedIndex`, found by packing
+ * pill widths into rows the way `flex-wrap` does. The detail tray goes right after that pill.
+ */
+export function computeRowEndIndex(
+  widths: ReadonlyArray<number>,
+  gap: number,
+  containerWidth: number,
+  selectedIndex: number,
+): number {
+  // Absorbs float sum drift without packing a pill the browser wraps onto the next row.
+  const tolerance = 0.05;
+  let rowStart = 0;
+  let lineWidth = 0;
+  for (let index = 0; index < widths.length; index += 1) {
+    const width = widths[index]!;
+    if (index > rowStart && lineWidth + gap + width > containerWidth + tolerance) {
+      if (selectedIndex < index) return index - 1;
+      rowStart = index;
+      lineWidth = width;
+    } else {
+      lineWidth = index === rowStart ? width : lineWidth + gap + width;
+    }
+  }
+  return widths.length - 1;
 }

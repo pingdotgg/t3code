@@ -1,18 +1,24 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
+  type AnytaskSnapshot,
   type AnytaskState,
   type AnytaskSummary,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ChevronRightIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
-import { use, useState } from "react";
+import { CheckCheckIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 
 import { AssistantSelectionToolbar } from "../../components/chat/AssistantSelectionToolbar";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { CollapsibleSectionHeader } from "../../components/ui/collapsible-section-header";
 import {
   Empty,
   EmptyContent,
@@ -22,375 +28,52 @@ import {
   EmptyTitle,
 } from "../../components/ui/empty";
 import { Spinner } from "../../components/ui/spinner";
-import {
-  Tooltip,
-  TooltipPopup,
-  TooltipProvider,
-  TooltipScrollDismissArea,
-  TooltipTrigger,
-} from "../../components/ui/tooltip";
+import { TooltipProvider, TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import {
+  type CiteAssistantText,
+  releaseTaskboardCitationViewport,
+} from "../dashboard/dashboardCitation";
+import {
   anytaskBoardAtom,
-  anytaskTaskDetailAtom,
   collectAnytaskProjects,
   EMPTY_ANYTASK_INPUT,
-  formatRelativeAge,
   groupAnytaskSections,
   SECTION_DEFAULT_OPEN,
   useTaskboardUiStore,
-  type AnytaskSectionGroup,
 } from "./anytaskState";
+import { ProjectColorPicker } from "./ProjectColorPicker";
 import {
-  type CiteAssistantText,
-  releaseTaskboardCitationViewport,
-  taskboardCitationSourceProps,
-} from "../dashboard/dashboardCitation";
-import { TaskboardMarkdown } from "./taskboardMarkdown";
+  assignProjectColor,
+  reconcileAutoProjectColors,
+  resolveProjectColors,
+  useAutoProjectColors,
+  useProjectColorOverrides,
+  type ProjectColorOverrides,
+} from "./taskboardColors";
+import {
+  isTaskUnread,
+  markTasksSeen,
+  reconcileSeenState,
+  useTaskboardSeenState,
+} from "./taskboardUnread";
+import { ProjectDot } from "./TaskDetailTray";
+import { TaskSectionCard } from "./TaskSectionCard";
 
-const EMPTY_RECORD: Readonly<Record<string, true>> = {};
 const EMPTY_SECTION_MAP: Readonly<Partial<Record<AnytaskState, boolean>>> = {};
+/** Long enough for the tray's open transition; afterwards a remount (poll, tab switch) is static. */
+const OPEN_ANIMATION_MS = 200;
 
-function TaskBodyDetail(props: {
-  readonly task: AnytaskSummary;
-  readonly threadRef: ScopedThreadRef;
-  readonly visible: boolean;
-}) {
-  const { task, threadRef, visible } = props;
-  const detailQuery = useEnvironmentQuery(
-    visible
-      ? anytaskTaskDetailAtom({
-          environmentId: threadRef.environmentId,
-          input: { id: task.id },
-        })
-      : null,
-  );
-
-  if (detailQuery.isPending && detailQuery.data === null) {
-    return (
-      <div className="flex items-center gap-1.5 py-1 text-muted-foreground text-xs">
-        <Spinner className="size-3.5" />
-        <span>Loading details...</span>
-      </div>
-    );
-  }
-
-  if (detailQuery.error !== null) {
-    return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 text-xs">
-        <span className="min-w-0 truncate text-destructive-foreground">{detailQuery.error}</span>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={detailQuery.isPending}
-          onClick={detailQuery.refresh}
-        >
-          Retry
-        </Button>
-      </div>
-    );
-  }
-
-  const result = detailQuery.data;
-  if (result === null) return null;
-
-  if (result.status === "not_found") {
-    return <p className="text-muted-foreground text-xs">Task is no longer available.</p>;
-  }
-
-  if (result.status === "error" || result.detail === null) {
-    return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 text-xs">
-        <span className="min-w-0 truncate text-destructive-foreground">
-          {result.message ?? "Could not load task details."}
-        </span>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={detailQuery.isPending}
-          onClick={detailQuery.refresh}
-        >
-          Retry
-        </Button>
-      </div>
-    );
-  }
-
-  if (result.detail.body.trim().length === 0) return null;
-
-  return (
-    <div className="min-w-0 border-border/50 border-t pt-2">
-      <TaskboardMarkdown text={result.detail.body} threadRef={threadRef} />
-    </div>
-  );
-}
-
-function taskOverview(task: AnytaskSummary): string | null {
-  return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
-}
-
-function TaskHoverPreview(props: { readonly task: AnytaskSummary }) {
-  const { task } = props;
-  const age = formatRelativeAge(task.updatedAt);
-  const showAsk = task.state === "blocked" && Boolean(task.ask);
-  const overview = taskOverview(task);
-  const metaParts = [task.id, ...task.projects, ...(age ? [age] : [])];
-
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="font-medium text-foreground [overflow-wrap:anywhere]">{task.title}</div>
-      {overview ? (
-        <div className="line-clamp-3 text-foreground/90 [overflow-wrap:anywhere]">{overview}</div>
-      ) : null}
-      {showAsk ? (
-        <div className="text-foreground">
-          <span className="font-medium text-warning-foreground">Ask: </span>
-          <span>{task.ask}</span>
-        </div>
-      ) : null}
-      {task.status ? (
-        <div className="text-foreground/90">{task.status}</div>
-      ) : !showAsk ? (
-        <div className="text-muted-foreground">No status update yet.</div>
-      ) : null}
-      <div className="text-2xs text-muted-foreground">{metaParts.join(" · ")}</div>
-    </div>
-  );
-}
-
-function TaskRow(props: {
-  readonly task: AnytaskSummary;
-  readonly expanded: boolean;
-  readonly visible: boolean;
-  readonly selectedProject: string | null;
-  readonly threadRef: ScopedThreadRef;
-  readonly onToggle: () => void;
-  readonly onSelectProject: (project: string | null) => void;
-}) {
-  const { task, expanded, visible, selectedProject, threadRef, onToggle, onSelectProject } = props;
-
-  const rowButton = (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      onClick={onToggle}
-      className={cn(
-        "group flex w-full cursor-pointer gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        expanded
-          ? "items-start bg-accent/60 font-medium text-foreground"
-          : "items-center text-foreground/90 hover:bg-accent/50",
-      )}
-    >
-      <ChevronRightIcon
-        aria-hidden="true"
-        className={cn(
-          "size-3 shrink-0 text-muted-foreground transition-transform",
-          expanded && "mt-0.5 rotate-90 text-foreground",
-        )}
-      />
-      {task.state === "blocked" ? (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "size-1.5 shrink-0 rounded-full bg-warning-foreground",
-            expanded && "mt-1.5",
-          )}
-        />
-      ) : null}
-      <span
-        className={cn(
-          "min-w-0 flex-1",
-          expanded ? "whitespace-normal [overflow-wrap:anywhere]" : "truncate",
-        )}
-      >
-        {task.title}
-      </span>
-    </button>
-  );
-
-  return (
-    <div
-      data-slot="anytask-row"
-      data-task-id={task.id}
-      className={cn(
-        "min-w-0 rounded-md transition-colors",
-        expanded && "border border-border/70 bg-card/50",
-      )}
-    >
-      <Tooltip disabled={expanded}>
-        <TooltipTrigger render={rowButton} />
-        {expanded ? null : (
-          <TooltipPopup side="left" align="start" sideOffset={8}>
-            <TaskHoverPreview task={task} />
-          </TooltipPopup>
-        )}
-      </Tooltip>
-      {expanded ? (
-        <TaskRowDetails
-          task={task}
-          visible={visible}
-          selectedProject={selectedProject}
-          threadRef={threadRef}
-          onSelectProject={onSelectProject}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function TaskRowDetails(props: {
-  readonly task: AnytaskSummary;
-  readonly visible: boolean;
-  readonly selectedProject: string | null;
-  readonly threadRef: ScopedThreadRef;
-  readonly onSelectProject: (project: string | null) => void;
-}) {
-  const { task, visible, selectedProject, threadRef, onSelectProject } = props;
-  const detailsExpanded = useTaskboardUiStore(
-    (state) => state.detailsExpandedTaskIdsByEnv[threadRef.environmentId]?.[task.id] === true,
-  );
-  const toggleTaskDetailsExpanded = useTaskboardUiStore((state) => state.toggleTaskDetailsExpanded);
-  const age = formatRelativeAge(task.updatedAt);
-  const showAsk = task.state === "blocked" && Boolean(task.ask);
-  const overview = taskOverview(task);
-
-  return (
-    <div
-      className="flex flex-col gap-2 px-3 pt-1.5 pb-2.5 text-xs"
-      {...taskboardCitationSourceProps(threadRef, task.id)}
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge size="sm" variant="outline">
-          {task.id}
-        </Badge>
-        {task.projects.map((project) => (
-          <Badge
-            key={project}
-            size="sm"
-            variant={selectedProject === project ? "default" : "secondary"}
-            render={
-              <button
-                type="button"
-                onClick={() => onSelectProject(selectedProject === project ? null : project)}
-              />
-            }
-          >
-            {project}
-          </Badge>
-        ))}
-        {age ? <span className="ml-auto text-2xs text-muted-foreground">{age}</span> : null}
-      </div>
-      {showAsk ? (
-        <div className="rounded-md border border-warning/30 bg-warning/8 px-2.5 py-2 text-xs">
-          <div className="mb-0.5 font-medium text-2xs text-warning-foreground">Ask</div>
-          <div className="whitespace-pre-wrap text-foreground">{task.ask}</div>
-        </div>
-      ) : null}
-      {task.status ? (
-        <div className="text-muted-foreground">
-          <span className="font-medium text-foreground/80">Status: </span>
-          <span>{task.status}</span>
-        </div>
-      ) : null}
-      {overview ? (
-        <div className="whitespace-pre-wrap text-foreground/90 [overflow-wrap:anywhere]">
-          {overview}
-        </div>
-      ) : null}
-      {task.hasBody ? (
-        overview ? (
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              aria-expanded={detailsExpanded}
-              onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, task.id)}
-              className="flex w-fit cursor-pointer items-center gap-1 rounded-sm text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-            >
-              <ChevronRightIcon
-                aria-hidden="true"
-                className={cn("size-3 transition-transform", detailsExpanded && "rotate-90")}
-              />
-              Details
-            </button>
-            {detailsExpanded ? (
-              <TaskBodyDetail task={task} threadRef={threadRef} visible={visible} />
-            ) : null}
-          </div>
-        ) : (
-          <TaskBodyDetail task={task} threadRef={threadRef} visible={visible} />
-        )
-      ) : !overview && !task.status && !showAsk ? (
-        <p className="text-muted-foreground text-xs">No additional details.</p>
-      ) : null}
-    </div>
-  );
-}
-
-function TaskSection(props: {
-  readonly group: AnytaskSectionGroup;
-  readonly expanded: boolean;
-  readonly visible: boolean;
-  readonly expandedTaskIds: Readonly<Record<string, true>>;
-  readonly selectedProject: string | null;
-  readonly threadRef: ScopedThreadRef;
-  readonly onToggleSection: () => void;
-  readonly onToggleTask: (taskId: string) => void;
-  readonly onSelectProject: (project: string | null) => void;
-}) {
-  const {
-    group,
-    expanded,
-    visible,
-    expandedTaskIds,
-    selectedProject,
-    threadRef,
-    onToggleSection,
-    onToggleTask,
-    onSelectProject,
-  } = props;
-
-  if (group.items.length === 0) return null;
-
-  const totalSuffix = group.totalCountAtLeast ? "+" : "";
-  const countLabel =
-    group.state === "done" && (group.totalCount > group.items.length || group.totalCountAtLeast)
-      ? `${group.items.length} / ${group.totalCount}${totalSuffix}`
-      : String(group.totalCount);
-
-  return (
-    <section className="flex flex-col gap-0.5" aria-label={group.label}>
-      <CollapsibleSectionHeader
-        expanded={expanded}
-        variant="panel"
-        tone={group.state === "blocked" ? "emphasized" : "muted"}
-        onClick={onToggleSection}
-        accessory={
-          <span className="shrink-0 font-mono text-2xs text-muted-foreground">{countLabel}</span>
-        }
-      >
-        {group.label}
-      </CollapsibleSectionHeader>
-      {expanded ? (
-        <div className="flex flex-col gap-1 px-1 pb-1.5">
-          {group.items.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              expanded={expandedTaskIds[task.id] === true}
-              visible={visible}
-              selectedProject={selectedProject}
-              threadRef={threadRef}
-              onToggle={() => onToggleTask(task.id)}
-              onSelectProject={onSelectProject}
-            />
-          ))}
-        </div>
-      ) : null}
-    </section>
-  );
+interface ColorPickerTarget {
+  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly project: string;
+  readonly chip: HTMLElement;
+  readonly portalContainer: HTMLElement | null;
+  readonly x: number;
+  readonly y: number;
 }
 
 export function TaskboardPanel(props: {
@@ -429,21 +112,103 @@ export function TaskboardPanel(props: {
         })
       : null,
   );
+  const environmentId = threadRef.environmentId;
   const selectedProject = useTaskboardUiStore(
-    (state) => state.selectedProjectByEnv[threadRef.environmentId] ?? null,
+    (state) => state.selectedProjectByEnv[environmentId] ?? null,
   );
-  const expandedTaskIds = useTaskboardUiStore(
-    (state) => state.expandedTaskIdsByEnv[threadRef.environmentId] ?? EMPTY_RECORD,
+  const expandedTaskId = useTaskboardUiStore(
+    (state) => state.expandedTaskIdByEnv[environmentId] ?? null,
   );
   const sectionOverrides = useTaskboardUiStore(
-    (state) => state.sectionOpenByEnv[threadRef.environmentId] ?? EMPTY_SECTION_MAP,
+    (state) => state.sectionOpenByEnv[environmentId] ?? EMPTY_SECTION_MAP,
   );
   const setSelectedProjectForEnv = useTaskboardUiStore((state) => state.setSelectedProject);
   const toggleTaskExpandedForEnv = useTaskboardUiStore((state) => state.toggleTaskExpanded);
+  const collapseTaskForEnv = useTaskboardUiStore((state) => state.collapseTask);
   const toggleSectionOpenForEnv = useTaskboardUiStore((state) => state.toggleSectionOpen);
+  const [seen, setSeen] = useTaskboardSeenState(environmentId);
+  const [colorOverrides, setColorOverrides] = useProjectColorOverrides(environmentId);
+  const [storedAutoColors, setAutoColors] = useAutoProjectColors(environmentId);
+  const [colorPicker, setColorPicker] = useState<ColorPickerTarget | null>(null);
+  const [animateOpenTaskId, setAnimateOpenTaskId] = useState<string | null>(null);
+
+  const snapshot = boardQuery.data;
+  const tasks = snapshot?.tasks ?? [];
+  const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null, selectedProject);
+  const isSectionOpen = (state: AnytaskState) =>
+    sectionOverrides[state] ?? SECTION_DEFAULT_OPEN[state];
+  const openTaskOnScreen =
+    panelVisible &&
+    expandedTaskId !== null &&
+    sections.some(
+      (group) =>
+        isSectionOpen(group.state) && group.items.some((task) => task.id === expandedTaskId),
+    );
+  const seenOpenTaskId = openTaskOnScreen ? expandedTaskId : null;
+  // Derived during render so a fresh mount shows automatic hues at once, with no gray frame.
+  const autoColors =
+    snapshot?.status === "ready"
+      ? reconcileAutoProjectColors(snapshot.tasks, colorOverrides, storedAutoColors, {
+          doneOmitted: snapshot.totalDoneCount === null,
+        })
+      : storedAutoColors;
+  const projectColors = resolveProjectColors(tasks, colorOverrides, autoColors);
+
+  const pickerValid =
+    colorPicker !== null &&
+    panelVisible &&
+    colorPicker.environmentId === environmentId &&
+    projectColors.has(colorPicker.project);
+  if (colorPicker !== null && !pickerValid) {
+    setColorPicker(null);
+  }
+  const activeColorPicker = pickerValid ? colorPicker : null;
+
+  const syncSeenForSnapshot = useEffectEvent(
+    (
+      _envId: ScopedThreadRef["environmentId"],
+      readyTasks: ReadonlyArray<AnytaskSummary>,
+      openTaskId: string | null,
+    ) => {
+      const next = reconcileSeenState(seen, readyTasks, openTaskId);
+      if (next !== seen) setSeen(next);
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles seen state in localStorage only when this tab's snapshot or open task changes, never on another tab's storage event
+  useEffect(() => {
+    if (snapshot?.status !== "ready") return;
+    syncSeenForSnapshot(environmentId, snapshot.tasks, seenOpenTaskId);
+  }, [environmentId, snapshot, seenOpenTaskId]);
+
+  const syncAutoColorsForSnapshot = useEffectEvent(
+    (
+      _envId: ScopedThreadRef["environmentId"],
+      readySnapshot: AnytaskSnapshot,
+      overrides: ProjectColorOverrides,
+    ) => {
+      const next = reconcileAutoProjectColors(readySnapshot.tasks, overrides, storedAutoColors, {
+        doneOmitted: readySnapshot.totalDoneCount === null,
+      });
+      if (next !== storedAutoColors) setAutoColors(next);
+    },
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves automatic hues only when this tab's snapshot or manual picks change, never on another tab's storage event
+  useEffect(() => {
+    if (snapshot?.status !== "ready") return;
+    syncAutoColorsForSnapshot(environmentId, snapshot, colorOverrides);
+  }, [environmentId, snapshot, colorOverrides]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
+  useEffect(() => {
+    if (animateOpenTaskId === null) return;
+    const handle = setTimeout(() => setAnimateOpenTaskId(null), OPEN_ANIMATION_MS);
+    return () => clearTimeout(handle);
+  }, [animateOpenTaskId]);
 
   const setSelectedProject = (project: string | null) => {
-    setSelectedProjectForEnv(threadRef.environmentId, project);
+    setSelectedProjectForEnv(environmentId, project);
   };
 
   const handleRefresh = () => {
@@ -451,12 +216,57 @@ export function TaskboardPanel(props: {
     boardQuery.refresh();
   };
 
-  const toggleSection = (state: AnytaskState) => {
-    toggleSectionOpenForEnv(threadRef.environmentId, state);
+  const toggleTask = (task: AnytaskSummary) => {
+    const opening = expandedTaskId !== task.id;
+    toggleTaskExpandedForEnv(environmentId, task.id);
+    if (!opening) return;
+    setAnimateOpenTaskId(task.id);
+    if (seen.seenUpdatedAt[task.id] !== task.updatedAt) {
+      setSeen((current) => markTasksSeen(current, [task]));
+    }
   };
 
-  const toggleTask = (taskId: string) => {
-    toggleTaskExpandedForEnv(threadRef.environmentId, taskId);
+  const closeTask = () => {
+    const viewport = viewportState.element;
+    const focused = document.activeElement;
+    // Focus inside the tray would be lost when it turns inert, so hand it back to the pill.
+    if (expandedTaskId !== null && focused?.closest('[data-slot="anytask-detail"]')) {
+      viewport
+        ?.querySelector<HTMLElement>(
+          `[data-slot="anytask-row"][data-task-id="${CSS.escape(expandedTaskId)}"]`,
+        )
+        ?.focus();
+    }
+    collapseTaskForEnv(environmentId);
+  };
+
+  // A pick or Escape returns focus to the chip; an outside press or scroll leaves it where it went.
+  const closeColorPicker = (restoreFocus: boolean) => {
+    if (restoreFocus) activeColorPicker?.chip.focus({ preventScroll: true });
+    setColorPicker(null);
+  };
+
+  // The color picker handles its own Escape and stops it before it reaches this panel.
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !openTaskOnScreen) return;
+    closeTask();
+    event.stopPropagation();
+  };
+
+  const openColorPicker = (project: string, event: MouseEvent<HTMLButtonElement>) => {
+    if (!projectColors.has(project)) return;
+    event.preventDefault();
+    // A keyboard-opened context menu has no pointer position; anchor under the chip instead.
+    const rect = event.currentTarget.getBoundingClientRect();
+    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    setColorPicker({
+      environmentId,
+      project,
+      chip: event.currentTarget,
+      portalContainer: event.currentTarget.closest<HTMLElement>("[data-base-ui-portal]"),
+      x: fromKeyboard ? rect.left : event.clientX,
+      y: fromKeyboard ? rect.bottom + 4 : event.clientY,
+    });
   };
 
   if (!canReadFilesystem) {
@@ -477,13 +287,9 @@ export function TaskboardPanel(props: {
     );
   }
 
-  const snapshot = boardQuery.data;
-  const tasks = snapshot?.tasks ?? [];
   const availableProjects = collectAnytaskProjects(tasks, selectedProject);
-  const sections = groupAnytaskSections(tasks, snapshot?.totalDoneCount ?? null, selectedProject);
   const visibleTaskCount = sections.reduce((sum, group) => sum + group.items.length, 0);
-  const blockedCount = tasks.filter((task) => task.state === "blocked").length;
-  const activeCount = tasks.filter((task) => task.state !== "done").length;
+  const hasUnread = tasks.some((task) => isTaskUnread(seen, task));
   const bannerErrorMessage =
     boardQuery.error !== null && snapshot !== null
       ? boardQuery.error
@@ -496,74 +302,72 @@ export function TaskboardPanel(props: {
     (visibleTaskCount > 0 || selectedProject !== null)
       ? snapshot.message
       : null;
+  const filterChipClassName = (active: boolean) =>
+    cn(
+      "flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset",
+      active
+        ? "bg-accent font-medium text-foreground"
+        : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+    );
 
   return (
     <TooltipProvider delay={250}>
-      <div className="flex h-full min-h-0 flex-col bg-background">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="font-medium text-foreground text-xs">anytask</span>
-            {snapshot?.status === "ready" ? (
-              <div className="flex items-center gap-1.5">
-                {blockedCount > 0 ? (
-                  <Badge size="sm" variant="warning">
-                    {blockedCount} blocked
-                  </Badge>
-                ) : null}
-                <span className="text-2xs text-muted-foreground">{activeCount} active</span>
-              </div>
-            ) : null}
-          </div>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Refresh tasks"
-            disabled={boardQuery.isPending}
-            onClick={handleRefresh}
-          >
-            <RefreshCwIcon className="size-3.5" />
-          </Button>
-        </div>
-
-        {availableProjects.length > 0 ? (
+      <div className="flex h-full min-h-0 flex-col bg-background" onKeyDown={handleKeyDown}>
+        <div className="flex shrink-0 items-center gap-2 border-border/60 border-b px-3 py-1.5">
           <div
             aria-label="Filter by project"
-            className="flex max-h-24 shrink-0 flex-wrap items-center gap-1 overflow-y-auto border-border/50 border-b px-3 py-1.5"
+            className="flex max-h-24 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-y-auto"
           >
-            <Badge
-              size="sm"
-              variant={selectedProject === null ? "default" : "outline"}
-              render={
+            {availableProjects.length > 0 ? (
+              <>
                 <button
                   type="button"
                   aria-pressed={selectedProject === null}
                   onClick={() => setSelectedProject(null)}
-                />
-              }
-            >
-              All
-            </Badge>
-            {availableProjects.map((project) => {
-              const active = selectedProject === project;
-              return (
-                <Badge
-                  key={project}
-                  size="sm"
-                  variant={active ? "default" : "outline"}
-                  render={
+                  className={filterChipClassName(selectedProject === null)}
+                >
+                  All
+                </button>
+                {availableProjects.map((project) => {
+                  const active = selectedProject === project;
+                  return (
                     <button
+                      key={project}
                       type="button"
                       aria-pressed={active}
                       onClick={() => setSelectedProject(active ? null : project)}
-                    />
-                  }
-                >
-                  {project}
-                </Badge>
-              );
-            })}
+                      onContextMenu={(event) => openColorPicker(project, event)}
+                      className={filterChipClassName(active)}
+                    >
+                      <ProjectDot projectColors={projectColors} project={project} />
+                      {project}
+                    </button>
+                  );
+                })}
+              </>
+            ) : null}
           </div>
-        ) : null}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Mark all read"
+              disabled={!hasUnread}
+              onClick={() => setSeen((current) => markTasksSeen(current, tasks))}
+            >
+              <CheckCheckIcon className="size-3.5" />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Refresh tasks"
+              disabled={boardQuery.isPending}
+              onClick={handleRefresh}
+            >
+              <RefreshCwIcon className="size-3.5" />
+            </Button>
+          </div>
+        </div>
 
         {bannerErrorMessage !== null ? (
           <div className="flex shrink-0 items-center justify-between gap-2 border-destructive/20 border-b bg-destructive/10 px-3 py-1.5 text-xs">
@@ -684,18 +488,23 @@ export function TaskboardPanel(props: {
               ) : null}
             </Empty>
           ) : (
-            <div className="flex flex-col gap-1.5 px-2 py-2">
+            <div className="flex flex-col gap-2.5 px-3 py-2.5">
               {sections.map((group) => (
-                <TaskSection
-                  key={group.state}
+                <TaskSectionCard
+                  key={`${environmentId}:${group.state}`}
                   group={group}
-                  expanded={sectionOverrides[group.state] ?? SECTION_DEFAULT_OPEN[group.state]}
+                  open={isSectionOpen(group.state)}
                   visible={panelVisible}
-                  expandedTaskIds={expandedTaskIds}
+                  expandedTaskId={expandedTaskId}
+                  animateOpenTaskId={animateOpenTaskId}
+                  seen={seen}
+                  projectColors={projectColors}
+                  tooltipsSuppressed={activeColorPicker !== null}
                   selectedProject={selectedProject}
                   threadRef={threadRef}
-                  onToggleSection={() => toggleSection(group.state)}
+                  onToggleSection={() => toggleSectionOpenForEnv(environmentId, group.state)}
                   onToggleTask={toggleTask}
+                  onCloseTask={closeTask}
                   onSelectProject={setSelectedProject}
                 />
               ))}
@@ -709,6 +518,27 @@ export function TaskboardPanel(props: {
             viewport={viewportState.element}
             threadRef={threadRef}
             onCite={onCiteAssistantText}
+          />
+        ) : null}
+
+        {activeColorPicker !== null ? (
+          <ProjectColorPicker
+            key={`${activeColorPicker.environmentId}:${activeColorPicker.project}`}
+            project={activeColorPicker.project}
+            x={activeColorPicker.x}
+            y={activeColorPicker.y}
+            activeSlot={projectColors.get(activeColorPicker.project) ?? null}
+            container={activeColorPicker.portalContainer}
+            onPick={(slot) => {
+              const next = assignProjectColor(activeColorPicker.project, slot, projectColors, {
+                overrides: colorOverrides,
+                autoColors,
+              });
+              setColorOverrides(next.overrides);
+              setAutoColors(next.autoColors);
+              closeColorPicker(true);
+            }}
+            onDismiss={(reason) => closeColorPicker(reason === "escape")}
           />
         ) : null}
       </div>
