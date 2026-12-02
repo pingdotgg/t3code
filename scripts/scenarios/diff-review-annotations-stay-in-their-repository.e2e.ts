@@ -82,11 +82,12 @@ test(
     await screen.getByRole("button", "Expand notes.txt").tap();
 
     const addedLine = () =>
-      browser.evaluate(() =>
-        document
-          .querySelector("diffs-container")
-          ?.shadowRoot?.querySelector('[data-line="1"][data-line-type="change-addition"]')
-          ?.textContent?.trim(),
+      browser.evaluate(
+        () =>
+          document
+            .querySelector("diffs-container")
+            ?.shadowRoot?.querySelector('[data-line="1"][data-line-type="change-addition"]')
+            ?.textContent?.trim() ?? null,
       );
     const point = (selector: string) =>
       browser.evaluate((selector) => {
