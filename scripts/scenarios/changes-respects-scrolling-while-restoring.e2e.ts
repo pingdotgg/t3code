@@ -29,12 +29,10 @@ test(
       "demo",
       Object.fromEntries([...sizes].map(([path, count]) => [path, lines("Original", count)])),
     );
-    const input = { project, title: "Read a large comparison", messages: ["Start"] };
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-      if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-        throw error;
-      }
-      return t3.thread(input);
+    const thread = await t3.thread({
+      project,
+      title: "Read a large comparison",
+      messages: ["Start"],
     });
     const write = (path: string, label: string, count: number) =>
       runPromise(
