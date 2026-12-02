@@ -56,7 +56,12 @@ async function read(start: number, end: number, as = encoding) {
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
   const bytes = await new Blob(parts).arrayBuffer();
-  return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  try {
+    return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  } catch {
+    // Neither UTF-8 nor GB18030 (a Windows-1252 export, say): say what the small preview says.
+    throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
+  }
 }
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
