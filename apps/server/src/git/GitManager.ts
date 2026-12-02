@@ -4456,6 +4456,15 @@ export const make = Effect.gen(function* () {
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
+    // A detached checkout is identified by its commit; an unborn one has neither.
+    const readStartPoint = (checkedOutBranch: string | null) =>
+      checkedOutBranch !== null
+        ? Effect.succeed(`refs/heads/${checkedOutBranch}`)
+        : gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+            Effect.map((resolved): string | null => resolved.commitSha),
+            Effect.orElseSucceed(() => null),
+          );
+    const startPoint = yield* readStartPoint(branch);
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
@@ -4477,16 +4486,20 @@ export const make = Effect.gen(function* () {
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
     yield* beforeCheckout;
-    // The new branch starts at HEAD, so another checkout must not have moved it since the action began.
+    // Another checkout can switch HEAD while the branch name is generated.
     const checkedOutBranch = yield* gitCore.readCurrentBranch(cwd);
-    if (checkedOutBranch !== branch) {
+    if (checkedOutBranch !== branch || (yield* readStartPoint(checkedOutBranch)) !== startPoint) {
       return yield* new GitManagerError({
         operation: "runFeatureBranchStep",
         cwd,
         detail: `${branch ?? "The starting commit"} is no longer checked out at ${cwd}. Nothing was changed.`,
       });
     }
-    yield* gitCore.createRef({ cwd, refName: resolvedBranch });
+    yield* gitCore.createRef({
+      cwd,
+      refName: resolvedBranch,
+      ...(startPoint !== null ? { startPoint } : {}),
+    });
     yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
