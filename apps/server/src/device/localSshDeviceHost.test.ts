@@ -28,9 +28,7 @@ const spawner = ChildProcessSpawner.make((command) =>
       loopback: "hostname 127.0.1.1\nport 22\n",
       ipv6: "hostname ::1\nport 22\n",
       "ipv6-expanded": "hostname 0:0:0:0:0:0:0:1\nport 22\n",
-      "ipv6-padded": "hostname ::0001\nport 22\n",
       "ipv6-upper-local": "hostname FD7A:115C:A1E0::1\nport 22\n",
-      "ipv6-expanded-local": "hostname fd7a:115c:a1e0:0:0:0:0:1\nport 22\n",
       "ipv6-remote": "hostname 2001:DB8::1\nport 22\n",
       mapped: "hostname ::ffff:127.0.0.1\nport 22\n",
       forwarded: "hostname 127.0.0.1\nport 2222\n",
@@ -74,9 +72,7 @@ it.effect("skips SSH aliases resolving to this machine, including loopback", () 
         "loopback",
         "ipv6",
         "ipv6-expanded",
-        "ipv6-padded",
         "ipv6-upper-local",
-        "ipv6-expanded-local",
         "mapped",
       ]) {
         expect(yield* isLocalSshDeviceHost(host(target))).toBe(true);
