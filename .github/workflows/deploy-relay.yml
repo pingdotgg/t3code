@@ -1,9 +1,6 @@
 name: Deploy OpenConnect relay
 
 on:
-  push:
-    branches:
-      - marcus/mncode
   workflow_dispatch:
 
 permissions:
@@ -49,7 +46,7 @@ jobs:
 
       - name: Deploy OpenConnect relay
         working-directory: infra/openconnect
-        run: vp dlx wrangler deploy
+        run: vp dlx wrangler@4.166.0 deploy --env=""
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 

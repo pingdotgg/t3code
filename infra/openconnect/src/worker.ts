@@ -313,8 +313,7 @@ export function createOpenConnectFetchHandler(options?: {
       );
     }
 
-    const hasAccountManagementScope =
-      principal.mode !== "openconnect_dpop" || principal.scope.includes("openid");
+    const hasAccountManagementScope = principal.scope.includes("openid");
 
     // 1-RTT Environment Listing + Optional Live Presence (`GET /v1/environments?includeStatus=1`)
     if (request.method === "GET" && url.pathname === "/v1/environments") {

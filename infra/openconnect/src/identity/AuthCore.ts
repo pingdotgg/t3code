@@ -1906,7 +1906,7 @@ export class AuthCore {
     readonly mode: "cookie" | "openconnect_bearer" | "openconnect_dpop";
     readonly scope?: ReadonlyArray<string>;
   }): boolean {
-    return authResult.mode !== "openconnect_dpop" || Boolean(authResult.scope?.includes("openid"));
+    return authResult.mode === "cookie" || Boolean(authResult.scope?.includes("openid"));
   }
 
   private async authenticateFromHeaderOrCookie(

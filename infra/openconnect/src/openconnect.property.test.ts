@@ -1658,4 +1658,63 @@ describe("OpenConnect Security & Property Invariants (OC-01..05, AASA)", () => {
       .first<{ environment_id: string }>();
     expect(d1RowAfter).toBeNull();
   });
+
+  it("OC-01-R1: rejects non-DPoP Bearer tokens lacking openid on account-management routes and device approval", async () => {
+    const { env, auth, handler } = await createPropertyHarness();
+    const userId = "usr_narrow_bearer";
+    await env.USER_VAULT.get(env.USER_VAULT.idFromName(userId)).fetch(
+      "https://vault.internal/internal/profile/ensure",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          email: "narrow@example.com",
+          displayName: "Narrow",
+          avatarUrl: null,
+        }),
+      },
+    );
+    const narrowBearer = await auth.issueSessionBundle({
+      userId,
+      clientId: "t3-cli",
+      scopes: ["environment:status"],
+    });
+    const authHeader = { authorization: `Bearer ${narrowBearer.body.access_token}` };
+
+    const envsRes = await handler(
+      new Request("https://relay.example.com/v1/environments", { headers: authHeader }),
+      env,
+    );
+    expect(envsRes.status).toBe(403);
+    expect(await envsRes.json()).toEqual({ error: "invalid_scope" });
+
+    const passkeysRes = await handler(
+      new Request("https://relay.example.com/v1/auth/passkeys", { headers: authHeader }),
+      env,
+    );
+    expect(passkeysRes.status).toBe(403);
+    expect(await passkeysRes.json()).toEqual({ error: "invalid_scope" });
+
+    const deleteAccountRes = await handler(
+      new Request("https://relay.example.com/v1/auth/account", {
+        method: "DELETE",
+        headers: authHeader,
+      }),
+      env,
+    );
+    expect(deleteAccountRes.status).toBe(403);
+    expect(await deleteAccountRes.json()).toEqual({ error: "invalid_scope" });
+
+    const approveDeviceRes = await handler(
+      new Request("https://relay.example.com/v1/auth/device/approve", {
+        method: "POST",
+        headers: { ...authHeader, "content-type": "application/json" },
+        body: JSON.stringify({ userCode: "ABCD-EFGH" }),
+      }),
+      env,
+    );
+    expect(approveDeviceRes.status).toBe(403);
+    expect(await approveDeviceRes.json()).toEqual({ error: "invalid_scope" });
+  });
 });
