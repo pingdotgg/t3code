@@ -530,6 +530,19 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
+  it("sends ^V on plain Ctrl+V on Windows when the clipboard has no text", async () => {
+    const harness = createHarness();
+    const read = Promise.resolve("");
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText: () => read } });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    key(surface, "v", "KeyV", { ctrlKey: true });
+    paste(surface, "");
+    await read;
+
+    expect(harness.onData.mock.calls).toEqual([["\x16"]]);
+  });
+
   it("sends ^V on plain Ctrl+V on Linux, where vim and readline bind it", async () => {
     const harness = createHarness();
     const readText = vi.fn(() => Promise.resolve("echo hi"));

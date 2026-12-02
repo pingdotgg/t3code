@@ -1259,7 +1259,16 @@ export class GhosttyTerminalSurface {
           (text) => {
             if (this.disposed || this.pasteShortcutToken !== token) return;
             this.pasteShortcutToken += 1;
-            if (text.length === 0) return;
+            if (text.length === 0) {
+              // Plain Ctrl+V with nothing to paste stays the key it was: vim and readline bind ^V.
+              if (!event.ctrlKey || event.shiftKey || event.metaKey) return;
+              const data = this.core.encodeKey(event);
+              if (data.length === 0) return;
+              // Only a key still held owes the release that onKeyUp encodes.
+              if (this.pasteShortcutGesture === gesture) this.encodedKeyCodes.add(event.code);
+              this.options.onData(data);
+              return;
+            }
             if (this.pasteShortcutGesture === gesture) gesture.readText = text;
             this.options.onData(this.core.encodePaste(text));
           },
