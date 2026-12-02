@@ -9,7 +9,7 @@ describe("resolveKiroHome", () => {
   it.effect("falls back to ~/.kiro for missing, relative, home, root and ancestor values", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const home = path.join(path.sep, "home", "tester");
+      const home = path.resolve(path.sep, "home", "tester");
       const root = path.parse(home).root;
       const expected = path.join(home, ".kiro");
       for (const configuredKiroHome of [
@@ -28,7 +28,7 @@ describe("resolveKiroHome", () => {
   it.effect("keeps an ordinary absolute profile directory", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const home = path.join(path.sep, "home", "tester");
+      const home = path.resolve(path.sep, "home", "tester");
       const profile = path.join(path.parse(home).root, "srv", "kiro-home");
       expect(yield* resolveKiroHome({ configuredKiroHome: profile, homeDirectory: home })).toBe(
         profile,

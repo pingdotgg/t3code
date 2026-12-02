@@ -528,6 +528,7 @@ describe("KiroAdapterV2", () => {
           ...KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS,
           agentCapabilities: {
             ...KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS.agentCapabilities,
+            // Advertised by a live Kiro 3.7.1; the 2.33.1 replay fixtures predate it.
             _meta: { kiro: { autoCompactionThreshold: { min: 0, max: 80, default: 80 } } },
           },
         }),
