@@ -1953,7 +1953,7 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
 );
 
 effectIt.effect(
-  "recovers the local or pushed thread tip (push remote first), else the current branch, remote default, or detached HEAD",
+  "recovers the local or newest pushed thread tip, else the current branch, remote default, or detached HEAD",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1989,6 +1989,14 @@ effectIt.effect(
       yield* git(worktreePath, ["add", "."]);
       yield* git(worktreePath, ["commit", "-m", "thread tip"]);
       const threadTip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+      const newerTip = yield* git(workspaceRoot, [
+        "commit-tree",
+        `${threadTip}^{tree}`,
+        "-p",
+        threadTip,
+        "-m",
+        "newer thread tip",
+      ]);
       yield* git(workspaceRoot, ["switch", "-c", "project-current"]);
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "project.txt"),
@@ -2012,6 +2020,19 @@ effectIt.effect(
           tip: threadTip,
           file: "thread.txt",
           upstream: "refs/remotes/publish/feature/restore",
+          base: "",
+        },
+        // Deleting the branch also deletes its pushRemote override.
+        "pushed-branch-push-remote": {
+          tip: threadTip,
+          file: "thread.txt",
+          upstream: "refs/remotes/publish/feature/restore",
+          base: "",
+        },
+        "pushed-newer-primary": {
+          tip: newerTip,
+          file: "thread.txt",
+          upstream: "refs/remotes/origin/feature/restore",
           base: "",
         },
         pushed: {
@@ -2043,12 +2064,22 @@ effectIt.effect(
           yield* git(workspaceRoot, ["remote", "add", "publish", publishRoot]);
           yield* git(workspaceRoot, ["config", "remote.pushDefault", "publish"]);
           yield* git(workspaceRoot, ["push", "publish", `${threadTip}:refs/heads/feature/restore`]);
-          yield* git(workspaceRoot, ["fetch", "publish"]);
+          yield* git(workspaceRoot, ["push", "origin", `${baseTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["fetch", "--all"]);
+        }
+        if (scenario === "pushed-branch-push-remote") {
+          yield* git(workspaceRoot, ["config", "--unset", "remote.pushDefault"]);
+          yield* git(workspaceRoot, ["config", "branch.feature/restore.pushRemote", "publish"]);
+        }
+        if (scenario === "pushed-newer-primary") {
+          yield* git(workspaceRoot, ["config", "remote.pushDefault", "publish"]);
+          yield* git(workspaceRoot, ["push", "origin", `${newerTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["fetch", "origin"]);
         }
         if (scenario === "pushed") {
           yield* git(workspaceRoot, ["config", "--unset", "remote.pushDefault"]);
           yield* git(workspaceRoot, ["remote", "remove", "publish"]);
-          yield* git(workspaceRoot, ["push", "origin", `${threadTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["push", "origin", `+${threadTip}:refs/heads/feature/restore`]);
           yield* git(workspaceRoot, ["fetch", "origin"]);
         }
         if (scenario === "pushed-detached") {

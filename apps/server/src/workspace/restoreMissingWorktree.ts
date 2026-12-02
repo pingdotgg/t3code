@@ -169,14 +169,11 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     const remoteName = yield* gitWorkflow
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
-    const pushRemoteName = yield* gitWorkflow
-      .resolvePushRemoteName(cwd, branch)
-      .pipe(Effect.orElseSucceed(() => null));
     // Push keeps the tracking ref current, so recovery reads it without fetching.
-    for (const remote of new Set([pushRemoteName, remoteName])) {
-      if (remote === null) continue;
-      const pushedRef = `refs/remotes/${remote}/${branch}`;
-      if (!(yield* gitWorkflow.hasCommit({ cwd, refName: pushedRef }))) continue;
+    const pushedRef = yield* gitWorkflow
+      .resolvePublishedBranchRef(cwd, branch)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (pushedRef !== null) {
       yield* gitWorkflow.createWorktree({
         cwd,
         refName: pushedRef,
