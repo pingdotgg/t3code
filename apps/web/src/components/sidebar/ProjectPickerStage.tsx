@@ -62,6 +62,7 @@ interface StageProps {
   readonly activity: ReadonlyMap<string, ProjectPickerActivity> | null;
   readonly nowMs: number;
   readonly allItem: ProjectScopeItem;
+  readonly addItem: ProjectScopeItem;
   readonly itemByKey: ReadonlyMap<string, ProjectScopeItem>;
   readonly projectScopeKeys: ReadonlyArray<string>;
   readonly selectSeveral: boolean;
@@ -132,6 +133,7 @@ export function ProjectPickerStage(props: StageProps) {
   return (
     <ComboboxSheetPopup
       className={size === "full" ? "w-full max-w-296" : "size-full"}
+      aria-label={gt`Projects`}
       finalFocus={(closeType) => closeType === "keyboard"}
     >
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto]">
@@ -147,7 +149,7 @@ export function ProjectPickerStage(props: StageProps) {
           <div className="flex items-center gap-2 border-b border-border/70 pe-3 ps-2">
             {/* A row of its own, so Up from the tiles lands on it; hidden while searching, as in the dropdown. */}
             {searching ? null : (
-              <ComboboxPrimitive.Row className="flex">
+              <ComboboxPrimitive.Row className="flex items-center gap-2">
                 <ComboboxPrimitive.Item
                   value={props.allItem}
                   aria-selected={props.projectScopeKeys.length === 0}
@@ -161,18 +163,33 @@ export function ProjectPickerStage(props: StageProps) {
                   <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
                   {props.allItem.label}
                 </ComboboxPrimitive.Item>
+                {/* An item, not a button, so the arrow keys reach it as they reach "Add project" in the dropdown. */}
+                <ComboboxPrimitive.Item
+                  value={props.addItem}
+                  title={props.addItem.label}
+                  aria-label={props.addItem.label}
+                  className={cn(
+                    "grid shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-none hover:bg-foreground/[0.06] hover:text-foreground data-highlighted:ring-2 data-highlighted:ring-ring data-highlighted:ring-inset",
+                    touch ? "size-12" : "size-9",
+                  )}
+                >
+                  <FolderPlusIcon className={touch ? "size-5" : "size-4"} />
+                </ComboboxPrimitive.Item>
               </ComboboxPrimitive.Row>
             )}
-            <Button
-              variant="ghost-muted"
-              size={touch ? "icon-xl" : "icon"}
-              title={gt`Add project`}
-              aria-label={gt`Add project`}
-              onMouseDown={keepInputFocus}
-              onClick={props.onAddProject}
-            >
-              <FolderPlusIcon />
-            </Button>
+            {searching ? (
+              // The dropdown hides "Add project" from a search; the stage keeps it for the pointer.
+              <Button
+                variant="ghost-muted"
+                size={touch ? "icon-xl" : "icon"}
+                title={props.addItem.label}
+                aria-label={props.addItem.label}
+                onMouseDown={keepInputFocus}
+                onClick={props.onAddProject}
+              >
+                <FolderPlusIcon />
+              </Button>
+            ) : null}
             {touch ? (
               <>
                 <Button

@@ -132,6 +132,7 @@ export function SidebarProjectScopePicker(props: {
   // Pinning from a row keeps rows in place while the menu is open.
   const items = useOrderWhileOpen(props.items, (item) => item.value, menuState.open);
   const allItem = items.find((item) => item.value === "all")!;
+  const addItem = items.find((item) => item.value === ADD_PROJECT_SCOPE_ITEM_VALUE)!;
   const itemByKey = new Map(items.map((item) => [item.value, item] as const));
   const matches = (item: ProjectScopeItem, query: string) =>
     filter.contains(item, query, (candidate) => candidate.label);
@@ -321,6 +322,7 @@ export function SidebarProjectScopePicker(props: {
           activity={activity}
           nowMs={nowMs}
           allItem={allItem}
+          addItem={addItem}
           itemByKey={itemByKey}
           projectScopeKeys={projectScopeKeys}
           selectSeveral={selectSeveral}
