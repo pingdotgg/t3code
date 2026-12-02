@@ -341,6 +341,40 @@ it("opens a plain TAR whose first member name starts with 0x1F", async () => {
   }
 });
 
+it("lists and opens a contiguous-file TAR member (typeflag 7) as a file", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048);
+  bytes.set(encode("hello.txt"), 0);
+  bytes.set(encode("0000644\0"), 100);
+  bytes.set(encode("0000000\0"), 108);
+  bytes.set(encode("0000000\0"), 116);
+  bytes.set(encode("00000000005\0"), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("7"), 156);
+  bytes.set(encode("ustar\x0000"), 257);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+  bytes.set(encode("hello"), 512);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "proof.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [
+        { path: "hello.txt", size: 5, directory: false, modified: "1970-01-01T00:00:00.000Z" },
+      ],
+    });
+    const entry = await request({ type: "entry", path: "hello.txt" });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens a gzip file made of several members, as `cat a.gz b.gz > c.gz` writes it", async () => {
   const bytes = Buffer.concat([NodeZlib.gzipSync("first\n"), NodeZlib.gzipSync("second\n")]);
   try {

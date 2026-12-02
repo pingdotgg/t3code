@@ -1342,6 +1342,16 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
+        // A two-character CJK word scans, and an accented word still finds its plain spelling.
+        const resume = ThreadId.make("thread:resume");
+        yield* Effect.forEach(
+          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
+          assert.include(yield* threadIds(query), resume, query);
+        }
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
         const rust = ThreadId.make("thread:rust");
@@ -1764,6 +1774,8 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/,
     );
     assert.equal(snippet(`needle${" ".repeat(473)}🚀 tail`, "needle"), "needle 🚀…");
+    assert.equal(snippet(`match${" ".repeat(474)}🇺🇸 🇫🇷 rest`, "match"), "match 🇺🇸…");
+    assert.equal(snippet(`match${" ".repeat(470)}👨‍👩‍👧 rest`, "match"), "match 👨‍👩‍👧…");
     // Nor before a mark or skin tone that would lose the character it belongs to.
     const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
     assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
