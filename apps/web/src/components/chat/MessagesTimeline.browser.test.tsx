@@ -985,6 +985,43 @@ describe("MessagesTimeline work rows", () => {
     expect(followedNatively).toBe(false);
   });
 
+  it.each(["shiftKey", "altKey"] as const)(
+    "leaves a %s click on a web search result to the browser when links open in T3 Code",
+    async (modifier) => {
+      setup();
+      previewAccess.granted = true;
+      __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, browserLinkTarget: "app" });
+      onTestFinished(() => {
+        previewAccess.granted = false;
+        __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      });
+      await using screen = await renderTimeline([
+        work("web-search", {
+          label: "https://example.com/",
+          tone: "tool",
+          itemType: "web_search",
+          projectedItem: v2Item("web_search", {
+            id: "web-search",
+            patterns: ["https://example.com/"],
+            results: [{ url: "https://example.com/", title: "Example Domain" }],
+          }),
+        }),
+      ]);
+      await click(screen.button("Web search"));
+      const link = [...screen.container.querySelectorAll("a")].find(
+        (anchor) => anchor.textContent === "Example Domain",
+      );
+      expect(link).toBeDefined();
+      let followedNatively = false;
+      await act(async () => {
+        followedNatively = link!.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, [modifier]: true }),
+        );
+      });
+      expect(followedNatively).toBe(true);
+    },
+  );
+
   it("offers no empty details for a file search whose label already shows its pattern", async () => {
     setup();
     const searchRow = (fields: Record<string, unknown>) => {

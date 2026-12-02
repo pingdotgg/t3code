@@ -20,4 +20,17 @@ describe("resolveLinkTarget", () => {
       );
     }
   });
+
+  it("keeps Shift and Alt clicks on the browser's own link handling, as on pull request and issue links", () => {
+    for (const modifier of ["shiftKey", "altKey"] as const) {
+      expect(
+        resolveLinkTarget({
+          url: "https://example.com/",
+          event: { ...click, [modifier]: true },
+          preference: "app",
+          canOpenInApp: true,
+        }),
+      ).toBe("system");
+    }
+  });
 });
