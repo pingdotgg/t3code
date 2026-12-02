@@ -2296,7 +2296,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         ),
         Stream.take(1),
         Stream.runDrain,
-        Effect.forkScoped,
+        Effect.forkScoped({ startImmediately: true }),
       );
       const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       // The run-end reaction must see the capture in flight before it fails.

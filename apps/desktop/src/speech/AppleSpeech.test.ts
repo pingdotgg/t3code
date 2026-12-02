@@ -23,14 +23,16 @@ type HelperOutput = {
 };
 
 function makeProcess(result: HelperOutput) {
+  const exitCode = (result.exit ? Deferred.await(result.exit) : Effect.void).pipe(
+    Effect.as(ChildProcessSpawner.ExitCode(result.exitCode)),
+  );
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     stdout: text(result.stdout ?? ""),
     stderr: text(result.stderr ?? ""),
     all: Stream.empty,
-    exitCode: (result.exit ? Deferred.await(result.exit) : Effect.void).pipe(
-      Effect.as(ChildProcessSpawner.ExitCode(result.exitCode)),
-    ),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: Sink.drain,

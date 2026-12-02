@@ -263,6 +263,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
         const handle = ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(900_000_201),
           exitCode: Effect.delay(Effect.succeed(ChildProcessSpawner.ExitCode(0)), row.versionDelay),
+          exitStatus: Effect.delay(
+            Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            row.versionDelay,
+          ).pipe(Effect.map((code) => ({ _tag: "Exited", code }))),
           isRunning: Effect.succeed(true),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),

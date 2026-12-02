@@ -78,6 +78,10 @@ function makeProbeSpawner(options: {
         exitCode: Effect.succeed(
           ChildProcessSpawner.ExitCode(isDshVersion || isNodeVersion ? 0 : 1),
         ),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(isDshVersion || isNodeVersion ? 0 : 1),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),

@@ -27,28 +27,6 @@ import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
-type StatementBatchResults<T extends ReadonlyArray<Statement.Statement<unknown>>> = {
-  readonly [K in keyof T]: T[K] extends Statement.Statement<infer A> ? ReadonlyArray<A> : never;
-};
-
-declare module "effect/sql/SqlConnection" {
-  interface Connection {
-    readonly executeBatch?:
-      | ((
-          statements: ReadonlyArray<readonly [sql: string, params: ReadonlyArray<unknown>]>,
-        ) => Effect.Effect<ReadonlyArray<ReadonlyArray<unknown>>, SqlError>)
-      | undefined;
-  }
-}
-
-declare module "effect/sql/Statement" {
-  interface Constructor {
-    readonly batch: <const T extends ReadonlyArray<Statement<unknown>>>(
-      statements: T,
-    ) => Effect.Effect<StatementBatchResults<T>, SqlError>;
-  }
-}
-
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
 export interface SqliteClientConfig {
@@ -1307,10 +1285,6 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
-  const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-    ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-    [ATTR_DB_SYSTEM_NAME, "sqlite"],
-  ];
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1320,67 +1294,14 @@ const make = Effect.fn("makeWithDatabase")(function* (
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
     onCommitFailure: (conn) => Effect.asVoid(conn.executeUnprepared("ROLLBACK", [], undefined)),
-    spanAttributes,
+    spanAttributes: [
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+    ],
   });
   if (writerWorker && !options.readonly) workerClients.add(client);
-  const useBatchConnection = <A, E, R>(
-    use: (connection: Connection) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E | SqlError, R> =>
-    Effect.flatMap(
-      Effect.serviceOption(client.transactionService),
-      Option.match({
-        onNone: () => borrower(use),
-        onSome: (transaction) =>
-          Effect.flatMap(Client.activeTransactionConnection(transaction), use),
-      }),
-    );
-  const makeBatch =
-    (
-      constructor: Statement.Constructor,
-      withoutTransform: boolean,
-    ): Statement.Constructor["batch"] =>
-    <const T extends ReadonlyArray<Statement.Statement<unknown>>>(statements: T) => {
-      if (statements.length === 0) {
-        return Effect.succeed([] as unknown as StatementBatchResults<T>);
-      }
-      return Effect.useSpan("sql.batch", { kind: "client" }, (span) =>
-        Effect.withFiber<StatementBatchResults<T>, SqlError>((fiber) => {
-          for (const [key, value] of spanAttributes) {
-            span.attribute(key, value);
-          }
-          span.attribute("sql.method", "executeBatch");
-          const transform = fiber.getRef(Statement.CurrentTransformer);
-          const prepared: Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>> =
-            transform === undefined
-              ? Effect.succeed(statements)
-              : Effect.forEach(statements, (statement) =>
-                  transform(statement, constructor, fiber, span),
-                );
-          const propagate =
-            fiber.getRef(References.TracerEnabled) &&
-            fiber.getRef(Statement.SpanPropagationEnabled);
-          return Effect.flatMap(prepared, (resolved) => {
-            const compiled = resolved.map((statement) => statement.compile(withoutTransform));
-            const execute = useBatchConnection((connection) =>
-              connection.executeBatch !== undefined
-                ? connection.executeBatch(compiled)
-                : Effect.forEach(compiled, ([sqlText, params]) =>
-                    connection.execute(sqlText, params, undefined),
-                  ),
-            ) as Effect.Effect<StatementBatchResults<T>, SqlError>;
-            return propagate ? Effect.provideService(execute, Tracer.ParentSpan, span) : execute;
-          });
-        }),
-      );
-    };
   const withTransaction = client.withTransaction;
-  const withoutTransforms = client.withoutTransforms.bind(client);
   return Object.assign(client, {
-    batch: makeBatch(client, false),
-    withoutTransforms: () => {
-      const raw = withoutTransforms();
-      return Object.assign(raw, { batch: makeBatch(raw, true) });
-    },
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.uninterruptibleMask((restore) => {
         // SqlClient masks setup; acquisition must preserve the caller's interruptibility.

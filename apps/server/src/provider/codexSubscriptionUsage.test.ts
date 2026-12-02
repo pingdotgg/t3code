@@ -255,6 +255,7 @@ it.layer(NodeServices.layer)("codexSubscriptionUsage", (it) => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(2),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -367,6 +368,9 @@ it.layer(NodeServices.layer)("codexSubscriptionUsage", (it) => {
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(9_999),
           exitCode: Deferred.await(killed).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          exitStatus: Deferred.await(killed).pipe(
+            Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          ),
           isRunning: Effect.succeed(true),
           kill: () =>
             Deferred.succeed(killed, undefined).pipe(

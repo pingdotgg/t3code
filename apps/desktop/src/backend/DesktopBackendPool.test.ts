@@ -77,6 +77,10 @@ const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function
           getInputFd: () => Sink.drain,
           getOutputFd: () => Stream.empty,
           exitCode: Deferred.await(exited),
+          exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+            _tag: "Exited",
+            code,
+          })),
           isRunning: Effect.sync(() => running),
           kill: () => exit,
           unref: Effect.succeed(Effect.void),
@@ -299,6 +303,10 @@ const makeUpdateMarkerFixture = () =>
             stderr: Stream.empty,
             all: Stream.empty,
             exitCode: Deferred.await(exited),
+            exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+              _tag: "Exited",
+              code,
+            })),
             isRunning: Effect.succeed(true),
             kill: () => exit,
             stdin: Sink.drain,
@@ -499,6 +507,10 @@ describe("DesktopBackendPool", () => {
                   exitCode: Effect.succeed(
                     ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
                   ),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                  }),
                   isRunning: Effect.succeed(false),
                   kill: () => Effect.void,
                   stdin: Sink.drain,
@@ -581,6 +593,10 @@ describe("DesktopBackendPool", () => {
                   stderr: Stream.empty,
                   all: Stream.empty,
                   exitCode: Deferred.await(exited),
+                  exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+                    _tag: "Exited",
+                    code,
+                  })),
                   isRunning: Effect.succeed(true),
                   kill: () => exit,
                   stdin: Sink.drain,
