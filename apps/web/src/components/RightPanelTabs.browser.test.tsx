@@ -215,10 +215,11 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   );
   const container = document.createElement("div");
   container.style.cssText = "width: 320px; height: 200px; display: flex";
+  // Layer 6 shows the arrows only on an inline strip; an embedded panel's notched tabs scroll by wheel.
   await using screen = await render(
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-      mode="embedded"
+      mode="inline"
       surfaces={[DIFF_SURFACE, ...files]}
     >
       {null}
@@ -522,23 +523,13 @@ describe("add surface launcher", () => {
       </RightPanelTabs>,
     );
 
-    expect(await pressModT()).toBe(true);
-    const menu = page.getByRole("menu");
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
-    expect(await pressModT()).toBe(true);
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
-    });
-
+    // Layer 6 has no Add menu behind Mod+T: the empty panel is the launcher, and its keys keep
+    // working however often Mod+T is pressed.
+    expect(await pressModT()).toBe(false);
+    expect(await pressModT()).toBe(false);
     await userEvent.keyboard("f");
     await vi.waitFor(() => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
-    await expect.element(menu).not.toBeInTheDocument();
   });
 });

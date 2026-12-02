@@ -53,7 +53,8 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   await userEvent.hover(row);
   const settle = row.getByRole("button", { name: "Settle thread" }).element();
   const label = settle.parentElement?.previousElementSibling;
-  expect(label && getComputedStyle(label).pointerEvents).toBe("none");
+  // Layer 6 takes the hidden status label out of the row (display: none).
+  expect(label && getComputedStyle(label).display).toBe("none");
   for (const name of ["Settle thread", "Snooze thread"]) {
     expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }

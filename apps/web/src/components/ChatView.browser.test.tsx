@@ -1890,7 +1890,8 @@ it("keeps an edited queued message open when moving it to the stash fails", asyn
     router: false,
   });
   await page.getByRole("button", { name: "Edit queued message" }).click();
-  const editor = page.getByTestId("composer-editor");
+  // Layer 6 keeps a second composer for the New thread tab.
+  const editor = page.getByRole("textbox", { name: /^Message Thread stash-queued/ });
   await editor.click();
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   await insertText("Send this version instead");

@@ -354,6 +354,7 @@ function PanelActionsNotch(props: { notched: boolean; hasActions: boolean; child
  * The focused launcher also supports arrows and explains unavailable surfaces.
  */
 function RightPanelEmptyState(props: {
+  open: boolean;
   onClose: (() => void) | undefined;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -425,6 +426,7 @@ function RightPanelEmptyState(props: {
     activeRef: paneFocusedRef,
     actions,
     onClose: props.onClose,
+    enabled: props.open,
   });
 
   return (
@@ -433,10 +435,14 @@ function RightPanelEmptyState(props: {
       ref={attachLauncher}
       tabIndex={0}
       aria-label={gt("Open a surface")}
-      data-surface-launcher-keys={actions
-        .filter((action) => action.available)
-        .map((action) => action.shortcut)
-        .join("")}
+      data-surface-launcher-keys={
+        props.open
+          ? actions
+              .filter((action) => action.available)
+              .map((action) => action.shortcut)
+              .join("")
+          : undefined
+      }
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-4 outline-none",
         "pb-(--workspace-topbar-height)",
@@ -1489,6 +1495,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            open={props.open !== false}
             onClose={props.onClose}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}

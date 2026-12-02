@@ -2034,10 +2034,7 @@ function TimelineHistoryDivider({
   readonly onClick: () => void;
   readonly "aria-label"?: string;
 }) {
-  const rule = cn(
-    "h-px flex-1",
-    dashed ? "border-t border-dashed border-divider" : "bg-border/70",
-  );
+  const rule = cn("h-px flex-1", dashed ? "border-t border-dashed border-divider" : "bg-border/70");
   return (
     <button
       type="button"

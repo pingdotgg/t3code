@@ -92,6 +92,7 @@ const fakeSurface: object = new Proxy(
     hasSelection: () => fixture.selection.length > 0,
     getSelection: () => fixture.selection,
     getSelectionPosition: () => ({ start: { y: 0 }, end: { y: 1 } }),
+    getSelectionRows: () => fixture.selection,
     getSelectionEndClientRect: () => null,
     clearSelection: () => {
       fixture.clearSelection();
@@ -403,7 +404,8 @@ it("switches terminals from a click anywhere on an inactive terminal tab", async
       onActiveTerminalChange={onActiveTerminalChange}
     />,
   );
-  const label = screen.getByRole("tab", { name: "Terminal 1", exact: true }).element();
+  // Layer 6 names both tabs "Terminal"; the first is the inactive one.
+  const label = screen.getByRole("tab", { name: "Terminal", exact: true }).first().element();
   const tab = label.parentElement!;
   const { width, height } = tab.getBoundingClientRect();
   await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
