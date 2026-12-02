@@ -1195,22 +1195,25 @@ export const make = Effect.gen(function* () {
               failure("The pull request description could not be read.", cause),
             ),
           );
-        yield* rest({
-          host: locator.host,
-          operation: "createPullRequest",
-          method: "POST",
-          allowReserve: true,
-          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls`,
-          // Explicitly allow maintainer edits to match gh; the API default is undocumented.
-          body: {
-            base: input.baseRefName,
-            head: input.headSelector,
-            title: input.title,
-            body,
-            maintainer_can_modify: true,
-            ...(input.draft === true ? { draft: true } : {}),
+        yield* rest(
+          {
+            host: locator.host,
+            operation: "createPullRequest",
+            method: "POST",
+            allowReserve: true,
+            path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls`,
+            // Explicitly allow maintainer edits to match gh; the API default is undocumented.
+            body: {
+              base: input.baseRefName,
+              head: input.headSelector,
+              title: input.title,
+              body,
+              maintainer_can_modify: true,
+              ...(input.draft === true ? { draft: true } : {}),
+            },
           },
-        });
+          repositoryUnreadable(locator),
+        );
       },
       (effect, input) =>
         effect.pipe(

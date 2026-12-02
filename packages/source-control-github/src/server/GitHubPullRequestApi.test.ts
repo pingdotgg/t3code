@@ -1685,7 +1685,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { token: "first", source: "settings" },
         { token: "replaced", source: "settings" },
       );
-      expect(saved.error.accessHint).toContain("saved GitHub token");
+      expect(saved.error.accessHint).toContain("the token saved in Settings for github.com");
       assert.isAbove(saved.sentWith.length, 1);
       for (const authorization of saved.sentWith) expect(authorization).toContain("first");
 
@@ -1694,7 +1694,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const app = { token: "app", source: "app" } as const;
       const gh = { token: "personal", source: "gh" } as const;
       const retried = yield* listUnreadableRepository(app, gh);
-      expect(retried.error.accessHint).toContain("gh login");
+      expect(retried.error.accessHint).toContain("the active gh account for github.com");
       expect(retried.sentWith).toEqual(["Bearer app", "Bearer app", "Bearer personal"]);
 
       // With no gh login when the app is refused, the app made the last request; a login that
