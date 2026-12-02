@@ -137,7 +137,10 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
         ? text(offset + 345, 155)
         : "";
     const path =
-      attributes.path || longPath || [prefix, text(offset, 100)].filter(Boolean).join("/");
+      attributes["GNU.sparse.name"] ||
+      attributes.path ||
+      longPath ||
+      [prefix, text(offset, 100)].filter(Boolean).join("/");
     const linkpath = attributes.linkpath ?? longLink ?? text(offset + 157, 100);
     if (!metadata) {
       longLink = null;
@@ -177,7 +180,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
         if (equals < 1) throw new PreviewError({ code: "tar-metadata-damaged" });
         const key = record.slice(0, equals);
         const value = record.slice(equals + 1);
-        if (["path", "linkpath", "size", "mtime"].includes(key)) {
+        if (
+          ["path", "linkpath", "size", "mtime", "GNU.sparse.name", "GNU.sparse.realsize"].includes(
+            key,
+          )
+        ) {
           if (type === "x") localPax[key] = value;
           else if (value || key === "linkpath") globalPax[key] = value;
           else delete globalPax[key];
@@ -201,16 +208,25 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       const linked = type === "1" ? files.get(linkpath) : undefined;
       // Old (v7) archives mark a folder only by a trailing slash on a plain member.
       const directory = type === "5" || (type !== "1" && path.endsWith("/"));
+      // A GNU sparse member stores only its data runs, so it lists its real length and, like an
+      // over-large member, is not previewable.
+      const realSize = /^\d+$/.test(attributes["GNU.sparse.realsize"] ?? "")
+        ? Number(attributes["GNU.sparse.realsize"])
+        : undefined;
       entries.push({
         path,
-        size: typeof linked === "number" ? linked : (linked?.length ?? size),
+        size: typeof linked === "number" ? linked : (linked?.length ?? realSize ?? size),
         directory,
         modified: Number.isNaN(date.getTime()) ? null : date.toISOString(),
       });
       if (directory) {
         files.delete(path);
         files.delete(path.replace(/\/+$/, ""));
-      } else files.set(path, linked ?? (size > ARCHIVE_ENTRY_MAX_BYTES ? size : content.slice()));
+      } else
+        files.set(
+          path,
+          linked ?? realSize ?? (size > ARCHIVE_ENTRY_MAX_BYTES ? size : content.slice()),
+        );
     } else {
       files.delete(path);
     }
