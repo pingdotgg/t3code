@@ -685,7 +685,7 @@ export function IssuesPage() {
                     size="sm"
                     variant="ghost-muted"
                     className="self-start"
-                    disabled={loadingMore !== null}
+                    aria-disabled={loadingMore !== null || undefined}
                     onClick={() => void loadMore(environmentId, group.tracker.host)}
                   >
                     {loadingMore === `${environmentId} ${group.tracker.host}` ? (
