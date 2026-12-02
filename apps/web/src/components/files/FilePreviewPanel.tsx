@@ -1505,8 +1505,10 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     file.data?.truncated === true;
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(previewPath ?? ""),
+    onCopy: setCopiedPath,
     onError: (error) =>
       toastManager.add({
         type: "error",
@@ -1514,6 +1516,7 @@ function FilePreviewPanelContent({
         description: error.message,
       }),
   });
+  const isCopied = hasCopied && copiedPath === previewPath;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
@@ -1786,10 +1789,10 @@ function FilePreviewPanelContent({
                     <T>Word wrap</T>
                   </MenuCheckboxItem>
                 ) : null}
-                {copyableContents !== null ? (
+                {copyableContents !== null && previewPath !== null ? (
                   <MenuItem
                     closeOnClick={false}
-                    onClick={() => copyToClipboard(copyableContents, undefined)}
+                    onClick={() => copyToClipboard(copyableContents, previewPath)}
                   >
                     {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
                     {isCopied ? <T>Copied</T> : <T>Copy contents</T>}

@@ -268,8 +268,8 @@ function RetentionControl({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") {
+                event.preventDefault();
                 commit();
-                event.currentTarget.blur();
               } else if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();

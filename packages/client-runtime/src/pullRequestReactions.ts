@@ -142,6 +142,23 @@ export function pullRequestReactionsSignature(
 /** One toggle awaiting the host. Its identity tells it apart from a later toggle of the same reaction. */
 export interface PendingPullRequestReaction {
   readonly reacted: boolean;
+  /** The host saved it, so the next reactions it reports already account for it. */
+  readonly saved?: boolean;
+}
+
+/** The toggles still worth showing once the host reports new reactions. */
+export function retainPendingPullRequestReactions(
+  reactions: ReadonlyArray<PullRequestReaction>,
+  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
+): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> {
+  const reacted = new Set(
+    reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
+  );
+  return new Map(
+    [...pending].filter(
+      ([content, entry]) => !entry.saved && reacted.has(content) !== entry.reacted,
+    ),
+  );
 }
 
 export function applyPendingPullRequestReactions(
