@@ -308,13 +308,28 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
+function boundHttpQuotaProvider(
+  providers: ReadonlyArray<ServerProvider>,
+  account: { readonly providerInstanceId?: ServerProvider["instanceId"] | undefined },
+): ServerProvider | undefined {
+  return account.providerInstanceId === undefined
+    ? undefined
+    : providers.find((provider) => provider.instanceId === account.providerInstanceId);
+}
+
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) =>
-    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
+  return [...presentations].flatMap(([environmentId, presentation]) => {
+    const providers = presentation.serverConfig?.providers ?? [];
+    return (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => {
+      if (source.kind !== "http" || !source.quotaAccounts?.length) return [];
+      const quotaAccounts = source.quotaAccounts.filter(
+        (account) => boundHttpQuotaProvider(providers, account) === undefined,
+      );
+      return quotaAccounts.length > 0
         ? [
             {
               ...source,
+              quotaAccounts,
               key: `${environmentId}:${source.id}`,
               label:
                 presentations.size > 1
@@ -322,9 +337,9 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
                   : source.label,
             },
           ]
-        : [],
-    ),
-  );
+        : [];
+    });
+  });
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -452,6 +467,28 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             : null,
           limits: account.usageLimits,
         });
+      }
+      if (source.kind === "http" && source.quotaAccounts?.length) {
+        const providers = presentation.serverConfig?.providers ?? [];
+        for (const account of source.quotaAccounts) {
+          const provider = boundHttpQuotaProvider(providers, account);
+          if (!provider || !provider.enabled || account.windows.length === 0) continue;
+          merge(`http:${environmentId}:${source.id}:${account.id}`, {
+            key: `${environmentId}:${source.id}:${account.id}`,
+            driver: provider.driver,
+            displayName: provider.displayName?.trim() || null,
+            email: provider.auth.email ?? (account.label.includes("@") ? account.label : undefined),
+            plan: provider.auth.label,
+            accentColor: provider.accentColor,
+            environments: [{ environmentId, label: presentation.entry.target.label }],
+            sourceLabel: null,
+            redeem: null,
+            limits: {
+              checkedAt: source.checkedAt,
+              windows: account.windows,
+            },
+          });
+        }
       }
     }
   }

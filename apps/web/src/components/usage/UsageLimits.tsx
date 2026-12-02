@@ -394,6 +394,11 @@ export function UsageLimitsSection({
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
       if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      const hiddenInstanceIds = new Set(
+        config.providers
+          .filter((provider) => !isVisible(provider.driver))
+          .map((provider) => provider.instanceId),
+      );
       return [
         [
           id,
@@ -404,9 +409,28 @@ export function UsageLimitsSection({
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
+                const quotaAccounts = source.quotaAccounts?.filter(
+                  (account) =>
+                    account.providerInstanceId === undefined ||
+                    !hiddenInstanceIds.has(account.providerInstanceId),
+                );
+                const hadVisibleAccounts =
+                  accounts.length > 0 ||
+                  source.accounts.length === 0 ||
+                  (quotaAccounts !== undefined && quotaAccounts.length > 0);
+                const droppedAllQuotaAccounts =
+                  source.kind === "http" &&
+                  (source.quotaAccounts?.length ?? 0) > 0 &&
+                  (quotaAccounts?.length ?? 0) === 0;
+                return !hadVisibleAccounts || droppedAllQuotaAccounts
                   ? []
-                  : [{ ...source, accounts }];
+                  : [
+                      {
+                        ...source,
+                        accounts,
+                        ...(quotaAccounts !== undefined ? { quotaAccounts } : {}),
+                      },
+                    ];
               }),
             },
           },

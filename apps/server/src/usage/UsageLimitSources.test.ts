@@ -110,7 +110,13 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
 );
 
 it.effect("publishes validated HTTP quotas as display-only accounts", () => {
-  const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
+  const window = {
+    id: "monthly",
+    kind: "monthly",
+    label: "Monthly",
+    usedPercent: 35,
+    windowDurationMins: 43_200,
+  };
   const accounts = [
     { id: "account", label: "External plan", providerInstanceId: "work-codex", windows: [window] },
   ];

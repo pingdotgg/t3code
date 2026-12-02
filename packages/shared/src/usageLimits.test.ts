@@ -18,6 +18,7 @@ import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectLimitAccounts,
+  collectHttpQuotaSources,
   collectExternalUsageLinks,
   collectLimitPools,
   elapsedShare,
@@ -2079,5 +2080,168 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("HTTP quota accounts bound via providerInstanceId", () => {
+  it("folds bound HTTP quota accounts into their provider pool and keeps unbound accounts separate", () => {
+    const checkedAt = "2026-09-03T11:55:00.000Z";
+    const enabledAntigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      auth: { status: "authenticated", label: "Google account" },
+    });
+    const disabledAntigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity-off"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Disabled Antigravity",
+      enabled: false,
+      auth: { status: "authenticated" },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desktop"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [enabledAntigravity, disabledAntigravity],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-antigravity"),
+                kind: "http" as const,
+                label: "Antigravity bridge",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "ag-primary",
+                    label: "dev@example.com",
+                    providerInstanceId: ProviderInstanceId.make("antigravity"),
+                    windows: [
+                      {
+                        id: "gemini-5h",
+                        kind: "session" as const,
+                        label: "Gemini · 5-hour",
+                        usedPercent: 15,
+                        resetsAt: "2026-09-03T14:00:00.000Z",
+                        windowDurationMins: 300,
+                      },
+                    ],
+                  },
+                  {
+                    id: "ag-disabled",
+                    label: "off@example.com",
+                    providerInstanceId: ProviderInstanceId.make("antigravity-off"),
+                    windows: [
+                      {
+                        id: "gemini-5h",
+                        kind: "session" as const,
+                        label: "Gemini · 5-hour",
+                        usedPercent: 5,
+                      },
+                    ],
+                  },
+                  {
+                    id: "unbound-gateway",
+                    label: "Team gateway",
+                    windows: [
+                      {
+                        id: "monthly",
+                        kind: "monthly" as const,
+                        label: "Monthly",
+                        usedPercent: 42,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      email: "dev@example.com",
+      plan: "Google account",
+      sourceLabel: null,
+      redeem: null,
+      limits: {
+        checkedAt,
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 15,
+            resetsAt: "2026-09-03T14:00:00.000Z",
+            windowDurationMins: 300,
+          },
+        ],
+      },
+    });
+
+    const pools = collectLimitPools(accounts, now);
+    expect(pools).toHaveLength(1);
+    expect(pools[0]?.driver).toBe(ProviderDriverKind.make("antigravity"));
+    expect(pools[0]?.windows[0]?.paceRemainingPercent).toBe(40);
+
+    const httpSources = collectHttpQuotaSources(presentations);
+    expect(httpSources).toHaveLength(1);
+    expect(httpSources[0]?.quotaAccounts?.map((account) => account.id)).toEqual([
+      "unbound-gateway",
+    ]);
+  });
+
+  it("omits an HTTP source from collectHttpQuotaSources when every account is bound", () => {
+    const checkedAt = "2026-09-03T11:55:00.000Z";
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desktop"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [
+              provider({
+                instanceId: ProviderInstanceId.make("antigravity"),
+                driver: ProviderDriverKind.make("antigravity"),
+              }),
+            ],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("http-antigravity"),
+                kind: "http" as const,
+                label: "Antigravity",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "ag-primary",
+                    label: "dev@example.com",
+                    providerInstanceId: ProviderInstanceId.make("antigravity"),
+                    windows: [
+                      {
+                        id: "gemini-weekly",
+                        kind: "weekly" as const,
+                        label: "Gemini · Weekly",
+                        usedPercent: 20,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    expect(collectHttpQuotaSources(presentations)).toEqual([]);
+    expect(collectLimitAccounts(presentations)).toHaveLength(1);
   });
 });
