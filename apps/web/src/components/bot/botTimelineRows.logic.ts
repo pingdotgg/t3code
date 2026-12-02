@@ -368,12 +368,17 @@ function compactionRow(
   };
 }
 
-/** The MCP server a "Sign in" notice is for: only the user can sign the Bot's session in. */
+/**
+ * The MCP server a sign-in card the Bot asked for is about. A provider's own "not signed in"
+ * notice stays out of the chat: its Tools section shows that.
+ */
 function mcpSignInServer(
   work: Extract<TimelineEntry, { kind: "work" }>["entry"],
 ): string | undefined {
   const payload = work.structuredPayload;
-  return payload?.type === "system_notice" ? payload.mcpSignIn?.server : undefined;
+  return payload?.type === "system_notice" && payload.mcpSignIn?.requested
+    ? payload.mcpSignIn.server
+    : undefined;
 }
 
 /** The last line of the running turn's latest progress message, as plain text. */

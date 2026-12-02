@@ -4908,7 +4908,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
         assert.deepEqual(notices, [
           ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
+          ["MCP server login_mcp needs a sign-in", "login_mcp"],
         ]);
       }).pipe(
         Effect.provide(

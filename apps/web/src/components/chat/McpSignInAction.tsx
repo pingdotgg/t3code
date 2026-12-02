@@ -16,12 +16,31 @@ const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagati
  * Signs an MCP server in from the notice that says it needs one. The agent keeps the
  * credential, or T3 does when the Labs MCP gateway serves the server.
  */
+/** Whether the server is signed in: by this tab since the notice, or as the server reports it. */
+export function useMcpSignedIn(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly server: string;
+  readonly noticeAt: number;
+}): boolean {
+  const { environmentId, threadId, server, noticeAt } = input;
+  const signedInHere = useAtomValue(
+    threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
+  );
+  // After a reload only the server knows the sign-in happened.
+  const live = useEnvironmentQuery(
+    serverEnvironment.mcpSignInState({ environmentId, input: { threadId, server } }),
+  ).data;
+  return signedInHere || live?.status === "signedIn";
+}
+
 export function McpSignInAction({
   environmentId,
   threadId,
   providerThreadId,
   server,
   noticeAt,
+  variant = "inline",
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -30,17 +49,12 @@ export function McpSignInAction({
   readonly server: string;
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;
+  /** A card's button, which shows nothing once signed in; the card says so. */
+  readonly variant?: "inline" | "button";
 }) {
   const gt = useGT();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-  const signedInHere = useAtomValue(
-    threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
-  );
-  // After a reload only the agent's session knows the server is signed in.
-  const live = useEnvironmentQuery(
-    serverEnvironment.mcpSignInState({ environmentId, input: { threadId, server } }),
-  ).data;
-  const signedIn = signedInHere || live?.status === "signedIn";
+  const signedIn = useMcpSignedIn({ environmentId, threadId, server, noticeAt });
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };
@@ -64,9 +78,15 @@ export function McpSignInAction({
   return (
     <>
       {signedIn ? (
-        <span className="shrink-0 text-sm text-success-foreground">
-          <T>Signed in</T>
-        </span>
+        variant === "button" ? null : (
+          <span className="shrink-0 text-sm text-success-foreground">
+            <T>Signed in</T>
+          </span>
+        )
+      ) : variant === "button" ? (
+        <Button type="button" size="xs" onClick={() => void begin()}>
+          <T>Sign in</T>
+        </Button>
       ) : (
         <InlineButton
           aria-label={gt`Sign in to ${{ server }}`}

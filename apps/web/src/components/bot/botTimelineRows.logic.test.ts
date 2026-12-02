@@ -168,12 +168,15 @@ describe("deriveBotTimelineRows", () => {
     expect(answered.map((row) => row.id)).toEqual(["ask", "reply", "land it", "landed"]);
   });
 
-  it("shows the newest MCP sign-in notice per server, since only the user can sign in", () => {
-    const signIn = (id: string, second: number, server: string) =>
+  it("shows the newest sign-in card the Bot asked for per server, not provider notices", () => {
+    const signIn = (id: string, second: number, server: string, requested = true) =>
       work(id, second, {
         itemType: "system_notice",
         tone: "info",
-        structuredPayload: { type: "system_notice", mcpSignIn: { server } } as never,
+        structuredPayload: {
+          type: "system_notice",
+          mcpSignIn: { server, ...(requested ? { requested: true } : {}) },
+        } as never,
       });
     const rows = deriveBotTimelineRows({
       timelineEntries: [
@@ -182,6 +185,7 @@ describe("deriveBotTimelineRows", () => {
         signIn("gmail-1", 1, "gmail"),
         signIn("axiom-1", 2, "axiom"),
         signIn("gmail-2", 3, "gmail"),
+        signIn("codex-axiom", 4, "axiom", false),
         work("notice", 4, { itemType: "system_notice", tone: "info" }),
       ],
       isWorking: false,

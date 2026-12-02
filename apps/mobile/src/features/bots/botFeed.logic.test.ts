@@ -173,16 +173,24 @@ describe("createBotFeedDeriver", () => {
     expect(answered.rows.map((row) => row.id)).toEqual(["ask", "reply", "land it", "landed"]);
   });
 
-  it("shows an MCP sign-in notice, since only the user can sign the Bot in", () => {
+  it("shows the sign-in card the Bot asked for, not a provider's own notice", () => {
     const signIn = activity("sign-in", 2, {
       type: "system_notice",
-      mcpSignIn: { server: "gmail" },
+      mcpSignIn: { server: "gmail", requested: true },
+    });
+    const providerNotice = activity("provider", 2, {
+      type: "system_notice",
+      mcpSignIn: { server: "axiom" },
     });
     const { rows } = createBotFeedDeriver()(
       [
         message("setup", "user", 0),
         message("ask", "user", 0),
-        group("notices", 2, [signIn, activity("other", 2, { type: "system_notice" })]),
+        group("notices", 2, [
+          signIn,
+          providerNotice,
+          activity("other", 2, { type: "system_notice" }),
+        ]),
       ],
       settled,
     );

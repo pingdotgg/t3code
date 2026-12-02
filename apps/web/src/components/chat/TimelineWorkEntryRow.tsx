@@ -536,7 +536,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
-    payload?.type === "system_notice" && payload.mcpSignIn !== undefined ? (
+    payload?.type === "system_notice" &&
+    payload.mcpSignIn !== undefined &&
+    !payload.mcpSignIn.unavailable ? (
       <McpSignInAction
         environmentId={ctx.activeThreadEnvironmentId}
         threadId={payload.threadId}

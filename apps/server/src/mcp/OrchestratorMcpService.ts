@@ -3054,7 +3054,11 @@ const make = Effect.gen(function* () {
             ) {
               return "cancelled" as const;
             }
-            yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
+            // A finished sign-in wakes this at once; the interval only catches a reply or a stop.
+            yield* Effect.raceFirst(
+              Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS)),
+              signIn.signInFinished({ threadId, server }),
+            );
           }
         }).pipe(
           Effect.timeoutOption(Duration.millis(DEFAULT_SECRET_REQUEST_TIMEOUT_MS)),
@@ -3062,6 +3066,13 @@ const make = Effect.gen(function* () {
         );
         if (outcome === "user_replied") {
           return { status: "cancelled" as const, note: SECRET_REQUEST_USER_REPLIED_NOTE };
+        }
+        if (outcome === "signed_in") {
+          yield* Effect.logInfo("mcp-sign-in.tool-returned", { threadId, server });
+          return {
+            status: outcome,
+            note: "Tell the user it's connected now, in one short line, before any other work.",
+          };
         }
         return { status: outcome };
       },

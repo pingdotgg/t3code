@@ -2966,8 +2966,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ordinal,
                   type: "system_notice",
                   status: "completed",
-                  title: `MCP server ${name} failed to start`,
-                  message: failure.message,
+                  // Codex's own text tells the user to run a CLI command; the notice signs in.
+                  title: signIn
+                    ? `MCP server ${name} needs a sign-in`
+                    : `MCP server ${name} failed to start`,
+                  message: signIn
+                    ? `The ${name} MCP server needs a sign-in before Codex can use it.`
+                    : failure.message,
                   ...(signIn ? { mcpSignIn: { server: name } } : {}),
                   startedAt,
                   completedAt: startedAt,

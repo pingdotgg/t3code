@@ -23,6 +23,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -106,10 +107,20 @@ const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const signedIn = new Map<string, DateTime.Utc>();
+  // Waiting `t3_mcp_sign_in` calls, woken the moment a sign-in finishes.
+  const waiters = new Map<string, Set<Deferred.Deferred<void>>>();
   const signInKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
   const markSignedIn = (threadId: ThreadId, server: string) =>
     DateTime.now.pipe(
-      Effect.tap((now) => Effect.sync(() => signedIn.set(signInKey(threadId, server), now))),
+      Effect.tap((now) =>
+        Effect.gen(function* () {
+          const key = signInKey(threadId, server);
+          signedIn.set(key, now);
+          yield* Effect.logInfo("mcp-sign-in.completed", { threadId, server });
+          for (const waiter of waiters.get(key) ?? []) yield* Deferred.succeed(waiter, undefined);
+          waiters.delete(key);
+        }),
+      ),
     );
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);

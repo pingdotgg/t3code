@@ -470,6 +470,12 @@ export function isHandoffRequestActivityGroup(entry: ThreadFeedActivityGroup): b
   );
 }
 
+/** A sign-in the agent asked for with `t3_mcp_sign_in`, shown as a request card. */
+export function isMcpSignInRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  const item = entry.activities.length === 1 ? entry.activities[0]?.projectedItem.item : undefined;
+  return item?.type === "system_notice" && item.mcpSignIn?.requested === true;
+}
+
 export function isLinkRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "link_request"
