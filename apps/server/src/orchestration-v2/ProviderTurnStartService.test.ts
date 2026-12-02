@@ -344,7 +344,7 @@ const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
 effectIt.effect("restores a missing worktree before a send only under the workspace lease", () =>
   Effect.gen(function* () {
     const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+    const { restore, takeRecreated, keepRecreated } = yield* ThreadWorktreeRestore;
     yield* withWorkspaceLease(
       worktreePath,
       Effect.gen(function* () {
@@ -361,8 +361,12 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
     expect(restoreLeaseCreateWorktree).toHaveBeenCalledTimes(1);
     // Turn start finds the checkout present, so it runs setup from this hand-over, once.
     const threadId = ThreadId.make("thread_send_restore_lease");
-    expect(yield* takeRecreated(threadId)).toMatchObject({ worktreePath });
+    const taken = yield* takeRecreated(threadId);
+    expect(taken).toMatchObject({ worktreePath });
     expect(yield* takeRecreated(threadId)).toBeUndefined();
+    // A failed setup hands the checkout back for the next turn start.
+    yield* keepRecreated(threadId, taken!);
+    expect(yield* takeRecreated(threadId)).toBe(taken);
   }).pipe(Effect.provide(layerRestoreLeaseTest)),
 );
 
@@ -1354,6 +1358,7 @@ function makeLocalCommandHarness(input: {
     ),
   );
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
+  const keepRecreated = vi.fn(() => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1388,6 +1393,7 @@ function makeLocalCommandHarness(input: {
                 worktreePath: input.worktreePath,
               };
             }),
+          keepRecreated,
         }),
         layerWorktreeLocation(input.worktreesDir),
         layerNoTaskFolders,
@@ -1466,6 +1472,7 @@ function makeLocalCommandHarness(input: {
     },
     resolveRuntimePolicy,
     createWorktree,
+    keepRecreated,
     open,
     fallbackEnsureThread,
     writeIfRunCurrent,
@@ -2177,7 +2184,13 @@ effectIt.effect.each([
     const failed = !input.async && input.exitCode !== 0;
     expect(harness.projection().runs.at(-1)?.status).toBe(failed ? "failed" : "running");
     expect(harness.open).toHaveBeenCalledTimes(failed ? 0 : 1);
+    // A failed setup stays pending, so the next send runs it again.
+    expect(harness.keepRecreated).toHaveBeenCalledTimes(failed ? 1 : 0);
     if (failed) {
+      expect(harness.keepRecreated).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ worktreePath }),
+      );
       expect(harness.projection().turnItems).toMatchObject([
         {
           type: "error",
