@@ -11146,6 +11146,8 @@
   "05b14f6bb2f60a86": "No active project is available for this pull request.",
   "ed0592dfdca519df": "Could not edit the queued message",
   "89d9ac7dfcc05ba4": "It may have already been sent.",
+  "a519ee233dd67b89": "Some context was not restored",
+  "d3e4a543a4a368c6": "Its chips are plain text in the message.",
   "52174c81d384c1b8": "Unable to open browser",
   "8431b608a2a2db79": "The side chat was created, but it did not reach this client.",
   "e83195b8efce45d6": "The side chat is no longer available.",

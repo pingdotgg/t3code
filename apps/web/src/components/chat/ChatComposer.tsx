@@ -351,7 +351,12 @@ export interface ChatComposerHandle {
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
-    options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
+    options?: {
+      ensureLeadingBoundary?: boolean;
+      clipboardPaste?: PastedComposerClipboard;
+      /** Refuses while an open question owns the composer, whose answer would take the text. */
+      draftOnly?: boolean;
+    },
   ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
@@ -2883,11 +2888,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       clipboardPaste?: PastedComposerClipboard;
+      draftOnly?: boolean;
     },
   ): boolean => {
     if (
       text.length === 0 ||
       !canInsertComposerText ||
+      (options?.draftOnly && pendingUserInputs.length > 0) ||
       (options?.citationCommentAnchor && !composerEditorRef.current)
     ) {
       return false;

@@ -176,8 +176,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
+      // Without its message the queue only knows a placeholder, which must not replace the input.
+      if (editBlockedReason !== null || entry.message === undefined) return;
       busyRef.current = true;
       setBusyRunId(runId);
       void Haptics.selectionAsync();
@@ -208,11 +209,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (restored.contextLost || restored.failedAttachments > 0) {
         Dialog.alert(
           m(msg("Some context is unavailable")),
-          m(
-            msg(
-              "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
-            ),
-          ),
+          restored.failedAttachments > 0
+            ? m(
+                msg(
+                  "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
+                ),
+              )
+            : m(msg("Those references are marked unavailable.")),
         );
       }
       return;

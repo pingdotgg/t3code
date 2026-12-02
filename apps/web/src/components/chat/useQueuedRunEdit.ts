@@ -52,8 +52,9 @@ export function useQueuedRunEdit(input: {
   });
 
   return useStableCallback(async (request: EditQueuedRunRequest) => {
-    if (activeThreadId === null) return;
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
+    // Without its message the queue only knows a placeholder, which must not replace the input.
+    if (activeThreadId === null || message === undefined) return;
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     // Cancel first: if the run already started, its text must not also land in the composer.
     const result = await cancelQueuedRun({
@@ -69,7 +70,7 @@ export function useQueuedRunEdit(input: {
       return;
     }
 
-    const resolved = resolveUserMessageContext({ text: request.text, context: message?.context });
+    const resolved = resolveUserMessageContext({ text: request.text, context: message.context });
     const { text, records } = restoreMessageAttachmentReferences(
       resolved.text,
       resolved.records,
@@ -86,7 +87,7 @@ export function useQueuedRunEdit(input: {
     );
     const store = useComposerDraftStore.getState();
     if (reply) store.setReplyTo(threadDraftTarget, reply);
-    if (run && message?.followsThreadSelection !== true) {
+    if (run && message.followsThreadSelection !== true) {
       store.setModelSelection(threadDraftTarget, run.modelSelection, {
         explicit: true,
         replaceOptions: true,
@@ -100,6 +101,7 @@ export function useQueuedRunEdit(input: {
     const inserted =
       onThread &&
       composerRef.current?.insertTextAtEnd(pasted, {
+        draftOnly: true,
         clipboardPaste: {
           text: pasted,
           context: {
@@ -114,8 +116,12 @@ export function useQueuedRunEdit(input: {
         threadDraftTarget,
         draftPrompt + replaceComposerContextReferences(pasted, (reference) => reference.label),
       );
-      if (records.some((record) => record.kind === "image" || record.kind === "file")) {
-        toastManager.add({ type: "warning", title: m(msg("Some attachments were not restored")) });
+      if (records.length > 0) {
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Some context was not restored")),
+          description: m(msg("Its chips are plain text in the message.")),
+        });
       }
     }
   });

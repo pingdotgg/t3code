@@ -11400,6 +11400,8 @@
   "05b14f6bb2f60a86": "Aucun projet actif n’est disponible pour cette pull request.",
   "ed0592dfdca519df": "Impossible de modifier le message en file d’attente",
   "89d9ac7dfcc05ba4": "Il a peut-être déjà été envoyé.",
+  "a519ee233dd67b89": "Une partie du contexte n’a pas été restaurée",
+  "d3e4a543a4a368c6": "Ses puces figurent en texte brut dans le message.",
   "52174c81d384c1b8": "Impossible d’ouvrir le navigateur",
   "8431b608a2a2db79": "La discussion annexe a été créée, mais elle n’est pas parvenue à ce client.",
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",

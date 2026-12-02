@@ -11320,6 +11320,8 @@
   "05b14f6bb2f60a86": "No hay ningún proyecto activo disponible para esta pull request.",
   "ed0592dfdca519df": "No se pudo editar el mensaje en cola",
   "89d9ac7dfcc05ba4": "Es posible que ya se haya enviado.",
+  "a519ee233dd67b89": "Parte del contexto no se restauró",
+  "d3e4a543a4a368c6": "Sus chips aparecen como texto sin formato en el mensaje.",
   "52174c81d384c1b8": "No se puede abrir el navegador",
   "8431b608a2a2db79": "El chat lateral se creó, pero no llegó a este cliente.",
   "e83195b8efce45d6": "El chat lateral ya no está disponible.",
