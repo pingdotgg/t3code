@@ -44,7 +44,7 @@ import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
-export const CLAUDE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+const CLAUDE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** `--tools` takes bare names; patterns go in the allow list. */
 const CLAUDE_INVESTIGATION_TOOLS = "Read,Grep,Glob,Bash";
 /** In dontAsk mode every call outside this list, Bash included, is refused; investigationSettings keeps settings from adding to it. */
@@ -147,12 +147,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   // Models that failed with images and then succeeded without them; later runs skip the image attempt.
   const textOnlyModels = new Set<string>();
 
-  const readStreamAsString = <E>(
-    operation: string,
-    stream: Stream.Stream<Uint8Array, E>,
-  ): Effect.Effect<string, TextGenerationError> =>
+  const collectOutput = <E>(operation: string, stream: Stream.Stream<Uint8Array, E>) =>
     collectUint8StreamText({ stream, maxBytes: CLAUDE_MAX_OUTPUT_BYTES }).pipe(
-      Effect.map(({ text }) => text),
       Effect.mapError((cause) =>
         normalizeCliError("claude", operation, cause, "Failed to collect process output"),
       ),
@@ -384,8 +380,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
-          readStreamAsString(operation, child.stderr),
+          collectOutput(operation, child.stdout),
+          collectOutput(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
               normalizeCliError("claude", operation, cause, "Failed to read Claude CLI exit code"),
@@ -395,10 +391,18 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         { concurrency: "unbounded" },
       );
 
+      // A cut-off stdout has lost its result message, so it cannot be decoded.
+      if (stdout.truncated) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Claude CLI output exceeded ${CLAUDE_MAX_OUTPUT_BYTES} bytes.`,
+        });
+      }
+
       // stream-json prints one message per line and ends with the result message.
       return {
-        stdout: streamJson ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
-        stderr,
+        stdout: streamJson ? (stdout.text.trim().split("\n").at(-1) ?? "") : stdout.text,
+        stderr: stderr.text,
         exitCode,
       };
     });

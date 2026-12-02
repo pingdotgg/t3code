@@ -103,5 +103,9 @@ if (stderrText) {
   process.stderr.write(stderrText + "\n");
 }
 
+const stdoutPaddingBytes = Number(process.env.T3_FAKE_CLAUDE_STDOUT_PADDING_BYTES ?? 0);
+if (stdoutPaddingBytes > 0) {
+  process.stdout.write(" ".repeat(stdoutPaddingBytes));
+}
 process.stdout.write(process.env.T3_FAKE_CLAUDE_OUTPUT ?? "");
 process.exitCode = Number(process.env.T3_FAKE_CLAUDE_EXIT_CODE ?? 0);

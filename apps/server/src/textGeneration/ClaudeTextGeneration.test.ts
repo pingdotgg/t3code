@@ -20,7 +20,7 @@ import {
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
-import { CLAUDE_MAX_OUTPUT_BYTES, makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
+import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
@@ -61,6 +61,7 @@ function withFakeClaudeEnv<A, E, R>(
     lifecyclePort?: number;
     exitCode?: number;
     stderr?: string;
+    stdoutPaddingBytes?: number;
     argsMustContain?: string;
     expectedTools?: string;
     argsMustNotContain?: string;
@@ -87,6 +88,8 @@ function withFakeClaudeEnv<A, E, R>(
         : undefined,
       T3_FAKE_CLAUDE_EXIT_CODE: input.exitCode === undefined ? undefined : String(input.exitCode),
       T3_FAKE_CLAUDE_STDERR: input.stderr,
+      T3_FAKE_CLAUDE_STDOUT_PADDING_BYTES:
+        input.stdoutPaddingBytes === undefined ? undefined : String(input.stdoutPaddingBytes),
       T3_FAKE_CLAUDE_EXPECTED_TOOLS: input.expectedTools,
       T3_FAKE_CLAUDE_ARGS_MUST_CONTAIN: input.argsMustContain,
       T3_FAKE_CLAUDE_ARGS_MUST_NOT_CONTAIN: input.argsMustNotContain,
@@ -671,25 +674,27 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-  it.effect("caps Claude CLI stderr accumulation", () => {
-    const stderr = "x".repeat(CLAUDE_MAX_OUTPUT_BYTES + 1);
-    return withFakeClaudeEnv({ output: "", stderr, exitCode: 1 }, (textGeneration) =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Name this thread",
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-            },
-          }),
-        );
+  it.effect("fails clearly when Claude CLI output exceeds the cap", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { title: "Too late" } }),
+        stdoutPaddingBytes: 8 * 1024 * 1024,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            }),
+          );
 
-        expect(error.detail).toBe(
-          `Claude CLI command failed: ${stderr.slice(0, CLAUDE_MAX_OUTPUT_BYTES)}`,
-        );
-      }),
-    );
-  });
+          expect(error.detail).toBe("Claude CLI output exceeded 8388608 bytes.");
+        }),
+    ),
+  );
 });
