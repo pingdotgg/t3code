@@ -146,6 +146,19 @@ describe("browser favicon store", () => {
     ).toBe(NEWER);
   });
 
+  it("keeps a current host named local on its own origin after rehydration", async () => {
+    recordFaviconForProject(projectRef, favicon("http://local:8080/page", 1), "workstation");
+    expect(Object.keys(useBrowserFaviconStore.getState().byKey)).toEqual([
+      "env-1:project-1 http://local:8080",
+    ]);
+
+    await useBrowserFaviconStore.persist.rehydrate();
+
+    const { byKey } = useBrowserFaviconStore.getState();
+    expect(lookupFavicon(byKey, projectRef, "http://local:8080/page", "workstation")).toBe(PNG);
+    expect(Object.keys(byKey)).toEqual(["env-1:project-1 http://local:8080"]);
+  });
+
   it("keeps the memory shadow authoritative after an asymmetric primary write failure", () => {
     vi.stubGlobal("window", {
       localStorage: {
