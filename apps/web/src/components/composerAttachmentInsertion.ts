@@ -20,8 +20,14 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
   const order = nextInsertionOrder++;
   let { from, to } = editor.state.selection;
   let lost = false;
+  // Switching threads swaps the draft without a transaction, so positions only map through
+  // edits to the document they were captured in.
+  let doc = editor.state.doc;
+  const isTrackedDoc = (other: typeof doc) => other === doc || other.eq(doc);
   const track = ({ transaction, appendedTransactions }: EditorEvents["transaction"]) => {
     for (const tr of [transaction, ...appendedTransactions]) {
+      if (!isTrackedDoc(tr.before)) continue;
+      doc = tr.doc;
       // Stay before text typed at the paste point, but after an earlier capture's references.
       const insertion: { order: number; from: number; end: number } | undefined =
         tr.getMeta(INSERTION_ORDER_META);
@@ -48,6 +54,7 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
     insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
       dispose();
       if (lost || editor.isDestroyed || references.length === 0) return false;
+      if (!isTrackedDoc(editor.state.doc)) return false;
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
