@@ -185,7 +185,9 @@ const sectionBodyOf = (label: string) =>
     `section[aria-label="${label}"] [data-slot="anytask-section-body"]`,
   );
 const projectChip = (name: string) =>
-  page.getByRole("button", { name, exact: true }).element() as HTMLButtonElement;
+  page
+    .getByRole("button", { name: new RegExp(`^${name}(?: \\d+)?$`) })
+    .element() as HTMLButtonElement;
 const dotStyleOf = (element: Element) =>
   element.querySelector('span[aria-hidden="true"]')?.getAttribute("style") ?? "";
 
@@ -216,10 +218,9 @@ describe("TaskboardPanel", () => {
     await expect.element(screen.getByText("Run benchmarks")).toBeVisible();
     expect(screen.container.querySelectorAll("section")).toHaveLength(3);
     expect(allTrays()).toHaveLength(0);
-    // The single toolbar has no summary text and no per-project counts.
+    // The single toolbar has no summary text.
     expect(screen.container.textContent).not.toContain("anytask");
     expect(screen.container.textContent).not.toContain("active");
-    expect(projectChip("t3code").textContent).toBe("t3code");
 
     // Done stays collapsed and inert until opened, then shows the newest 10 of 15.
     expect(sectionBodyOf("Done")?.dataset.state).toBe("closed");
@@ -593,11 +594,36 @@ describe("TaskboardPanel", () => {
     expect(pillOf("t-2")!.dataset.unread).toBeUndefined();
   });
 
+  it("shows each project's active task count and orders chips by that count", async () => {
+    resetMockState();
+    mockState.boardSnapshot = withTasks(
+      [
+        makeTask({ id: "t-1", state: "todo", projects: ["beta"] }),
+        makeTask({ id: "t-2", state: "blocked", projects: ["alpha", "alpha"] }),
+        makeTask({ id: "t-3", state: "in_progress", projects: ["alpha", "zeta"] }),
+        makeTask({ id: "t-4", state: "todo", projects: ["alpha"] }),
+        makeTask({ id: "t-5", state: "done", projects: ["archive", "beta"] }),
+      ],
+      1,
+    );
+    useTaskboardUiStore.getState().setSelectedProject(threadRef.environmentId, "ghost");
+    await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
+
+    const filterBar = screen.getByLabelText("Filter by project");
+    const chipNames = ["All", "alpha 3", "beta 1", "zeta 1", "archive 0", "ghost 0"];
+    const chips = chipNames.map((name) =>
+      filterBar.getByRole("button", { name, exact: true }).element(),
+    );
+    expect(Array.from(filterBar.element().querySelectorAll("button"))).toEqual(chips);
+    expect(chips[0]!.textContent).toBe("All");
+    expect(projectChip("ghost").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("persists the project filter and open task across remounts while isolating environments", async () => {
     resetMockState();
     {
       await using first = await render(<TaskboardPanel threadRef={threadRef} />);
-      await first.getByRole("button", { name: "other", exact: true }).click();
+      await first.getByRole("button", { name: "other 1", exact: true }).click();
       expect(first.container.textContent).toContain("Run benchmarks");
       expect(pillOf("t-1")).toBeNull();
       await first.getByRole("button", { name: "Run benchmarks" }).click();
@@ -991,7 +1017,7 @@ describe("TaskboardPanel", () => {
 
     // Inside a Base UI portal, the color picker mounts inside that portal with data-base-ui-portal.
     const filterBar = screen.getByLabelText("Filter by project");
-    const t3Chip = filterBar.getByRole("button", { name: "t3code" }).element();
+    const t3Chip = filterBar.getByRole("button", { name: /^t3code \d+$/ }).element();
     t3Chip.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 30 }),
     );
@@ -1018,7 +1044,7 @@ describe("TaskboardPanel", () => {
       </div>,
     );
     filterBar
-      .getByRole("button", { name: "t3code" })
+      .getByRole("button", { name: /^t3code \d+$/ })
       .element()
       .dispatchEvent(
         new MouseEvent("contextmenu", {
@@ -1050,7 +1076,7 @@ describe("TaskboardPanel", () => {
       </div>,
     );
     filterBar
-      .getByRole("button", { name: "empty-proj" })
+      .getByRole("button", { name: "empty-proj 0", exact: true })
       .element()
       .dispatchEvent(
         new MouseEvent("contextmenu", {
@@ -1070,7 +1096,7 @@ describe("TaskboardPanel", () => {
       </div>,
     );
     filterBar
-      .getByRole("button", { name: "other" })
+      .getByRole("button", { name: /^other \d+$/ })
       .element()
       .dispatchEvent(
         new MouseEvent("contextmenu", {

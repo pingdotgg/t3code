@@ -203,15 +203,41 @@ describe("anytaskState helpers", () => {
     expect(omittedDone.find((section) => section.state === "done")?.totalCount).toBe(0);
   });
 
-  it("collects sorted unique projects and keeps an explicit selected project visible", () => {
-    const projects = collectAnytaskProjects(
-      [
-        makeSummary({ id: "t-1", projects: ["zebra", "alpha"] }),
-        makeSummary({ id: "t-2", projects: ["alpha", "mid"] }),
-      ],
-      "empty-project",
-    );
-    expect(projects).toEqual(["alpha", "empty-project", "mid", "zebra"]);
+  it("counts active tasks per project, once per task, sorted by count then name", () => {
+    const projects = collectAnytaskProjects([
+      makeSummary({ id: "t-1", state: "todo", projects: ["zebra", "alpha"] }),
+      makeSummary({ id: "t-2", state: "blocked", projects: ["alpha", "mid", "alpha"] }),
+      makeSummary({ id: "t-3", state: "in_progress", projects: ["mid"] }),
+      makeSummary({ id: "t-4", state: "todo", projects: ["beta"] }),
+      makeSummary({ id: "t-5", state: "done", projects: ["zebra", "archive"] }),
+      makeSummary({ id: "t-6", state: "done", projects: ["archive"] }),
+    ]);
+    expect(projects).toEqual([
+      { project: "alpha", activeCount: 2 },
+      { project: "mid", activeCount: 2 },
+      { project: "beta", activeCount: 1 },
+      { project: "zebra", activeCount: 1 },
+      { project: "archive", activeCount: 0 },
+    ]);
+  });
+
+  it("keeps a selected project with no tasks at the tail with a zero count", () => {
+    const tasks = [
+      makeSummary({ id: "t-1", state: "todo", projects: ["alpha"] }),
+      makeSummary({ id: "t-2", state: "done", projects: ["zulu"] }),
+    ];
+    expect(collectAnytaskProjects(tasks, "empty-project")).toEqual([
+      { project: "alpha", activeCount: 1 },
+      { project: "empty-project", activeCount: 0 },
+      { project: "zulu", activeCount: 0 },
+    ]);
+    expect(collectAnytaskProjects(tasks, "alpha")).toEqual([
+      { project: "alpha", activeCount: 1 },
+      { project: "zulu", activeCount: 0 },
+    ]);
+    expect(collectAnytaskProjects([], "empty-project")).toEqual([
+      { project: "empty-project", activeCount: 0 },
+    ]);
   });
 
   it("isolates Taskboard UI state per environment and keeps at most one open task", () => {

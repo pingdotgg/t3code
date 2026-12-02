@@ -328,7 +328,7 @@ export function TaskboardPanel(props: {
                 >
                   All
                 </button>
-                {availableProjects.map((project) => {
+                {availableProjects.map(({ project, activeCount }) => {
                   const active = selectedProject === project;
                   return (
                     <button
@@ -341,6 +341,9 @@ export function TaskboardPanel(props: {
                     >
                       <ProjectDot projectColors={projectColors} project={project} />
                       {project}
+                      <span className="font-mono text-muted-foreground tabular-nums">
+                        {activeCount}
+                      </span>
                     </button>
                   );
                 })}
