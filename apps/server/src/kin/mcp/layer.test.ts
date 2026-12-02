@@ -289,7 +289,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(HostResources)({}),
   ThreadViewers.layer,
   Layer.mock(ThreadImportService)({}),
-  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+  // Upstream's MCP server reads a thread's shell on every request; this test has none.
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
   HandoffTestkit.layerUnused,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
