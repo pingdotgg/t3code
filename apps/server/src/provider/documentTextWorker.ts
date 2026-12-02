@@ -1003,6 +1003,16 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
+function hasXhtmlHeadingText(node: XmlNode): boolean {
+  const visible = /[^\s\u00ad]/u;
+  return text(node).some((part) => {
+    if (typeof part === "string") return visible.test(part);
+    return (
+      typeof part === "object" && "imageDescription" in part && visible.test(part.imageDescription)
+    );
+  });
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.imageDescription !== undefined) {
@@ -1030,7 +1040,8 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level && (!xhtmlHeading || child.hasText)) yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && (!xhtmlHeading || hasXhtmlHeadingText(child)))
+        yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
