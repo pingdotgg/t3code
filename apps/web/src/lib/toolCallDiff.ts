@@ -7,7 +7,10 @@ import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 
-function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
+function toolCallPatch(
+  item: Pick<FileChange, "diffStr" | "fileName" | "changes"> &
+    Partial<Pick<FileChange, "nativeItemRef">>,
+) {
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
@@ -15,7 +18,10 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   const openCodePatch = (item.changes?.length ?? 0) > 1 && patch.startsWith("Index: ");
   const rawFileOperation =
     !openCodePatch && (change?.operation === "add" || change?.operation === "delete");
-  if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
+  // Codex records one added or deleted file as its contents, even contents that look like a patch.
+  const codexContents =
+    rawFileOperation && item.changes?.length === 1 && item.nativeItemRef?.driver === "codex";
+  if (!codexContents && (patch.startsWith("diff --git ") || patch.startsWith("--- "))) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format");
     if (
@@ -104,7 +110,7 @@ function recordedText(value: string | undefined) {
 
 export function toolCallDiff(
   item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
-    Partial<Pick<FileChange, "status">>,
+    Partial<Pick<FileChange, "status" | "nativeItemRef">>,
   workspaceRoot?: string,
   resolve: MessageResolver = m,
 ) {
