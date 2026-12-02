@@ -778,6 +778,101 @@ function fakeSymlinkFinder(
 const listedPaths = (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) =>
   searchIndex.list().pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
 
+it.live("reloads ignore paths after the watcher reports an ignore-file change", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ignore-watch-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "ignored.ts"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "");
+      const { notifyWatchers } = fakeSymlinkFinder([], {
+        indexed: [
+          { path: "ignored.ts", kind: "file" },
+          { path: "visible.ts", kind: "file" },
+        ],
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!ignored.ts\n");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+    }),
+  ).pipe(Effect.provide(testLayer)),
+);
+
+it.live("content search reloads ignore paths after the watcher reports an ignore-file change", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-ignore-watch-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "ignored.ts"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "needle\n");
+    const watchers: Array<(events: ReadonlyArray<WatchEvent>) => void> = [];
+    const items = ["ignored.ts", "visible.ts"].map((relativePath) => ({
+      relativePath,
+      lineNumber: 1,
+      lineContent: "needle",
+      matchRanges: [[0, 6]],
+    }));
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: false, isWarmupComplete: true },
+        }),
+        watchAsync: async (callback: (events: ReadonlyArray<WatchEvent>) => void) => {
+          watchers.push(callback);
+          return { ok: true as const, value: () => undefined };
+        },
+        grepAsync: async () => ({
+          ok: true as const,
+          value: { items, totalMatched: items.length, nextCursor: null },
+        }),
+      } as unknown as FileFinder,
+    });
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const matchedPaths = searchIndex
+      .searchContents({
+        query: "needle",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      })
+      .pipe(Effect.map((result) => result.matches.map((match) => match.path)));
+
+    expect(yield* matchedPaths).toEqual(["visible.ts"]);
+
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+    watchers.forEach((watcher) => watcher([{ kind: "rescan", path: cwd }]));
+    expect(yield* matchedPaths).toEqual(["ignored.ts", "visible.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.effect("reads symlinks again after the watcher reports a change", () =>
   Effect.scoped(
     Effect.gen(function* () {
