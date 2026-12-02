@@ -98,6 +98,7 @@ interface ActiveConnector {
   readonly config: RelayManagedEndpointRuntimeConfig;
   readonly startedAtMillis: number;
   readonly registered: Deferred.Deferred<void>;
+  readonly stableReadiness: Deferred.Deferred<void>;
   readonly metricsAddress: Deferred.Deferred<string>;
   readonly protocol: Ref.Ref<string | null>;
 }
@@ -105,7 +106,6 @@ interface ActiveConnector {
 // An instantly failing relay client otherwise respawns ~100 times/sec and exhausts V8 via tracing.
 const isRotatingFileSinkError = Schema.is(RotatingFileSinkError);
 
-const RELAY_RESTART_STABLE_UPTIME_MS = 30_000;
 const RELAY_RESTART_BACKOFF_BASE_MS = 1_000;
 const RELAY_RESTART_BACKOFF_MAX_MS = 60_000;
 // Newly created tunnels can fail authorization briefly while Cloudflare propagates their token.
@@ -364,9 +364,10 @@ export const make = Effect.gen(function* () {
         return;
       }
       const uptimeMillis = (yield* Clock.currentTimeMillis) - connector.startedAtMillis;
+      const wasStable = yield* Deferred.isDone(connector.stableReadiness);
       // Back off outside the semaphore so config changes remain responsive; recheck config afterwards.
       const restartDelayMillis = yield* Ref.modify(restartDelayRef, (current) => {
-        if (uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS) {
+        if (wasStable) {
           return [0, 0];
         }
         return [
@@ -547,33 +548,38 @@ export const make = Effect.gen(function* () {
     Effect.repeat({ until: (connected) => connected }),
   );
 
-  // Only an explicit 503 counts: a failed request says nothing about the
+  // Only an explicit 503 counts toward a forced restart.
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
   const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
     const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
+    let lastProbeWasReady = false;
     while (true) {
       yield* Effect.sleep(CONNECTOR_READINESS_INTERVAL);
-      const status = yield* httpClient.get(readyUrl).pipe(
+      const result = yield* httpClient.get(readyUrl).pipe(
         Effect.map((response) => response.status),
         Effect.scoped,
         Effect.withTracerEnabled(false),
         Effect.timeoutOption(CONNECTOR_READINESS_REQUEST_TIMEOUT),
         Effect.orElseSucceed(() => Option.none<number>()),
       );
-      if (Option.isNone(status)) continue;
-      if (status.value === 200 || status.value === 503) {
-        const ready = status.value === 200;
+      const status = Option.getOrUndefined(result);
+      const ready = status === 200;
+      // Two successful probes bracket a full readiness interval.
+      if (ready && lastProbeWasReady) yield* Deferred.succeed(connector.stableReadiness, undefined);
+      lastProbeWasReady = ready;
+
+      if (ready || status === 503) {
         if (ready !== lastReady) yield* Queue.offer(readinessChanges, undefined);
         lastReady = ready;
       }
-      if (status.value === 200) {
+      if (ready) {
         notReadyChecks = 0;
         yield* Ref.set(notReadyChecksBeforeRestartRef, CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
         continue;
       }
-      if (status.value !== 503) continue;
+      if (status !== 503) continue;
       notReadyChecks += 1;
       const threshold = yield* Ref.get(notReadyChecksBeforeRestartRef);
       if (notReadyChecks < threshold) continue;
@@ -861,6 +867,7 @@ export const make = Effect.gen(function* () {
             config,
             startedAtMillis: yield* Clock.currentTimeMillis,
             registered: yield* Deferred.make<void>(),
+            stableReadiness: yield* Deferred.make<void>(),
             metricsAddress: yield* Deferred.make<string>(),
             protocol: yield* Ref.make<string | null>(null),
           } satisfies ActiveConnector;
