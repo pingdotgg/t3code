@@ -17,7 +17,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  threadHasUnfinishedWork,
+} from "../orchestration-v2/Orchestrator.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
@@ -34,6 +38,19 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
     return this.reason;
   }
 }
+
+// Project refusals and orchestration rejections are written for users; anything else is not.
+const isProjectInvalid = Schema.is(ProjectService.ProjectInvalidError);
+const isDispatchError = Schema.is(OrchestratorDispatchError);
+const workspaceFailure = (fallback: string) => (cause: unknown) =>
+  new ThreadWorkspaceError({
+    reason: isProjectInvalid(cause)
+      ? cause.detail
+      : isDispatchError(cause)
+        ? (userFacingDispatchErrorMessage(cause.cause) ?? fallback)
+        : fallback,
+    cause,
+  });
 
 export class ThreadWorkspaceService extends Context.Service<
   ThreadWorkspaceService,
@@ -242,9 +259,7 @@ const make = Effect.gen(function* () {
             workspaceRoot: directoryTarget.path,
             expectedMissingWorkspaceRoot: project.workspaceRoot,
           })
-          .pipe(
-            Effect.mapError((cause) => new ThreadWorkspaceError({ reason: cause.message, cause })),
-          );
+          .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
         // Idle sessions of the project's other threads still run in the missing folder.
         const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
           Effect.map((snapshot) =>
@@ -290,11 +305,21 @@ const make = Effect.gen(function* () {
         }
         if (!isScratch) return null;
         if (thread.projectId === projectId && thread.worktreePath !== null) {
-          const exists = yield* fileSystem.stat(thread.worktreePath).pipe(
+          const worktreePath = thread.worktreePath;
+          const exists = yield* fileSystem.stat(worktreePath).pipe(
             Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
+            Effect.catch((error) =>
+              error.reason._tag === "NotFound"
+                ? Effect.succeed(false)
+                : Effect.fail(
+                    new ThreadWorkspaceError({
+                      reason: `Could not check the thread's folder: ${worktreePath}`,
+                      cause: error,
+                    }),
+                  ),
+            ),
           );
-          if (exists) return thread.worktreePath;
+          if (exists) return worktreePath;
         }
         return yield* managedFolders
           .folderForThread({ threadId, projectId, text: thread.title })
@@ -320,11 +345,7 @@ const make = Effect.gen(function* () {
               expectedProjectId: thread.projectId,
               expectedWorktreePath: thread.worktreePath,
             })
-            .pipe(
-              Effect.mapError(
-                (cause) => new ThreadWorkspaceError({ reason: cause.message, cause }),
-              ),
-            );
+            .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           yield* scheduledTasks
             .moveThreadTasks({ threadIds: [threadId], projectId })
             .pipe(

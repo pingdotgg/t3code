@@ -669,11 +669,22 @@ export const make = Effect.gen(function* () {
         Effect.fnUntraced(function* (current) {
           if (current === undefined || current.deletedAt !== null) return command;
           if (input.expectedMissingWorkspaceRoot !== undefined) {
-            const rootIsDirectory = yield* fileSystem.stat(current.workspaceRoot).pipe(
-              Effect.map((stat) => stat.type === "Directory"),
-              Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+            const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
+              Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
+              Effect.catch((error) =>
+                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+              ),
             );
-            if (current.workspaceRoot !== input.expectedMissingWorkspaceRoot || rootIsDirectory) {
+            if (root === "unreadable") {
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: `Could not check the project directory: ${current.workspaceRoot}`,
+              });
+            }
+            if (
+              current.workspaceRoot !== input.expectedMissingWorkspaceRoot ||
+              root === "present"
+            ) {
               return yield* new ProjectInvalidError({
                 projectId: input.projectId,
                 detail: "The project directory is available. Reopen the thread and try again.",

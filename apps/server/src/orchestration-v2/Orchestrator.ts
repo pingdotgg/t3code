@@ -5005,7 +5005,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
-      if (threadHasUnfinishedWork(records)) {
+      // A completed run's turn-end capture still reads the thread's folders.
+      const latest = latestStartedRun(records.runs);
+      if (
+        threadHasUnfinishedWork(records) ||
+        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+      ) {
         return yield* reject("Finish or stop the thread's current work before moving it.");
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
