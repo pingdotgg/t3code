@@ -1062,7 +1062,7 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
   const host = document.createElement("diffs-container");
   const editor = document.createElement("div");
   editor.contentEditable = "true";
-  host.attachShadow({ mode: "open" }).append(editor);
+  (host.shadowRoot ?? host.attachShadow({ mode: "open" })).append(editor);
   screen.container.append(host);
   editor.focus();
 
