@@ -160,7 +160,6 @@ describe("ExpandedImageDialog", () => {
 
   it("preserves cursor-anchored zoom in an RTL document", async () => {
     const previousDir = document.documentElement.getAttribute("dir");
-    document.documentElement.dir = "rtl";
     using _restoreDir = {
       [Symbol.dispose]: () => {
         if (previousDir === null) document.documentElement.removeAttribute("dir");
@@ -177,6 +176,8 @@ describe("ExpandedImageDialog", () => {
       />,
       { router: false },
     );
+    // Set after render because GTProvider updates documentElement.dir for its default "en" locale on mount.
+    document.documentElement.dir = "rtl";
     const viewportLocator = page.getByRole("region", { name: "rtl-large.png, zoomable image" });
     const viewport = viewportLocator.element() as HTMLElement;
     const image = page.getByRole("img", { name: "rtl-large.png" }).element() as HTMLElement;
