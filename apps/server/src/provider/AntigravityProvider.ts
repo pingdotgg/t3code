@@ -11,6 +11,7 @@ import {
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -53,6 +54,8 @@ const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 // Set while a finished quota read republishes, so that health check does not read again.
+// Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
+const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
@@ -327,8 +330,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const usageRead = yield* FiberHandle.make();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const scope = yield* Effect.scope;
-  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {
+  let lastUsageReadAt: number | undefined;
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      throttled &&
+      lastUsageReadAt !== undefined &&
+      now - lastUsageReadAt < USAGE_REFRESH_INTERVAL_MS
+    ) {
+      return;
+    }
+    lastUsageReadAt = now;
     yield* FiberHandle.run(
       usageRead,
       options.probeUsage.pipe(
@@ -359,6 +372,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     );
   });
   const resetUsage = Effect.gen(function* () {
+    lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
@@ -441,7 +455,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage();
+    if (initialized !== undefined) yield* refreshUsage(true);
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -627,6 +641,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState,
     ]);
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+    // Enrichment keeps published limits, so only a health check removes the old account's.
+    yield* Deferred.await(republish).pipe(
+      Effect.flatten,
+      Effect.provideService(PublishingUsage, true),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(scope),
+    );
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
