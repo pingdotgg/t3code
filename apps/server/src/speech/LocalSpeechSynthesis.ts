@@ -1359,7 +1359,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const installRuntime = Effect.fnUntraced(function* (progress: {
+  const installRuntime = Effect.fn("LocalSpeechSynthesis.installRuntime")(function* (progress: {
     readonly onProgress: (downloaded: number) => void;
     readonly onVerificationStart: () => void;
   }) {

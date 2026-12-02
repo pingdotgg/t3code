@@ -135,16 +135,13 @@ it.effect.each([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000])(
 );
 
 it.each([
-  ["en-US", "en"],
-  ["PT", "pt"],
-  ["auto", undefined],
-  ["xx", undefined],
-])("maps the %s reading language onto a local model language", (setting, language) => {
-  expect(localSynthesisLanguage(setting, ["en", "pt", "ko"])).toBe(language);
-});
-
-it("maps a reading language onto a model language that names its region", () => {
-  expect(localSynthesisLanguage("pt", ["en", "pt-BR"])).toBe("pt-BR");
+  ["en-US", ["en", "pt", "ko"], "en"],
+  ["PT", ["en", "pt", "ko"], "pt"],
+  ["auto", ["en", "pt", "ko"], undefined],
+  ["xx", ["en", "pt", "ko"], undefined],
+  ["pt", ["en", "pt-BR"], "pt-BR"],
+])("maps the %s reading language onto a local model language", (setting, supported, expected) => {
+  expect(localSynthesisLanguage(setting, supported)).toBe(expected);
 });
 
 it.each([
