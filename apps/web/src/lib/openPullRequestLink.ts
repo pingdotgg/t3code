@@ -18,7 +18,7 @@ import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -189,6 +189,7 @@ export function useOpenChangeRequestLink(
       event.preventDefault();
       event.stopPropagation();
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
+      const isLatestOpen = takeLatestDeferredLinkOpen();
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
@@ -205,6 +206,7 @@ export function useOpenChangeRequestLink(
       })
         .then((result) => {
           if (
+            !isLatestOpen() ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
@@ -258,6 +260,35 @@ export function useOpenChangeRequestLink(
     event.stopPropagation();
     return true;
   };
+}
+
+let latestDeferredLinkOpen = 0;
+
+// Every link open that waits on a lookup takes a place here; only the newest may apply its result.
+function takeLatestDeferredLinkOpen(): () => boolean {
+  const open = ++latestDeferredLinkOpen;
+  return () => open === latestDeferredLinkOpen;
+}
+
+// A side chat's panel actions land on its host thread's panel, so watch the host.
+function panelUnchangedSinceNow(panel: ScopedThreadRef): () => boolean {
+  const host = rightPanelHostRef(panel);
+  const revision = useRightPanelStore.getState().getUserActionRevision(host);
+  return () =>
+    rightPanelHostRef(panel) === host &&
+    useRightPanelStore.getState().getUserActionRevision(host) === revision;
+}
+
+/**
+ * Starts a link open that waits on a lookup. The returned check is false once the user has started
+ * another such open, opened, closed or navigated somewhere else, so a slow lookup cannot take over
+ * a newer destination.
+ */
+export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () => boolean {
+  const isLatestOpen = takeLatestDeferredLinkOpen();
+  const isPanelUnchanged = panel === undefined ? () => true : panelUnchangedSinceNow(panel);
+  const location = window.location.href;
+  return () => isLatestOpen() && window.location.href === location && isPanelUnchanged();
 }
 
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {

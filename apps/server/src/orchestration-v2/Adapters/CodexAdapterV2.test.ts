@@ -1168,6 +1168,7 @@ describe("CodexAdapterV2 process exit", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(999_999_999),
                 exitCode: Effect.never,
+                exitStatus: Effect.never,
                 isRunning: Effect.succeed(true),
                 kill: () => Effect.void,
                 unref: Effect.succeed(Effect.void),
@@ -1229,6 +1230,10 @@ describe("CodexAdapterV2 process exit", () => {
               return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(999_999_998),
                 exitCode: Deferred.await(exited),
+                exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
                 kill: () => Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)),
                 unref: Effect.succeed(Effect.void),
