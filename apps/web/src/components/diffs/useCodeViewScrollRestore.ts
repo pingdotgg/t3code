@@ -43,7 +43,12 @@ export function createCodeViewScrollRestore() {
     const position = pending;
     pending = null;
     if (position > 0 && anchor && anchorTop !== undefined) {
-      handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset: anchorTop - position });
+      handle.scrollTo({
+        type: "item",
+        id: anchor.id,
+        align: "start",
+        offset: anchorTop - position,
+      });
     }
   };
   return {
