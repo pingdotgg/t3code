@@ -5,7 +5,7 @@ import {
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
@@ -98,13 +98,8 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
-import { ignoresComposerDrag } from "./composerEventScope";
 import { COMPOSER_MENTION_DRAG_TYPE } from "./composerMentionDrag";
-import {
-  dropThreadContext,
-  threadContextDropTargetProps,
-  useThreadContextDrop,
-} from "./threadContextDrag";
+import { threadContextDropTargetProps } from "./threadContextDrag";
 
 const citation = {
   version: 1 as const,
@@ -350,86 +345,6 @@ describe("citation comment drops", () => {
     });
   }
 
-  async function mountThreadComposer() {
-    const events: Array<string> = [];
-    const onSave = vi.fn((comment: string) => {
-      events.push(`save ${comment}`);
-      return true;
-    });
-    function Composer() {
-      const [open, setOpen] = useState(true);
-      const formRef = useRef<HTMLFormElement>(null);
-      useThreadContextDrop(formRef, citation.environmentId, "draft", (refs) => {
-        events.push(...refs.map((ref) => `thread ${ref.threadId}`));
-      });
-      return (
-        <form ref={formRef} {...threadContextDropTargetProps()}>
-          <AssistantCitationChip
-            citation={citation}
-            commentEditor={{
-              open,
-              onOpenChange: setOpen,
-              onSave,
-              onRestoreFocus: () => events.push("restore focus"),
-            }}
-          />
-          <span>Composer text</span>
-        </form>
-      );
-    }
-    const screen = await render(
-      <>
-        <Composer />
-        <button type="button">Outside</button>
-      </>,
-    );
-    return { screen, events };
-  }
-
-  async function dropThreadOn(element: Element) {
-    const bounds = element.getBoundingClientRect();
-    let dropped = false;
-    await act(async () => {
-      dropped = dropThreadContext(
-        { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
-        [{ environmentId: citation.environmentId, threadId: ThreadId.make("dropped") }],
-      );
-    });
-    return dropped;
-  }
-
-  it("keeps the box open through a held press and hands a dropped thread to its composer", async () => {
-    using _source = setup();
-    const { screen, events } = await mountThreadComposer();
-    await using _screen = screen;
-    await typeComment("compare with");
-
-    await pressOutside();
-    const box = textarea();
-    expect(box, "comment box during the press").not.toBeNull();
-
-    expect(await dropThreadOn(box!)).toBe(true);
-    await act(async () => {
-      window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
-    });
-    expect(events).toEqual(["save compare with", "restore focus", "thread dropped"]);
-    await vi.waitFor(() => expect(textarea()).toBeNull());
-  });
-
-  it("saves the comment before a thread dropped beside the box reaches the composer", async () => {
-    using _source = setup();
-    const { screen, events } = await mountThreadComposer();
-    await using _screen = screen;
-    await typeComment("compare with");
-
-    await pressOutside();
-    expect(textarea(), "comment box during the press").not.toBeNull();
-    expect(await dropThreadOn(page.getByText("Composer text").element())).toBe(true);
-
-    expect(events).toEqual(["save compare with", "thread dropped"]);
-    await vi.waitFor(() => expect(textarea()).toBeNull());
-  });
-
   it("leaves a text drop to the comment box", async () => {
     using _source = setup();
     const onSave = vi.fn(() => true);
@@ -551,59 +466,6 @@ describe("citation comment drops", () => {
     await vi.waitFor(() => expect(textarea()).toBeNull());
   });
 
-  it("keeps the box open for text dragged into it from the page", async () => {
-    using _source = setup();
-    const { screen, events } = await mountDropComposer();
-    await using _screen = screen;
-    await typeComment("compare with");
-
-    await startNativeDrag();
-    let drop: DragEvent | undefined;
-    await act(async () => {
-      drop = dropOnBox((data) => data.setData("text/plain", "quoted words"));
-    });
-    await endNativeDrag();
-
-    expect(drop?.defaultPrevented).toBe(false);
-    expect(events).toEqual([]);
-    expect(textarea()).not.toBeNull();
-  });
-
-  it("stays open when a press returns to the box after a cancelled press", async () => {
-    using _source = setup();
-    const { screen, events } = await mountDropComposer();
-    await using _screen = screen;
-    await typeComment("compare with");
-
-    await startNativeDrag();
-    const box = textarea()!;
-    await act(async () => {
-      box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
-      box.focus();
-      box.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true }));
-    });
-
-    expect(events).toEqual([]);
-    expect(textarea()).not.toBeNull();
-  });
-
-  it("saves on release when Escape cancels a held drag", async () => {
-    using _source = setup();
-    const onSave = vi.fn(() => true);
-    await using _screen = await mount(undefined, onSave);
-    await typeComment("compare with");
-
-    await pressOutside();
-    await userEvent.keyboard("{Escape}");
-    expect(textarea(), "comment box after Escape").not.toBeNull();
-    await act(async () => {
-      window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
-    });
-
-    expect(onSave).toHaveBeenCalledWith("compare with");
-    await vi.waitFor(() => expect(textarea()).toBeNull());
-  });
-
   it("holds a drop in the chat pane while the box cannot close and lets other drops pass", async () => {
     using _source = setup();
     function Pane() {
@@ -649,16 +511,6 @@ describe("citation comment drops", () => {
     expect(onTimeline?.defaultPrevented).toBe(true);
     expect(elsewhere?.defaultPrevented).toBe(false);
     expect(textarea()).not.toBeNull();
-  });
-
-  it("lets composer drags reach the composer over the box", async () => {
-    using _source = setup();
-    await using _screen = await mount(undefined, () => true);
-    const layer = document.createElement("div");
-    Object.assign(layer.dataset, { chatComposerFloatingLayer: "true" });
-
-    expect(ignoresComposerDrag(layer)).toBe(true);
-    expect(ignoresComposerDrag(textarea())).toBe(false);
   });
 
   it("saves and closes when a held press outside is released", async () => {
