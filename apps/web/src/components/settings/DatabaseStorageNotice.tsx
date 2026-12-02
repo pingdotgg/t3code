@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, Var } from "gt-react";
+import { TerminalIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -29,6 +30,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { InlineTerminal, useCanOperateInlineTerminal } from "../InlineTerminal";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -106,26 +108,72 @@ export function DatabaseStorageNotice({
             dismiss={dismiss}
           />
         ) : (
-          <SettingsRow
+          <ManualCompactRow
             key={environmentId}
-            title={gt`${{ amount: formatGiB(status.reclaimableBytes) }} on ${{ environment: label }}`}
-            description={<code className="select-text break-all">{status.compactCommand}</code>}
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => copyToClipboard(status.compactCommand, undefined)}
-                >
-                  <T>Copy command</T>
-                </Button>
-                {dismiss}
-              </div>
-            }
+            environmentId={environmentId}
+            label={label}
+            status={status}
+            onCopy={() => copyToClipboard(status.compactCommand, undefined)}
+            dismiss={dismiss}
           />
         );
       })}
     </SettingsSection>
+  );
+}
+
+function ManualCompactRow({
+  environmentId,
+  label,
+  status,
+  onCopy,
+  dismiss,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly status: DatabaseStorageStatus;
+  readonly onCopy: () => void;
+  readonly dismiss: ReactNode;
+}) {
+  const gt = useGT();
+  const canOperateTerminal = useCanOperateInlineTerminal(environmentId);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+
+  return (
+    <SettingsRow
+      title={gt`${{ amount: formatGiB(status.reclaimableBytes) }} on ${{ environment: label }}`}
+      description={<code className="select-text break-all">{status.compactCommand}</code>}
+      control={
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canOperateTerminal ? (
+            <Button
+              variant="outline"
+              size="xs"
+              aria-expanded={terminalOpen}
+              onClick={() => setTerminalOpen((open) => !open)}
+            >
+              <TerminalIcon className="size-3.5" />
+              {terminalOpen ? <T>Close terminal</T> : <T>Run in terminal</T>}
+            </Button>
+          ) : null}
+          <Button variant="outline" size="xs" onClick={onCopy}>
+            <T>Copy command</T>
+          </Button>
+          {dismiss}
+        </div>
+      }
+    >
+      {terminalOpen ? (
+        <InlineTerminal
+          environmentId={environmentId}
+          terminalIdPrefix="db-compact"
+          label={gt`Database compaction`}
+          command={status.compactCommand}
+          className="mb-2 mt-3"
+          onClose={() => setTerminalOpen(false)}
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 

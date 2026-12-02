@@ -8,7 +8,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   getOnboardingProviderState,
+  resolveOnboardingProviderInstallCommand,
   resolveOnboardingProviderLoginCommand,
+  resolveProviderSuggestedTerminalAction,
 } from "./providerReadiness.logic";
 
 const readyCodex: ServerProvider = {
@@ -183,5 +185,90 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "unknown",
       ),
     ).toBe("codex login");
+  });
+});
+
+describe("resolveProviderSuggestedTerminalAction", () => {
+  it("suggests install commands for missing Codex, Claude, and OpenCode CLIs", () => {
+    expect(
+      resolveProviderSuggestedTerminalAction(
+        { ...readyCodex, installed: false },
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toEqual({
+      kind: "install",
+      command: resolveOnboardingProviderInstallCommand("codex", "darwin"),
+    });
+
+    expect(
+      resolveProviderSuggestedTerminalAction(
+        {
+          ...readyCodex,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          installed: false,
+        },
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toEqual({
+      kind: "install",
+      command: resolveOnboardingProviderInstallCommand("claudeAgent", "darwin"),
+    });
+
+    expect(
+      resolveProviderSuggestedTerminalAction(
+        {
+          ...readyCodex,
+          instanceId: ProviderInstanceId.make("opencode"),
+          driver: ProviderDriverKind.make("opencode"),
+          installed: false,
+        },
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toEqual({
+      kind: "install",
+      command: "npm install -g opencode-ai@latest",
+    });
+  });
+
+  it("suggests sign-in commands for installed unauthenticated Codex/Claude providers", () => {
+    expect(
+      resolveProviderSuggestedTerminalAction(
+        { ...readyCodex, installed: true, auth: { status: "unauthenticated" } },
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toEqual({
+      kind: "signIn",
+      command: "codex login",
+    });
+  });
+
+  it("falls back to an interactive shell for Antigravity and already-ready providers", () => {
+    expect(
+      resolveProviderSuggestedTerminalAction(
+        {
+          ...readyCodex,
+          instanceId: ProviderInstanceId.make("antigravity"),
+          driver: ProviderDriverKind.make("antigravity"),
+          installed: false,
+        },
+        DEFAULT_SERVER_SETTINGS,
+        "darwin",
+      ),
+    ).toEqual({
+      kind: "shell",
+      command: null,
+    });
+
+    expect(
+      resolveProviderSuggestedTerminalAction(readyCodex, DEFAULT_SERVER_SETTINGS, "darwin"),
+    ).toEqual({
+      kind: "shell",
+      command: null,
+    });
   });
 });

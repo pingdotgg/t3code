@@ -9,6 +9,7 @@ import {
   ExternalLinkIcon,
   LayersIcon,
   PlusIcon,
+  TerminalIcon,
   Trash2Icon,
   XIcon,
   LockIcon,
@@ -89,6 +90,11 @@ import {
   providerAuthLabel,
 } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { InlineTerminal, useCanOperateInlineTerminal } from "../InlineTerminal";
+import { resolveProviderSuggestedTerminalAction } from "../../onboarding/providerReadiness.logic";
+import { useServerConfigs } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -917,6 +923,47 @@ export function ProviderInstanceCard({
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
+  const canOperateTerminal = useCanOperateInlineTerminal(mode === "editor" ? environmentId : null);
+  const serverConfigs = useServerConfigs();
+  const serverConfig =
+    mode === "editor" && environmentId !== undefined ? serverConfigs.get(environmentId) : undefined;
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const [inlineTerminal, setInlineTerminal] = useState<{
+    readonly scopeKey: string;
+    readonly command: string | null;
+    readonly nonce: number;
+  } | null>(null);
+  const terminalScopeKey = `${environmentId ?? ""}:${instanceId}`;
+  const activeInlineTerminal =
+    inlineTerminal !== null && inlineTerminal.scopeKey === terminalScopeKey ? inlineTerminal : null;
+  const canShowInlineTerminal =
+    mode === "editor" &&
+    !readOnly &&
+    environmentId !== undefined &&
+    canOperateTerminal &&
+    serverConfig !== undefined;
+  const suggestedTerminalAction = resolveProviderSuggestedTerminalAction(
+    liveProvider,
+    serverConfig?.settings,
+    serverConfig?.environment.platform.os,
+  );
+  const openInlineTerminal = (command: string | null) => {
+    setInlineTerminal((current) => ({
+      scopeKey: terminalScopeKey,
+      command,
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
+  };
+  const refreshProviderStatus = () => {
+    if (environmentId === undefined) return;
+    void refreshProviders({ environmentId, input: { instanceId } });
+  };
+  const closeInlineTerminal = () => {
+    setInlineTerminal(null);
+    refreshProviderStatus();
+  };
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
     ? undefined
@@ -1183,6 +1230,27 @@ export function ProviderInstanceCard({
               <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
                 {updateCommand}
               </code>
+              {canShowInlineTerminal ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      className="shrink-0"
+                      onClick={() => openInlineTerminal(updateCommand)}
+                      aria-label={gt`Run update command in terminal`}
+                    >
+                      <TerminalIcon className="size-3" />
+                    </Button>
+                  }
+                  label={
+                    <>
+                      <T>Run in terminal</T>
+                    </>
+                  }
+                />
+              ) : null}
               <SharedTooltipTrigger
                 render={
                   <Button
@@ -1346,17 +1414,30 @@ export function ProviderInstanceCard({
           {restartNotice}
         </p>
       ) : null}
-      {versionAdvisory && onRunVersionAction ? (
+      {(versionAdvisory && onRunVersionAction) || (canShowInlineTerminal && updateCommand) ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <ProviderVersionUpdateAction
-            advisory={versionAdvisory}
-            isReinstall={isReinstall}
-            isUpdating={isUpdating}
-            progress={updateProgress}
-            problem={updateProblem}
-            stretch={false}
-            onRun={onRunVersionAction}
-          />
+          {versionAdvisory && onRunVersionAction ? (
+            <ProviderVersionUpdateAction
+              advisory={versionAdvisory}
+              isReinstall={isReinstall}
+              isUpdating={isUpdating}
+              progress={updateProgress}
+              problem={updateProblem}
+              stretch={false}
+              onRun={onRunVersionAction}
+            />
+          ) : null}
+          {canShowInlineTerminal && updateCommand ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => openInlineTerminal(updateCommand)}
+            >
+              <TerminalIcon className="size-3.5" />
+              <T>Run update in terminal</T>
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
@@ -1414,10 +1495,49 @@ export function ProviderInstanceCard({
     />
   );
 
+  const statusTerminalControl = canShowInlineTerminal ? (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      aria-expanded={activeInlineTerminal !== null}
+      onClick={() =>
+        activeInlineTerminal !== null
+          ? closeInlineTerminal()
+          : openInlineTerminal(suggestedTerminalAction.command)
+      }
+    >
+      <TerminalIcon className="size-3.5" />
+      {activeInlineTerminal !== null ? (
+        <T>Close terminal</T>
+      ) : suggestedTerminalAction.kind === "install" ? (
+        <T>Install in terminal</T>
+      ) : suggestedTerminalAction.kind === "signIn" ? (
+        <T>Sign in in terminal</T>
+      ) : (
+        <T>Open terminal</T>
+      )}
+    </Button>
+  ) : null;
+
   return (
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
-        <SettingsRow title={gt`Status`} status={statusContent} />
+        <SettingsRow title={gt`Status`} status={statusContent} control={statusTerminalControl}>
+          {activeInlineTerminal !== null && environmentId !== undefined ? (
+            <InlineTerminal
+              key={`${terminalScopeKey}:${activeInlineTerminal.nonce}`}
+              environmentId={environmentId}
+              terminalIdPrefix={`provider-${instance.driver}`}
+              label={gt`${{ provider: displayName }} terminal`}
+              providerInstanceId={liveProvider ? instanceId : undefined}
+              command={activeInlineTerminal.command}
+              className="mb-2 mt-3"
+              onCommandFinished={refreshProviderStatus}
+              onClose={closeInlineTerminal}
+            />
+          ) : null}
+        </SettingsRow>
         <SettingsRow
           title={gt`Display name`}
           control={

@@ -6,6 +6,7 @@ import {
   EllipsisIcon,
   PencilIcon,
   RouteIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -43,6 +44,7 @@ import {
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
 import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import { InlineTerminal, useCanOperateInlineTerminal } from "../InlineTerminal";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -167,9 +169,11 @@ export function SavedBackendListRow({
   const gt = useGT();
   const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
+  const canOperateTerminal = useCanOperateInlineTerminal(environmentId);
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
@@ -344,6 +348,29 @@ export function SavedBackendListRow({
               )}
             />
           </button>
+          {isConnected && canOperateTerminal && environment.serverConfig !== null ? (
+            <>
+              <span aria-hidden className="shrink-0">
+                ·
+              </span>
+              <button
+                type="button"
+                aria-expanded={terminalOpen}
+                aria-controls={`environment-terminal-${environmentId}`}
+                onClick={() => setTerminalOpen((open) => !open)}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <T>Terminal</T>
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    terminalOpen && "rotate-90",
+                  )}
+                />
+              </button>
+            </>
+          ) : null}
         </span>
       }
       below={
@@ -392,6 +419,18 @@ export function SavedBackendListRow({
               />
             </div>
           )}
+          {terminalOpen && isConnected && canOperateTerminal && environment.serverConfig !== null ? (
+            <div id={`environment-terminal-${environmentId}`}>
+              <InlineTerminal
+                environmentId={environmentId}
+                terminalIdPrefix="environment-shell"
+                label={gt`${{ environment: environment.label }} terminal`}
+                cwd={environment.serverConfig.cwd}
+                keybindings={environment.serverConfig.keybindings}
+                onClose={() => setTerminalOpen(false)}
+              />
+            </div>
+          ) : null}
         </>
       }
     >
@@ -467,6 +506,12 @@ export function SavedBackendListRow({
             <RouteIcon />
             {routesOpen ? gt`Hide routes` : gt`Routes`}
           </MenuItem>
+          {isConnected && canOperateTerminal && environment.serverConfig !== null ? (
+            <MenuItem onClick={() => setTerminalOpen((open) => !open)}>
+              <TerminalIcon />
+              {terminalOpen ? gt`Close terminal` : gt`Open terminal`}
+            </MenuItem>
+          ) : null}
           {mcpUrl ? (
             <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
               <T>Copy MCP URL</T>

@@ -85,3 +85,51 @@ export function resolveOnboardingProviderLoginCommand(
 
   return provider.driver;
 }
+
+export type ProviderSuggestedTerminalAction =
+  | { readonly kind: "install"; readonly command: string }
+  | { readonly kind: "signIn"; readonly command: string }
+  | { readonly kind: "shell"; readonly command: null };
+
+export function resolveProviderSuggestedTerminalAction(
+  provider: ServerProvider | undefined,
+  settings: ServerSettings | undefined,
+  platform: ExecutionEnvironmentPlatformOs | undefined,
+): ProviderSuggestedTerminalAction {
+  if (!provider || !platform) return { kind: "shell", command: null };
+
+  if (!provider.installed) {
+    if (provider.driver === "claudeAgent") {
+      return {
+        kind: "install",
+        command: resolveOnboardingProviderInstallCommand("claudeAgent", platform),
+      };
+    }
+    if (provider.driver === "codex") {
+      return {
+        kind: "install",
+        command: resolveOnboardingProviderInstallCommand("codex", platform),
+      };
+    }
+    if (provider.driver === "opencode") {
+      return {
+        kind: "install",
+        command: "npm install -g opencode-ai@latest",
+      };
+    }
+    return { kind: "shell", command: null };
+  }
+
+  if (
+    provider.auth.status === "unauthenticated" &&
+    settings !== undefined &&
+    (provider.driver === "claudeAgent" || provider.driver === "codex")
+  ) {
+    return {
+      kind: "signIn",
+      command: resolveOnboardingProviderLoginCommand(provider, settings, platform),
+    };
+  }
+
+  return { kind: "shell", command: null };
+}
