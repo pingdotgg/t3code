@@ -119,6 +119,6 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
         status.refName,
         status.workingTree.insertions,
         status.workingTree.deletions,
-        status.workingTree.files.length,
+        status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
       ])
     : undefined;
