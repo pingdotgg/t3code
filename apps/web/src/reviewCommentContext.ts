@@ -24,6 +24,9 @@ export const ReviewCommentContextSchema = Schema.Struct({
   diff: Schema.String,
   fenceLanguage: Schema.optional(Schema.String),
   selection: Schema.optional(ReviewCommentSelectionSchema),
+  surrounding: Schema.optional(
+    Schema.Struct({ before: Schema.Array(Schema.String), after: Schema.Array(Schema.String) }),
+  ),
   pullRequest: Schema.optional(PullRequestContextMetadata),
 });
 
@@ -39,6 +42,10 @@ export interface ReviewCommentContext {
   readonly diff: string;
   readonly fenceLanguage?: string | undefined;
   readonly selection?: ReviewCommentSelection | undefined;
+  /** Diff rows next to the quoted ones, which tell repeated copies of them apart. */
+  readonly surrounding?:
+    | { readonly before: ReadonlyArray<string>; readonly after: ReadonlyArray<string> }
+    | undefined;
   readonly pullRequest?: PullRequestContextMetadata | undefined;
 }
 
@@ -233,11 +240,127 @@ function diffReviewPointOnSide(
   return lineNumber === null ? getDiffReviewSelectionPoint(line) : { lineNumber, side };
 }
 
+const DIFF_REVIEW_SURROUNDING_LINES = 3;
+
+interface DiffReviewRows {
+  readonly rows: ReadonlyArray<DiffReviewLine>;
+  readonly formatted: ReadonlyArray<string>;
+}
+
+const diffReviewRowsCache = new WeakMap<FileDiffMetadata, DiffReviewRows>();
+const restoredRangeCache = new WeakMap<
+  FileDiffMetadata,
+  WeakMap<ReviewCommentContext, SelectedLineRange | null>
+>();
+
+function getDiffReviewRows(fileDiff: FileDiffMetadata): DiffReviewRows {
+  let cached = diffReviewRowsCache.get(fileDiff);
+  if (!cached) {
+    const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+    cached = { rows, formatted: rows.map(formatDiffReviewLine) };
+    diffReviewRowsCache.set(fileDiff, cached);
+  }
+  return cached;
+}
+
+/** Start indexes of every occurrence of `needle` in `rows`, in linear time (KMP). */
+function findDiffReviewOccurrences(
+  rows: ReadonlyArray<string>,
+  needle: ReadonlyArray<string>,
+): number[] {
+  const fallback = Array.from({ length: needle.length }, () => 0);
+  for (let index = 1, length = 0; index < needle.length; ) {
+    if (needle[index] === needle[length]) {
+      length += 1;
+      fallback[index] = length;
+      index += 1;
+    } else if (length > 0) {
+      length = fallback[length - 1]!;
+    } else {
+      index += 1;
+    }
+  }
+  const occurrences: number[] = [];
+  for (let index = 0, matched = 0; index < rows.length; ) {
+    if (rows[index] === needle[matched]) {
+      index += 1;
+      matched += 1;
+      if (matched === needle.length) {
+        occurrences.push(index - matched);
+        matched = fallback[matched - 1]!;
+      }
+    } else if (matched > 0) {
+      matched = fallback[matched - 1]!;
+    } else {
+      index += 1;
+    }
+  }
+  return occurrences;
+}
+
+/**
+ * The occurrence of `needle` whose neighbours best match the ones recorded with the comment, or
+ * -1 when copies tie. A copy at `preferredIndex` with every recorded neighbour intact wins.
+ */
+function locateDiffReviewRows(
+  formatted: ReadonlyArray<string>,
+  needle: ReadonlyArray<string>,
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  preferredIndex: number,
+  minimumScore = 0,
+): number {
+  let best = -1;
+  let bestScore = -1;
+  let tied = false;
+  for (const index of findDiffReviewOccurrences(formatted, needle)) {
+    let beforeScore = 0;
+    while (
+      beforeScore < before.length &&
+      formatted[index - 1 - beforeScore] === before[before.length - 1 - beforeScore]
+    ) {
+      beforeScore += 1;
+    }
+    let afterScore = 0;
+    const end = index + needle.length;
+    while (afterScore < after.length && formatted[end + afterScore] === after[afterScore]) {
+      afterScore += 1;
+    }
+    const score = beforeScore + afterScore;
+    if (index === preferredIndex && score === before.length + after.length) {
+      return score >= minimumScore ? index : -1;
+    }
+    if (score > bestScore) {
+      best = index;
+      bestScore = score;
+      tied = false;
+    } else if (score === bestScore) {
+      tied = true;
+    }
+  }
+  return tied || bestScore < minimumScore ? -1 : best;
+}
+
 /**
  * Where a comment's lines are in `fileDiff` now. Its stored line numbers go stale when a
- * refresh shifts the file, so the excerpt it quotes decides, preferring the nearest match.
+ * refresh shifts the file, so the excerpt it quotes and the rows around it decide.
  */
 export function restoreDiffReviewCommentRange(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): SelectedLineRange | null {
+  let byComment = restoredRangeCache.get(fileDiff);
+  if (!byComment) {
+    byComment = new WeakMap();
+    restoredRangeCache.set(fileDiff, byComment);
+  }
+  if (byComment.has(comment)) return byComment.get(comment) ?? null;
+  const range = locateDiffReviewCommentRange(fileDiff, comment);
+  byComment.set(comment, range);
+  return range;
+}
+
+function locateDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
@@ -245,41 +368,42 @@ export function restoreDiffReviewCommentRange(
   const [header, ...excerpt] = comment.diff.split("\n");
   if (!header?.startsWith("@@") || excerpt.length === 0) return range;
 
-  const matches = (rows: ReadonlyArray<DiffReviewLine>, index = 0) =>
-    excerpt.every((line, offset) => {
-      const row = rows[index + offset];
-      return row !== undefined && formatDiffReviewLine(row) === line;
-    });
-  if (range) {
-    const startIndex = findDiffReviewLineIndex(fileDiff, range.start, range.side);
-    const endIndex = findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side);
-    if (
-      startIndex >= 0 &&
-      endIndex - startIndex + 1 === excerpt.length &&
-      matches(buildDiffReviewLines(fileDiff, !fileDiff.isPartial, { startIndex, endIndex }))
-    ) {
-      return range;
-    }
+  const preferredStart = range
+    ? findDiffReviewLineIndex(fileDiff, range.start, range.side)
+    : comment.startIndex;
+  const preferredEnd = range
+    ? findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side)
+    : comment.endIndex;
+  const before = comment.surrounding?.before ?? [];
+  const after = comment.surrounding?.after ?? [];
+  const { rows, formatted } = getDiffReviewRows(fileDiff);
+  let startIndex = locateDiffReviewRows(formatted, excerpt, before, after, preferredStart);
+  let endIndex = startIndex < 0 ? -1 : startIndex + excerpt.length - 1;
+  if (startIndex < 0 && excerpt.length > 1) {
+    // Lines inserted inside the range: each end can still be found by its own neighbours.
+    startIndex = locateDiffReviewRows(
+      formatted,
+      excerpt.slice(0, 1),
+      before,
+      excerpt.slice(1, 1 + DIFF_REVIEW_SURROUNDING_LINES),
+      preferredStart,
+      1,
+    );
+    endIndex = locateDiffReviewRows(
+      formatted,
+      excerpt.slice(-1),
+      excerpt.slice(-1 - DIFF_REVIEW_SURROUNDING_LINES, -1),
+      after,
+      preferredEnd,
+      1,
+    );
   }
+  if (startIndex < 0 || endIndex < startIndex) return null;
+  if (range && startIndex === preferredStart && endIndex === preferredEnd) return range;
 
-  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
-  let matchIndex = -1;
-  for (let index = 0; index + excerpt.length <= rows.length; index += 1) {
-    if (
-      matches(rows, index) &&
-      (matchIndex < 0 ||
-        Math.abs(index - comment.startIndex) < Math.abs(matchIndex - comment.startIndex))
-    ) {
-      matchIndex = index;
-    }
-  }
-  if (matchIndex < 0) return null;
   const startSide = comment.selection?.side ?? "additions";
-  const start = diffReviewPointOnSide(rows[matchIndex]!, startSide);
-  const end = diffReviewPointOnSide(
-    rows[matchIndex + excerpt.length - 1]!,
-    comment.selection?.endSide ?? startSide,
-  );
+  const start = diffReviewPointOnSide(rows[startIndex]!, startSide);
+  const end = diffReviewPointOnSide(rows[endIndex]!, comment.selection?.endSide ?? startSide);
   if (!start || !end) return null;
   return { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side };
 }
@@ -557,6 +681,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
+  const { formatted } = getDiffReviewRows(input.fileDiff);
   const oldRange = getDiffRange(selectedLines, "oldLineNumber");
   const newRange = getDiffRange(selectedLines, "newLineNumber");
 
@@ -575,6 +700,16 @@ export function buildDiffReviewComment(input: {
     ].join("\n"),
     fenceLanguage: "diff",
     selection,
+    surrounding: {
+      before: formatted.slice(
+        Math.max(0, normalizedStartIndex - DIFF_REVIEW_SURROUNDING_LINES),
+        normalizedStartIndex,
+      ),
+      after: formatted.slice(
+        normalizedEndIndex + 1,
+        normalizedEndIndex + 1 + DIFF_REVIEW_SURROUNDING_LINES,
+      ),
+    },
   };
 }
 
