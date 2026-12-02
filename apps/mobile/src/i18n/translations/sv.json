@@ -2790,6 +2790,11 @@
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
+  "de07f73d99b69975": [
+    "Den adressen leder till ",
+    ["host"],
+    ", som den här appen redan är ansluten till."
+  ],
   "d1e6755c9ba29266": [
     "Den adressen påstår sig vara ",
     ["host"],

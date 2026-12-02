@@ -2785,6 +2785,7 @@
   "1519e7e4a83d00bb": "No se pudo conectar. Reconectando...",
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",
   "6321741d2a855181": "Este entorno no tiene un endpoint de conexión guardado.",
+  "de07f73d99b69975": ["Esa dirección lleva a ", ["host"], ", al que esta app ya está conectada."],
   "d1e6755c9ba29266": [
     "Esa dirección dice ser ",
     ["host"],

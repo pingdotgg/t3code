@@ -2807,6 +2807,11 @@
   "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
+  "de07f73d99b69975": [
+    "Diese Adresse führt zu ",
+    ["host"],
+    ", mit dem diese App bereits verbunden ist."
+  ],
   "d1e6755c9ba29266": [
     "Diese Adresse gibt sich als ",
     ["host"],
