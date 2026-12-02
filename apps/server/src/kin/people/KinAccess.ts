@@ -64,8 +64,8 @@ export const mayActForAgentOwner = Effect.fn("KinAccess.mayActForAgentOwner")(fu
 ) {
   return (
     agentOwner !== undefined &&
-    (yield* mayDo(orgId, personId, "owner_level")) &&
-    (personId === agentOwner || (yield* mayDo(orgId, agentOwner, "owner_level")))
+    (yield* ownerLevel(orgId, personId)) &&
+    (personId === agentOwner || (yield* ownerLevel(orgId, agentOwner)))
   );
 });
 
