@@ -50,20 +50,23 @@ export function threadSearchPullRequests(thread: {
     // The synced link carries the title, so the same PR from the branch would only shadow it.
     // Only the URL names the host; another forge can share the repository path and number.
     const branchPullRequest = thread.branchPullRequest;
-    const branchUrl = branchPullRequest?.url.toLowerCase();
-    // A tombstone keeps the link the PR was linked through, such as a comment or files-tab URL,
-    // so it matches the branch PR by identity rather than by URL.
-    const branchIsListed = thread.pullRequests.some((link) =>
-      link.source === "stack-dismissed" && branchPullRequest
+    const branchUrl = branchPullRequest?.url;
+    const branchHost = branchUrl && parseUrl(branchUrl)?.host;
+    const branchLink = thread.pullRequests.find((link) =>
+      branchPullRequest && branchHost
         ? link.number === branchPullRequest.number &&
           link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-          parseUrl(link.url)?.host === parseUrl(branchPullRequest.url)?.host
-        : link.url.toLowerCase() === branchUrl,
+          parseUrl(link.url)?.host === branchHost
+        : false,
     );
-    return (branchIsListed ? [] : branch).concat(
-      newestFirst.map(({ link }, index) =>
-        entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
-      ),
+    return (branchLink ? [] : branch).concat(
+      newestFirst.map(({ link }, index) => {
+        const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
+        const result = entry(link, title ?? null);
+        return link === branchLink && branchUrl && link.url !== branchUrl
+          ? { ...result, references: [...result.references, branchUrl] }
+          : result;
+      }),
     );
   }
   return thread.linkedPullRequest ? branch.concat(entry(thread.linkedPullRequest, null)) : branch;
