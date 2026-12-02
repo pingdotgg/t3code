@@ -11175,6 +11175,7 @@
   "7fa8a4d836b4d075": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "195408eb265c7db4": "Stäng filer",
   "5f0a36b3db7db055": "Öppna filer",
+  "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "d2332b6459392f0d": [
     "Använder ",
     ["usage"],

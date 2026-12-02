@@ -11271,6 +11271,7 @@
   "7fa8a4d836b4d075": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
   "195408eb265c7db4": "Fechar arquivos",
   "5f0a36b3db7db055": "Abrir arquivos",
+  "e24e37b097fc521a": ["Abrir no ", ["editor"]],
   "d2332b6459392f0d": [
     "Usando ",
     ["usage"],

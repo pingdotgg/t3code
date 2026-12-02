@@ -11077,6 +11077,7 @@
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "195408eb265c7db4": "Close files",
   "5f0a36b3db7db055": "Open files",
+  "e24e37b097fc521a": ["Open in ", ["editor"]],
   "d2332b6459392f0d": [
     "Using ",
     ["usage"],

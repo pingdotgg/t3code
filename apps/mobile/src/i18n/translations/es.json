@@ -11268,6 +11268,7 @@
   "7fa8a4d836b4d075": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "195408eb265c7db4": "Cerrar archivos",
   "5f0a36b3db7db055": "Abrir archivos",
+  "e24e37b097fc521a": ["Abrir en ", ["editor"]],
   "d2332b6459392f0d": [
     "Usa ",
     ["usage"],

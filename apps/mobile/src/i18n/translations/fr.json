@@ -11314,6 +11314,7 @@
   "7fa8a4d836b4d075": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "195408eb265c7db4": "Fermer les fichiers",
   "5f0a36b3db7db055": "Ouvrir les fichiers",
+  "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
   "d2332b6459392f0d": [
     "Utilise ",
     ["usage"],

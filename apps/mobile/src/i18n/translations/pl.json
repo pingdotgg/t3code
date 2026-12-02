@@ -12275,6 +12275,7 @@
   "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "195408eb265c7db4": "Zamknij pliki",
   "5f0a36b3db7db055": "Otwórz pliki",
+  "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "d2332b6459392f0d": [
     "Zajmuje ",
     ["usage"],
