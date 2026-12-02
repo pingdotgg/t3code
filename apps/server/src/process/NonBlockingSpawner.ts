@@ -29,6 +29,10 @@ const access = async (path: string, mode: number) => {
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
     await NodeFSP.access(path, mode);
+    // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
+    if (mode === NodeFS.constants.X_OK && (await NodeFSP.stat(path)).isDirectory()) {
+      return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
+    }
     return undefined;
   } catch (error) {
     return error as NodeJS.ErrnoException;

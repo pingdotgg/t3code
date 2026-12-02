@@ -70,9 +70,7 @@ export function selectThreadRuntimeMode(
       Dialog.alert(
         m(msg("Could not apply permission mode")),
         m(
-          msg("This mode applies to your next message. {detail}", {
-            detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-          }),
+          msg`This mode applies to your next message. ${{ detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")) }}`,
         ),
       );
     }

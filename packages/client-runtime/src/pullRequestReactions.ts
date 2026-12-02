@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
   PullRequestComment,
@@ -40,15 +40,15 @@ const REACTION_EMOJI: Record<PullRequestReactionContent, string> = {
   eyes: "👀",
 };
 
-const REACTION_NAME: Record<PullRequestReactionContent, string> = {
-  "thumbs-up": msg("thumbs up", { $context: "reaction emoji name" }),
-  "thumbs-down": msg("thumbs down", { $context: "reaction emoji name" }),
-  laugh: msg("laugh", { $context: "reaction emoji name" }),
-  hooray: msg("hooray", { $context: "reaction emoji name" }),
-  confused: msg("confused", { $context: "reaction emoji name" }),
-  heart: msg("heart", { $context: "reaction emoji name" }),
-  rocket: msg("rocket", { $context: "reaction emoji name" }),
-  eyes: msg("eyes", { $context: "reaction emoji name" }),
+const REACTION_NAME: Record<PullRequestReactionContent, string | Msg> = {
+  "thumbs-up": msg({ context: "reaction emoji name" })`thumbs up`,
+  "thumbs-down": msg({ context: "reaction emoji name" })`thumbs down`,
+  laugh: msg({ context: "reaction emoji name" })`laugh`,
+  hooray: msg({ context: "reaction emoji name" })`hooray`,
+  confused: msg({ context: "reaction emoji name" })`confused`,
+  heart: msg({ context: "reaction emoji name" })`heart`,
+  rocket: msg({ context: "reaction emoji name" })`rocket`,
+  eyes: msg({ context: "reaction emoji name" })`eyes`,
 };
 
 export function pullRequestReactionEmoji(content: PullRequestReactionContent): string {
@@ -57,55 +57,67 @@ export function pullRequestReactionEmoji(content: PullRequestReactionContent): s
 
 export function pullRequestReactionName(
   content: PullRequestReactionContent,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve(REACTION_NAME[content]);
 }
 
 const NAMED_ACTOR_LIMIT = 3;
 
-function countRemainder(count: number, named: boolean, resolve: MFunctionType): string {
+function countRemainder(count: number, named: boolean, resolve: M): string {
   return named
-    ? resolve(msg("{count, plural, one {{count} other} other {{count} others}}", { count }))
-    : resolve(msg("{count, plural, one {{count} person} other {{count} people}}", { count }));
+    ? resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} other`,
+            other: part`${{ count }} others`,
+          },
+        )}`,
+      )
+    : resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} person`,
+            other: part`${{ count }} people`,
+          },
+        )}`,
+      );
 }
 
-function reactedWith(
-  content: PullRequestReactionContent,
-  names: string,
-  resolve: MFunctionType,
-): string {
+function reactedWith(content: PullRequestReactionContent, names: string, resolve: M): string {
   switch (content) {
     case "thumbs-up":
-      return resolve(msg("{names} reacted with thumbs up emoji", { names }));
+      return resolve(msg`${{ names }} reacted with thumbs up emoji`);
     case "thumbs-down":
-      return resolve(msg("{names} reacted with thumbs down emoji", { names }));
+      return resolve(msg`${{ names }} reacted with thumbs down emoji`);
     case "laugh":
-      return resolve(msg("{names} reacted with laugh emoji", { names }));
+      return resolve(msg`${{ names }} reacted with laugh emoji`);
     case "hooray":
-      return resolve(msg("{names} reacted with hooray emoji", { names }));
+      return resolve(msg`${{ names }} reacted with hooray emoji`);
     case "confused":
-      return resolve(msg("{names} reacted with confused emoji", { names }));
+      return resolve(msg`${{ names }} reacted with confused emoji`);
     case "heart":
-      return resolve(msg("{names} reacted with heart emoji", { names }));
+      return resolve(msg`${{ names }} reacted with heart emoji`);
     case "rocket":
-      return resolve(msg("{names} reacted with rocket emoji", { names }));
+      return resolve(msg`${{ names }} reacted with rocket emoji`);
     case "eyes":
-      return resolve(msg("{names} reacted with eyes emoji", { names }));
+      return resolve(msg`${{ names }} reacted with eyes emoji`);
   }
 }
 
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
   const names =
     reaction.viewerHasReacted && viewerHasRoom
       ? [
-          resolve(msg("You", { $context: "the viewer, in a list of people who reacted" })),
+          resolve(msg({ context: "the viewer, in a list of people who reacted" })`You`),
           ...reaction.actors,
         ]
       : [...reaction.actors];

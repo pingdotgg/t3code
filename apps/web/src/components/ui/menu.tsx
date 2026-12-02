@@ -112,7 +112,12 @@ function MenuSearchInput({
           unstyled
           onKeyDown={(event) => {
             // Menu typeahead would otherwise take the letters; arrows still reach the items.
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Escape") {
+            const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
+            const emptyHorizontal =
+              (key === "ArrowLeft" || key === "ArrowRight") &&
+              !(shiftKey || ctrlKey || altKey || metaKey) &&
+              event.currentTarget.value === "";
+            if (!emptyHorizontal && key !== "ArrowDown" && key !== "ArrowUp" && key !== "Escape") {
               event.stopPropagation();
             }
             onKeyDown?.(event);

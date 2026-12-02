@@ -65,9 +65,7 @@ export function useApplyThreadRuntimeModePick() {
           type: "error",
           title: m(msg("Could not apply permission mode")),
           description: m(
-            msg("This mode applies to your next message. {detail}", {
-              detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
-            }),
+            msg`This mode applies to your next message. ${{ detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")) }}`,
           ),
         }),
       );
