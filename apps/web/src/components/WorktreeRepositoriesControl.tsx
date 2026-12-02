@@ -11,6 +11,7 @@ import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
+import { subscribeDocumentReturn } from "../lib/documentActivity";
 import {
   rememberWorktreeRepositories,
   setWorktreeBaseBranch,
@@ -74,15 +75,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   useEffect(() => {
     if (!noChoice) return;
     refreshFolders();
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") refreshFolders();
-    };
-    window.addEventListener("focus", refreshWhenVisible);
-    document.addEventListener("visibilitychange", refreshWhenVisible);
-    return () => {
-      window.removeEventListener("focus", refreshWhenVisible);
-      document.removeEventListener("visibilitychange", refreshWhenVisible);
-    };
+    return subscribeDocumentReturn(() => refreshFolders());
   }, [noChoice, props.project.environmentId, props.project.id]);
 
   if (choices === null || choices.length === 0) return null;
