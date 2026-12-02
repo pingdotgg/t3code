@@ -12,7 +12,7 @@ const first = (vars: Vars, name: string) => list(vars[name])[0];
 export const title = "Your message to an agent, and what comes back";
 
 export const guide =
-  "Each box is where your message to an agent stands, as you would see it in your chat. Each arrow is something that happens: you send, a trigger (a check-in, a GitHub event, a pulse fact) queues an event instead, the agent starts on it, writes (held until its turn ends), writes the same answer again, sends its message itself, ends its turn quietly with kin_skip, posts a chart, thinks, sends you a message for someone else (a nudge or relay), you press Stop, its run ends and what it held posts, its turn ends or fails, a turn a trigger started is asked once to send what it wrote, someone joins the chat while it works, you are made a member while it works, or Kin restarts. Red boxes are where a rule below breaks. The model covers two messages from you, four tries at starting, one restart (the turn lost or picked up again), a floor that can close, a Stop, and up to two people joining mid-turn; it follows your first message, a question or request; your second is a reaction or another agent's answer, which may need no reply, or a trigger's event, whose turn speaks only through kin_send. “Working…” shows while the agent works on it and clears when the turn ends.";
+  "Each box is where your message to an agent stands, as you would see it in your chat. Each arrow is something that happens: you send, a trigger (a check-in, a GitHub event, a pulse fact) queues an event instead, the agent starts on it, writes (held until its turn ends), writes the same answer again, sends its message itself, ends its turn quietly with kin_skip, posts a chart, thinks, sends you a message for someone else (a nudge or relay), you press Stop, its run ends and what it held posts, its turn ends or fails, a turn a trigger started is asked once to send what it wrote, someone joins the chat while it works, you are made a member while it works, or Avalon Flow restarts. Red boxes are where a rule below breaks. The model covers two messages from you, four tries at starting, one restart (the turn lost or picked up again), a floor that can close, a Stop, and up to two people joining mid-turn; it follows your first message, a question or request; your second is a reaction or another agent's answer, which may need no reply, or a trigger's event, whose turn speaks only through kin_send. “Working…” shows while the agent works on it and clears when the turn ends.";
 
 export const rules: Record<string, string> = {
   NeverTwo:
@@ -25,7 +25,7 @@ export const rules: Record<string, string> = {
     "The agent's reply says its answer once, even when it writes the answer again after using a tool.",
   RelayLands: "A nudge or relay the agent sends you always lands in your chat, whatever the floor.",
   AskedBeforeSilence:
-    "When an agent's turn ends without the words your message waited for (it only thought them, or only posted a chart or file), it is asked for them once, unless Kin held its reply back because someone joined and said so in the chat, you pressed Stop, or your message was a reaction or another agent's answer the agent ended quietly with kin_skip.",
+    "When an agent's turn ends without the words your message waited for (it only thought them, or only posted a chart or file), it is asked for them once, unless Avalon Flow held its reply back because someone joined and said so in the chat, you pressed Stop, or your message was a reaction or another agent's answer the agent ended quietly with kin_skip.",
   MovedOnce:
     "When someone joins while the agent works and its reply is held back, your message goes to a fresh turn at most once.",
   NeverToOldAudience:
@@ -33,7 +33,7 @@ export const rules: Record<string, string> = {
   HeldToTheEnd:
     "The agent's reply appears only once its turn has ended, never piece by piece while it still works. A message the agent sends itself goes out when it sends it.",
   AllOrNone:
-    "A reply in several bubbles appears whole or not at all, even if Kin restarts while posting it.",
+    "A reply in several bubbles appears whole or not at all, even if Avalon Flow restarts while posting it.",
   StopPostsNothing:
     "Once you press Stop, nothing the agent had written for your message is posted.",
   OneRing:
@@ -329,7 +329,7 @@ export const step = (action: string, from: Vars, to: Vars) => {
     case "DemoteSessionReader":
       return "Meera is made a member and loses owner-level access";
     case "RestartSessions":
-      return "Kin restarts without the in-memory session snapshots";
+      return "Avalon Flow restarts without the in-memory session snapshots";
     case "PersonSends":
       return first(from, "ev") === "none" ? "You send a message" : "You send another message";
     case "TriggerFires":
@@ -417,8 +417,8 @@ export const step = (action: string, from: Vars, to: Vars) => {
         : "The turn fails to start: “trying again”";
     case "Restart":
       return to["wake"] === "running"
-        ? "Kin restarts and picks the turn up again"
-        : "Kin restarts mid-turn";
+        ? "Avalon Flow restarts and picks the turn up again"
+        : "Avalon Flow restarts mid-turn";
     default:
       return action;
   }

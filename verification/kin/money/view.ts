@@ -13,7 +13,7 @@ const at = (vars: Vars, name: string, index: number) => list(vars[name])[index];
 export const title = "Money recorded on a Confirm";
 
 export const guide =
-  "One client paid ₹1 lakh towards an invoice of ₹2 lakh. An agent puts up a receipt card saying so, and the bank statement shows the same money as a row; the same statement file may be sent again. You, a co-owner or a member tap Confirm, on one phone or two; the invoice can be edited, a payment taken back, a confirmed statement undone, and Kin can restart. A tap that changes nothing draws no arrow: a member's tap, a second tap on a card already answered, a tap on a card whose figures changed, or a co-owner's tap on a statement (statements are the owner's own). Red boxes are where a rule below breaks.";
+  "One client paid ₹1 lakh towards an invoice of ₹2 lakh. An agent puts up a receipt card saying so, and the bank statement shows the same money as a row; the same statement file may be sent again. You, a co-owner or a member tap Confirm, on one phone or two; the invoice can be edited, a payment taken back, a confirmed statement undone, and Avalon Flow can restart. A tap that changes nothing draws no arrow: a member's tap, a second tap on a card already answered, a tap on a card whose figures changed, or a co-owner's tap on a statement (statements are the owner's own). Red boxes are where a rule below breaks.";
 
 export const rules: Record<string, string> = {
   MemberNeverRecords:
@@ -28,7 +28,7 @@ export const rules: Record<string, string> = {
   RowOnce:
     "A statement row is recorded once, however many times its file is read, sent again or confirmed.",
   ConfirmedIsRecorded:
-    "Once you confirm a receipt, it is recorded, even if Kin restarts right after your tap.",
+    "Once you confirm a receipt, it is recorded, even if Avalon Flow restarts right after your tap.",
 };
 
 export const variants = [
@@ -136,8 +136,8 @@ export const step = (action: string, from: Vars, to: Vars) => {
       return "The receipt is written";
     case "Read":
       return Number(from["reads"]) === 0
-        ? "Kin reads the bank statement"
-        : "Kin reads the statement again, or it is sent again";
+        ? "Avalon Flow reads the bank statement"
+        : "Avalon Flow reads the statement again, or it is sent again";
     case "Pick":
       return "You or a co-owner pick its currency";
     case "ConfirmStatement":
@@ -147,13 +147,13 @@ export const step = (action: string, from: Vars, to: Vars) => {
     case "Undo":
       return "You undo the statement";
     case "IssueReceipt":
-      return "Kin makes a receipt for the statement's payment";
+      return "Avalon Flow makes a receipt for the statement's payment";
     case "Void":
       return "You take a payment back";
     case "EditInvoice":
       return "The invoice is re-issued or its amount changed";
     case "Restart":
-      return "Kin restarts";
+      return "Avalon Flow restarts";
     default:
       return action;
   }
@@ -171,7 +171,7 @@ export const charts = [
     name: "receipt",
     title: "A receipt card: money an agent says came in",
     guide:
-      "Each box is what the receipt card says. The bank statement's steps are in the second chart. A tap that changes nothing draws no arrow: a member's tap, a second tap from another phone, or a tap on a card whose invoice changed since (Kin refuses it, and the agent puts up a fresh card).",
+      "Each box is what the receipt card says. The bank statement's steps are in the second chart. A tap that changes nothing draws no arrow: a member's tap, a second tap from another phone, or a tap on a card whose invoice changed since (Avalon Flow refuses it, and the agent puts up a fresh card).",
     state: receiptState,
     step: stepOf([
       "AgentAsks",
@@ -187,7 +187,7 @@ export const charts = [
     name: "statement",
     title: "A bank statement: rows recorded on your Confirm",
     guide:
-      "Each box is where the statement's card stands and what the invoice has received in all, the receipt's money included. The statement names no currency, so a currency card comes first. Kin may read it again, or you may send the same file again: a row already recorded is never recorded twice. A tap that changes nothing draws no arrow: a co-owner's or a member's Confirm, a Confirm from a phone still showing an earlier card, or a Confirm after the invoice changed since the read (Kin asks to read it again).",
+      "Each box is where the statement's card stands and what the invoice has received in all, the receipt's money included. The statement names no currency, so a currency card comes first. Avalon Flow may read it again, or you may send the same file again: a row already recorded is never recorded twice. A tap that changes nothing draws no arrow: a co-owner's or a member's Confirm, a Confirm from a phone still showing an earlier card, or a Confirm after the invoice changed since the read (Avalon Flow asks to read it again).",
     state: statementState,
     step: stepOf(["Read", "Pick", "ConfirmStatement", "Undo", "IssueReceipt", "Void"]),
   },

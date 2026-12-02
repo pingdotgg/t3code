@@ -144,7 +144,7 @@ export const refusals = (baseline: RunManifest, candidate: RunManifest) => [
   (baseline.commit !== candidate.commit ||
     baseline.commit.endsWith("-dirty") ||
     baseline.commit === "unknown")
-    ? ["Kin instruction placement comparisons require the same clean checkout"]
+    ? ["Avalon Flow instruction placement comparisons require the same clean checkout"]
     : []),
   ...Object.entries(candidate.cases).flatMap(([id, { case: hash }]) => {
     const before = baseline.cases[id];
@@ -176,7 +176,7 @@ export const compare = (baseline: Run, candidates: ReadonlyArray<Run>) => {
       ...candidates.flatMap(({ manifest }) => refusals(baseline.manifest, manifest)),
       ...mixed,
       ...(new Set(candidatePlacements).size > 1
-        ? ["candidate runs use different Kin instruction placements"]
+        ? ["candidate runs use different Avalon Flow instruction placements"]
         : []),
     ]),
   ];
@@ -223,7 +223,9 @@ export const report = (result: ReturnType<typeof compare>) => {
     `Verdict: ${result.pass ? "pass" : "FAIL"}. ${count("worse")} worse, ${count("better")} better, ${count("unstable")} unstable on both, ${count("same")} same, ${count("no data")} no data, of ${result.cases.length} cases.`,
     ...(result.candidatePlacement !== undefined &&
     result.baselinePlacement !== result.candidatePlacement
-      ? [`Kin instruction placement: ${result.baselinePlacement} → ${result.candidatePlacement}`]
+      ? [
+          `Avalon Flow instruction placement: ${result.baselinePlacement} → ${result.candidatePlacement}`,
+        ]
       : []),
     ...(result.sameText ? ["Both sides sent identical requests: every difference is noise."] : []),
     ...(result.notRun.length > 0

@@ -416,10 +416,8 @@ const ownerNative: ReadonlySet<string> = new Set(OWNER_SEAT_NATIVE_TOOLS);
 const TOOL_SEARCH_DESCRIPTION =
   'Fetches full schema definitions for deferred tools so they can be called.\n\nDeferred tools appear by name in a message from the system. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools\' complete JSONSchema definitions inside a <functions> block. Once a tool\'s schema appears in that result, it is callable exactly like any tool defined at the top of the prompt.\n\nResult format: each matched tool appears as one <function>{"description": "...", "name": "...", "parameters": {...}}</function> line inside the <functions> block — the same encoding as the tool list at the top of this prompt.\n\nQuery forms:\n- "select:Read,Edit,Grep" — fetch these exact tools by name\n- "notebook jupyter" — keyword search, up to max_results best matches\n- "+slack send" — require "slack" in the name, rank by remaining terms';
 
-export const kinRunPlacement = (
-  driver: string,
-  override: KinPlacement | undefined,
-): KinPlacement => (instructionPlacement(driver, override) === "system" ? "system" : "first_block");
+export const kinRunPlacement = (driver: string, override: KinPlacement | undefined): KinPlacement =>
+  instructionPlacement(driver, override) === "system" ? "system" : "first_block";
 
 /** Conversational Kin seats defer the same tools under both placements. */
 export const kinLeadBase = <M, E>(input: {
@@ -1129,7 +1127,7 @@ const fillRuleCopies = (text: string) =>
           zone,
         );
         if (section.text === undefined)
-          throw new Error(`${file}: a rule-change copy needs Kin's rule-change section`);
+          throw new Error(`${file}: a rule-change copy needs Avalon Flow's rule-change section`);
         let shown: string = section.text;
         for (const escape of how === "" ? [] : how.split("."))
           shown = (escape === "json" ? JSON.stringify(shown) : encoded(shown)).slice(1, -1);
@@ -1667,7 +1665,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
     $error: {
       _tag: "KinChatError",
       reason: "invalid_state",
-      message: `${input.key} names ${input.partner} but doesn't add up exactly to their oldest owed expenses, so Kin marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
+      message: `${input.key} names ${input.partner} but doesn't add up exactly to their oldest owed expenses, so Avalon Flow marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
     },
   }),
   suggestedBill: (input: { key: string }) => suggestedBillResult(input.key),
@@ -2262,7 +2260,8 @@ export const fillKinMock = (
     const rendered = /^\{\{RENDER:(\w+):([\s\S]*)\}\}$/.exec(value);
     if (rendered !== null) {
       const render = MOCK_RENDERERS[rendered[1]!];
-      if (render === undefined) throw new Error(`No renderer ${rendered[1]} for a Kin mock.`);
+      if (render === undefined)
+        throw new Error(`No renderer ${rendered[1]} for an Avalon Flow mock.`);
       // A field of the call goes into the builder's input as its JSON value.
       const filled = fillRuleCopies(rendered[2]!).replace(
         /"\{\{ARG:([\w.]+)\}\}"/g,
@@ -2732,8 +2731,8 @@ export const unmockedLines = (
     .toSorted((left, right) => left.id.localeCompare(right.id));
   if (byCase.length === 0) return [];
   return [
-    "## Kin tools called with no mock\n",
-    `Each answered {"ok":true}, which no Kin tool returns. Give the case a mock for every read its turn depends on.\n`,
+    "## Avalon Flow tools called with no mock\n",
+    `Each answered {"ok":true}, which no Avalon Flow tool returns. Give the case a mock for every read its turn depends on.\n`,
     "| Case | Tool: samples |",
     "| --- | --- |",
     ...byCase.map(

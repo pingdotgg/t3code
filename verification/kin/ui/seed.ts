@@ -42,8 +42,8 @@ const program = Effect.gen(function* () {
   const client = yield* openRemote(
     origin,
     RpcGroup.make(...KinRpcs),
-    "Kin UI fuzz seed",
-    new Error(`No Kin at ${origin}`),
+    "Avalon Flow UI fuzz seed",
+    new Error(`No Avalon Flow at ${origin}`),
   );
   const call = (method: string, payload: object) =>
     Effect.suspend(() => client[method]({ orgId: org, ...payload })).pipe(

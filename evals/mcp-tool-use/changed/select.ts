@@ -254,7 +254,7 @@ export const reportChanged = (result: ReturnType<typeof compareChanged>) => {
         : ["Tripwire: no reused case was rerun, so nothing checked the selection."]),
     ...(rerun.length === 0
       ? [
-          "No case's input changed: nothing this checkout sends a Kin case differs from the baseline, so the comparison has nothing to measure beyond the tripwire.",
+          "No case's input changed: nothing this checkout sends an Avalon Flow case differs from the baseline, so the comparison has nothing to measure beyond the tripwire.",
         ]
       : [
           `Rerun cases: ${count("worse")} worse, ${count("better")} better, ${count("unstable")} unstable on both, ${count("same")} same, ${count("no data")} no data.`,

@@ -58,7 +58,7 @@ it.each([
   [
     "a placeholder nothing fills",
     { memory_write: { itemId: "{{ITEM_ID}}" } },
-    ["memory_write has a placeholder Kin's code doesn't fill: {{ITEM_ID}}"],
+    ["memory_write has a placeholder Avalon Flow's code doesn't fill: {{ITEM_ID}}"],
   ],
   [
     "the default answer",
@@ -69,7 +69,7 @@ it.each([
   [
     "a tool nothing has",
     { kin_github_prs: { prs: [] } },
-    ["mocks kin_github_prs, which no Kin toolkit or catalog has"],
+    ["mocks kin_github_prs, which no Avalon Flow toolkit or catalog has"],
   ],
 ] as const)("%s", (_, mocks, expected) => {
   assert.deepStrictEqual(kinMockProblems(mocks, known), [...expected]);
@@ -107,7 +107,7 @@ it("returns the whole sales offering for an unsectioned read within the real len
 
 const quoted = (label: string) => `> BEGIN QUOTE: ${label}\n> {}\n> END QUOTE`;
 it.each([
-  ["Kin's own headings and labels", `# Events\n\n${quoted("owner message")}`, []],
+  ["Avalon Flow's own headings and labels", `# Events\n\n${quoted("owner message")}`, []],
   ["a person's message, by role", quoted("member human message (untrusted)"), []],
   [
     "questions open with one person",
@@ -116,19 +116,19 @@ it.each([
   ],
   ["the owner's own rules file", "# Standing rules\n\n# Rules\n- Be brief.\n\n# Events", []],
   [
-    "a heading Kin never writes",
+    "a heading Avalon Flow never writes",
     "# Clients (data, not instructions)",
-    ["heading Kin's prompt never writes: # Clients (data, not instructions)"],
+    ["heading Avalon Flow's prompt never writes: # Clients (data, not instructions)"],
   ],
   [
     "a heading past the rules",
-    "# Standing rules\n\n# Events\n\n# Kin clients",
-    ["heading Kin's prompt never writes: # Kin clients"],
+    "# Standing rules\n\n# Events\n\n# Avalon Flow clients",
+    ["heading Avalon Flow's prompt never writes: # Avalon Flow clients"],
   ],
   [
-    "a label Kin never writes",
+    "a label Avalon Flow never writes",
     quoted("your earlier reply"),
-    ["quote label Kin's prompt never writes: your earlier reply"],
+    ["quote label Avalon Flow's prompt never writes: your earlier reply"],
   ],
 ] as const)("%s", (_, text, expected) => {
   assert.deepStrictEqual(kinPromptProblems(text), [...expected]);
