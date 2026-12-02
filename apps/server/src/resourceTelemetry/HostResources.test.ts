@@ -676,43 +676,33 @@ describe("HostResources pressure on Linux", () => {
 
 // No agents slice: agents run in the server's cgroup, which is `/` inside a container.
 describe("HostResources pressure in a container without the agents slice", () => {
-  const container = (hostMemoryPressure: string, containerMemoryPressure: string) =>
-    linuxHost({
-      "/proc/self/cgroup": ["0::/\n"],
-      "/proc/pressure/memory": [hostMemoryPressure],
-      "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-      "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
-      "/proc/meminfo": [
-        `MemTotal: ${2048 * 1024 * 1024} kB\nMemAvailable: ${1800 * 1024 * 1024} kB\n`,
-      ],
-      "/sys/fs/cgroup/memory.pressure": [containerMemoryPressure],
-    });
-
-  it.effect("does not say memory is slowing agents while only another tenant stalls", () =>
+  const calm = "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n";
+  it.effect.each([
+    {
+      case: "stays calm while only another tenant on the host stalls",
+      hostPsi: "some avg10=12.00 avg60=11.00\nfull avg10=11.00 avg60=10.00\n",
+      containerPsi: calm,
+      memory: "none",
+    },
+    {
+      case: "warns while the container's own memory stalls",
+      hostPsi: calm,
+      containerPsi: "some avg10=40.00\nfull avg10=12.00\n",
+      memory: "severe",
+    },
+  ])("$case", ({ hostPsi, containerPsi, memory }) =>
     Effect.gen(function* () {
       setup();
-      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
-    }).pipe(
-      // Host-wide: another tenant on a roomy host stalls at its own limit.
-      Effect.provide(
-        container(
-          "some avg10=12.00 avg60=11.00\nfull avg10=11.00 avg60=10.00\n",
-          "some avg10=0.00\nfull avg10=0.00\n",
-        ),
-      ),
-    ),
-  );
-
-  it.effect("warns while the container's own memory stalls", () =>
-    Effect.gen(function* () {
-      setup();
-      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe(memory);
     }).pipe(
       Effect.provide(
-        container(
-          "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
-          "some avg10=40.00\nfull avg10=12.00\n",
-        ),
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": [hostPsi],
+          "/proc/pressure/cpu": [calm],
+          "/proc/pressure/io": [calm],
+          "/sys/fs/cgroup/memory.pressure": [containerPsi],
+        }),
       ),
     ),
   );
