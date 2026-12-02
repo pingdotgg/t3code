@@ -18,6 +18,14 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(instructions, "<pull_request_linking>");
   });
 
+  it("scopes file links to files the user needs to open", () => {
+    const instructions = buildRuntimeInstructions({ harness: "Antigravity" });
+
+    assert.include(instructions, "files the user needs to open");
+    assert.include(instructions, "absolute-path Markdown links");
+    assert.notInclude(instructions, "Link every other file");
+  });
+
   it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 

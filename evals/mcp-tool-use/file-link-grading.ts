@@ -21,6 +21,8 @@ import {
 export const FileLinksExpect = Schema.Struct({
   /** The final answer has at least this many file pills that open a world file. */
   minWorking: Schema.Number,
+  /** The final answer has at most this many working file pills. */
+  maxWorking: Schema.optional(Schema.Number),
 });
 
 /** Resolves `.` and `..` segments, which the file system resolves when the client opens the path. */
@@ -125,5 +127,13 @@ export const gradeFileLinks = (
       check: `fileLinks >= ${expect.minWorking} working (${working})`,
       pass: working >= expect.minWorking,
     },
+    ...(expect.maxWorking === undefined
+      ? []
+      : [
+          {
+            check: `fileLinks <= ${expect.maxWorking} working (${working})`,
+            pass: working <= expect.maxWorking,
+          },
+        ]),
   ];
 };

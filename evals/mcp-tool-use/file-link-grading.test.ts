@@ -55,6 +55,15 @@ it("grades a workspace outside home directories", () => {
   );
 });
 
+it("can cap working pills without exempting broken pills", () => {
+  const expect = { minWorking: 0, maxWorking: 0 };
+  const passes = (text: string) =>
+    gradeFileLinks(expect, text, cwd, files).every((check) => check.pass);
+  assert.isTrue(passes("The checklist passed."));
+  assert.isFalse(passes("See [the checklist](/home/user/app/packages/server/docs/report.pdf)."));
+  assert.isFalse(passes("See [the checklist](/home/user/app/docs/missing.md)."));
+});
+
 it("needs a finished answer with enough working pills", () => {
   const passes = (text: string | undefined, minWorking: number) =>
     gradeFileLinks({ minWorking }, text, cwd, files).every((check) => check.pass);
