@@ -112,13 +112,13 @@ function pdfActionsSource(item: FilePreviewItem): MediaActionsSource {
 }
 
 function ResolvedFilePreview(
-  props: FilePreviewSessionOptions &
-    Pick<FilePreviewModalProps, "onAttachImage"> & {
-      readonly source: FilePreviewSource;
-      readonly onRequestClose: () => void;
-      readonly onOpenError?: (error: unknown) => void;
-      readonly onPresent: (isFinished: () => boolean) => void;
-    },
+  props: FilePreviewSessionOptions & {
+    readonly source: FilePreviewSource;
+    readonly onRequestClose: () => void;
+    readonly onOpenError?: (error: unknown) => void;
+    readonly onPresent: (isFinished: () => boolean) => void;
+    readonly onAttachImage?: FilePreviewModalProps["onAttachImage"];
+  },
 ) {
   const gt = useGT();
   const { progressiveGallery, Viewer } = props;

@@ -136,7 +136,11 @@ export function useMediaActions(
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
 
-  const localImageFile = async (source: MediaActionsSource, signal: AbortSignal) => {
+  const localImageFile = async (
+    source: MediaActionsSource,
+    signal: AbortSignal,
+    allowInlineImage = false,
+  ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
     if (uri === null) return null;
@@ -145,6 +149,7 @@ export function useMediaActions(
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
+      allowInlineImage,
     });
   };
 
@@ -177,7 +182,7 @@ export function useMediaActions(
                   run: () =>
                     run("attach-image", (source) =>
                       onAttachImage(async (signal) => {
-                        const file = await localImageFile(source, signal);
+                        const file = await localImageFile(source, signal, true);
                         return file && { ...file, name: source.name };
                       }),
                     ),

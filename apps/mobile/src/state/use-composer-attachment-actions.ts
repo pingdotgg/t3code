@@ -145,7 +145,7 @@ export function useComposerAttachmentActions(props: {
       }
       const result = await convertPastedImagesToAttachments({
         uris: [file.uri],
-        names: [file.name],
+        previewNames: [file.name],
       }).finally(file.dispose);
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)
