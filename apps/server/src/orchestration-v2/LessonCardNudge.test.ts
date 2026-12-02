@@ -61,6 +61,16 @@ describe("shouldNudgeLessonCard", () => {
   // Walk r15: every nudge followed a reply that already asked something or closed the lesson.
   it.each([
     ["ends with a teaching statement", "Friction always opposes the sliding.", true],
+    [
+      "asks a rhetorical question mid-way",
+      "So what happens at the top? The velocity is zero there, so the block stops.",
+      true,
+    ],
+    [
+      "lists long options",
+      `When you're ready, tell me which of these you want next:\n${"- **Practise:** mixed ramp problems with friction and angles, one at a time.\n".repeat(5)}`,
+      false,
+    ],
     ["asks a plain question", "Which force points into the ramp?", false],
     [
       "offers a choice",
@@ -87,13 +97,19 @@ describe("shouldNudgeLessonCard", () => {
   });
 
   it("does not nudge after the learner asks to stop", () => {
-    for (const text of ["thats enough for today, thanks. i will stop here", "Let's stop here"]) {
+    for (const text of [
+      "thats enough for today, thanks. i will stop here",
+      "Let's stop here",
+      "ok stop",
+    ]) {
       expect(shouldNudgeLessonCard(input({ messages: [{ ...learnerMessage, text }] }))).toBe(false);
     }
-    const physics = "My thinking: the block slides up, stops for an instant, then slides back down";
-    expect(shouldNudgeLessonCard(input({ messages: [{ ...learnerMessage, text: physics }] }))).toBe(
-      true,
-    );
+    for (const text of [
+      "My thinking: the block slides up, stops for an instant, then slides back down",
+      "That's enough friction to stop the block",
+    ]) {
+      expect(shouldNudgeLessonCard(input({ messages: [{ ...learnerMessage, text }] }))).toBe(true);
+    }
   });
 
   it("sends the nudge as a quiet system notification, not a learner bubble", () => {

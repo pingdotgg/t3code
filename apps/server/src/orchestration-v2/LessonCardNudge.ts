@@ -21,9 +21,11 @@ const LESSON_CARD_NUDGE_TEXT =
 
 // Walk r15: tutors close with "Tell me which you'd like" or "next time", rarely a "?".
 const INVITES_REPLY =
-  /\?|\b(?:tell me|let me know|say so|reply with|your call|would you like|do you want|want me to|next time|for today|see you)\b/iu;
+  /\?[*_)"\u201d\s]*$|\b(?:tell me|let me know|say so|reply with|your call|would you like|do you want|want me to|next time|see you)\b/iu;
 const ASKS_TO_STOP =
-  /\b(?:stop here|stop for (?:today|now)|let'?s stop|i(?:'ll| will) stop|enough for (?:today|now)|that'?s enough|done for (?:today|now)|call it a day|no more (?:cards|questions|quiz\w*)|(?:don'?t|do not) quiz me)\b/iu;
+  /^\W*(?:ok(?:ay)?\W+)?stop\b|\b(?:stop here|stop for (?:today|now)|let'?s stop|i(?:'ll| will) stop|enough for (?:today|now)|done for (?:today|now)|call it a day|no more (?:cards|questions|quiz\w*|for (?:today|now))|(?:don'?t|do not) quiz me)\b/iu;
+const TRAILING_LIST = /(?:\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*)+$/u;
+const THINKING_ID = /(?::|%3A)thinking(?::|%3A)/iu;
 
 type NudgeMessage = Pick<
   OrchestrationV2ConversationMessage,
@@ -50,8 +52,14 @@ export function shouldNudgeLessonCard(input: {
   const { thread, completedRun, runs, messages } = input;
   const started = messages.find((message) => message.id === completedRun.userMessageId);
   const reply = messages.findLast(
-    (message) => message.role === "assistant" && message.runId === completedRun.id,
+    (message) =>
+      message.role === "assistant" &&
+      message.runId === completedRun.id &&
+      message.text.trim() !== "" &&
+      !THINKING_ID.test(message.id),
   );
+  // An options list after "tell me which:" would push the ask out of the tail.
+  const tail = reply?.text.trim().replace(TRAILING_LIST, "").slice(-300) ?? "";
   return (
     thread.lesson !== undefined &&
     thread.sideChat === undefined &&
@@ -61,7 +69,7 @@ export function shouldNudgeLessonCard(input: {
     started !== undefined &&
     !(started.createdBy === "agent" && started.creationSource === "server") &&
     !ASKS_TO_STOP.test(started.text) &&
-    !INVITES_REPLY.test(reply?.text.trim().slice(-300) ?? "") &&
+    !INVITES_REPLY.test(tail) &&
     !runs.some(
       (run) =>
         run.status === "queued" || ACTIVE_RUN_STATUSES.some((status) => status === run.status),
