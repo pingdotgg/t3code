@@ -141,7 +141,9 @@ const make = Effect.gen(function* () {
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
-    const before = watchedLink(thread);
+    // Read the link after the unlink count, so an unlink between them refuses the start.
+    const expectedUnlinks = yield* engine.pullRequestUnlinks(thread.id, target);
+    const before = watchedLink(yield* requireThread(thread.id));
     const wasWatching = before?.watch !== undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.
     const alreadyEnded = (state: "merged" | "closed") => ({
@@ -208,7 +210,7 @@ const make = Effect.gen(function* () {
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
-        ...(watching && { expectedEndedWatch, expectedLinked: before !== undefined }),
+        ...(watching && { expectedEndedWatch, expectedUnlinks }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),

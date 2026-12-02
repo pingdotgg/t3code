@@ -19,6 +19,7 @@ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-defin
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
   legacyThreadPullRequestKey,
@@ -579,6 +580,11 @@ export interface OrchestratorV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, OrchestratorV2Error>;
+  /** Counts this process's unlinks of a pull request from a thread, for `expectedUnlinks`. */
+  readonly pullRequestUnlinks: (
+    threadId: ThreadId,
+    key: { readonly host: string; readonly repository: string; readonly number: number },
+  ) => Effect.Effect<number>;
   readonly findGuestShareThreadId: (
     shareId: GuestShareId,
   ) => Effect.Effect<ThreadId | null, OrchestratorV2Error>;
@@ -1736,6 +1742,13 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  // A removed link leaves nothing in the thread, so a watch start that read the thread before a
+  // link and unlink would restore it. Only in-flight watch starts compare this.
+  const pullRequestUnlinks = new Map<string, number>();
+  const pullRequestUnlinkKey = (
+    threadId: ThreadId,
+    key: { readonly host: string; readonly repository: string; readonly number: number },
+  ) => `${threadId}\u0000${threadPullRequestKeyOf(normalizeThreadPullRequestKey(key))}`;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -5741,8 +5754,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             command.type === "thread.pull-request.watch" &&
             command.watching &&
-            command.expectedLinked === true &&
-            current === undefined
+            command.expectedUnlinks !== undefined &&
+            (pullRequestUnlinks.get(pullRequestUnlinkKey(command.threadId, key)) ?? 0) !==
+              command.expectedUnlinks
           ) {
             return thread;
           }
@@ -5906,6 +5920,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    if (command.type === "thread.pull-request.unlink" && updatedThread !== thread) {
+      const unlinkKey = pullRequestUnlinkKey(command.threadId, command);
+      pullRequestUnlinks.set(unlinkKey, (pullRequestUnlinks.get(unlinkKey) ?? 0) + 1);
+    }
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
@@ -18524,6 +18542,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.map(Effect.mapError(shellProjectionError)),
         );
     }),
+    pullRequestUnlinks: (threadId, key) =>
+      Effect.sync(() => pullRequestUnlinks.get(pullRequestUnlinkKey(threadId, key)) ?? 0),
     getThreadShell: Effect.fn("OrchestratorV2.getThreadShell")(function (threadId) {
       return projectionStore
         .getThreadShell(threadId)
