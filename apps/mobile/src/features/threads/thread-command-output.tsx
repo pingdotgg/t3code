@@ -41,12 +41,12 @@ export function ThreadCommandOutput(props: {
   );
   if (text.length === 0) {
     const message = error
-      ? gt("Couldn't load output: {error}", { error })
+      ? gt`Couldn't load output: ${{ error }}`
       : data === null
-        ? gt("Loading output…")
+        ? gt`Loading output…`
         : data.running
           ? null
-          : gt("No output.");
+          : gt`No output.`;
     return message === null ? null : (
       <Text className="pt-1.5 font-mono text-2xs leading-normal text-foreground-muted">
         {message}

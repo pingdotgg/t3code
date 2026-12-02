@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodePath from "@effect/platform-node/NodePath";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -66,6 +68,7 @@ function layerResolver(
     ),
     Layer.succeed(HostProcess.Platform, "linux"),
     Layer.succeed(HostProcess.Architecture, "x64"),
+    Layer.succeed(HostProcess.LinuxLibc, "gnu"),
     Layer.succeed(HostProcess.Environment, environment),
     Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute)),
   );
@@ -298,18 +301,46 @@ describe("AcpRegistrySupport", () => {
         registryUrl,
       }).pipe(Effect.provideService(HostProcess.Environment, environment));
       const resolved = yield* resolver.resolve(
-        decodeAcpRegistrySettings({ source: "local", commandPath }),
+        decodeAcpRegistrySettings({
+          source: "local",
+          commandPath: (yield* Path.Path).relative(process.cwd(), commandPath),
+        }),
         "/workspace",
       );
 
-      expect(resolved.spawn).toEqual({
-        command: commandPath,
+      expect(resolved.spawn).toMatchObject({
         args: [],
         cwd: "/workspace",
         env: environment,
         shell: false,
       });
+      expect((yield* Path.Path).isAbsolute(resolved.spawn.command)).toBe(true);
+      expect(yield* fileSystem.realPath(resolved.spawn.command)).toBe(
+        yield* fileSystem.realPath(commandPath),
+      );
       expect(resolved.agent).toBeUndefined();
+
+      yield* fileSystem.makeDirectory(`${cacheDir}/target/nested`, { recursive: true });
+      yield* fileSystem.writeFileString(
+        `${cacheDir}/target/dsh wrapper`,
+        "#!/bin/sh\necho target\n",
+      );
+      yield* fileSystem.chmod(`${cacheDir}/target/dsh wrapper`, 0o755);
+      yield* fileSystem.symlink(`${cacheDir}/target/nested`, `${cacheDir}/link`);
+      const symlinkCommand = `${cacheDir}/link/../dsh wrapper`;
+      for (const command of [
+        symlinkCommand,
+        `${(yield* Path.Path).relative(process.cwd(), cacheDir)}/link/../dsh wrapper`,
+      ]) {
+        const throughSymlink = yield* resolver.resolve(
+          decodeAcpRegistrySettings({ source: "local", commandPath: command }),
+          "/workspace",
+        );
+        expect((yield* Path.Path).isAbsolute(throughSymlink.spawn.command)).toBe(true);
+        expect(yield* fileSystem.readFileString(throughSymlink.spawn.command)).toBe(
+          "#!/bin/sh\necho target\n",
+        );
+      }
 
       for (const extension of [".cmd", ".BAT"]) {
         const windowsResolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
@@ -351,6 +382,7 @@ describe("AcpRegistrySupport", () => {
         }).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
           Effect.provideService(SpawnExecutableResolution, () => executable),
+          Effect.provide(NodePath.layerWin32),
         );
 
       const bare = decodeAcpRegistrySettings({ source: "local", commandPath: "cmdc" });
@@ -358,6 +390,16 @@ describe("AcpRegistrySupport", () => {
       expect(
         yield* (yield* catalog("C:\\bin\\cmdc.exe")).resolve(bare, "/workspace"),
       ).toMatchObject({ spawn: { command: "C:\\bin\\cmdc.exe", shell: false } });
+      const windowsPath = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
+      for (const drive of ["C:", "D:"]) {
+        const command = `${drive}tools\\link\\..\\cmdc.exe`;
+        expect(yield* (yield* catalog(command)).resolve(bare, "/workspace")).toMatchObject({
+          spawn: {
+            command: `${windowsPath.resolve(drive)}\\tools\\link\\..\\cmdc.exe`,
+            shell: false,
+          },
+        });
+      }
       // A bare name that PATHEXT resolves to a batch shim never launches, so the transport it
       // selects cannot matter: there is no session to attach MCP servers to.
       expect(
@@ -483,6 +525,91 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  describe("on a musl Linux host", () => {
+    const release = "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14";
+    const gnu = { archive: `${release}-x86_64-unknown-linux-gnu.tar.gz`, cmd: "./vtcode" };
+    const musl = { ...gnu, archive: `${release}-x86_64-unknown-linux-musl.tar.gz` };
+    const muslLayer = (agent: AcpRegistrySupport.AcpRegistryAgent, requests: Array<string>) =>
+      Layer.mergeAll(
+        layerResolver((request) => {
+          requests.push(request.url);
+          const response =
+            request.url === registryUrl
+              ? new Response(makeRegistry(agent))
+              : new Response("stopped by fixture", { status: 404 });
+          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        }),
+        Layer.succeed(HostProcess.LinuxLibc, "musl"),
+      );
+    const makeCatalog = Effect.gen(function* () {
+      const cacheDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const toolsDir = `${cacheDir}/tools`;
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      return { cacheDir, toolsDir, catalog };
+    });
+
+    it.effect("downloads the musl build instead of the glibc build", () => {
+      const requests: Array<string> = [];
+      return Effect.gen(function* () {
+        const { catalog } = yield* makeCatalog;
+        yield* Effect.flip(catalog.resolve(settings(), "/workspace"));
+        expect(requests.filter((url) => url !== registryUrl)).toEqual([musl.archive]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          muslLayer(
+            makeAgent({ binary: { "linux-x86_64": gnu, "linux-x86_64-musl": musl } }),
+            requests,
+          ),
+        ),
+      );
+    });
+
+    it.effect("keeps glibc-only binaries for executable overrides and lists musl installs", () => {
+      const requests: Array<string> = [];
+      const glibcOnly = { "linux-x86_64": { ...gnu, args: ["acp"] } };
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { cacheDir, toolsDir, catalog } = yield* makeCatalog;
+        const commandPath = `${cacheDir}/vtcode`;
+        yield* fileSystem.writeFileString(commandPath, "#!/bin/sh\n");
+        yield* fileSystem.chmod(commandPath, 0o755);
+        const muslInstall = `${toolsDir}/example-agent/1.2.3/linux-x86_64-musl`;
+        yield* fileSystem.makeDirectory(muslInstall, { recursive: true });
+        yield* fileSystem.makeDirectory(`${toolsDir}/example-agent/1.2.3/linux-x86_64`);
+        const overridden = settings({ commandPath });
+
+        expect(yield* catalog.inspect(overridden)).toMatchObject({ status: "ready" });
+        expect((yield* catalog.resolve(overridden, "/workspace", {})).spawn).toMatchObject({
+          command: commandPath,
+          args: ["acp"],
+        });
+        const managed = yield* Effect.flip(catalog.resolve(settings(), "/"));
+        expect(managed.reason).toBe("unsupported_distribution");
+        expect(requests).toEqual([registryUrl]);
+        expect(
+          yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+            cacheDir,
+            toolsDir,
+            platform: "linux",
+            architecture: "x64",
+          }),
+        ).toEqual([muslInstall]);
+        expect(
+          AcpRegistrySupport.resolveAcpRegistryDistribution({
+            agent: makeAgent({ binary: glibcOnly, npx: { package: "@example/acp@1.2.3" } }),
+            preference: "auto",
+            platformTarget: "linux-x86_64-musl",
+          }),
+        ).toMatchObject({ kind: "npx" });
+      }).pipe(Effect.scoped, Effect.provide(muslLayer(makeAgent({ binary: glibcOnly }), requests)));
+    });
+  });
+
   it.effect("installs into T3 home a package and launches its exposed command", () => {
     const agent = makeAgent({
       npx: { package: "@example/acp@V1.2.3", args: ["--stdio"] },
@@ -572,6 +699,66 @@ describe("AcpRegistrySupport", () => {
         command: path.join(userGlobalBin, "example-agent"),
         env: { PATH: expect.stringMatching(new RegExp(`^${userGlobalBin}:`, "u")) },
       });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
+  it.effect("installs into its managed prefix with an npm that ignores npm_config_prefix", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-npm-shim-prefix-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const environment = { ...toolchain.environment, FAKE_NPM_IGNORE_PREFIX_ENV: "1" };
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(HostProcess.Environment, environment));
+
+      const resolved = yield* resolver.resolve(settings(), "/workspace", environment);
+
+      expect(resolved.spawn.command).toBe(toolchain.executablePath);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
+  it.effect("names the npm shim when npm cannot install into the managed prefix", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-npm-shim-no-prefix-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const environment = { ...toolchain.environment, FAKE_NPM_IGNORE_PREFIX: "1" };
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(HostProcess.Environment, environment));
+
+      const error = yield* resolver
+        .resolve(settings(), "/workspace", environment)
+        .pipe(Effect.flip);
+
+      expect(error.message).toContain("shim");
+      const npmCommands = yield* fileSystem.readFileString(toolchain.logPath);
+      expect(npmCommands).not.toMatch(/^install /mu);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -1110,6 +1297,7 @@ describe("AcpRegistrySupport", () => {
       ),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
     );
   });
 
@@ -1175,6 +1363,7 @@ describe("AcpRegistrySupport", () => {
         ),
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Architecture, "x64"),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
       );
     },
   );
@@ -1951,6 +2140,7 @@ describe("AcpRegistrySupport", () => {
       const versionRoot = `${cacheDir}/tools/example-agent/1.2.3`;
       yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64`, { recursive: true });
       yield* fileSystem.writeFileString(`${versionRoot}/linux-x86_64/agent`, "binary");
+      yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64-musl`);
       yield* fileSystem.makeDirectory(`${versionRoot}/npm/bin`, { recursive: true });
       yield* fileSystem.writeFileString(`${versionRoot}/npm/bin/agent`, "package command");
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
@@ -1963,6 +2153,7 @@ describe("AcpRegistrySupport", () => {
         removed: true,
       });
       expect(yield* fileSystem.exists(`${versionRoot}/linux-x86_64`)).toBe(false);
+      expect(yield* fileSystem.exists(`${versionRoot}/linux-x86_64-musl`)).toBe(false);
       expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/agent`)).toBe(
         "package command",
       );
@@ -2186,6 +2377,99 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
+
+  it.effect("refreshes stale disk indexes with max-age, offline backoff, and invalidation", () => {
+    const v1 = makeAgent({ npx: { package: "example-agent@1.0.0" } });
+    const v2 = {
+      ...makeAgent({ npx: { package: "example-agent@2.0.0" } }),
+      version: "2.0.0",
+    };
+    let currentAgent = v2;
+    let failNetwork = false;
+    let requests = 0;
+
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-refresh-index-",
+      });
+      yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
+      yield* fileSystem.writeFileString(`${cacheDir}/acp-registry/registry.json`, makeRegistry(v1));
+
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+
+      expect(yield* resolver.inspect(settings())).toMatchObject({
+        status: "ready",
+        version: "1.2.3",
+      });
+      expect(requests).toBe(0);
+
+      // Cold disk cache has no network timestamp, so refreshIndex fetches v2.
+      expect(yield* resolver.refreshIndex({ maxAgeMs: 60_000, failureBackoffMs: 10_000 })).toBe(
+        true,
+      );
+      expect(requests).toBe(1);
+      expect(yield* resolver.inspect(settings())).toMatchObject({
+        status: "ready",
+        version: "2.0.0",
+      });
+
+      // Within maxAgeMs, no network call happens.
+      expect(yield* resolver.refreshIndex({ maxAgeMs: 60_000, failureBackoffMs: 10_000 })).toBe(
+        false,
+      );
+      expect(requests).toBe(1);
+
+      // After invalidateIndex, an offline failure preserves in-memory v2 and backs off.
+      yield* resolver.invalidateIndex();
+      failNetwork = true;
+      expect(yield* resolver.refreshIndex({ maxAgeMs: 60_000, failureBackoffMs: 10_000 })).toBe(
+        false,
+      );
+      expect(requests).toBe(2);
+      expect(yield* resolver.inspect(settings())).toMatchObject({
+        status: "ready",
+        version: "2.0.0",
+      });
+
+      // Within failureBackoffMs, repeated background refreshes do not hammer the network.
+      expect(yield* resolver.refreshIndex({ maxAgeMs: 60_000, failureBackoffMs: 10_000 })).toBe(
+        false,
+      );
+      expect(requests).toBe(2);
+
+      // Explicit invalidateIndex clears backoff so the next refresh retries immediately.
+      failNetwork = false;
+      currentAgent = {
+        ...makeAgent({ npx: { package: "example-agent@2.0.0", args: ["--flag"] } }),
+        version: "2.0.0",
+      };
+      yield* resolver.invalidateIndex();
+      expect(yield* resolver.refreshIndex({ maxAgeMs: 60_000, failureBackoffMs: 10_000 })).toBe(
+        true,
+      );
+      expect(requests).toBe(3);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) => {
+          requests += 1;
+          if (failNetwork) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(makeRegistry(currentAgent))),
+          );
+        }),
+      ),
+    );
+  });
 });
 
 describe("acpRegistryManagedBinaryDirectories", () => {
@@ -2284,6 +2568,48 @@ describe("acpRegistryManagedBinaryDirectories", () => {
         architecture: "x64",
       });
       expect(missing).toEqual([]);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+    ),
   );
+});
+
+describe("on a Windows host", () => {
+  // Node's report walks worker threads and can corrupt the heap on Windows (nodejs/node#67133).
+  it.effect("never builds a Node diagnostic report to detect Linux libc", () => {
+    const getReport = vi.spyOn(process.report, "getReport");
+    return Effect.gen(function* () {
+      const cacheDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        platform: "win32",
+        architecture: "x64",
+      });
+      expect(getReport).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer().pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.succeed(HostProcess.Architecture, "x64"),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no network")),
+          ),
+        ),
+      ),
+      Effect.ensuring(Effect.sync(() => getReport.mockRestore())),
+    );
+  });
 });

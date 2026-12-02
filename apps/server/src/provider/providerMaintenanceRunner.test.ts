@@ -39,10 +39,18 @@ import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
+class ManagedInstallError extends Schema.TaggedError<ManagedInstallError>()("ManagedInstallError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
 
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const NATIVE_CLI_DRIVER = ProviderDriverKind.make("nativeCli");
@@ -209,6 +217,7 @@ function makeRegistry(
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
+      rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;
@@ -223,8 +232,10 @@ function makeRegistry(
         );
       },
       refreshWorkspaceSnapshot: () => Ref.get(providersRef),
+      runtimeModeLimits: () => Effect.succeed([]),
       invalidateModelCaches: () => Effect.void,
       refreshModelCatalog: Effect.void,
+      refreshUsageLimits: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),
       setProviderMaintenanceActionState,
@@ -283,6 +294,7 @@ function layerFailingLatestLookupAfterFirst() {
         }
         return yield* lookup;
       }),
+    lastKnown: () => Effect.succeed(null),
     invalidate: () => Effect.void,
     invalidateAll: Effect.void,
   });
@@ -322,6 +334,66 @@ describe("providerMaintenanceRunner", () => {
           layerMockSpawner((command, args) => {
             calls.push({ command, args });
             return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect.each([
+    { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
+    { name: "fails", failure: "Download failed.", status: "failed", message: "Download failed." },
+  ] as const)("runs a managed runtime update without a command: $name", (testCase) => {
+    const spawned: Array<string> = [];
+    let managedRuns = 0;
+    return Effect.gen(function* () {
+      const { registry, updateStatesRef } = yield* makeRegistry(
+        { ...baseProvider, version: "1.0.0" },
+        { installedVersionAfterUpdate: "1.1.0" },
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
+          Effect.succeed({
+            ...makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null }),
+            latestVersion: "1.1.0",
+            managedUpdate: {
+              lockKey: "codex-managed",
+              run: (onProgress) =>
+                onProgress("Downloading the runtime.").pipe(
+                  Effect.andThen(() => {
+                    managedRuns += 1;
+                    return testCase.failure === undefined
+                      ? Effect.void
+                      : Effect.fail(new ManagedInstallError({ detail: testCase.failure }));
+                  }),
+                ),
+            },
+          }),
+      });
+      // Open sessions keep the runtime they started on, so a managed update must not wait for them.
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(managedRuns, 1);
+      assert.deepStrictEqual(spawned, []);
+      assert.strictEqual(result.providers[0]?.updateState?.status, testCase.status);
+      assert.strictEqual(result.providers[0]?.updateState?.message, testCase.message);
+      assert.include(
+        (yield* Ref.get(updateStatesRef)).map((state) => state.message),
+        "Downloading the runtime.",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("9.9.9"),
+          layerMockSpawner((command) => {
+            spawned.push(command);
+            return {};
           }),
         ),
       ),
@@ -537,6 +609,42 @@ describe("providerMaintenanceRunner", () => {
       );
     },
   );
+
+  it.effect("an update that leaves the provider unable to start reports the probe's reason", () => {
+    const probeMessage =
+      "Codex app-server provider probe failed: Codex App Server process exited with code 1: Error: Missing optional dependency @openai/codex-linux-x64. Reinstall Codex: npm install -g @openai/codex@latest.";
+    return Effect.gen(function* () {
+      const { registry, providersRef } = yield* makeRegistry(baseProvider);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        refreshAfterUpdate: () =>
+          Ref.updateAndGet(providersRef, (providers) =>
+            providers.map((provider) => ({
+              ...provider,
+              installed: true,
+              version: null,
+              status: "error" as const,
+              auth: { status: "unknown" as const },
+              message: probeMessage,
+            })),
+          ),
+      });
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.include(
+        result.providers[0]?.updateState?.message ?? "",
+        "Missing optional dependency",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    );
+  });
 
   it.effect("spawns the updater with the environment its capabilities declare", () => {
     const seen: Array<NodeJS.ProcessEnv | undefined> = [];
@@ -875,7 +983,7 @@ describe("providerMaintenanceRunner", () => {
   // binary behind that later updates mistake for an install.
   it.effect.each([
     { runFor: "6 minutes", status: "succeeded", message: "Provider updated." },
-    { runFor: "31 minutes", status: "failed", message: "Update timed out after 30 minutes." },
+    { runFor: "2 hours", status: "succeeded", message: "Provider updated." },
   ] as const)("lets a slow installer run for $runFor", ({ runFor, status, message }) => {
     const started = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
@@ -1270,6 +1378,69 @@ describe("providerMaintenanceRunner", () => {
           ),
         );
       }),
+  );
+
+  // npm moves the working package and its bin shims aside before it downloads
+  // the new version; a forced kill then (taskkill /F on Windows) leaves no CLI.
+  it.effect("does not force-kill an npm global update still running at the timeout", () =>
+    Effect.gen(function* () {
+      const kills: Array<string> = [];
+      let spawns = 0;
+      const spawned = yield* Deferred.make<void>();
+      const respawned = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Deferred.succeed((spawns += 1) === 1 ? spawned : respawned, undefined).pipe(
+          Effect.as(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Deferred.await(exit),
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.sync(() => kills.push("kill")),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseOpenCodeProvider);
+        const updater = yield* makeTestRunner(registry);
+        yield* updater.updateProvider(OPENCODE_DRIVER).pipe(Effect.forkScoped);
+        yield* Deferred.await(spawned);
+        yield* TestClock.adjust("31 minutes");
+
+        assert.deepStrictEqual(
+          kills,
+          [],
+          "the update timeout force-killed npm while it was replacing the installed CLI",
+        );
+        // npm is still replacing the install, so a retry must not start a second installer.
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        const retry = yield* Effect.raceFirst(
+          updater.updateProvider(OPENCODE_DRIVER).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          ),
+          Deferred.await(respawned).pipe(Effect.as("a second installer started")),
+        );
+        assert.include(retry, "already running");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("9.9.9"),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect("resolves npm to a .cmd shim from the provider's PATH on win32", () => {
