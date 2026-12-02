@@ -53,7 +53,7 @@ export function isCanvasFrameFile(fileName: string): boolean {
   return /^[^/\\]+\.html$/i.test(fileName) && !fileName.startsWith(".");
 }
 
-export function canvasFrameId(fileName: string): string {
+function canvasFrameId(fileName: string): string {
   return fileName.replace(/\.html$/i, "");
 }
 
@@ -90,7 +90,10 @@ export function parseCanvasIndex(text: string | null | undefined): CanvasIndex {
   }
   const frames = (parsed as { frames?: unknown } | null)?.frames;
   if (typeof frames !== "object" || frames === null || Array.isArray(frames)) {
-    return { frames: {}, error: `${CANVAS_INDEX_FILE} needs a "frames" object keyed by file name.` };
+    return {
+      frames: {},
+      error: `${CANVAS_INDEX_FILE} needs a "frames" object keyed by file name.`,
+    };
   }
   return {
     frames: Object.fromEntries(
@@ -112,7 +115,7 @@ export function layoutCanvasFrames(
 ): ReadonlyArray<CanvasFrame> {
   const files = fileNames
     .filter(isCanvasFrameFile)
-    .toSorted((left, right) => left.localeCompare(right))
+    .sort((left, right) => left.localeCompare(right))
     .slice(0, MAX_CANVAS_FRAMES);
   const sized = files.map((file) => {
     const placement = index.frames[file] ?? {};
