@@ -5662,7 +5662,7 @@
     ["key"]
   ],
   "7c987398bdf3c14d": "Ressources",
-  "06377b5d61f6e8ce": "Ordinateur de bureau",
+  "06377b5d61f6e8ce": "Application de bureau",
   "b9581c6450f30308": "Outils de l’appareil",
   "e7de4d2221b810ec": "Mobile",
   "c147bd28217fd690": "Serveur",
@@ -7313,7 +7313,7 @@
   "666bf5f70f91f9d2": "Reculer de 15 secondes",
   "434e56cd74e98446": "Pause",
   "da538f16f19de0d3": "Chargement…",
-  "c8f628c10dd40f1c": "Lancer",
+  "c8f628c10dd40f1c": "Lire",
   "5971649eec406dd6": "Avancer de 15 secondes",
   "393214c42bc1b7a0": "Cet audio n’a pas pu être lu. Réessayez ou enregistrez-le pour l’ouvrir dans une autre app.",
   "8d035762fcba998e": "Tableau limité aux 100 premières lignes et 30 premières colonnes. La vue Source affiche le reste.",

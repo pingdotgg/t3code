@@ -20309,7 +20309,7 @@
   "a836a4f621b15434": "Apple Speech (indisponível)",
   "b12c91a8ad1a965e": "Gerenciar OpenRouter",
   "f08f50f15e5fb4d4": "Gerenciar chave",
-  "84f46bbfb6d142e3": "Campo de entrada",
+  "84f46bbfb6d142e3": "Entrada",
   "c24ee4d1a8a1787a": "A entrada de voz usa o primeiro microfone conectado desta lista.",
   "6b881c141776e1a9": "Atalho de ditado",
   "e8cf331376ab432d": "Modo do atalho de ditado",
@@ -21063,6 +21063,7 @@
     }
   ],
   "bd552766bcbbe3b3": "App desktop",
+  "d34613bf880c6c24": "Nada para atualizar",
   "9f1635a2f4fa4dad": [
     [
       "count",

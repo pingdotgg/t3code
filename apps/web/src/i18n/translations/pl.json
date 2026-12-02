@@ -6325,7 +6325,7 @@
   "16cb762620e33d30": "Manifest licencji open-source ma nieobsługiwany format.",
   "8fbd7d4dc64e6ae8": ["Manifest licencji open-source zawiera duplikat wpisu: ", ["key"]],
   "7c987398bdf3c14d": "Zasoby",
-  "06377b5d61f6e8ce": "Pulpit",
+  "06377b5d61f6e8ce": "Aplikacja desktopowa",
   "b9581c6450f30308": "Narzędzia urządzeń",
   "e7de4d2221b810ec": "Mobilne",
   "c147bd28217fd690": "Serwer",
@@ -7319,25 +7319,25 @@
   "e1406cb6c1428090": "Wybierz prawidłową datę i godzinę w przyszłości.",
   "578d93cf12c118e9": "Podaj dodatni czas trwania.",
   "a7e9f255bcf28417": "Typ harmonogramu",
-  "24e2372c24823798": "Wybierz datę odroczenia",
+  "24e2372c24823798": "Wybierz datę uśpienia",
   "720d140facdddcfa": "Skróć czas",
   "69477dd7cbc6c8ee": "Wydłuż czas",
   "ab1925265e8f195c": "Minuty",
   "1f3c5326013a2ef9": "Godziny",
   "fa0ad46087381b40": "Dni",
-  "f6d726d56ccfbc87": "Niestandardowe odroczenie",
-  "0b2f3c24621a97aa": "Wybierz, kiedy odroczone wątki wrócą do Twojej skrzynki odbiorczej.",
+  "f6d726d56ccfbc87": "Niestandardowe uśpienie",
+  "0b2f3c24621a97aa": "Wybierz, kiedy uśpione wątki wrócą do Twojej skrzynki odbiorczej.",
   "698572b38331f588": "Data i godzina",
   "eb146ff3df3d7caf": "Czas trwania",
   "81af3d2f7e49ea5b": "Data",
   "4e847f9c1811718f": "Godzina",
-  "8d363ef3b1559819": "Odrocz na",
+  "8d363ef3b1559819": "Uśpij na",
   "3ec2048efef51b7b": "Jednostka",
   "a7476472bdebf44b": "Minuty",
   "14cd6f85bcc8f391": "Godziny",
   "909d75a87db4ea85": "Dni",
-  "a91dd8bf0432d8e7": "Edytuj opcje odroczenia",
-  "8637f52504a3e1d3": "Odrocz",
+  "a91dd8bf0432d8e7": "Edytuj opcje uśpienia",
+  "8637f52504a3e1d3": "Uśpij",
   "696e95c6606be836": "Replay wymaga serwera deweloperskiego z projektem i dostawcą Replay (dev).",
   "76f973099c6a6d74": ["Nieznany scenariusz replay \"", ["model"], "\"."],
   "414d7c745e8f1b98": "Replay nie powiodło się",
@@ -8348,8 +8348,8 @@
   "290697130e4e1406": "Ponowne łączenie",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Plan gotowy",
-  "1afc6188772d29dd": "Nie udało się odroczyć wątku",
-  "feb74aaaa671c005": "Ten czas odroczenia już minął. Wybierz inny czas.",
+  "1afc6188772d29dd": "Nie udało się uśpić wątku",
+  "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
@@ -8364,9 +8364,9 @@
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
   "b06495be9eda6e6c": "Nie udało się zmienić kolejności aktywnych wątków",
   "dff11c9fb579760b": "Nie udało się zmienić kolejności przypiętych wątków",
-  "28aac5ae57d05f80": "Nie udało się odroczyć wątku",
+  "28aac5ae57d05f80": "Nie udało się uśpić wątku",
   "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
-  "09c559484f1464e3": ["Odrocz (", ["count"], ")"],
+  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
@@ -8375,14 +8375,14 @@
       "count",
       "plural",
       {
-        "few": ["Nie udało się odroczyć ", ["count"], " wątki"],
-        "many": ["Nie udało się odroczyć ", ["count"], " wątków"],
-        "one": ["Nie udało się odroczyć ", ["count"], " wątek"],
-        "other": ["Nie udało się odroczyć ", ["count"], " wątków"]
+        "few": ["Nie udało się uśpić ", ["count"], " wątków"],
+        "many": ["Nie udało się uśpić ", ["count"], " wątków"],
+        "one": ["Nie udało się uśpić ", ["count"], " wątku"],
+        "other": ["Nie udało się uśpić ", ["count"], " wątków"]
       }
     ]
   ],
-  "a775ec2c21165f4b": "Nie udało się odroczyć wątków",
+  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
   "67b15904fced4288": [
     [
       "count",
@@ -8436,7 +8436,7 @@
   "1c8202dc72ed807c": "Przypięte",
   "3b9253caa570fffe": "Aktywne",
   "abfca5724188e907": "Pracujące",
-  "738ac7479292dfc6": "Odroczone",
+  "738ac7479292dfc6": "Uśpione",
   "663f4b255cfd45d7": "Dokończone",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
@@ -9217,7 +9217,7 @@
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
   "b4ed06cfd051c3f4": "Wybudź wątek",
-  "05c1a270adf3cba8": "Odrocz",
+  "05c1a270adf3cba8": "Uśpij",
   "8b6b79702f5776bd": "Zmień nazwę wątku",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
@@ -9348,7 +9348,7 @@
     ]
   ],
   "7863022caf672849": [
-    "Odroczono ",
+    "Uśpiono ",
     [
       "count",
       "plural",
@@ -9413,7 +9413,7 @@
     ]
   ],
   "d71cced3cd224ea9": [
-    "Cofnięto odroczenie ",
+    "Cofnięto uśpienie ",
     [
       "count",
       "plural",
@@ -9530,8 +9530,8 @@
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "bc7f37aa902e403d": "Nie można archiwizować, gdy dostawca jest aktywny.",
   "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby użyć Dokończ.",
-  "2fe165f267edbf80": "Serwer tego środowiska nie obsługuje jeszcze odraczania. Zaktualizuj serwer, aby użyć Odrocz.",
-  "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie, zanim go odroczysz.",
+  "2fe165f267edbf80": "Serwer tego środowiska nie obsługuje jeszcze usypiania. Zaktualizuj serwer, aby używać funkcji Uśpij.",
+  "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie przed jego uśpieniem.",
   "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania per wątek. Zaktualizuj serwer, aby z tego korzystać.",
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby użyć Przypnij.",
   "9f6d295cdaf7958b": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności przypiętych wątków. Zaktualizuj serwer, aby zmieniać kolejność przypięć.",
@@ -19710,7 +19710,7 @@
       {
         "few": "minuty",
         "many": "minut",
-        "one": "minuta",
+        "one": "minutę",
         "other": "minut"
       }
     ]
@@ -20599,7 +20599,7 @@
       {
         "few": "godziny",
         "many": "godzin",
-        "one": "godzina",
+        "one": "godzinę",
         "other": "godzin"
       }
     ]
@@ -21758,7 +21758,7 @@
   "a836a4f621b15434": "Apple Speech (niedostępne)",
   "b12c91a8ad1a965e": "Zarządzaj OpenRouter",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
-  "84f46bbfb6d142e3": "Pole wejściowe",
+  "84f46bbfb6d142e3": "Wejście",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
   "6b881c141776e1a9": "Skrót dyktowania",
   "e8cf331376ab432d": "Tryb skrótu dyktowania",
@@ -22600,6 +22600,7 @@
     }
   ],
   "bd552766bcbbe3b3": "Aplikacja desktopowa",
+  "d34613bf880c6c24": "Nic do zaktualizowania",
   "9f1635a2f4fa4dad": [
     [
       "count",

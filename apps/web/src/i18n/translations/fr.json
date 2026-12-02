@@ -5662,7 +5662,7 @@
     ["key"]
   ],
   "7c987398bdf3c14d": "Ressources",
-  "06377b5d61f6e8ce": "Ordinateur de bureau",
+  "06377b5d61f6e8ce": "Application de bureau",
   "b9581c6450f30308": "Outils de l’appareil",
   "e7de4d2221b810ec": "Mobile",
   "c147bd28217fd690": "Serveur",
@@ -20403,7 +20403,7 @@
   "a836a4f621b15434": "Apple Speech (indisponible)",
   "b12c91a8ad1a965e": "Gérer OpenRouter",
   "f08f50f15e5fb4d4": "Gérer la clé",
-  "84f46bbfb6d142e3": "Champ de saisie",
+  "84f46bbfb6d142e3": "Entrée",
   "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",
   "6b881c141776e1a9": "Raccourci de dictée",
   "e8cf331376ab432d": "Mode du raccourci de dictée",
@@ -21155,6 +21155,7 @@
     }
   ],
   "bd552766bcbbe3b3": "App de bureau",
+  "d34613bf880c6c24": "Rien à mettre à jour",
   "9f1635a2f4fa4dad": [
     [
       "count",

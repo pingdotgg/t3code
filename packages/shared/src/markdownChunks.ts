@@ -985,7 +985,7 @@ function splitMarkdownBlocks(
             !isSpanningBlockOpen(line)
           ) {
             isBodyLine[lineIndex] =
-              ATX_HEADING.test(line) || (thematicBreak && !setextHeading)
+              ATX_HEADING.test(line) || thematicBreak || setextHeading
                 ? 2
                 : (item && opensItem) || opensQuote
                   ? 3
