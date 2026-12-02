@@ -905,7 +905,8 @@ describe("server state projection", () => {
       }),
     ).toEqual({
       status: "running",
-      stage: "resuming",
+      // The accepting server is still up; the restart begins when its stream ends.
+      stage: "installing",
       fromVersion: "0.0.30",
       targetVersion: "0.0.31",
       updateId: "update-1",
@@ -916,6 +917,21 @@ describe("server state projection", () => {
         result: { targetVersion: "0.0.31", method: "desktop-app", desktopUpdateToken: "token" },
       }).stage,
     ).toBe("installing");
+    // A host backing up its database reports after it accepted; the accepted id must survive.
+    expect(
+      serverUpdateStateForProgressEvent(
+        "0.0.30",
+        "0.0.31",
+        { type: "progress", stage: "backing-up" },
+        "update-1",
+      ),
+    ).toEqual({
+      status: "running",
+      stage: "backing-up",
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+      updateId: "update-1",
+    });
   });
 
   it("keeps active update state and hides stale failures after a version change", () => {

@@ -47,6 +47,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
   downloading: msg("Downloading…"),
   installing: msg("Downloading…"),
+  "backing-up": msg("Backing up database…"),
   resuming: msg("Restarting…"),
 };
 const pendingUpdateEnvironmentIds = new Set<EnvironmentId>();

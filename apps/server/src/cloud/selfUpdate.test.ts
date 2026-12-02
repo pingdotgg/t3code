@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+  type ManagedPolicyDocument,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -9,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -19,6 +24,7 @@ import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { onlineDatabaseBackupCopyPath } from "../serviceLauncher.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
@@ -35,6 +41,7 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly fileSystem?: FileSystem.FileSystem;
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
@@ -166,6 +173,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(FileSystem.FileSystem, options.fileSystem ?? fs),
     Effect.provide(
       Layer.merge(
         ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
@@ -427,6 +435,95 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual(["download", "extract", "preflight", "accept"]);
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason).toBe(
         "A server update is already in progress.",
+      );
+    }),
+  );
+
+  it.effect("reports the launcher's database copy and keeps that stream open", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { selfUpdate, baseDir } = yield* makeHarness();
+      const copy = onlineDatabaseBackupCopyPath(baseDir, "launcher-id");
+      yield* fs.makeDirectory(path.dirname(copy), { recursive: true });
+      yield* fs.writeFileString(copy, "");
+      const stages: string[] = [];
+      const sawBackup = yield* Deferred.make<void>();
+      const stream = yield* ServerSelfUpdate.updateProgressStream(selfUpdate, {
+        targetVersion: "1.1.0",
+        backupStage: true,
+      }).pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            stages.push(event.type === "progress" ? event.stage : event.type);
+          }).pipe(
+            Effect.andThen(
+              event.type === "progress" && event.stage === "backing-up"
+                ? Deferred.succeed(sawBackup, undefined)
+                : Effect.void,
+            ),
+          ),
+        ),
+        Effect.forkChild,
+      );
+
+      yield* Deferred.await(sawBackup);
+      expect(stages).toEqual(["downloading", "installing", "complete", "backing-up"]);
+      expect(stream.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(stream);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a client that does not read the stage", backupStage: false, copies: true },
+    { name: "a launcher that copies nothing", backupStage: true, copies: false },
+  ])("ends the stream at acceptance for $name", ({ backupStage, copies }) =>
+    Effect.gen(function* () {
+      const { selfUpdate } = yield* makeHarness();
+      const stages = yield* ServerSelfUpdate.updateProgressStream(
+        { ...selfUpdate, awaitDatabaseBackup: () => Effect.succeed(copies) },
+        { targetVersion: "1.1.0", backupStage },
+      ).pipe(
+        Stream.map((event) => (event.type === "progress" ? event.stage : event.type)),
+        Stream.runCollect,
+      );
+      expect(stages).toEqual(["downloading", "installing", "complete"]);
+    }),
+  );
+
+  it.effect("keeps the update marker valid until the launcher stops the server", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const published = yield* Queue.unbounded<number>();
+      const { selfUpdate } = yield* makeHarness({
+        fileSystem: {
+          ...fs,
+          rename: (from, to) =>
+            fs.rename(from, to).pipe(
+              Effect.tap(() =>
+                to.endsWith(DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE)
+                  ? fs.readFileString(to).pipe(
+                      Effect.flatMap((marker) =>
+                        Queue.offer(
+                          published,
+                          (JSON.parse(marker) as { expiresAt: number }).expiresAt,
+                        ),
+                      ),
+                      Effect.orDie,
+                    )
+                  : Effect.void,
+              ),
+            ),
+        },
+      });
+      yield* TestClock.setTime(1_000_000);
+      yield* selfUpdate.update({ targetVersion: "1.1.0" });
+      expect(yield* Queue.take(published)).toBe(1_000_000 + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS);
+
+      // The copy outlasts one marker lifetime; the next one is published before it lapses.
+      yield* TestClock.adjust(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 2);
+      expect(yield* Queue.take(published)).toBe(
+        1_000_000 + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS * 1.5,
       );
     }),
   );

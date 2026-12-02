@@ -29,7 +29,10 @@ restarts never depend on npm cache eviction or a moving tag.
 
 ## Client acknowledgement
 
-An accepted update RPC is only pending. Clients correlate the launcher's update ID with the
+An accepted update RPC is only pending. A launcher that cannot clone the database copies it while the
+old server keeps serving and sends nothing meanwhile; installed launchers are not replaced by updates,
+so the server reads that copy's staging file to report the stage and keeps the progress stream open
+until it is stopped. Clients correlate the launcher's update ID with the
 reconnected ready state to distinguish commit from rollback. Desktop updates use a two-phase handoff
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.

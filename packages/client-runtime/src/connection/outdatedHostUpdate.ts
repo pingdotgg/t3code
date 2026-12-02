@@ -53,7 +53,7 @@ export class OutdatedHostUpdateError extends Schema.TaggedError<OutdatedHostUpda
   },
 ) {}
 
-export type OutdatedHostUpdateStage = "downloading" | "installing" | "resuming";
+export type OutdatedHostUpdateStage = "downloading" | "installing" | "backing-up" | "resuming";
 
 const reachOutdatedHost = Effect.fn("clientRuntime.connection.reachOutdatedHost")(function* (
   environmentId: EnvironmentId,
@@ -153,9 +153,10 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
             ? yield* Effect.gen(function* () {
                 const terminal = yield* Ref.make(Option.none<ServerSelfUpdateResult>());
                 let receivedProgress = false;
-                const streamExit = yield* client[WS_METHODS.serverUpdateServerWithProgress](
-                  input,
-                ).pipe(
+                const streamExit = yield* client[WS_METHODS.serverUpdateServerWithProgress]({
+                  ...input,
+                  backupStage: true,
+                }).pipe(
                   Stream.runForEach((event) =>
                     event.type === "complete"
                       ? Ref.set(terminal, Option.some(event.result))

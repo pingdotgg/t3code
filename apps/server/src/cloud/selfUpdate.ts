@@ -1,5 +1,6 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   ServerSelfUpdateError,
   type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
@@ -10,6 +11,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -17,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
@@ -42,6 +45,7 @@ import {
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
+import { onlineDatabaseBackupCopyPath } from "../serviceLauncher.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
 
@@ -63,6 +67,9 @@ export class ServerSelfUpdate extends Context.Service<
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
+    /** Whether the launcher that accepted this update began copying the database while this
+     * server still runs. False once it would have started by now. */
+    readonly awaitDatabaseBackup: (updateId: string) => Effect.Effect<boolean>;
     readonly commitDesktopUpdate: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
@@ -133,7 +140,12 @@ export function trackSwitchBlockReason(input: {
     : null;
 }
 
+// The launcher starts its copy about two seconds after accepting, behind a quick filesystem probe.
+// One that can clone the database stops this server instead, well inside this window.
+const DATABASE_BACKUP_START_WINDOW = Duration.seconds(30);
+
 export const make = Effect.fn("cloud.server_self_update.make")(function* () {
+  const scope = yield* Effect.scope;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -168,6 +180,32 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       targetDatabaseMigration: input.targetDatabaseMigration,
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
     });
+
+  const publishUpdateMarker = DesktopUpdateMarker.publish(
+    path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true }));
+
+  // The launcher sends nothing while it copies, and one already installed is not replaced by
+  // an update, so its copy appearing on disk is the sign every launcher gives.
+  const awaitDatabaseBackup: ServerSelfUpdate["Service"]["awaitDatabaseBackup"] = Effect.fn(
+    "ServerSelfUpdate.awaitDatabaseBackup",
+  )(function* (updateId) {
+    const started = yield* fs
+      .exists(onlineDatabaseBackupCopyPath(serverConfig.baseDir, updateId))
+      .pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.repeat({ until: (exists) => exists, schedule: Schedule.spaced("500 millis") }),
+        Effect.timeoutOption(DATABASE_BACKUP_START_WINDOW),
+        Effect.map(Option.isSome),
+      );
+    if (started) {
+      yield* Effect.logInfo(
+        "The service launcher is backing up the database before it restarts this server.",
+        { updateId },
+      );
+    }
+    return started;
+  });
 
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
@@ -274,10 +312,16 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           ),
           // The launcher stops this server next; one from before its serving lock holds nothing
           // until the new server starts, so this marker is what an SSH launch waits on.
+          Effect.tap(() => publishUpdateMarker),
+          // Copying a database that cannot be cloned keeps this server up past the marker's
+          // lifetime, so it is renewed until the launcher stops this server.
           Effect.tap(() =>
-            DesktopUpdateMarker.publish(
-              path.join(serverConfig.baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
-            ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.ignore({ log: true })),
+            publishUpdateMarker.pipe(
+              Effect.delay(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 2),
+              Effect.forever,
+              Effect.interruptible,
+              Effect.forkIn(scope),
+            ),
           ),
           Effect.tap(() => onHandoffAccepted()),
         ),
@@ -294,6 +338,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   return ServerSelfUpdate.of({
     update,
+    awaitDatabaseBackup,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
       function (requestId, onHandoffAccepted) {
         return desktopAppUpdate.commit(requestId, onHandoffAccepted);
@@ -318,11 +363,22 @@ export const updateProgressStream = (
     return selfUpdate
       .update(input, (stage) => offer({ type: "progress", stage }))
       .pipe(
-        Effect.flatMap((result) => offer({ type: "complete", result })),
+        Effect.tap((result) => offer({ type: "complete", result })),
+        Effect.flatMap((result) =>
+          input.backupStage === true && result.updateId !== undefined
+            ? selfUpdate.awaitDatabaseBackup(result.updateId)
+            : Effect.succeed(false),
+        ),
+        // A stream that reports the backup stays open: it ends when the launcher stops this
+        // server, which is how the client learns that the restart began.
+        Effect.flatMap((backingUp) =>
+          backingUp
+            ? offer({ type: "progress", stage: "backing-up" })
+            : Queue.end(queue).pipe(Effect.ignore),
+        ),
         Effect.catchTags({
           ServerSelfUpdateError: (error) => Queue.fail(queue, error).pipe(Effect.ignore),
         }),
-        Effect.andThen(Queue.end(queue).pipe(Effect.ignore)),
         Effect.forkDetach,
       );
   });

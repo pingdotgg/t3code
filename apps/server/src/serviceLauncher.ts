@@ -322,6 +322,10 @@ const databaseBackupDir = (baseDir: string, updateId: string) =>
 const databaseBackupFile = (backupDir: string, suffix: (typeof DB_FILE_SUFFIXES)[number]) =>
   NodePath.join(backupDir, suffix === "" ? "database" : `database${suffix}`);
 
+/** The main-file copy of an online backup. A server sees its launcher start one only by this file. */
+export const onlineDatabaseBackupCopyPath = (baseDir: string, updateId: string) =>
+  databaseBackupFile(`${databaseBackupDir(baseDir, updateId)}.staging`, "");
+
 async function pathExists(target: string): Promise<boolean> {
   try {
     await NodeFSP.access(target);
@@ -564,7 +568,7 @@ async function startOnlineDatabaseBackup(
     if (mode.toLowerCase() !== "wal") throw new Error(`journal_mode is ${mode}, not wal.`);
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
-    const mainCopy = databaseBackupFile(stagingDir, "");
+    const mainCopy = onlineDatabaseBackupCopyPath(baseDir, pending.id);
     await copyWithoutOpening(dbPath, mainCopy);
     await syncFile(mainCopy);
   } catch (cause) {

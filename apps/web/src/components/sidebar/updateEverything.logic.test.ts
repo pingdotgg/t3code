@@ -8,7 +8,9 @@ import {
   collectServerUpdateTargets,
   describeUpdateCapsule,
   describeUpdateEverything,
+  isServerUpdateHandedOff,
   resolveRestoredRetry,
+  resolveUpdateRunMachineStatus,
   runUpdateEverything,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
@@ -514,6 +516,31 @@ describe("describeUpdateCapsule", () => {
     expect(describeUpdateCapsule({ ...run, trackSwitch: true }, [failed], null, 0).action).toBe(
       "dismiss",
     );
+  });
+});
+
+describe("resolveUpdateRunMachineStatus", () => {
+  it("shows a host backing up its database as that, not as restarting", () => {
+    const machine: UpdateRunMachine = {
+      environmentId: EnvironmentId.make("env-1"),
+      label: "Server",
+      updatesProviders: false,
+      server: null,
+      handedOffVersion: "1.1.0",
+      startedAt: 0,
+      result: null,
+      failure: null,
+      providerFailure: null,
+    };
+    const running = { status: "running", fromVersion: "1.0.0", targetVersion: "1.1.0" } as const;
+
+    const backingUp = { ...running, stage: "backing-up", updateId: "update-1" } as const;
+    expect(resolveUpdateRunMachineStatus(machine, "servers", backingUp)).toBe("backing-up");
+    // The app's own restart need not wait for the copy: the launcher already holds the update.
+    expect(isServerUpdateHandedOff(backingUp)).toBe(true);
+    expect(
+      resolveUpdateRunMachineStatus(machine, "servers", { ...running, stage: "resuming" }),
+    ).toBe("restarting");
   });
 });
 

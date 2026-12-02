@@ -83,7 +83,7 @@ import type { MFunctionType } from "gt-i18n/types";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
-export type ServerUpdateStage = "downloading" | "installing" | "resuming";
+export type ServerUpdateStage = "downloading" | "installing" | "backing-up" | "resuming";
 
 export type ServerUpdateState =
   | { readonly status: "idle" }
@@ -355,20 +355,24 @@ export function serverUpdateStateForProgressEvent(
   fromVersion: string,
   targetVersion: string,
   event: ServerSelfUpdateProgressEvent,
+  /** The id from an earlier `complete`; a host backing up its database reports after it. */
+  acceptedUpdateId?: string,
 ): Extract<ServerUpdateState, { status: "running" }> {
+  const updateId = event.type === "complete" ? event.result.updateId : acceptedUpdateId;
   return {
     status: "running",
     stage:
       event.type !== "complete"
         ? event.stage
-        : event.result.method === "desktop-app" && event.result.desktopUpdateToken !== undefined
+        : // A launcher that accepted may still back up the database behind a server that keeps
+          // serving; its restart begins when the stream ends, not here.
+          updateId !== undefined ||
+            (event.result.method === "desktop-app" && event.result.desktopUpdateToken !== undefined)
           ? "installing"
           : "resuming",
     fromVersion,
     targetVersion,
-    ...(event.type === "complete" && event.result.updateId !== undefined
-      ? { updateId: event.result.updateId }
-      : {}),
+    ...(updateId === undefined ? {} : { updateId }),
   };
 }
 
@@ -1186,6 +1190,7 @@ export function createServerEnvironmentAtoms<R, E>(
             const updateResult: ServerSelfUpdateResult = supportsProgress
               ? yield* Effect.gen(function* () {
                   let receivedProgress = false;
+                  let acceptedUpdateId: string | undefined;
                   const terminal = yield* Ref.make<Option.Option<ServerSelfUpdateResult>>(
                     Option.none(),
                   );
@@ -1195,11 +1200,10 @@ export function createServerEnvironmentAtoms<R, E>(
                       Stream.unwrap(
                         acceptingSession.pipe(
                           Effect.map((session) =>
-                            runStreamInSession(
-                              session,
-                              WS_METHODS.serverUpdateServerWithProgress,
-                              target.input,
-                            ),
+                            runStreamInSession(session, WS_METHODS.serverUpdateServerWithProgress, {
+                              ...target.input,
+                              backupStage: true,
+                            }),
                           ),
                         ),
                       ),
@@ -1208,10 +1212,12 @@ export function createServerEnvironmentAtoms<R, E>(
                       Stream.runForEach((event) =>
                         Effect.sync(() => {
                           receivedProgress ||= event.type === "progress";
+                          if (event.type === "complete") acceptedUpdateId = event.result.updateId;
                           const state = serverUpdateStateForProgressEvent(
                             fromVersion,
                             targetVersion,
                             event,
+                            acceptedUpdateId,
                           );
                           currentStage = state.stage;
                           atomRegistry.set(stateAtom, state);

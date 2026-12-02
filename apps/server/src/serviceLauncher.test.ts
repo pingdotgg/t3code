@@ -24,6 +24,7 @@ import {
   databaseBackupBlocker,
   Launcher,
   main,
+  onlineDatabaseBackupCopyPath,
   readServiceEnvironment,
   type BackupSpaceProbe,
   readServiceState,
@@ -1677,9 +1678,15 @@ if (context.update?.status === "pending") {
       `);
         seed.close();
 
-        const encoded = JSON.stringify({ root, databasePath, observationsPath, journalMode });
+        const encoded = JSON.stringify({
+          root,
+          databasePath,
+          observationsPath,
+          journalMode,
+          copyPath: onlineDatabaseBackupCopyPath(root, "UPDATE_ID"),
+        });
         const childSource = `
-import { readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 const paths = ${encoded};
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
@@ -1697,6 +1704,10 @@ if (context.update?.status === "pending") {
   db.exec("PRAGMA journal_mode = " + paths.journalMode + ";");
   const insert = db.prepare("INSERT INTO events (payload) VALUES (?)");
   const writer = setInterval(() => insert.run("written while serving"), 1);
+  let updateId;
+  process.on("message", (message) => {
+    if (message.type === "update-accepted") updateId = message.updateId;
+  });
   process.once("SIGTERM", () => {
     clearInterval(writer);
     insert.run("last write before stopping");
@@ -1704,6 +1715,7 @@ if (context.update?.status === "pending") {
     writeFileSync(paths.observationsPath, JSON.stringify({
       backupsAtStop: readdirSync(backupRoot).map((entry) => readdirSync(backupRoot + "/" + entry)),
       rows: db.prepare("SELECT count(*) AS n FROM events").get().n,
+      copySeenByServer: existsSync(paths.copyPath.replace("UPDATE_ID", updateId)),
     }));
     db.close();
     process.exit(0);
@@ -1748,6 +1760,8 @@ if (context.update?.status === "pending") {
         // A WAL database's main file is copied before the server is asked to stop; others fall back offline.
         assert.deepEqual(observed.backupsAtStop, journalMode === "wal" ? [["database"]] : []);
         assert.isAbove(observed.rows, 501);
+        // The running server reports the backup by finding this file; the launcher sends nothing.
+        assert.equal(observed.copySeenByServer, journalMode === "wal");
         // Only the online copy holds no -shm: the offline fallback copies the one the server left.
         assert.deepEqual(
           JSON.parse(yield* fs.readFileString(`${observationsPath}.trial`)),

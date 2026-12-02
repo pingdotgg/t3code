@@ -494,6 +494,7 @@ export type UpdateRunMachineStatus =
   | "providers"
   | "waiting"
   | "downloading"
+  | "backing-up"
   | "restarting"
   | "done"
   | "failed";
@@ -525,6 +526,7 @@ export function resolveUpdateRunMachineStatus(
   serverState: ServerUpdateState,
 ): UpdateRunMachineStatus {
   if (machine.result !== null) return machine.result;
+  if (serverState.status === "running" && serverState.stage === "backing-up") return "backing-up";
   if (machine.handedOffVersion !== null) return "restarting";
   if (phase === "providers" && machine.updatesProviders) return "providers";
   if (machine.server !== null && serverState.status === "running") {
@@ -558,7 +560,8 @@ export function resolveRestoredRetry(
 }
 
 export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
-  return state.status === "running" && state.stage === "resuming";
+  // A launcher's id means it holds the update, even while it still backs up the database.
+  return state.status === "running" && (state.stage === "resuming" || state.updateId !== undefined);
 }
 
 export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythingRun | null {
@@ -682,6 +685,7 @@ export const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
   providers: msg("updating providers"),
   waiting: msg("waiting"),
   downloading: msg("downloading"),
+  "backing-up": msg("backing up database"),
   restarting: msg("restarting"),
   done: msg("done"),
   failed: msg("failed"),

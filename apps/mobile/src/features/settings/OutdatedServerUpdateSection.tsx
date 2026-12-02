@@ -91,9 +91,11 @@ export function OutdatedServerUpdateSection({
           {state.status === "running"
             ? state.stage === "resuming"
               ? gt("Restarting and reconnecting…")
-              : state.stage === "installing"
-                ? gt("Installing update…")
-                : gt("Downloading update…")
+              : state.stage === "backing-up"
+                ? gt("Backing up database…")
+                : state.stage === "installing"
+                  ? gt("Installing update…")
+                  : gt("Downloading update…")
             : release
               ? release.targetVersion
                 ? gt("Version {version} is available.", { version: release.targetVersion })

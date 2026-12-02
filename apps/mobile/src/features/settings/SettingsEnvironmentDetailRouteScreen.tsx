@@ -275,7 +275,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       <Text className="text-sm text-foreground-muted">
                         {updateState.stage === "resuming"
                           ? gt("Restarting and reconnecting…")
-                          : gt("Downloading update…")}
+                          : updateState.stage === "backing-up"
+                            ? gt("Backing up database…")
+                            : gt("Downloading update…")}
                       </Text>
                     ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">
