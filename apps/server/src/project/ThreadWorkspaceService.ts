@@ -208,15 +208,18 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      const records = yield* threads
+      const busy = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
           turnItemTypes: [],
         })
-        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
-      const busy =
-        target.type === "project-directory"
-          ? yield* orchestrator.hasWorkspaceMoveBlocker(records)
-          : threadHasUnfinishedWork(records);
+        .pipe(
+          Effect.flatMap((records) =>
+            target.type === "project-directory"
+              ? orchestrator.hasWorkspaceMoveBlocker(records)
+              : Effect.succeed(threadHasUnfinishedWork(records)),
+          ),
+          Effect.mapError(fail("Could not read the thread's activity.")),
+        );
       if (busy) {
         return yield* new ThreadWorkspaceError({
           reason: "Finish or stop the thread's current work before moving it.",
@@ -272,10 +275,13 @@ const make = Effect.gen(function* () {
         );
         for (const candidate of rooted) {
           if (candidate.id === threadId) continue;
-          const candidateRecords = yield* threads
+          const candidateBusy = yield* threads
             .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-            .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-          if (yield* orchestrator.hasWorkspaceMoveBlocker(candidateRecords)) {
+            .pipe(
+              Effect.flatMap(orchestrator.hasWorkspaceMoveBlocker),
+              Effect.mapError(fail(`Could not read "${candidate.title}".`)),
+            );
+          if (candidateBusy) {
             return yield* new ThreadWorkspaceError({
               reason: `"${candidate.title}" is still working in this project. Finish or stop it first.`,
             });

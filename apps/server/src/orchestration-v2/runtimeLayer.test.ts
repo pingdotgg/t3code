@@ -13690,7 +13690,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
-  it.effect("repairs a missing project folder after checkpoint capture settles", () =>
+  it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
@@ -13702,9 +13702,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repair-replacement-",
       });
-      const projectId = ProjectId.make("repair-project-directory");
+      const prefix = `repair-${status}`;
+      const projectId = ProjectId.make(`${prefix}-project`);
       yield* projects.create({
-        commandId: CommandId.make("repair-project-create"),
+        commandId: CommandId.make(`${prefix}-project-create`),
         projectId,
         title: "Repair",
         workspaceRoot: missing,
@@ -13715,8 +13716,8 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make(`repair-${suffix}-create`),
-            threadId: ThreadId.make(`repair-${suffix}`),
+            commandId: CommandId.make(`${prefix}-${suffix}-create`),
+            threadId: ThreadId.make(`${prefix}-${suffix}`),
             projectId,
             title: suffix,
             modelSelection,
@@ -13725,21 +13726,34 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             branch: null,
             worktreePath: null,
           })
-          .pipe(Effect.as(ThreadId.make(`repair-${suffix}`)));
+          .pipe(Effect.as(ThreadId.make(`${prefix}-${suffix}`)));
       const failed = yield* createThread("failed");
       const idle = yield* createThread("idle");
-      const providerSessionId = ProviderSessionId.make("repair-idle-session");
+      const providerSessionId = ProviderSessionId.make(`${prefix}-session`);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make("repair-idle-send"),
+        commandId: CommandId.make(`${prefix}-send`),
         threadId: idle,
-        messageId: MessageId.make("repair-idle-send"),
+        messageId: MessageId.make(`${prefix}-send`),
         text: "Finish this turn.",
         attachments: [],
         dispatchMode: { type: "start_immediately" },
         createdBy: "user",
         creationSource: "web",
       });
+      if (status === "completed") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${prefix}-queue`),
+          threadId: idle,
+          messageId: MessageId.make(`${prefix}-queue`),
+          text: "Cancel this follow-up before it starts.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
       const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(idle);
       const run = runs[0]!;
       const scopeId = checkpointScopes[0]!.id;
@@ -13751,18 +13765,18 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         reason: "provider completion supplied by fixture",
       });
       yield* eventSink.writeWithEffects({
-        commandId: CommandId.make("repair-idle-session-seed"),
+        commandId: CommandId.make(`${prefix}-session-seed`),
         events: [
           {
-            id: EventId.make("repair-idle-run-completed"),
+            id: EventId.make(`${prefix}-run-ended`),
             type: "run.updated",
             threadId: idle,
             runId: run.id,
             occurredAt: now,
-            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            payload: { ...run, status, startedAt: now, completedAt: now },
           },
           {
-            id: EventId.make("repair-idle-session-event"),
+            id: EventId.make(`${prefix}-session-attached`),
             type: "provider-session.attached",
             threadId: idle,
             driver,
@@ -13784,12 +13798,23 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         effects: [
           {
             id: captureEffectId,
-            commandId: CommandId.make("repair-idle-capture"),
+            commandId: CommandId.make(`${prefix}-capture`),
             threadId: idle,
             request: { type: "checkpoint.capture", runId: run.id, scopeId },
           },
         ],
       });
+      if (status === "completed") {
+        const queued = runs.find((candidate) => candidate.status === "queued")!;
+        assert.isAbove(queued.ordinal, run.ordinal);
+        assert.isNull(queued.startedAt);
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${prefix}-cancel`),
+          threadId: idle,
+          runId: queued.id,
+        });
+      }
       yield* fileSystem.remove(missing, { recursive: true });
 
       const target = { type: "project-directory", path: replacement } as const;

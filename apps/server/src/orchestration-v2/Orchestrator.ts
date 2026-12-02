@@ -513,8 +513,8 @@ export interface OrchestratorV2Shape {
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
   readonly hasWorkspaceMoveBlocker: (
-    records: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
-  ) => Effect.Effect<boolean>;
+    records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -3698,9 +3698,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     "Orchestrator.hasWorkspaceMoveBlocker",
   )(function* (records) {
     if (threadHasUnfinishedWork(records)) return true;
-    // A completed run's turn-end capture still reads the thread's folders.
-    const latest = latestStartedRun(records.runs);
-    return latest !== undefined && (yield* awaitsCheckpointCapture(latest));
+    const threadId = records.thread.id;
+    return yield* effectOutbox
+      .hasUnsettledCheckpointCapture(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
   });
 
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
