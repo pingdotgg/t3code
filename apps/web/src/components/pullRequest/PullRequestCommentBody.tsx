@@ -35,15 +35,20 @@ export function PullRequestCommentBody({
 }: ComponentProps<typeof PullRequestMarkdown> & {
   variant?: "comment" | "description";
   revealCount?: number;
-  expandedKey: string;
+  /** Remembers the expansion across remounts under this key; a description passes none. */
+  expandedKey?: string;
 }) {
   const gt = useGT();
   const maxHeight = variant === "description" ? 64 : 240;
   const [expanded, setExpandedState] = useState(
-    () => revealCount > 0 || (expandedComments.get(expandedKey) ?? false),
+    () =>
+      revealCount > 0 ||
+      (expandedKey !== undefined && (expandedComments.get(expandedKey) ?? false)),
   );
   const setExpanded = (next: boolean) => {
-    expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    if (expandedKey !== undefined) {
+      expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    }
     setExpandedState(next);
   };
   const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
