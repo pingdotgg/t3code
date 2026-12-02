@@ -37,9 +37,11 @@ export default function PreviewImageContent(props: {
     update();
     return observeResize(node, update);
   }, []);
+  // A vector scales without loss, and an SVG without width and height reports a 300 x 150 default.
+  const vector = props.mimeType === "image/svg+xml" || /\.svg$/i.test(props.name);
   const fit = natural.width
     ? Math.min(
-        1,
+        vector ? Infinity : 1,
         Math.max(1, viewport.width - 32) / natural.width,
         Math.max(1, viewport.height - 32) / natural.height,
       )
