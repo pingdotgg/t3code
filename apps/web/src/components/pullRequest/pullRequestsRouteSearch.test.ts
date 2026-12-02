@@ -63,4 +63,44 @@ describe("pull requests route search", () => {
       ),
     ).toMatchObject({ author, labels: [label] });
   });
+
+  it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
+    const matched = matchedSearch(
+      "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&selectedUrl=123&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
+    );
+    expect(matched).toMatchObject({
+      involvement: "all",
+      state: "open",
+      draft: undefined,
+      review: undefined,
+      checks: undefined,
+      sort: undefined,
+      number: undefined,
+      selectedUrl: undefined,
+      host: undefined,
+      projectId: undefined,
+      environmentId: undefined,
+      selectedProjectId: undefined,
+      selectedEnvironmentId: undefined,
+    });
+  });
+
+  it("keeps valid filters, sort, number, and ids", () => {
+    expect(
+      matchedSearch(
+        "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&selectedUrl=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F42&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
+      ),
+    ).toMatchObject({
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+      sort: "newest",
+      number: 42,
+      selectedUrl: "https://github.com/o/r/pull/42",
+      projectId: "proj-1",
+      environmentId: "env-1",
+      selectedProjectId: "proj-2",
+      selectedEnvironmentId: "env-2",
+    });
+  });
 });
