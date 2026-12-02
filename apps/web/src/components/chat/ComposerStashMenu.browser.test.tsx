@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -30,8 +30,17 @@ function Composer({
   const [dialogOpen, setDialogOpen] = useState(dialog);
   const [answer, setAnswer] = useState<string | null>(null);
   return (
-    <>
-      <div tabIndex={-1} role="region" aria-label="Message timeline" />
+    <div
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "s") {
+          event.preventDefault();
+          setOpen(true);
+        }
+      }}
+    >
+      <div tabIndex={-1} role="region" aria-label="Message timeline">
+        <button type="button">Fork from this response</button>
+      </div>
       <form ref={composerFormRef}>
         <textarea
           aria-label="Message"
@@ -76,7 +85,7 @@ function Composer({
           <input aria-label="Search commands" />
         </DialogPopup>
       </Dialog>
-    </>
+    </div>
   );
 }
 
@@ -212,6 +221,9 @@ it.each([false, true])(
     await expect.element(stash()).toBeInTheDocument();
     await press("{Escape}");
     await expect.element(stash()).not.toBeInTheDocument();
+    expect(document.activeElement === timeline, "focus returns to the timeline after Escape").toBe(
+      true,
+    );
 
     await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
     await userEvent.click(badge);
@@ -220,6 +232,32 @@ it.each([false, true])(
     await expect.element(editor()).toHaveValue("second prompt");
     await expect.element(stash()).not.toBeInTheDocument();
     expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
+  },
+);
+
+it.each([
+  ["a timeline button with the stash shortcut", "Fork from this response", "{Control>}s{/Control}"],
+  ["the stash badge", "Stashed prompts: 2. Open stash.", "{Enter}"],
+])(
+  "Escape from a drawer button returns focus after opening from %s",
+  async (_origin, name, open) => {
+    await using _screen = await render(
+      <StrictMode>
+        <Composer initialOpen={false} />
+      </StrictMode>,
+    );
+    const origin = page.getByRole("button", { name, exact: true }).element();
+    await focus(origin);
+    await press(open);
+    await expect.element(stash()).toBeInTheDocument();
+    await focus(
+      stash().getByRole("button", { name: "Restore stashed prompt: first prompt" }).element(),
+    );
+    await press("{Escape}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    expect(document.activeElement === origin, "focus returns to the opener after Escape").toBe(
+      true,
+    );
   },
 );
 
@@ -251,6 +289,12 @@ it("leaves modified Enter and arrows in the composer alone while the stash is op
   await expect.element(editor()).toHaveValue("Unsent draft\n");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
+
+  await press("{Enter>3/}");
+  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(editor()).toHaveValue("first prompt");
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("first prompt\n");
 });
 
 it("does not restore on Shift+Enter when a stash restore button is focused", async () => {
