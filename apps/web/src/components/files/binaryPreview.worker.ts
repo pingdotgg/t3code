@@ -86,21 +86,26 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
-function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
+function tarEntries(bytes: Uint8Array<ArrayBuffer>, latin1 = false): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
-  // Older tars store names in a local 8-bit set (usually Latin-1); replacing their bytes with
-  // U+FFFD would make distinct names collide, so bytes that are not UTF-8 read as Latin-1.
+  // Older tars store names in a local 8-bit set (usually Latin-1). Falling back per name would
+  // let a Latin-1 and a UTF-8 name decode to one path, so one such name rereads every name.
+  let notUtf8 = false;
   const decode = (raw: Uint8Array) => {
-    try {
-      return utf8.decode(raw);
-    } catch {
-      return Array.from(raw, (byte) => String.fromCharCode(byte)).join("");
+    const end = raw.indexOf(0);
+    const field = end < 0 ? raw : raw.subarray(0, end);
+    if (!latin1) {
+      try {
+        return utf8.decode(field);
+      } catch {
+        notUtf8 = true;
+      }
     }
+    return Array.from(field, (byte) => String.fromCharCode(byte)).join("");
   };
-  const text = (offset: number, length: number) =>
-    decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+  const text = (offset: number, length: number) => decode(bytes.subarray(offset, offset + length));
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
@@ -162,8 +167,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = decode(content);
+    else if (type === "K") longLink = decode(content);
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
@@ -224,6 +229,10 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       files.delete(path);
     }
     offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (notUtf8) {
+    files.clear();
+    return tarEntries(bytes, true);
   }
   // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
   const last = new Map(entries.map((entry, index) => [entry.path, index] as const));

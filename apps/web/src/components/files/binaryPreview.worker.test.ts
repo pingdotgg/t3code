@@ -533,14 +533,14 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
   }
 });
 
-it("keeps legacy Latin-1 TAR member names distinct and readable", async () => {
-  // GNU tar stores a name's bytes as they are, so a file named "café.txt" on a Latin-1 system
-  // has the single byte 0xE9, which is not valid UTF-8.
+it("reads a legacy Latin-1 TAR's names as Latin-1 without merging members", async () => {
+  // GNU tar stores a name's bytes as they are: "café.txt" from a Latin-1 system has the single
+  // byte 0xE9, while C3 A9 in the same archive is "Ã©", not a second "café.txt".
   const encode = (value: string) => new TextEncoder().encode(value);
   const latin1 = (value: string) => Uint8Array.from(value, (char) => char.charCodeAt(0));
   const entries = [
     { path: "café.txt", contents: "ONE" },
-    { path: "cafè.txt", contents: "TWO" },
+    { path: "cafÃ©.txt", contents: "TWO" },
   ];
   const bytes = new Uint8Array(entries.length * 1024 + 1024);
   entries.forEach((entry, index) => {
@@ -565,7 +565,7 @@ it("keeps legacy Latin-1 TAR member names distinct and readable", async () => {
       bytes: bytes.buffer,
     });
     if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-    expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafè.txt"]);
+    expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafÃ©.txt"]);
   } finally {
     vi.unstubAllGlobals();
   }
