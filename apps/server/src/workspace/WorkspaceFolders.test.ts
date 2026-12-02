@@ -502,6 +502,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* Effect.gen(function* () {
         yield* gitRepository(api.path);
         yield* gitRepository(scratch.path, true);
+        // An unborn branch still counts the commits its other branches have.
+        yield* (yield* GitVcsDriver.GitVcsDriver).execute({
+          operation: "workspace-folders-test",
+          cwd: api.path,
+          args: ["switch", "--orphan", "new-history"],
+        });
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
           folders: [
