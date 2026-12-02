@@ -56,6 +56,8 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
               revision !== null || detail !== undefined;
           revisions.set(query, revision);
           if (detail !== undefined) details.set(query, detail);
+          // A first read before its status loads: the status that arrives may be newer.
+          else if (!details.has(query)) details.set(query, null);
           const value = get(query);
           // Deferred: this builds while React renders, and a refresh would synchronously
           // re-render the query's other readers, which React rejects.
@@ -98,7 +100,7 @@ const revisionedFamily = (query: Atom.Atom<unknown>) => {
  * Reads `query` under a workspace revision (latest mutation id), which its readers share; a
  * revision other than the last one read refetches a cached query. `undefined` reads without
  * taking part. `startedUnder` records a fetch such a read starts as read under that revision;
- * `detail` is one reader's own second revision, which the other readers neither see nor reset.
+ * `detail` is a second revision the readers also share: all that pass one must pass the same.
  */
 export function revisionedQuery<A>(
   query: Atom.Atom<A>,
@@ -119,6 +121,20 @@ export const workingTreeStatusRevision = (status: VcsStatusResult | null | undef
         status.refName,
         status.workingTree.insertions,
         status.workingTree.deletions,
-        status.workingTree.files.length,
+        status.workingTree.files.map((file) => [file.path, file.insertions, file.deletions]),
+      ])
+    : undefined;
+
+/**
+ * A `detail` for a branch-range diff read: a checkout or pull outside a turn changes Git status
+ * but not the workspace mutation id. Every reader of that query passes the same detail.
+ */
+export const branchChangesStatusRevision = (status: VcsStatusResult | null | undefined) =>
+  status
+    ? JSON.stringify([
+        workingTreeStatusRevision(status),
+        status.branchChanges?.baseRef,
+        status.branchChanges?.insertions,
+        status.branchChanges?.deletions,
       ])
     : undefined;
