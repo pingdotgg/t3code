@@ -27,15 +27,25 @@ import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
 const NO_PICTURE_IN_PICTURE: PreviewPictureInPictureState = { supported: false, active: false };
 
+export interface BrowserPreviewInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly tabId?: string | undefined;
+  readonly onClose: () => void;
+  readonly onMaximize: (tabId: string | null) => void;
+}
+
 /** apps/mobile's BrowserPreviewRouteScreen: watch and control the thread's server browser tabs. */
-export function BrowserPreviewScreen() {
+export function BrowserPreviewScreen(props?: {
+  readonly inspector?: BrowserPreviewInspectorProps;
+}) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const {
-    environmentId,
-    threadId,
-    tabId: initialTabId,
-  } = useRoute().params as DetailRoutes["ThreadBrowserPreview"];
-  const onClose = () => navigation.goBack();
+  const routeParams = useRoute().params as DetailRoutes["ThreadBrowserPreview"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
+  const initialTabId = inspector !== undefined ? inspector.tabId : routeParams.tabId;
+  const onClose = () => (inspector !== undefined ? inspector.onClose() : navigation.goBack());
   const m = useMessages();
   const theme = useTheme();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
@@ -58,8 +68,11 @@ export function BrowserPreviewScreen() {
   }
   // Closes the focused route through the navigator once the thread has no browser tabs left.
   useEffect(() => {
-    if (focused && loaded && tabs.length === 0) navigation.goBack();
-  }, [focused, loaded, tabs.length, navigation]);
+    if (focused && loaded && tabs.length === 0) {
+      if (inspector !== undefined) inspector.onClose();
+      else navigation.goBack();
+    }
+  }, [focused, loaded, tabs.length, navigation, inspector]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
     if (detail) alert(resolveNow(msg("Picture in picture is unavailable")), detail);
@@ -96,6 +109,14 @@ export function BrowserPreviewScreen() {
         },
         trailing: (
           <>
+            {inspector !== undefined ? (
+              <RoundButton
+                icon="arrow.up.left.and.arrow.down.right"
+                ink={ink}
+                scheme={scheme}
+                onPress={() => inspector.onMaximize(tabId)}
+              />
+            ) : null}
             {showPictureInPicture ? (
               <RoundButton
                 icon={pictureInPicture.active ? "pip.exit" : "pip.enter"}

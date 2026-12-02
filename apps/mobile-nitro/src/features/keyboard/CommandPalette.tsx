@@ -51,6 +51,8 @@ import {
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
+  canToggleActiveInspector,
+  canToggleActiveSidebar,
   openAppLink,
   openNewChatWithDraft,
   openTabDetail,
@@ -116,6 +118,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
   moveWorkspace: "folder",
+  toggleSidebar: "sidebar.left",
+  toggleInspector: "sidebar.right",
 };
 
 function itemIcon(item: CommandPaletteItem): string {
@@ -401,6 +405,25 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Archive" } }),
       },
     ];
+
+    if (canToggleActiveInspector()) {
+      actions.push({
+        key: "toggleInspector",
+        kind: "action",
+        title: m(msg("Toggle inspector")),
+        searchTerms: ["inspector", "pane", "sidebar", "right", "files", "git", "panel"],
+        run: () => runCommand("toggleInspector"),
+      });
+    }
+    if (canToggleActiveSidebar()) {
+      actions.push({
+        key: "toggleSidebar",
+        kind: "action",
+        title: m(msg("Toggle sidebar")),
+        searchTerms: ["sidebar", "pane", "left", "split", "list"],
+        run: () => runCommand("toggleSidebar"),
+      });
+    }
 
     if (canTriage && triageEnvironmentId !== null) {
       const label = labelByEnvironmentId.get(triageEnvironmentId);

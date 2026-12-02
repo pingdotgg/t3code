@@ -144,13 +144,27 @@ function useTerminalThread(threadRef: {
   };
 }
 
-/** apps/mobile's ThreadTerminalRouteScreen: one shell of the thread, full screen. */
-export function ThreadTerminalScreen() {
-  const params = useRoute().params as DetailRoutes["ThreadTerminal"];
-  const { environmentId, threadId } = params;
+export interface ThreadTerminalInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly terminalId?: string | undefined;
+  readonly onSelectTerminalId: (terminalId: string) => void;
+  readonly onMaximize: (terminalId: string) => void;
+  readonly onClose: () => void;
+}
+
+/** apps/mobile's ThreadTerminalRouteScreen: one shell of the thread, full screen or in inspector. */
+export function ThreadTerminalScreen(props?: {
+  readonly inspector?: ThreadTerminalInspectorProps;
+}) {
+  const routeParams = useRoute().params as DetailRoutes["ThreadTerminal"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
+  const rawTerminalId = inspector !== undefined ? inspector.terminalId : routeParams.terminalId;
   const access = useTerminalAccess(environmentId);
   const knownSessions = useKnownTerminalSessions({ environmentId, threadId });
-  const requestedTerminalId = params.terminalId?.trim() ? params.terminalId : null;
+  const requestedTerminalId = rawTerminalId?.trim() ? rawTerminalId : null;
   // A route without a terminal shows the thread's running one. The choice is made once, from the
   // first session list that has one, so the terminal shown does not change under the user.
   const [bootstrapTerminalId, setBootstrapTerminalId] = useState<string | null>(null);
@@ -177,6 +191,7 @@ export function ThreadTerminalScreen() {
       hasExplicitTerminalId={explicitTerminalId !== null}
       access={access}
       knownSessions={knownSessions}
+      inspector={inspector}
     />
   );
 }
@@ -207,6 +222,7 @@ function ThreadTerminal(props: {
   readonly hasExplicitTerminalId: boolean;
   readonly access: ReturnType<typeof useTerminalAccess>;
   readonly knownSessions: ReturnType<typeof useKnownTerminalSessions>;
+  readonly inspector?: ThreadTerminalInspectorProps | undefined;
 }) {
   const { environmentId, threadId, terminalId, access } = props;
   const { canOperate, canRead } = access;
@@ -263,6 +279,8 @@ function ThreadTerminal(props: {
         sessions: readLiveTerminalSessions(environmentId, threadId, m),
         exitedTerminalId: terminalId,
       }),
+    onSwitchTerminal: props.inspector?.onSelectTerminalId,
+    onClose: props.inspector?.onClose,
   });
   const [terminalSessionDriver] = useState(() =>
     terminalEnvironment.createSession({
@@ -456,6 +474,10 @@ function ThreadTerminal(props: {
 
   const replaceTerminal = (nextTerminalId: string) => {
     if (nextTerminalId === terminalId) return;
+    if (props.inspector !== undefined) {
+      props.inspector.onSelectTerminalId(nextTerminalId);
+      return;
+    }
     navigation.replace("ThreadTerminal", { environmentId, threadId, terminalId: nextTerminalId });
   };
 
@@ -743,13 +765,27 @@ function ThreadTerminal(props: {
               )} · ${project?.title ?? terminalLabel}`
             : (project?.title ?? ""),
         }}
-        {...(showsSurface && canOperate
+        {...((showsSurface && canOperate) || props.inspector !== undefined
           ? {
               actions: {
                 items: [
-                  { id: "keyboard", title: m(msg("Show keyboard")), systemImage: "keyboard" },
+                  ...(showsSurface && canOperate
+                    ? [{ id: "keyboard", title: m(msg("Show keyboard")), systemImage: "keyboard" }]
+                    : []),
+                  ...(props.inspector !== undefined
+                    ? [
+                        {
+                          id: "maximize",
+                          title: m(msg("Expand")),
+                          systemImage: "arrow.up.left.and.arrow.down.right",
+                        },
+                      ]
+                    : []),
                 ],
-                onSelect: () => setKeyboardFocusRequest((current) => current + 1),
+                onSelect: (id) => {
+                  if (id === "maximize") props.inspector?.onMaximize(terminalId);
+                  else setKeyboardFocusRequest((current) => current + 1);
+                },
               },
             }
           : {})}

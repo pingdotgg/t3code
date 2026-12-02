@@ -41,12 +41,14 @@ import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
 type Subagent = OrchestrationV2Subagent;
@@ -243,14 +245,23 @@ function AgentRow(props: {
 }
 
 /** apps/mobile's ThreadAgentsSheet: this turn's agents, opening their threads, with Stop. */
-export function ThreadAgentsScreen() {
+export interface ThreadAgentsInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}
+
+export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["ThreadAgents"];
+  const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
+  const inspector = props?.inspector;
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
   const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: params.environmentId,
-    threadId: params.threadId,
+    environmentId,
+    threadId,
   }));
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(threadRef));
   const subagents = turn?.subagents ?? [];
@@ -275,11 +286,31 @@ export function ThreadAgentsScreen() {
 
   const open = (target: SubagentThreadTarget, title: string) => {
     if (target.linked !== undefined) {
+      if (openInspectorPreview !== null) {
+        openInspectorPreview({
+          type: "linkedThread",
+          viaEnvironmentId: target.linked.viaEnvironmentId,
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+          label: target.linked.label,
+          title,
+        });
+        return;
+      }
       navigation.push("LinkedThread", {
         viaEnvironmentId: target.linked.viaEnvironmentId,
         environmentId: target.environmentId,
         threadId: target.threadId,
         label: target.linked.label,
+        title,
+      });
+      return;
+    }
+    if (openInspectorPreview !== null) {
+      openInspectorPreview({
+        type: "thread",
+        environmentId: target.environmentId,
+        threadId: target.threadId,
         title,
       });
       return;
@@ -294,6 +325,7 @@ export function ThreadAgentsScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {inspector === undefined ? null : <NavigationBar title={{ text: m(msg("Agents")) }} />}
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
         {subagents.length === 0 ? (
           <Text
@@ -347,6 +379,7 @@ export function ThreadAgentsScreen() {
 export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
   const subagents = turn?.subagents ?? [];
   const workflowEntries = useMemo(() => {
@@ -374,14 +407,23 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
           stopButton={
             <StopButton environmentId={props.threadRef.environmentId} subagent={subagent} />
           }
-          onOpen={(childThreadId: ThreadId, title: string) =>
+          onOpen={(childThreadId: ThreadId, title: string) => {
+            if (openInspectorPreview !== null) {
+              openInspectorPreview({
+                type: "thread",
+                environmentId: props.threadRef.environmentId,
+                threadId: childThreadId,
+                title,
+              });
+              return;
+            }
             navigation.push("Thread", {
               environmentId: props.threadRef.environmentId,
               threadId: childThreadId,
               title,
               subtitle: "",
-            })
-          }
+            });
+          }}
         />
       ))}
     </View>
@@ -395,6 +437,7 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
+  readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -405,7 +448,11 @@ export function ThreadStatusPills(props: {
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable
-        onPress={() => navigation.push("ThreadAgents", props.threadRef)}
+        onPress={() =>
+          props.onOpenAgents !== undefined
+            ? props.onOpenAgents()
+            : navigation.push("ThreadAgents", props.threadRef)
+        }
         layout={{
           height: 44,
           flexDirection: "row",

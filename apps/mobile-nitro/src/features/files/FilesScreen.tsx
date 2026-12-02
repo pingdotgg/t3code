@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import type { ProjectEntry, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -31,7 +31,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 const SEARCH_LIMIT = 200;
 
 type Rows = {
-  entry: { readonly entry: ProjectEntry; readonly showPath: boolean };
+  entry: { readonly entry: ProjectEntry; readonly showPath: boolean; readonly selected: boolean };
   note: { readonly text: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
@@ -45,40 +45,47 @@ function EntryRow(props: Rows["entry"]) {
   const directory = entry.kind === "directory";
   const parent = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
   return (
-    <Pressable
-      onPress={() => open(entry)}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 48,
-        paddingLeft: 20,
-        paddingRight: 16,
-        paddingTop: 6,
-        paddingBottom: 6,
-      }}
-    >
-      <Icon
-        name={directory ? "folder" : fileIconName(entry.path)}
-        size={17}
-        color={theme.iconSubtle}
-      />
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text
-          fontSize={16}
-          color={entry.ignored === true ? theme.secondary : theme.foreground}
-          numberOfLines={1}
-        >
-          {fileBasename(entry.path)}
-        </Text>
-        {props.showPath && parent !== "" ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-            {parent}
+    <View layout={{ paddingHorizontal: props.selected ? 8 : 0 }}>
+      <Pressable
+        onPress={() => open(entry)}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          minHeight: 48,
+          paddingLeft: props.selected ? 12 : 20,
+          paddingRight: props.selected ? 8 : 16,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+        style={{
+          background: props.selected ? theme.splitSelection : theme.screenClear,
+          cornerRadius: props.selected ? 10 : 0,
+          cornerCurve: "continuous",
+        }}
+      >
+        <Icon
+          name={directory ? "folder" : fileIconName(entry.path)}
+          size={17}
+          color={theme.iconSubtle}
+        />
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text
+            fontSize={16}
+            color={entry.ignored === true ? theme.secondary : theme.foreground}
+            numberOfLines={1}
+          >
+            {fileBasename(entry.path)}
           </Text>
-        ) : null}
-      </View>
-      {directory ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
-    </Pressable>
+          {props.showPath && parent !== "" ? (
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+              {parent}
+            </Text>
+          ) : null}
+        </View>
+        {directory ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
+      </Pressable>
+    </View>
   );
 }
 
@@ -114,18 +121,79 @@ const byKindThenName = (left: ProjectEntry, right: ProjectEntry) =>
  * first, with a search across the whole workspace. Reading needs the session's file access.
  */
 export function ThreadFilesScreen() {
-  const theme = useTheme();
-  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadFiles"];
+  return (
+    <ThreadFilesBrowser
+      environmentId={params.environmentId}
+      threadId={params.threadId}
+      directory={params.directory ?? ""}
+      onOpenDirectory={(directory) =>
+        navigation.push("ThreadFiles", {
+          environmentId: params.environmentId,
+          threadId: params.threadId,
+          directory,
+        })
+      }
+      onOpenFile={(path) =>
+        navigation.push("ThreadFile", {
+          environmentId: params.environmentId,
+          threadId: params.threadId,
+          path,
+        })
+      }
+    />
+  );
+}
+
+/**
+ * Thread Files browser rendered inside the native 3rd Inspector column beside a thread or file.
+ * Keeps folder browsing in local state so navigating directories stays inside the inspector.
+ */
+export function ThreadFilesInspectorPane(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly initialDirectory?: string;
+  readonly selectedPath?: string | null;
+  readonly onSelectFile: (path: string) => void;
+}) {
+  const [directory, setDirectory] = useState(props.initialDirectory ?? "");
+  const goUp = () => {
+    const slash = directory.lastIndexOf("/");
+    setDirectory(slash < 0 ? "" : directory.slice(0, slash));
+  };
+  return (
+    <ThreadFilesBrowser
+      environmentId={props.environmentId}
+      threadId={props.threadId}
+      directory={directory}
+      selectedPath={props.selectedPath ?? null}
+      onGoUp={directory === "" ? undefined : goUp}
+      onOpenDirectory={setDirectory}
+      onOpenFile={props.onSelectFile}
+    />
+  );
+}
+
+function ThreadFilesBrowser(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly directory: string;
+  readonly selectedPath?: string | null;
+  readonly onGoUp?: (() => void) | undefined;
+  readonly onOpenDirectory: (directory: string) => void;
+  readonly onOpenFile: (path: string) => void;
+}) {
+  const theme = useTheme();
+  const insets = useSafeArea("left", "right");
   const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: params.environmentId,
-    threadId: params.threadId,
+    environmentId: props.environmentId,
+    threadId: props.threadId,
   }));
   const { cwd, projectName } = useThreadWorkspace(threadRef);
   const m = useMessages();
-  const access = useFilesystemReadAccess(params.environmentId);
-  const directory = params.directory ?? "";
+  const access = useFilesystemReadAccess(props.environmentId);
+  const { directory } = props;
   const [query, setQuery] = useState("");
   const search = query.trim().slice(0, 256);
   const readable = access.canReadFiles ? cwd : null;
@@ -133,14 +201,14 @@ export function ThreadFilesScreen() {
     readable === null || search !== ""
       ? null
       : projectEnvironment.listEntries({
-          environmentId: params.environmentId,
+          environmentId: props.environmentId,
           input: { cwd: readable, directoryPath: directory },
         });
   const searchAtom =
     readable === null || search === ""
       ? null
       : projectEnvironment.searchEntries({
-          environmentId: params.environmentId,
+          environmentId: props.environmentId,
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
   const listResult = useOptionalAtomValue(listAtom);
@@ -150,9 +218,9 @@ export function ThreadFilesScreen() {
 
   const open = (entry: ProjectEntry) => {
     if (entry.kind === "directory") {
-      navigation.push("ThreadFiles", { ...threadRef, directory: entry.path });
+      props.onOpenDirectory(entry.path);
     } else {
-      navigation.push("ThreadFile", { ...threadRef, path: entry.path });
+      props.onOpenFile(entry.path);
     }
   };
 
@@ -206,7 +274,7 @@ export function ThreadFilesScreen() {
     const items: Array<ListItem<Rows>> = entries.map((entry) => ({
       type: "entry",
       key: entry.path,
-      data: { entry, showPath: search !== "" },
+      data: { entry, showPath: search !== "", selected: entry.path === props.selectedPath },
     }));
     if (items.length === 0) {
       items.push(
@@ -228,7 +296,17 @@ export function ThreadFilesScreen() {
       });
     }
     rows.replaceData(items);
-  }, [access.canReadFiles, access.isPending, access.error, cwd, result, search, rows, m]);
+  }, [
+    access.canReadFiles,
+    access.isPending,
+    access.error,
+    cwd,
+    result,
+    search,
+    rows,
+    m,
+    props.selectedPath,
+  ]);
 
   const refresh = () => {
     const atom = searchAtom ?? listAtom;
@@ -246,6 +324,16 @@ export function ThreadFilesScreen() {
                 : fileBasename(directory),
             subtitle: directory === "" ? projectName : `${projectName} · ${directory}`,
           }}
+          {...(props.onGoUp === undefined
+            ? {}
+            : {
+                actions: {
+                  items: [
+                    { id: "up", title: m(msg("Parent folder")), systemImage: "chevron.left" },
+                  ],
+                  onSelect: () => props.onGoUp?.(),
+                },
+              })}
           search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
         />
         <List

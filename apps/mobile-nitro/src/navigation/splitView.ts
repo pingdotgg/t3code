@@ -1,27 +1,72 @@
-import { createContext, useContext } from "react";
-import { type SplitView, SplitViewContext } from "nitro-ui-navigation";
+import { createContext, type ReactNode, useContext, useLayoutEffect } from "react";
+import { type SplitView, SplitViewContext, useRoute } from "nitro-ui-navigation";
 
 import type { SplitRole } from "./splitView.logic.ts";
 
 export {
   clearTabSplitLayout,
+  EMPTY_MOUNTED_INSPECTOR_STATE,
+  getTabSplitController,
   getTabSplitLayout,
+  reconcileMountedInspectorPanes,
+  registerTabSplitController,
   reportTabSplitLayout,
   selectSplitDetail,
+  shouldAutoRevealInspector,
   shouldHideComposeTabBar,
   subscribeTabSplitLayout,
+  unregisterTabSplitController,
+  type MountedInspectorState,
   type SplitRole,
+  type TabSplitController,
   type TabSplitLayoutState,
 } from "./splitView.logic.ts";
 
+export interface InspectorPaneSpec {
+  readonly key: string;
+  readonly title: string;
+  /** Whether the inspector column's native navigation bar shows for this pane. Defaults to `true`. */
+  readonly headerShown?: boolean;
+  readonly render: () => ReactNode;
+}
+
+export interface SplitInspectorConfig {
+  /** Active pane key (must match one of `panes`). */
+  readonly active: string;
+  readonly panes: ReadonlyArray<InspectorPaneSpec>;
+  /**
+   * Auto-opens the inspector the first time this key registers on an expanded split for this route
+   * (e.g. Review changes or PR diff opening its changed-files pane once per route).
+   */
+  readonly revealKey?: string;
+  /**
+   * Optional revision token bumped when the active pane's rendered closure props change while the
+   * inspector is visible, so unrelated detail re-renders (e.g. streaming tokens) never re-render
+   * the enclosing split navigator.
+   */
+  readonly revision?: string | number;
+}
+
+export interface SplitInspectorRegistry {
+  readonly sync: (routeKey: string, config: SplitInspectorConfig | null) => void;
+  readonly unregister: (routeKey: string) => void;
+}
+
+export interface InspectorPaneHandle {
+  readonly active: boolean;
+  readonly close: () => void;
+}
+
 export const SplitRoleContext = createContext<SplitRole | null>(null);
+export const SplitInspectorRegistryContext = createContext<SplitInspectorRegistry | null>(null);
+export const InspectorPaneContext = createContext<InspectorPaneHandle | null>(null);
 
 /** Reads the enclosing split navigator's layout without throwing outside a split navigator. */
 export function useOptionalSplitView(): SplitView | null {
   return useContext(SplitViewContext) ?? null;
 }
 
-/** Reads whether this screen is rendered in the sidebar, detail column, or presented sheet. */
+/** Reads whether this screen is rendered in the sidebar, detail column, inspector, or sheet. */
 export function useSplitRole(): SplitRole | null {
   return useContext(SplitRoleContext);
 }
@@ -30,4 +75,45 @@ export function useSplitRole(): SplitRole | null {
 export function useIsSplitExpanded(): boolean {
   const split = useOptionalSplitView();
   return split !== null && !split.isCollapsed;
+}
+
+/**
+ * Whether this screen can open content in the split navigator's native 3rd Inspector column.
+ * True on expanded tablets/iPads/foldables (and stays true while an already-opened inspector
+ * transitions across a resize/fold); always false on compact phones and inside sheets/inspectors.
+ */
+export function useCanUseSplitInspector(): boolean {
+  const split = useOptionalSplitView();
+  const role = useSplitRole();
+  if (split === null || role === "sheet" || role === "inspector" || role === "sidebar") {
+    return false;
+  }
+  return !split.isCollapsed || split.isInspectorVisible;
+}
+
+/** Reads the active inspector pane handle when rendered inside the native Inspector column. */
+export function useInspectorPane(): InspectorPaneHandle | null {
+  return useContext(InspectorPaneContext);
+}
+
+/**
+ * Registers inspector panes for the enclosing detail route with the native split navigator.
+ * Render only when `useCanUseSplitInspector()` is true so compact phones incur zero overhead.
+ */
+export function SplitInspector(props: { readonly config: SplitInspectorConfig | null }) {
+  const registry = useContext(SplitInspectorRegistryContext);
+  const route = useRoute();
+
+  useLayoutEffect(() => {
+    registry?.sync(route.key, props.config);
+  });
+
+  useLayoutEffect(
+    () => () => {
+      registry?.unregister(route.key);
+    },
+    [registry, route.key],
+  );
+
+  return null;
 }

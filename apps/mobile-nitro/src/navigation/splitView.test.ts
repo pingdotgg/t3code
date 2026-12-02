@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
   clearTabSplitLayout,
+  EMPTY_MOUNTED_INSPECTOR_STATE,
+  getTabSplitController,
   getTabSplitLayout,
+  reconcileMountedInspectorPanes,
+  registerTabSplitController,
   reportTabSplitLayout,
   selectSplitDetail,
+  shouldAutoRevealInspector,
   shouldHideComposeTabBar,
   subscribeTabSplitLayout,
+  type TabSplitController,
+  unregisterTabSplitController,
 } from "./splitView.logic.ts";
 
 describe("shouldHideComposeTabBar", () => {
@@ -121,5 +128,142 @@ describe("selectSplitDetail", () => {
     push.mockClear();
     selectSplitDetail<Routes, "Settings">(nav, null, "Settings", undefined);
     expect(push).toHaveBeenCalledWith("Settings", undefined);
+  });
+});
+
+describe("reconcileMountedInspectorPanes", () => {
+  it("mounts zero panes and preserves state identity while never opened (compact phone / initial mount)", () => {
+    const state = reconcileMountedInspectorPanes(EMPTY_MOUNTED_INSPECTOR_STATE, {
+      routeKey: "Thread-1",
+      activeKey: "files",
+      visible: false,
+      availableKeys: ["files", "git", "review"],
+    });
+    expect(state).toBe(EMPTY_MOUNTED_INSPECTOR_STATE);
+
+    const noInspectorRoute = reconcileMountedInspectorPanes(EMPTY_MOUNTED_INSPECTOR_STATE, {
+      routeKey: "Settings-1",
+      activeKey: null,
+      visible: false,
+      availableKeys: [],
+    });
+    expect(noInspectorRoute).toBe(EMPTY_MOUNTED_INSPECTOR_STATE);
+  });
+
+  it("retains mounted panes across pane switches and close/reopen toggles for state & scroll preservation", () => {
+    const openedFiles = reconcileMountedInspectorPanes(EMPTY_MOUNTED_INSPECTOR_STATE, {
+      routeKey: "Thread-1",
+      activeKey: "files",
+      visible: true,
+      availableKeys: ["files", "git", "review"],
+    });
+    expect(openedFiles).toEqual({ routeKey: "Thread-1", mountedKeys: ["files"] });
+
+    const switchedToGit = reconcileMountedInspectorPanes(openedFiles, {
+      routeKey: "Thread-1",
+      activeKey: "git",
+      visible: true,
+      availableKeys: ["files", "git", "review"],
+    });
+    expect(switchedToGit).toEqual({ routeKey: "Thread-1", mountedKeys: ["files", "git"] });
+
+    // Closing the inspector preserves mounted panes on the same route so reopening keeps scroll state.
+    const closed = reconcileMountedInspectorPanes(switchedToGit, {
+      routeKey: "Thread-1",
+      activeKey: "git",
+      visible: false,
+      availableKeys: ["files", "git", "review"],
+    });
+    expect(closed).toBe(switchedToGit);
+
+    // Pruning a pane that is no longer available removes only that pane.
+    const pruned = reconcileMountedInspectorPanes(closed, {
+      routeKey: "Thread-1",
+      activeKey: "files",
+      visible: true,
+      availableKeys: ["files", "review"],
+    });
+    expect(pruned).toEqual({ routeKey: "Thread-1", mountedKeys: ["files"] });
+
+    // Switching to another detail route resets mounted panes cleanly.
+    const switchedRoute = reconcileMountedInspectorPanes(pruned, {
+      routeKey: "Thread-2",
+      activeKey: "files",
+      visible: false,
+      availableKeys: ["files", "git"],
+    });
+    expect(switchedRoute).toEqual({ routeKey: "Thread-2", mountedKeys: [] });
+  });
+});
+
+describe("shouldAutoRevealInspector", () => {
+  it("auto-reveals once per (routeKey, revealKey) only when expanded", () => {
+    const revealed = new Map<string, string>();
+    expect(
+      shouldAutoRevealInspector({
+        isCollapsed: true,
+        routeKey: "Review-1",
+        revealKey: "env:thread-1",
+        revealedByRoute: revealed,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoRevealInspector({
+        isCollapsed: false,
+        routeKey: "Review-1",
+        revealKey: "env:thread-1",
+        revealedByRoute: revealed,
+      }),
+    ).toBe(true);
+
+    revealed.set("Review-1", "env:thread-1");
+    expect(
+      shouldAutoRevealInspector({
+        isCollapsed: false,
+        routeKey: "Review-1",
+        revealKey: "env:thread-1",
+        revealedByRoute: revealed,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldAutoRevealInspector({
+        isCollapsed: false,
+        routeKey: "Review-1",
+        revealKey: "env:thread-2",
+        revealedByRoute: revealed,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("tab split controller registry", () => {
+  it("registers, looks up, and unregisters controllers safely", () => {
+    const controller: TabSplitController = {
+      isCollapsed: () => false,
+      displayMode: () => "sidebarBesideDetail",
+      showSidebar: vi.fn(),
+      hideSidebar: vi.fn(),
+      hasInspector: () => true,
+      isInspectorVisible: () => false,
+      showInspector: vi.fn(),
+      hideInspector: vi.fn(),
+      toggleInspector: vi.fn(),
+    };
+    const other: TabSplitController = { ...controller, toggleInspector: vi.fn() };
+    try {
+      registerTabSplitController("Chats", controller);
+      expect(getTabSplitController("Chats")).toBe(controller);
+
+      // Unregistering a non-matching controller does not clobber the active one.
+      unregisterTabSplitController("Chats", other);
+      expect(getTabSplitController("Chats")).toBe(controller);
+
+      unregisterTabSplitController("Chats", controller);
+      expect(getTabSplitController("Chats")).toBeNull();
+    } finally {
+      clearTabSplitLayout("Chats");
+    }
   });
 });

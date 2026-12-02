@@ -4,9 +4,12 @@ import {
   type NavigationFilter,
   type NavigationMenuItem,
 } from "app-t3uikit";
+import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { useMessages } from "../i18n/messages.ts";
+import { useInspectorPane } from "../navigation/splitView.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -153,13 +156,12 @@ export function NavigationBar(props: {
    * thread minimizes; on lists the shrinking safe area fought the bar and stuttered every frame.
    */
   readonly minimization?: "automatic" | "scrollUp" | "never";
+  /** Omit the automatic Close button when rendered inside the native Inspector column. */
+  readonly hideInspectorClose?: boolean;
 }) {
   const { search, filters, actions, title, menu } = props;
-  const onAction = (id: string) => {
-    const item = menu?.items.find((entry) => entry.id === id);
-    if (item !== undefined) item.onPress();
-    else actions?.onSelect(id);
-  };
+  const inspectorPane = useInspectorPane();
+  const m = useMessages();
   const theme = useTheme();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Drops a pending search when the screen leaves.
@@ -169,6 +171,29 @@ export function NavigationBar(props: {
     },
     [],
   );
+  // Inactive backgrounded inspector panes must not compete for the inspector navigation bar.
+  if (inspectorPane !== null && !inspectorPane.active) {
+    return null;
+  }
+  const hasInspectorClose =
+    inspectorPane !== null &&
+    !props.hideInspectorClose &&
+    actions?.items.some((item) => item.id === "inspector-close") !== true;
+  const effectiveActions: NavigationAction[] = [
+    ...(actions === undefined ? [] : actions.items),
+    ...(hasInspectorClose
+      ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
+      : []),
+  ];
+  const onAction = (id: string) => {
+    if (id === "inspector-close" && inspectorPane !== null) {
+      inspectorPane.close();
+      return;
+    }
+    const item = menu?.items.find((entry) => entry.id === id);
+    if (item !== undefined) item.onPress();
+    else actions?.onSelect(id);
+  };
   const onSearch =
     search === undefined
       ? undefined
@@ -182,7 +207,7 @@ export function NavigationBar(props: {
       layout={{ position: "absolute", width: 0, height: 0 }}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
-      actions={actions === undefined ? [] : [...actions.items]}
+      actions={effectiveActions}
       menuItems={
         menu === undefined
           ? []
@@ -215,7 +240,7 @@ export function NavigationBar(props: {
         view.setOnSearchTextChanged(onSearch);
         view.setOnFilterSelected(filters?.onSelect);
         view.setOnActionSelected(
-          actions === undefined && menu === undefined ? undefined : onAction,
+          effectiveActions.length === 0 && menu === undefined ? undefined : onAction,
         );
         view.setOnTitleMenuSelected(title?.menu?.onSelect);
         view.setOnStatusTitlePressed(title?.status?.onPress);

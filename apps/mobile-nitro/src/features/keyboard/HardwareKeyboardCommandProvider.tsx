@@ -7,10 +7,15 @@ import { useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canGoBackInActiveStack,
+  canToggleActiveInspector,
+  canToggleActiveSidebar,
   goBackInActiveStack,
   openNewChatWithDraft,
   openTabDetail,
+  toggleActiveInspector,
+  toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
+import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
@@ -49,6 +54,11 @@ export function HardwareKeyboardCommandProvider() {
     getHardwareKeyboardCommandRegistrationVersion,
     getHardwareKeyboardCommandRegistrationVersion,
   );
+  const splitControlsKey = useSyncExternalStore(
+    subscribeTabSplitLayout,
+    () => `${canToggleActiveSidebar() ? 1 : 0}:${canToggleActiveInspector() ? 1 : 0}`,
+    () => "0:0",
+  );
 
   const copyTarget = useMemo(
     () =>
@@ -78,6 +88,8 @@ export function HardwareKeyboardCommandProvider() {
       }
     }
     if (canGoBackInActiveStack()) commands.add("back");
+    if (canToggleActiveSidebar()) commands.add("toggleSidebar");
+    if (canToggleActiveInspector()) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
       commands.add("files");
       commands.add("terminal");
@@ -85,8 +97,8 @@ export function HardwareKeyboardCommandProvider() {
       if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
     }
     return [...commands];
-    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion invalidates the external hardware keyboard command registry snapshot.
-  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion]);
+    // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
+  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -118,6 +130,16 @@ export function HardwareKeyboardCommandProvider() {
 
       if (command === "back") {
         goBackInActiveStack();
+        return;
+      }
+
+      if (command === "toggleSidebar") {
+        toggleActiveSidebar();
+        return;
+      }
+
+      if (command === "toggleInspector") {
+        toggleActiveInspector();
         return;
       }
 

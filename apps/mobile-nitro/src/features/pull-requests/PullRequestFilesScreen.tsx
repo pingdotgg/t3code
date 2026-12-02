@@ -153,12 +153,15 @@ function Summary(props: { readonly text: string }) {
 }
 
 /** apps/mobile's PullRequestFiles: the changed files by directory, each opening the diff there. */
-export function PullRequestFilesScreen() {
+export function PullRequestFilesScreen(props?: {
+  readonly inspector?: DetailRoutes["PullRequest"];
+}) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["PullRequestFiles"];
+  const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
+  const params = props?.inspector ?? routeParams;
   const detail = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
@@ -266,6 +269,7 @@ export function PullRequestFilesScreen() {
     <ActionsContext.Provider value={actions}>
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
+          {...(props?.inspector === undefined ? {} : { title: { text: m(msg("Files changed")) } })}
           filters={{
             items: [
               {

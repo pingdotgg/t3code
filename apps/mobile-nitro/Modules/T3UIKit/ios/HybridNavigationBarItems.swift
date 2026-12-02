@@ -185,6 +185,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     if let searchController, item.searchController === searchController {
       item.searchController = nil
     }
+    if #available(iOS 26.0, *), leadingSubtitle != nil {
+      item.subtitle = nil
+    }
     actionButtons = []
     appliedActionKey = nil
     appliedHasMenu = false

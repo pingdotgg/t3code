@@ -13,6 +13,8 @@ export function useTerminalExitNavigation(target: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly readFallbackTerminalId: () => string | null;
+  readonly onSwitchTerminal?: ((terminalId: string) => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const pendingRef = useRef(false);
@@ -20,11 +22,19 @@ export function useTerminalExitNavigation(target: {
   const navigateAway = useEffectEvent(() => {
     const fallbackTerminalId = target.readFallbackTerminalId();
     if (fallbackTerminalId !== null) {
+      if (target.onSwitchTerminal !== undefined) {
+        target.onSwitchTerminal(fallbackTerminalId);
+        return;
+      }
       navigation.replace("ThreadTerminal", {
         environmentId: target.environmentId,
         threadId: target.threadId,
         terminalId: fallbackTerminalId,
       });
+      return;
+    }
+    if (target.onClose !== undefined) {
+      target.onClose();
       return;
     }
     if (navigation.canGoBack()) navigation.goBack();

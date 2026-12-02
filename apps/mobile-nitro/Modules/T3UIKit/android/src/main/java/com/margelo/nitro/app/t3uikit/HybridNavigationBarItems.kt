@@ -363,19 +363,32 @@ private constructor(
     }
 
     actions.forEachIndexed { index, action ->
-      val item = menu.add(Menu.NONE, ID_ACTION_BASE + index, 10 + index, action.title)
+      val order = if (action.id == "__inspector_close__") 60 else 10 + index
+      val item = menu.add(Menu.NONE, ID_ACTION_BASE + index, order, action.title)
       val iconName = when (action.systemImage) {
         "plus" -> "ic_t3_plus"
         "checkmark" -> "ic_t3_check"
         "arrow.clockwise" -> "ic_t3_refresh"
         "folder" -> "ic_t3_folder"
         "globe" -> "ic_t3_globe"
+        "xmark" -> "ic_t3_close"
+        "sidebar.right" -> "ic_t3_sidebar_right"
+        "list.bullet" -> "ic_t3_list"
+        "arrow.up.left.and.arrow.down.right" -> "ic_t3_expand"
+        "iphone" -> "ic_t3_iphone"
+        "terminal" -> "ic_t3_terminal"
+        "info.circle" -> "ic_t3_info"
+        "chevron.left" -> "ic_t3_chevron_left"
+        "doc.text" -> "ic_t3_doc_text"
         else -> null
       }
-      if (iconName != null) {
-        tintedIcon(toolbar.context, iconName, iconTint)?.let { item.icon = it }
+      val icon = iconName?.let { tintedIcon(toolbar.context, it, iconTint) }
+      if (icon != null) {
+        item.icon = icon
+        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+      } else {
+        item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
       }
-      item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_WITH_TEXT)
     }
 
     if (filters.isNotEmpty()) {

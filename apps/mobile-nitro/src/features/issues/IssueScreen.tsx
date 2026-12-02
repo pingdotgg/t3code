@@ -18,6 +18,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -34,6 +40,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
@@ -694,6 +701,39 @@ const NO_DATA: Record<string, never> = {};
 
 // Another issue pushed from this one is its own screen, so the draft and older comments are keyed
 // by the route.
+function IssueDetailsInspectorPane(props: {
+  readonly detail: IssueDetail;
+  readonly access: IssueAccess | null;
+  readonly busy: boolean;
+  readonly nowMs: number;
+  readonly params: IssueParams;
+  readonly moveTo: (state: string) => void;
+  readonly loadOlder: () => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { detail } = props;
+  return (
+    <IssueContext.Provider
+      value={{ params: props.params, moveTo: props.moveTo, loadOlder: props.loadOlder }}
+    >
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{
+            text: m(msg("Issue details")),
+            subtitle: detail.displayKey,
+          }}
+        />
+        <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+          <Identity detail={detail} access={props.access} busy={props.busy} nowMs={props.nowMs} />
+          {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
+          <LinkedThreads detail={detail} />
+        </ScrollPage>
+      </View>
+    </IssueContext.Provider>
+  );
+}
+
 export function IssueScreen() {
   const route = useRoute().params as DetailRoutes["Issue"];
   const params = useMemo(() => issueIdentity(route), [route]);
@@ -917,6 +957,38 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       : []),
   ];
 
+  const canUseInspector = useCanUseSplitInspector();
+  const split = useOptionalSplitView();
+  const inspectorConfig: SplitInspectorConfig | null =
+    !canUseInspector || detail === null
+      ? null
+      : {
+          active: "details",
+          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}`,
+          panes: [
+            {
+              key: "details",
+              title: m(msg("Issue details")),
+              render: () => (
+                <IssueDetailsInspectorPane
+                  detail={detail}
+                  access={access}
+                  busy={busy === "state"}
+                  nowMs={Date.now()}
+                  params={params}
+                  moveTo={moveTo}
+                  loadOlder={loadOlder}
+                />
+              ),
+            },
+          ],
+        };
+  const toggleDetailsInspector = () => {
+    if (split === null) return;
+    if (split.isInspectorVisible) split.hideInspector();
+    else split.showInspector();
+  };
+
   const showComposer = detail?.capabilities.comment === true;
   const list = (
     <List
@@ -936,12 +1008,27 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   );
   return (
     <IssueContext.Provider value={{ params, moveTo, loadOlder }}>
+      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           title={{
             text: detail?.displayKey ?? params.issueKey,
             subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
           }}
+          {...(canUseInspector && detail !== null
+            ? {
+                actions: {
+                  items: [
+                    {
+                      id: "details",
+                      title: m(msg("Issue details")),
+                      systemImage: "info.circle",
+                    },
+                  ],
+                  onSelect: toggleDetailsInspector,
+                },
+              }
+            : {})}
           menu={{ title: m(msg("Issue actions")), items: menuItems }}
         />
         {showComposer ? (

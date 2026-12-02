@@ -33,7 +33,12 @@ import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
-import { getTabSplitLayout, shouldHideComposeTabBar, useIsSplitExpanded } from "./splitView.ts";
+import {
+  getTabSplitController,
+  getTabSplitLayout,
+  shouldHideComposeTabBar,
+  useIsSplitExpanded,
+} from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
@@ -174,6 +179,56 @@ export function goBackInActiveStack(): void {
   const active = activeTabEntry();
   if (active === undefined) return;
   container.dispatch({ type: "POP", payload: { count: 1 }, target: active.stack.key });
+}
+
+/** Whether the active tab is in expanded split view and can toggle its sidebar. */
+export function canToggleActiveSidebar(): boolean {
+  const active = activeTabEntry();
+  if (active === undefined) return false;
+  const controller = getTabSplitController(active.name);
+  return controller !== null && !controller.isCollapsed();
+}
+
+/** Toggles the active split navigator's sidebar column. */
+export function toggleActiveSidebar(): boolean {
+  const active = activeTabEntry();
+  if (active === undefined) return false;
+  const controller = getTabSplitController(active.name);
+  if (controller === null || controller.isCollapsed()) return false;
+  if (controller.displayMode() === "detailOnly") {
+    controller.showSidebar();
+  } else {
+    controller.hideSidebar();
+  }
+  return true;
+}
+
+/** Whether the active tab's focused detail screen has an inspector pane to toggle. */
+export function canToggleActiveInspector(): boolean {
+  const active = activeTabEntry();
+  if (active === undefined) return false;
+  const controller = getTabSplitController(active.name);
+  return (
+    controller !== null &&
+    (!controller.isCollapsed() || controller.isInspectorVisible()) &&
+    controller.hasInspector()
+  );
+}
+
+/** Toggles the active split navigator's 3rd Inspector column. */
+export function toggleActiveInspector(): boolean {
+  const active = activeTabEntry();
+  if (active === undefined) return false;
+  const controller = getTabSplitController(active.name);
+  if (
+    controller === null ||
+    (controller.isCollapsed() && !controller.isInspectorVisible()) ||
+    !controller.hasInspector()
+  ) {
+    return false;
+  }
+  controller.toggleInspector();
+  return true;
 }
 
 /** Navigates to NewChat using the already-prepared `newChatDraftAtom`. */

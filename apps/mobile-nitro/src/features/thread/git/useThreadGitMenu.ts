@@ -123,6 +123,8 @@ export function useThreadGitMenu(input: {
   readonly threadRef: ScopedThreadRef;
   readonly projection: ThreadStructure | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
+  readonly onOpenReview?: () => void;
+  readonly onOpenGitOverview?: () => void;
 }): {
   readonly title: string;
   readonly items: ReadonlyArray<MenuItem>;
@@ -254,7 +256,8 @@ export function useThreadGitMenu(input: {
       icon: "text.bubble",
       disabled: !(isRepo || repositoriesOnly),
       subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
-      onPress: () => navigation.push("ThreadReview", threadRef),
+      onPress: () =>
+        input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
     },
     ...(mergeBackTarget !== null && mergeBackRun !== null
       ? [
@@ -276,7 +279,10 @@ export function useThreadGitMenu(input: {
         : tracksRepositories
           ? m(msg("Commit, branches, repositories"))
           : m(msg("Commit, files, branches")),
-      onPress: () => navigation.push("GitOverview", threadRef),
+      onPress: () =>
+        input.onOpenGitOverview
+          ? input.onOpenGitOverview()
+          : navigation.push("GitOverview", threadRef),
     },
   ];
   return { title: m(msg("Git controls")), items, busy: git.operationLabel };

@@ -11,11 +11,17 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { useMemo, useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -34,6 +40,7 @@ import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -86,6 +93,7 @@ function workspaceAssetResource(
  * pinch-zoomable images, PDF, Video, Audio, EPUB, and ZIP archives.
  */
 export function ThreadFileScreen() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
   const params = useRoute().params as DetailRoutes["ThreadFile"];
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: params.environmentId,
@@ -95,6 +103,8 @@ export function ThreadFileScreen() {
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
+  const canUseInspector = useCanUseSplitInspector();
+  const split = useOptionalSplitView();
   const title = fileBasename(params.path);
   const parent = params.path.includes("/")
     ? params.path.slice(0, params.path.lastIndexOf("/"))
@@ -102,6 +112,41 @@ export function ThreadFileScreen() {
   const subtitle = isAbsolutePath(params.path)
     ? parent
     : [projectName, parent].filter(Boolean).join(" · ");
+
+  const inspectorConfig = useMemo<SplitInspectorConfig | null>(
+    () =>
+      !canUseInspector || cwd === null
+        ? null
+        : {
+            active: "files",
+            revision: params.path,
+            panes: [
+              {
+                key: "files",
+                title: m(msg({ context: "screen title, workspace files" })`Files`),
+                render: () => (
+                  <ThreadFilesInspectorPane
+                    environmentId={threadRef.environmentId}
+                    threadId={threadRef.threadId}
+                    initialDirectory={isAbsolutePath(params.path) ? "" : parent}
+                    selectedPath={params.path}
+                    onSelectFile={(nextPath) =>
+                      navigation.setParams({ path: nextPath, line: undefined })
+                    }
+                  />
+                ),
+              },
+            ],
+          },
+    [canUseInspector, cwd, m, navigation, params.path, parent, threadRef],
+  );
+  const onToggleFilesInspector =
+    inspectorConfig === null || split === null
+      ? undefined
+      : () => {
+          if (split.isInspectorVisible) split.hideInspector();
+          else split.showInspector();
+        };
 
   const blocked = !access.canReadFiles
     ? access.isPending
@@ -129,15 +174,28 @@ export function ThreadFileScreen() {
     );
   }
   const view = fileView(params.path);
-  const fileProps = { threadRef, cwd, path: params.path, title, subtitle };
-  return isAssetView(view) ? (
-    <AssetFile {...fileProps} view={view} />
-  ) : (
-    <TextFile
-      {...fileProps}
-      kind={view}
-      {...(params.line === undefined ? {} : { line: params.line })}
-    />
+  const fileProps = {
+    threadRef,
+    cwd,
+    path: params.path,
+    title,
+    subtitle,
+    onToggleFilesInspector,
+  };
+  return (
+    <>
+      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      {isAssetView(view) ? (
+        <AssetFile key={params.path} {...fileProps} view={view} />
+      ) : (
+        <TextFile
+          key={params.path}
+          {...fileProps}
+          kind={view}
+          {...(params.line === undefined ? {} : { line: params.line })}
+        />
+      )}
+    </>
   );
 }
 
@@ -147,6 +205,7 @@ interface FileProps {
   readonly path: string;
   readonly title: string;
   readonly subtitle: string;
+  readonly onToggleFilesInspector: (() => void) | undefined;
 }
 
 /** A binary, media, archive, or document file shown through its signed URL. */
@@ -161,6 +220,14 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
+        {...(props.onToggleFilesInspector === undefined
+          ? {}
+          : {
+              actions: {
+                items: [{ id: "files", title: m(msg("Files")), systemImage: "sidebar.right" }],
+                onSelect: props.onToggleFilesInspector,
+              },
+            })}
         menu={{
           title: m(msg("File actions")),
           items: [
@@ -345,6 +412,14 @@ function TextFile(
     >
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
+        {...(props.onToggleFilesInspector === undefined
+          ? {}
+          : {
+              actions: {
+                items: [{ id: "files", title: m(msg("Files")), systemImage: "sidebar.right" }],
+                onSelect: props.onToggleFilesInspector,
+              },
+            })}
         menu={{ title: m(msg("File actions")), items: menu }}
       />
       {body}

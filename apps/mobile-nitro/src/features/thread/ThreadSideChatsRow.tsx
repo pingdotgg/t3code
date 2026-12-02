@@ -13,6 +13,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmDeleteThread } from "../home/threadListActions.ts";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 
 /**
  * apps/mobile's ThreadSideChatsRow: the parent thread's side chats. Each opens as a normal thread
@@ -25,6 +26,7 @@ export function ThreadSideChatsRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const ref = useMemo(
     () => ({ environmentId: props.environmentId, threadId: props.threadId }),
     [props.environmentId, props.threadId],
@@ -83,14 +85,23 @@ export function ThreadSideChatsRow(props: {
                 }}
               >
                 <Pressable
-                  onPress={() =>
+                  onPress={() => {
+                    if (openInspectorPreview !== null) {
+                      openInspectorPreview({
+                        type: "thread",
+                        environmentId: props.environmentId,
+                        threadId: sideChat.id,
+                        title: sideChat.title,
+                      });
+                      return;
+                    }
                     navigation.push("Thread", {
                       environmentId: props.environmentId,
                       threadId: sideChat.id,
                       title: sideChat.title,
                       subtitle: "",
-                    })
-                  }
+                    });
+                  }}
                   layout={{
                     maxWidth: 192,
                     height: 26,

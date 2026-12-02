@@ -136,30 +136,35 @@ index 966099e..a758844 100644
  import android.view.View
  import android.view.ViewGroup
  import android.view.animation.AnimationUtils
-@@ -43,6 +44,7 @@ class HybridNavigationSplit
+@@ -43,6 +44,8 @@ class HybridNavigationSplit
  private constructor(
    private val container: LinearLayout,
    private val sidebar: SplitColumn,
 +  private val divider: View,
    private val detail: SplitColumn,
++  private val inspectorDivider: View,
    private val inspector: SplitColumn,
    override val nativeState: ViewState,
-@@ -294,6 +296,10 @@ private constructor(
+@@ -294,6 +297,13 @@ private constructor(
      // In one column, going between the sidebar and its details fades like a push.
      val fades = collapsed && !changed && container.isAttachedToWindow
      show(sidebar.view, showsSidebar, fades)
 +    val dark =
 +      (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-+    divider.setBackgroundColor(if (dark) 0xFF27272A.toInt() else 0xFFE4E4E7.toInt())
++    val dividerColor = if (dark) 0xFF27272A.toInt() else 0xFFE4E4E7.toInt()
++    divider.setBackgroundColor(dividerColor)
++    inspectorDivider.setBackgroundColor(dividerColor)
 +    show(divider, !collapsed && showsSidebar, false)
      show(detail.view, !collapsed || hasDetails, fades)
++    show(inspectorDivider, !collapsed && showsInspector, false)
      show(inspector.view, showsInspector, false)
      // Beside the screens opened from it, the sidebar leaves Back to them, like a screen under them.
-@@ -419,14 +425,16 @@ private constructor(
+@@ -419,14 +429,18 @@ private constructor(
        root.orientation = LinearLayout.HORIZONTAL
        root.isBaselineAligned = false
        val sidebar = SplitColumn(HybridNavigationStack.constructor())
 +      val divider = View(context)
++      val inspectorDivider = View(context)
 +      val dividerWidth = context.resources.displayMetrics.density.roundToInt().coerceAtLeast(1)
        val detail = SplitColumn(HybridNavigationStack.constructor())
        val inspector = SplitColumn(HybridNavigationStack.constructor())
@@ -170,10 +175,11 @@ index 966099e..a758844 100644
 +      root.addView(sidebar.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 +      root.addView(divider, LinearLayout.LayoutParams(dividerWidth, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
 +      root.addView(detail.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
++      root.addView(inspectorDivider, LinearLayout.LayoutParams(dividerWidth, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
 +      root.addView(inspector.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
        val state = ViewState(root)
 -      return HybridNavigationSplit(root, sidebar, detail, inspector, state)
-+      return HybridNavigationSplit(root, sidebar, divider, detail, inspector, state)
++      return HybridNavigationSplit(root, sidebar, divider, detail, inspectorDivider, inspector, state)
      }
    }
  }

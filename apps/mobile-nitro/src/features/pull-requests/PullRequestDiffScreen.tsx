@@ -10,6 +10,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
@@ -19,6 +25,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { ChangedFilesInspectorPane } from "../review/ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.tsx";
 import {
@@ -151,7 +158,21 @@ export function PullRequestDiffScreen() {
     const index = data.files.findIndex((file) => file.id === fileId);
     if (index >= data.files.length - 3) diff.loadMore();
   };
+  const canUseInspector = useCanUseSplitInspector();
+  const split = useOptionalSplitView();
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const viewedSet = useMemo(() => new Set(viewedIds), [viewedIds]);
+  const scrollToChangedFile = (fileId: string) => {
+    setSelectedFileId(fileId);
+    setFolds((current) => new Map(current).set(fileId, false));
+    handle.current?.scrollToFile(fileId);
+  };
   const jumpToFile = () => {
+    if (canUseInspector && split !== null && data.files.length > 0) {
+      if (split.isInspectorVisible) split.hideInspector();
+      else split.showInspector();
+      return;
+    }
     void chooseOption(
       mNow(msg("Jump to file")),
       data.files.map((file) => ({
@@ -161,10 +182,31 @@ export function PullRequestDiffScreen() {
     ).then((index) => {
       const file = data.files[index];
       if (file === undefined) return;
-      setFolds((current) => new Map(current).set(file.id, false));
-      handle.current?.scrollToFile(file.id);
+      scrollToChangedFile(file.id);
     });
   };
+  const inspectorConfig: SplitInspectorConfig | null =
+    !canUseInspector || data.files.length === 0
+      ? null
+      : {
+          active: "changes",
+          revealKey: scopeKey,
+          revision: `${scopeKey}:${hideTests}:${data.files.length}:${viewedIds.length}:${selectedFileId ?? target?.id ?? ""}`,
+          panes: [
+            {
+              key: "changes",
+              title: m(msg("Changed files")),
+              render: () => (
+                <ChangedFilesInspectorPane
+                  files={data.files}
+                  viewedIds={viewedSet}
+                  selectedFileId={selectedFileId ?? target?.id ?? null}
+                  onSelectFile={scrollToChangedFile}
+                />
+              ),
+            },
+          ],
+        };
 
   const empty =
     data.rows.length === 0
@@ -180,6 +222,7 @@ export function PullRequestDiffScreen() {
       : null;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
+      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
         {...(staleDiff || replacingDraftId
           ? {

@@ -1059,6 +1059,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           else -> null
         }
       }
+      if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_I -> "toggleInspector"
+          else -> null
+        }
+      }
       val primaryMod = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
       if (!primaryMod) return null
       if (event.isShiftPressed) {

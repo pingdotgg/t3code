@@ -51,6 +51,12 @@ import {
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -114,6 +120,7 @@ import {
   TimelineDiscussionRow,
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
+import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
@@ -1171,10 +1178,35 @@ export function PullRequestScreen() {
     [insets.left, insets.right, onRefresh, refreshing, rows],
   );
 
+  const canUseInspector = useCanUseSplitInspector();
+  const split = useOptionalSplitView();
+  const inspectorConfig = useMemo<SplitInspectorConfig | null>(
+    () =>
+      !canUseInspector
+        ? null
+        : {
+            active: "files",
+            panes: [
+              {
+                key: "files",
+                title: m(msg("Files changed")),
+                render: () => <PullRequestFilesScreen inspector={params} />,
+              },
+            ],
+          },
+    [canUseInspector, m, params],
+  );
+  const toggleFilesInspector = () => {
+    if (split === null) return;
+    if (split.isInspectorVisible) split.hideInspector();
+    else split.showInspector();
+  };
+
   return (
     <OverviewContext.Provider value={overview}>
       <ActionsContext.Provider value={actions}>
         <OpenFileContext.Provider value={openFile}>
+          {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
           <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
             <NavigationBar
               title={{
@@ -1183,6 +1215,20 @@ export function PullRequestScreen() {
                   ? params.repository
                   : m(msg`${{ repository: params.repository }} · Offline`),
               }}
+              {...(canUseInspector
+                ? {
+                    actions: {
+                      items: [
+                        {
+                          id: "files",
+                          title: m(msg("Files changed")),
+                          systemImage: "sidebar.right",
+                        },
+                      ],
+                      onSelect: toggleFilesInspector,
+                    },
+                  }
+                : {})}
               menu={{
                 title: m(
                   msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,

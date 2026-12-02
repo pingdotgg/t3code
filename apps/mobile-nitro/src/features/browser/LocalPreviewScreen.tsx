@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -17,16 +18,26 @@ import {
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
-import { BrowserChrome } from "./BrowserChrome.tsx";
+import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
+
+export interface LocalPreviewInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly url: string;
+  readonly onClose: () => void;
+  readonly onMaximize: (url: string) => void;
+}
 
 /**
  * apps/mobile's LocalPreviewRouteScreen: another environment's localhost page rendered by this
  * device's own webview, through the environment's preview tunnel.
  */
-export function LocalPreviewScreen() {
+export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewInspectorProps }) {
   const navigation = useNavigation();
-  const { environmentId, url } = useRoute().params as DetailRoutes["ThreadLocalPreview"];
+  const routeParams = useRoute().params as DetailRoutes["ThreadLocalPreview"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const url = inspector?.url ?? routeParams.url;
   const m = useMessages();
   const theme = useTheme();
   const initialUrl = forDevice(url);
@@ -104,17 +115,31 @@ export function LocalPreviewScreen() {
           }
         : null;
 
+  const { ink, scheme } = browserInk(pageColor || theme.sheet);
+
   return (
     <BrowserChrome
       bar={{
         url: current,
         editable: true,
         canGoBack: page?.canGoBack ?? false,
-        onClose: () => navigation.goBack(),
+        onClose: () => (inspector !== undefined ? inspector.onClose() : navigation.goBack()),
         onBack: () => webView.current?.goBack(),
         onReload: retry,
         onSubmit: open,
         pageColor,
+        ...(inspector === undefined
+          ? {}
+          : {
+              trailing: (
+                <RoundButton
+                  icon="arrow.up.left.and.arrow.down.right"
+                  ink={ink}
+                  scheme={scheme}
+                  onPress={() => inspector.onMaximize(current)}
+                />
+              ),
+            }),
       }}
     >
       <TunnelWebView

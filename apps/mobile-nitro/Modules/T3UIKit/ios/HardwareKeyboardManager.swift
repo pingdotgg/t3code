@@ -55,6 +55,7 @@ public final class T3HardwareKeyboardManager {
     add("review", "r", [.command, .shift], "Open Review")
     add("copyThreadReference", "c", [.command, .shift], "Copy PR Link or Thread")
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
+    add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")

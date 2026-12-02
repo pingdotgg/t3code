@@ -23,6 +23,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -104,15 +105,21 @@ function FailureCard(props: {
   );
 }
 
+export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
+  readonly onMaximize: () => void;
+};
+
 /**
  * apps/mobile's LinkedThreadSheet: a linked environment's thread, read through the environment
  * this app is connected to. The app never connects to the linked one, so the view only reads.
  */
-export function LinkedThreadScreen() {
+export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("bottom", "left", "right");
-  const params = useRoute().params as DetailRoutes["LinkedThread"];
+  const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
+  const inspector = props?.inspector;
+  const params = inspector ?? routeParams;
   const [target] = useState<LinkedThreadTarget>(() => ({
     viaEnvironmentId: EnvironmentId.make(params.viaEnvironmentId),
     environmentId: EnvironmentId.make(params.environmentId),
@@ -152,6 +159,24 @@ export function LinkedThreadScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {inspector === undefined ? null : (
+        <NavigationBar
+          title={{
+            text: params.title ?? m(msg`Thread on ${{ label: params.label }}`),
+            subtitle: params.label,
+          }}
+          actions={{
+            items: [
+              {
+                id: "maximize",
+                title: m(msg("Expand")),
+                systemImage: "arrow.up.left.and.arrow.down.right",
+              },
+            ],
+            onSelect: () => inspector.onMaximize(),
+          }}
+        />
+      )}
       <ScrollPage gap={12} paddingTop={12} paddingBottom={12} paddingHorizontal={20}>
         {view === null || projection === null ? (
           failure === null ? (

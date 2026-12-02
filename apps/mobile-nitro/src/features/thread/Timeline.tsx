@@ -80,6 +80,7 @@ import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -1089,6 +1090,7 @@ function Subagents(props: {
   const m = useMessages();
   const { toggleRow, threadRef } = useActions();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const agents = props.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
@@ -1143,10 +1145,20 @@ function Subagents(props: {
                 key={agent.id}
                 onPress={() => {
                   if (childThreadId == null) return;
+                  const title = formatSubagentDisplayTitle(agent.title || m(msg("Subagent")));
+                  if (openInspectorPreview !== null) {
+                    openInspectorPreview({
+                      type: "thread",
+                      environmentId: threadRef.environmentId,
+                      threadId: childThreadId,
+                      title,
+                    });
+                    return;
+                  }
                   navigation.push("Thread", {
                     environmentId: threadRef.environmentId,
                     threadId: childThreadId,
-                    title: formatSubagentDisplayTitle(agent.title || m(msg("Subagent"))),
+                    title,
                     subtitle: "",
                   });
                 }}

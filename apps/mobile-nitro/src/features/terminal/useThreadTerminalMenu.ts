@@ -50,6 +50,7 @@ import {
 export function useThreadTerminalMenu(input: {
   readonly threadRef: ScopedThreadRef;
   readonly navigation: StackNavigationProp<DetailRoutes>;
+  readonly onOpenTerminal?: (terminalId?: string) => void;
 }): ReadonlyArray<MenuItem> {
   const { threadRef, navigation } = input;
   const { environmentId, threadId } = threadRef;
@@ -77,12 +78,17 @@ export function useThreadTerminalMenu(input: {
     sessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
       ? { uniqueSuffix: randomUUID() }
       : {};
-  const open = (terminalId?: string) =>
+  const open = (terminalId?: string) => {
+    if (input.onOpenTerminal !== undefined) {
+      input.onOpenTerminal(terminalId);
+      return;
+    }
     navigation.push("ThreadTerminal", {
       environmentId,
       threadId,
       ...(terminalId === undefined ? {} : { terminalId }),
     });
+  };
 
   const runScript = (script: ProjectScript) => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;

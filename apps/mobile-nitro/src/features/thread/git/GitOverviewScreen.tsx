@@ -1,3 +1,4 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   buildMenuItems,
   type GitActionMenuItem,
@@ -31,16 +32,25 @@ const ITEM_ICONS: Record<GitActionMenuItem["icon"], string> = {
   pr: "arrow.up.right.circle",
 };
 
+export interface GitOverviewInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly onReviewChanges?: () => void;
+}
+
 /** apps/mobile's GitOverviewSheet: commit, push and PR, pull, review, branches, the worktree. */
-export function GitOverviewScreen() {
+export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
   const noWrite = m(msg("This connection cannot change source control."));
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["GitOverview"];
+  const routeParams = useRoute().params as DetailRoutes["GitOverview"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
   const [threadRef] = useState(() => ({
-    environmentId: params.environmentId,
-    threadId: params.threadId,
+    environmentId,
+    threadId,
   }));
   const git = useThreadGit(threadRef);
   const { status, target } = git;
@@ -186,7 +196,15 @@ export function GitOverviewScreen() {
             subtitle={m(msg("Inspect changes, uncommitted edits, and turn diffs"))}
             disabled={busy || !isRepo}
             chevron
-            onPress={() => navigation.replace("ThreadReview", threadRef)}
+            onPress={() => {
+              if (inspector?.onReviewChanges !== undefined) {
+                inspector.onReviewChanges();
+              } else if (inspector !== undefined) {
+                navigation.push("ThreadReview", threadRef);
+              } else {
+                navigation.replace("ThreadReview", threadRef);
+              }
+            }}
           />
           <GroupedRow
             icon="point.topleft.down.curvedto.point.bottomright.up"

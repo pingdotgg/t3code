@@ -5,7 +5,7 @@ import {
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -37,12 +37,23 @@ import {
 
 let nextViewerId = 0;
 
+export interface DevicePreviewInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly deviceKey?: string | undefined;
+  readonly onClose: () => void;
+  readonly onMaximize: (deviceKey: string | null) => void;
+}
+
 /** apps/mobile's DevicePreviewRouteScreen: live iOS Simulator / Android Emulator stream with shake-to-toggle controls. */
-export function DevicePreviewScreen() {
+export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreviewInspectorProps }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { environmentId, threadId, deviceKey } = useRoute()
-    .params as DetailRoutes["ThreadDevicePreview"];
-  const onClose = () => navigation.goBack();
+  const routeParams = useRoute().params as DetailRoutes["ThreadDevicePreview"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
+  const deviceKey = inspector !== undefined ? inspector.deviceKey : routeParams.deviceKey;
+  const onClose = () => (inspector !== undefined ? inspector.onClose() : navigation.goBack());
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("top", "left", "right");
@@ -72,8 +83,11 @@ export function DevicePreviewScreen() {
   };
 
   useEffect(() => {
-    if (focused && stateData !== null && previews.length === 0) navigation.goBack();
-  }, [focused, stateData, previews.length, navigation]);
+    if (focused && stateData !== null && previews.length === 0) {
+      if (inspector !== undefined) inspector.onClose();
+      else navigation.goBack();
+    }
+  }, [focused, stateData, previews.length, navigation, inspector]);
 
   useEffect(() => {
     if (!focused || !foreground) return;
@@ -339,6 +353,14 @@ export function DevicePreviewScreen() {
               >
                 {preview?.name ?? m(msg({ context: "screen title" })`Devices`)}
               </Text>
+              {inspector !== undefined ? (
+                <RoundButton
+                  icon="arrow.up.left.and.arrow.down.right"
+                  ink={ink}
+                  scheme={scheme}
+                  onPress={() => inspector.onMaximize(preview?.key ?? selectedKey)}
+                />
+              ) : null}
               <RoundButton
                 icon="house"
                 ink={inputConnected ? ink : theme.muted}

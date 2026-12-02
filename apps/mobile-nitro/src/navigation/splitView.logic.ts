@@ -3,15 +3,34 @@ import type { SplitDisplayMode, StackNavigationProp } from "nitro-ui-navigation"
 import type { TabRoutes } from "../routes.ts";
 
 /** Where a screen currently sits inside a split navigator. */
-export type SplitRole = "sidebar" | "detail" | "sheet";
+export type SplitRole = "sidebar" | "detail" | "inspector" | "sheet";
 
 export interface TabSplitLayoutState {
   readonly isCollapsed: boolean;
   readonly displayMode: Exclude<SplitDisplayMode, "automatic">;
+  readonly hasInspector?: boolean;
+  readonly isInspectorVisible?: boolean;
+}
+
+export interface TabSplitController {
+  readonly isCollapsed: () => boolean;
+  readonly displayMode: () => Exclude<SplitDisplayMode, "automatic">;
+  readonly showSidebar: () => void;
+  readonly hideSidebar: () => void;
+  readonly hasInspector: () => boolean;
+  readonly isInspectorVisible: () => boolean;
+  readonly showInspector: () => void;
+  readonly hideInspector: () => void;
+  readonly toggleInspector: () => void;
 }
 
 const tabSplitLayouts = new Map<keyof TabRoutes, TabSplitLayoutState>();
+const tabSplitControllers = new Map<keyof TabRoutes, TabSplitController>();
 const tabSplitListeners = new Set<() => void>();
+
+function notifyTabSplitListeners(): void {
+  for (const listener of tabSplitListeners) listener();
+}
 
 /** Records the current native split layout for `tab` and notifies listeners (e.g. tab bar chrome). */
 export function reportTabSplitLayout(tab: keyof TabRoutes, layout: TabSplitLayoutState): void {
@@ -19,22 +38,46 @@ export function reportTabSplitLayout(tab: keyof TabRoutes, layout: TabSplitLayou
   if (
     prev !== undefined &&
     prev.isCollapsed === layout.isCollapsed &&
-    prev.displayMode === layout.displayMode
+    prev.displayMode === layout.displayMode &&
+    prev.hasInspector === layout.hasInspector &&
+    prev.isInspectorVisible === layout.isInspectorVisible
   ) {
     return;
   }
   tabSplitLayouts.set(tab, layout);
-  for (const listener of tabSplitListeners) listener();
+  notifyTabSplitListeners();
 }
 
 /** Removes a tab's layout entry on unmount (e.g. tab reordering). */
 export function clearTabSplitLayout(tab: keyof TabRoutes): void {
-  if (!tabSplitLayouts.delete(tab)) return;
-  for (const listener of tabSplitListeners) listener();
+  const deletedLayout = tabSplitLayouts.delete(tab);
+  const deletedController = tabSplitControllers.delete(tab);
+  if (!deletedLayout && !deletedController) return;
+  notifyTabSplitListeners();
 }
 
 export function getTabSplitLayout(tab: keyof TabRoutes): TabSplitLayoutState | null {
   return tabSplitLayouts.get(tab) ?? null;
+}
+
+export function registerTabSplitController(
+  tab: keyof TabRoutes,
+  controller: TabSplitController,
+): void {
+  tabSplitControllers.set(tab, controller);
+}
+
+export function unregisterTabSplitController(
+  tab: keyof TabRoutes,
+  controller: TabSplitController,
+): void {
+  if (tabSplitControllers.get(tab) === controller) {
+    tabSplitControllers.delete(tab);
+  }
+}
+
+export function getTabSplitController(tab: keyof TabRoutes): TabSplitController | null {
+  return tabSplitControllers.get(tab) ?? null;
 }
 
 export function subscribeTabSplitLayout(listener: () => void): () => void {
@@ -42,6 +85,68 @@ export function subscribeTabSplitLayout(listener: () => void): () => void {
   return () => {
     tabSplitListeners.delete(listener);
   };
+}
+
+export interface MountedInspectorState {
+  readonly routeKey: string | null;
+  readonly mountedKeys: ReadonlyArray<string>;
+}
+
+export const EMPTY_MOUNTED_INSPECTOR_STATE: MountedInspectorState = {
+  routeKey: null,
+  mountedKeys: [],
+};
+
+/**
+ * Tracks which inspector pane keys stay mounted for the focused route so toggling the inspector
+ * closed/open and switching between panes preserves React state and native scroll positions,
+ * while switching routes resets cleanly and compact phones never mount any inspector panes.
+ */
+export function reconcileMountedInspectorPanes(
+  current: MountedInspectorState,
+  input: {
+    readonly routeKey: string | null;
+    readonly activeKey: string | null;
+    readonly visible: boolean;
+    readonly availableKeys: ReadonlyArray<string>;
+  },
+): MountedInspectorState {
+  const { routeKey, activeKey, visible, availableKeys } = input;
+  if (routeKey === null || availableKeys.length === 0) {
+    if (current.mountedKeys.length === 0) return current;
+    return { routeKey, mountedKeys: [] };
+  }
+  const available = new Set(availableKeys);
+  const canMountActive = visible && activeKey !== null && available.has(activeKey);
+  if (current.routeKey !== routeKey) {
+    if (!canMountActive && current.mountedKeys.length === 0) return current;
+    return { routeKey, mountedKeys: canMountActive ? [activeKey] : [] };
+  }
+  const kept = current.mountedKeys.filter((key) => available.has(key));
+  const nextKeys = canMountActive && !kept.includes(activeKey) ? [...kept, activeKey] : kept;
+  if (
+    nextKeys.length === current.mountedKeys.length &&
+    nextKeys.every((key, index) => key === current.mountedKeys[index])
+  ) {
+    return current;
+  }
+  return { routeKey, mountedKeys: nextKeys };
+}
+
+/**
+ * Whether an inspector config's `revealKey` should auto-open the inspector column for `routeKey`.
+ * Never auto-reveals when collapsed (compact phones), and reveals at most once per `(routeKey, revealKey)`.
+ */
+export function shouldAutoRevealInspector(input: {
+  readonly isCollapsed: boolean;
+  readonly routeKey: string | undefined;
+  readonly revealKey: string | undefined;
+  readonly revealedByRoute: ReadonlyMap<string, string>;
+}): boolean {
+  if (input.isCollapsed || input.routeKey === undefined || input.revealKey === undefined) {
+    return false;
+  }
+  return input.revealedByRoute.get(input.routeKey) !== input.revealKey;
 }
 
 /**

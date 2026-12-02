@@ -18,6 +18,7 @@ export type HardwareKeyboardCommand =
   | "review"
   | "copyThreadReference"
   | "toggleSidebar"
+  | "toggleInspector"
   | "cycleHost";
 
 export type CommandHandler = (command: HardwareKeyboardCommand) => boolean | void;

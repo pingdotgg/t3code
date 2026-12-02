@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import {
   buildReviewCommentTarget,
   formatReviewSelectedRangeLabel,
@@ -15,6 +15,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -32,6 +38,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
+import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
@@ -63,26 +70,37 @@ function useGitPreview(
   return { atom, result: useOptionalAtomValue(atom) };
 }
 
+export interface ThreadReviewInspectorProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly onMaximize: () => void;
+}
+
 /**
  * apps/mobile's ReviewSheet for a thread: each turn's diff, its branch's changes and its
  * uncommitted files in the native diff. Tapping a line (or a long press, then the range's end)
  * comments on it; comments wait in the thread's next message.
  */
-export function ThreadReviewScreen() {
+export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewInspectorProps }) {
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["ThreadReview"];
+  const routeParams = useRoute().params as DetailRoutes["ThreadReview"];
+  const inspector = props?.inspector;
+  const environmentId = inspector?.environmentId ?? routeParams.environmentId;
+  const threadId = inspector?.threadId ?? routeParams.threadId;
+  const canUseInspector = useCanUseSplitInspector() && inspector === undefined;
+  const split = useOptionalSplitView();
   const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: params.environmentId,
-    threadId: params.threadId,
+    environmentId,
+    threadId,
   }));
   const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
-  const access = useFilesystemReadAccess(params.environmentId);
+  const access = useFilesystemReadAccess(environmentId);
   const gitCwd = access.canReadFiles ? cwd : null;
-  const workingTree = useGitPreview(params.environmentId, gitCwd, "working-tree");
-  const branch = useGitPreview(params.environmentId, gitCwd, "branch-range");
+  const workingTree = useGitPreview(environmentId, gitCwd, "working-tree");
+  const branch = useGitPreview(environmentId, gitCwd, "branch-range");
   const previewFor = (kind: ReviewGitSectionKind) =>
     kind === "working-tree" ? workingTree : branch;
   const gitSections = [workingTree, branch].flatMap(
@@ -122,8 +140,8 @@ export function ThreadReviewScreen() {
 
   const turnAtom = useMemo(() => {
     const targets = buildCheckpointDiffTargets({
-      environmentId: params.environmentId,
-      threadId: params.threadId,
+      environmentId,
+      threadId,
       fromTurnCount: checkpoint === null ? null : Math.max(0, checkpoint.checkpointTurnCount - 1),
       toTurnCount: checkpoint?.checkpointTurnCount ?? null,
       ignoreWhitespace: false,
@@ -133,7 +151,7 @@ export function ThreadReviewScreen() {
       : targets.turn !== null
         ? orchestrationEnvironment.turnDiff(targets.turn)
         : null;
-  }, [checkpoint, params.environmentId, params.threadId]);
+  }, [checkpoint, environmentId, threadId]);
   const turnResult = useOptionalAtomValue(turnAtom);
   const turnDiff = turnResult === null ? null : AsyncResult.getOrElse(turnResult, () => null);
   const turnText = useMemo(
@@ -186,8 +204,8 @@ export function ThreadReviewScreen() {
     section === null
       ? null
       : JSON.stringify([
-          params.environmentId,
-          params.threadId,
+          environmentId,
+          threadId,
           section.id,
           section.source?.diffHash ?? section.diff,
         ]);
@@ -288,7 +306,22 @@ export function ThreadReviewScreen() {
                 }
       : null;
 
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const scrollToChangedFile = (fileId: string) => {
+    setSelectedFileId(fileId);
+    setCollapsed((current) => {
+      const next = new Set(current);
+      next.delete(fileId);
+      return next;
+    });
+    handle.current?.scrollToFile(fileId);
+  };
   const jumpToFile = () => {
+    if (canUseInspector && split !== null && data.files.length > 0) {
+      if (split.isInspectorVisible) split.hideInspector();
+      else split.showInspector();
+      return;
+    }
     void chooseOption(
       m(msg("Jump to file")),
       data.files.map((file) => ({
@@ -298,14 +331,32 @@ export function ThreadReviewScreen() {
     ).then((index) => {
       const file = data.files[index];
       if (file === undefined) return;
-      setCollapsed((current) => {
-        const next = new Set(current);
-        next.delete(file.id);
-        return next;
-      });
-      handle.current?.scrollToFile(file.id);
+      scrollToChangedFile(file.id);
     });
   };
+  const filesRevision = `${sectionKey}:${data.files.length}:${viewed.size}:${selectedFileId ?? ""}`;
+  const inspectorConfig: SplitInspectorConfig | null =
+    !canUseInspector || data.files.length === 0
+      ? null
+      : {
+          active: "changes",
+          revealKey: `${environmentId}:${threadId}`,
+          revision: filesRevision,
+          panes: [
+            {
+              key: "changes",
+              title: m(msg("Changed files")),
+              render: () => (
+                <ChangedFilesInspectorPane
+                  files={data.files}
+                  viewedIds={viewed}
+                  selectedFileId={selectedFileId}
+                  onSelectFile={scrollToChangedFile}
+                />
+              ),
+            },
+          ],
+        };
 
   const refresh = () => {
     if (section?.kind === "turn") {
@@ -335,14 +386,27 @@ export function ThreadReviewScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.codeBackground }}>
+      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
         title={{
           text: section?.title ?? m(msg("Review changes")),
           ...(subtitle ? { subtitle } : {}),
         }}
         actions={{
-          items: [{ id: "files", title: m(msg("Jump to file")), systemImage: "list.bullet" }],
-          onSelect: jumpToFile,
+          items:
+            inspector === undefined
+              ? [{ id: "files", title: m(msg("Jump to file")), systemImage: "list.bullet" }]
+              : [
+                  {
+                    id: "maximize",
+                    title: m(msg("Expand")),
+                    systemImage: "arrow.up.left.and.arrow.down.right",
+                  },
+                ],
+          onSelect: (id) => {
+            if (id === "maximize") inspector?.onMaximize();
+            else jumpToFile();
+          },
         }}
         filters={{
           items: [

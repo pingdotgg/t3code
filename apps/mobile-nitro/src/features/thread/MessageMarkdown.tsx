@@ -19,6 +19,10 @@ import { Image } from "nitro-ui-renderer";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import {
+  type ThreadInspectorPreviewTarget,
+  useThreadInspectorPreviewOpener,
+} from "./threadInspectorContext.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -61,6 +65,7 @@ function openMessageLink(
   threadRef: ScopedThreadRef,
   href: string,
   directory: string | null,
+  openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
 ) {
   const url = normalizeMarkdownLinkDestination(href);
   const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
@@ -71,8 +76,17 @@ function openMessageLink(
     const deviceUrl = readEnvironmentPreviewTunnelOff(threadRef.environmentId)
       ? null
       : loopbackUrlForDevice(web);
-    if (deviceUrl !== null) openLocalPreview(navigation, threadRef, deviceUrl);
-    else if (projectId == null) openUrl(web);
+    if (deviceUrl !== null) {
+      if (openInspectorPreview !== null) {
+        openInspectorPreview({
+          type: "localPreview",
+          environmentId: threadRef.environmentId,
+          url: deviceUrl,
+        });
+      } else {
+        openLocalPreview(navigation, threadRef, deviceUrl);
+      }
+    } else if (projectId == null) openUrl(web);
     else
       openThreadPullRequest(navigation, { environmentId: threadRef.environmentId, projectId }, web);
     return;
@@ -108,9 +122,11 @@ function openMessageLink(
  */
 export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string | null = null) {
   const navigation = useNavigation<Navigation>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   return useMemo(
-    () => (url: string) => openMessageLink(navigation, threadRef, url, directory),
-    [navigation, threadRef, directory],
+    () => (url: string) =>
+      openMessageLink(navigation, threadRef, url, directory, openInspectorPreview),
+    [navigation, threadRef, directory, openInspectorPreview],
   );
 }
 
