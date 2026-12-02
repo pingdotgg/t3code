@@ -4,8 +4,10 @@ import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
+import { loopbackWebPort } from "../../browser/useOpenInSystemBrowser";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
+import { useRemoteOpenState } from "../../remoteOpen";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -61,6 +63,7 @@ export function McpSignInAction({
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  const onHost = useRemoteOpenState(environmentId).mode === "local-exec";
   if (!allowed) return null;
 
   const input = { threadId, providerThreadId, server };
@@ -102,6 +105,8 @@ export function McpSignInAction({
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
+  // A loopback page lives on the environment's machine; this browser would reach its own.
+  const hostOnly = url !== null && !onHost && loopbackWebPort(url) !== null;
 
   return (
     <>
@@ -166,6 +171,14 @@ export function McpSignInAction({
                     <T>Copy link</T>
                   </Button>
                 </div>
+                {hostOnly ? (
+                  <p className="text-sm text-muted-foreground">
+                    <T>
+                      This sign-in page only opens on the machine that runs this session. Sign in
+                      from T3 Code there.
+                    </T>
+                  </p>
+                ) : null}
                 <label className="grid gap-1.5 text-sm">
                   <T>Address of the page your browser opened</T>
                   <Input

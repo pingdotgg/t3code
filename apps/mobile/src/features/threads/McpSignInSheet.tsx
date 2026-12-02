@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -17,6 +18,15 @@ import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+/** A loopback page lives on the environment's machine, never on this device. */
+const opensOnHostOnly = (url: string) => {
+  try {
+    return isLoopbackHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
 
 export interface McpSignInTarget {
   readonly threadId: ThreadId;
@@ -134,6 +144,14 @@ export function McpSignInSheet(props: {
           onPress={() => void openSignInPage()}
           fullWidth
         />
+        {url !== null && opensOnHostOnly(url) ? (
+          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+            <T>
+              This sign-in page only opens on the machine that runs this session. Sign in from T3
+              Code there.
+            </T>
+          </Text>
+        ) : null}
         {url !== null ? (
           <TextInput
             accessibilityLabel={gt`Address of the page your browser opened`}
