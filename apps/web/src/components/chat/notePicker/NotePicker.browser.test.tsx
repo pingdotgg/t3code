@@ -560,3 +560,57 @@ it("shows Untitled note, not the id, for a note without a title", async () => {
   await expect.element(row("Untitled note")).toBeVisible();
   expect(screen.getByText(id).query()).toBeNull();
 });
+
+function rgba(color: string): [number, number, number, number] {
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  context.fillStyle = color;
+  context.clearRect(0, 0, 1, 1);
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  return [r!, g!, b!, a! / 255];
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const [br, bg, bb, ba] = rgba(background);
+  const [fr, fg, fb, fa] = rgba(foreground);
+  const over = (top: number, bottom: number, alpha: number) => top * alpha + bottom * (1 - alpha);
+  const luminance = (channels: ReadonlyArray<number>) => {
+    const [r, g, b] = channels.map((channel) => {
+      const unit = channel / 255;
+      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const surface = [br, bg, bb].map((channel) => over(channel, 0, ba));
+  const text = [fr, fg, fb].map((channel, index) => over(channel, surface[index]!, fa));
+  const [light, dark] = [luminance(text), luminance(surface)].toSorted((a, b) => b - a);
+  return (light! + 0.05) / (dark! + 0.05);
+}
+
+it("keeps the highlighted Untitled note row readable in Ember dark", async () => {
+  using picker = setup();
+  const root = document.documentElement;
+  const previousTheme = root.dataset.themeId ?? "system";
+  const wasDark = root.classList.contains("dark");
+  applyThemePalette("ember", "dark");
+  root.classList.add("dark");
+  using _theme = {
+    [Symbol.dispose]: () => {
+      applyThemePalette(previousTheme, wasDark ? "dark" : "light");
+      root.classList.toggle("dark", wasDark);
+    },
+  };
+  const id = "2026-12-01-ab12cd34";
+  using _rpc = answerRpc(WS_METHODS.issuesList, () =>
+    Effect.succeed(issueAnswer([openNote(id, id, "2026-06-12T18:08:00.000Z", {})])),
+  );
+  await using _screen = await render(picker.ui);
+
+  const option = row("Untitled note");
+  await expect.element(option).toHaveAttribute("data-active", "true");
+  const surface = getComputedStyle(option.element()).backgroundColor;
+  const title = option.getByText("Untitled note", { exact: true }).element();
+  const meta = option.getByText("Open", { exact: true }).element();
+  expect(contrastRatio(getComputedStyle(title).color, surface)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(getComputedStyle(meta).color, surface)).toBeGreaterThanOrEqual(4.5);
+});

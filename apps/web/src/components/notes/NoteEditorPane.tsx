@@ -35,6 +35,7 @@ import {
   startThreadWithNotes,
 } from "~/components/issue/noteSelection.logic";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
+import { useNoteTitleText } from "~/components/issue/NoteTitleText";
 import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
 import { latestMentionTargetThread } from "~/components/slack/mention/slackMention.logic";
@@ -68,6 +69,7 @@ import {
   startAttachmentUpload,
 } from "~/lib/attachmentUploadQueue";
 import { resolveThreadActionProjectRef } from "~/lib/chatThreadActions";
+import { isUntitledNote } from "~/lib/noteContext";
 import { cn, randomUUID } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
@@ -596,6 +598,8 @@ function NoteEditor({
     });
   };
 
+  const noteTitleText = useNoteTitleText();
+  const showsGeneratedTitle = snapshot.draft.title === detail.title && isUntitledNote(detail.title);
   const editedLabel = formatRelativeTimeLabel(detail.updatedAt, now.getTime(), messages);
   const statusLabel =
     snapshot.status === "saving"
@@ -608,7 +612,7 @@ function NoteEditor({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <article
-          aria-label={snapshot.draft.title.trim() || detail.title}
+          aria-label={noteTitleText(snapshot.draft.title.trim() || detail.title)}
           className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-3 px-6 py-6"
         >
           <fieldset
@@ -619,7 +623,8 @@ function NoteEditor({
             }}
           >
             <NoteTitleField
-              value={snapshot.draft.title}
+              value={showsGeneratedTitle ? "" : snapshot.draft.title}
+              untitled={showsGeneratedTitle}
               invalid={snapshot.titleInvalid}
               onChange={(title) => autosave.edit({ title })}
               onSubmit={autosave.flush}

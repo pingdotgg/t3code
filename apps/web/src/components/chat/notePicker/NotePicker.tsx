@@ -159,10 +159,10 @@ function ProjectNotePicker({ environmentId, projectId, onAttach, onClose }: Note
                   >
                     <CheckboxMark checked={checked} variant="contrast" />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-sans text-xs font-medium">
+                      <span className="truncate font-sans text-xs font-medium in-data-active:*:text-accent-foreground">
                         <NoteTitleText title={row.title} />
                       </span>
-                      <span className="truncate text-secondary-label text-xs">
+                      <span className="truncate text-secondary-label text-xs in-data-active:text-accent-foreground">
                         {imageCount > 0 ? (
                           <>
                             {gt("{count, plural, one {{count} image} other {{count} images}}", {

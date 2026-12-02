@@ -686,7 +686,7 @@ describe("NotesPage selection from the address bar", () => {
         new Date(NOW.getTime() - index * 60_000),
       ),
     );
-    const target = many[0]!;
+    const target = many[30]!;
     await using notes = await setup({
       environmentId,
       projectId: ProjectId.make("another-project"),
@@ -695,12 +695,17 @@ describe("NotesPage selection from the address bar", () => {
     notes.show(notesPage(many));
     await using _screen = await notes.render();
 
-    const row = rowFor("Filler note 0");
+    const row = rowFor("Filler note 30");
     await expect.element(row).toHaveAttribute("aria-current", "true");
+    const list = row.element().closest(".overflow-y-auto")!;
+    const margin = 8;
     await vi.waitFor(() => {
-      const rect = row.element().getBoundingClientRect();
-      expect(Math.floor(rect.bottom)).toBeLessThanOrEqual(window.innerHeight);
-      expect(rect.top).toBeGreaterThanOrEqual(0);
+      const rowRect = row.element().closest("li")!.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      const visibleTop = Math.max(listRect.top, 0);
+      const visibleBottom = Math.min(listRect.bottom, window.innerHeight);
+      expect(rowRect.top).toBeGreaterThanOrEqual(visibleTop + margin);
+      expect(rowRect.bottom).toBeLessThanOrEqual(visibleBottom - margin);
     });
   });
 });

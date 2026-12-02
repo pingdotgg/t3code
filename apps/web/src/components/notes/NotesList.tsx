@@ -313,7 +313,7 @@ const NotesListRow = memo(function NotesListRow({
   const rowRef = useRef<HTMLLIElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the row the address bar names into view
   useEffect(() => {
-    if (selected) rowRef.current?.scrollIntoView({ block: "nearest" });
+    if (selected) rowRef.current?.scrollIntoView({ block: "center" });
   }, [selected]);
   return (
     <li

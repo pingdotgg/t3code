@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { useId } from "react";
 
 import { NOTE_TITLE_MAX } from "~/components/issue/noteCapture.logic";
+import { useNoteTitleText } from "~/components/issue/NoteTitleText";
 import { Input } from "~/components/ui/input";
 import { cn } from "~/lib/utils";
 
@@ -12,9 +13,13 @@ export function NoteTitleField(props: {
   readonly autoFocus?: boolean;
   readonly invalid?: boolean;
   readonly flush?: boolean;
+  readonly untitled?: boolean;
 }) {
   const gt = useGT();
-  const placeholder = gt("Title", { $context: "placeholder for a note's title" });
+  const noteTitleText = useNoteTitleText();
+  const placeholder = props.untitled
+    ? noteTitleText("")
+    : gt("Title", { $context: "placeholder for a note's title" });
   const errorId = useId();
   return (
     <div className="flex flex-col text-lg font-semibold text-foreground">
