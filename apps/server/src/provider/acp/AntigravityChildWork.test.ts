@@ -555,7 +555,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
       };
 
-      // Shapes as agy 1.5.19 writes them when a `self` child ends its turn without send_message:
+      // agy 1.5.18 and 1.5.19 both report idle when a child ends its turn without send_message:
       // the record stays ALIVE and the parent's inbox gets a `system` notice naming the child.
       yield* writeJson([ROOT, ".system_generated", "subagents", `${CHILD}.json`], {
         conversationId: CHILD,
@@ -569,12 +569,44 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           tool: { conversationId: ROOT, toolCall: { id: "call_idle", name: "invoke_subagent" } },
         },
       });
-      yield* writeJson([ROOT, ".system_generated", "messages", "idle.json"], {
+      const atWork = () =>
+        readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_idle"],
+        });
+      const noticePath = [ROOT, ".system_generated", "messages", "idle.json"];
+      const notice = {
         id: "idle",
         recipient: ROOT,
         sender: "system",
         priority: "MESSAGE_PRIORITY_HIGH",
         content: `Subagent ${CHILD} has gone idle. This was the subagent's most recent response: PONG`,
+      };
+
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // A peer message quoting the notice is not a report from this child.
+      yield* writeJson(noticePath, { ...notice, sender: "another-child" });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // Nor is an unrelated system notice with the idle marker only in its body.
+      yield* writeJson(noticePath, { ...notice, content: `Earlier notice: ${notice.content}` });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // Structured metadata remains authoritative when available (agy 1.5.19).
+      yield* writeJson(noticePath, {
+        ...notice,
+        sourceMetadata: { conversationId: "another-child" },
+      });
+      expect(yield* atWork()).toEqual(["call_idle"]);
+
+      // agy 1.5.18 puts the child ID only in the system notice's prefix.
+      yield* writeJson(noticePath, notice);
+      expect(yield* atWork()).toEqual([]);
+
+      yield* writeJson(noticePath, {
+        ...notice,
         sourceMetadata: {
           conversationId: CHILD,
           stepIndex: 1,
@@ -582,14 +614,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           contentKind: "CONTENT_KIND_CONVERSATION",
         },
       });
-
-      expect(
-        yield* readAntigravityChildrenAtWork({
-          profileDirectory: profile,
-          rootSessionId: ROOT,
-          toolCallIds: ["call_idle"],
-        }),
-      ).toEqual([]);
+      expect(yield* atWork()).toEqual([]);
     }),
   );
 
