@@ -512,6 +512,12 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  readonly getWorkspaceMoveBlocker: (
+    records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
+  readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -3691,6 +3697,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.orElseSucceed(() => false),
         );
 
+  const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
+    (threadId: ThreadId) =>
+      effectOutbox
+        .hasUnsettledCheckpointCapture(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
+  const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
+    "Orchestrator.getWorkspaceMoveBlocker",
+  )(function* (records) {
+    if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
+    return (yield* hasUnsettledCheckpointCapture(records.thread.id))
+      ? ("checkpoint-capture" as const)
+      : null;
+  });
+
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
     function* (threadId: ThreadId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
@@ -5005,13 +5027,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
-      // A completed run's turn-end capture still reads the thread's folders.
-      const latest = latestStartedRun(records.runs);
-      if (
-        threadHasUnfinishedWork(records) ||
-        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
-      ) {
-        return yield* reject("Finish or stop the thread's current work before moving it.");
+      const blocker = yield* getWorkspaceMoveBlocker(records);
+      if (blocker !== null) {
+        return yield* reject(
+          blocker === "unfinished-work"
+            ? "Finish or stop the thread's current work before moving it."
+            : "This thread is still saving a checkpoint. Try again after it finishes.",
+        );
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
       if (
@@ -17089,23 +17111,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.start":
       case "queue.resume": {
-        const projection = yield* loadProjectionForCommand(
-          command,
-          ["runs", "turnItems", "providerSessions", "messages"],
-          { turnItemTypes: ["error"], messageRoles: ["user"] },
-        );
-        if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          includeLatestExecutedRun: true,
+        });
+        if (thread.archivedAt !== null || thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
+        const queued = runs.filter((run) => run.status === "queued");
+        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+          messageIds: queued.map((run) => run.userMessageId),
+          messageRoles: ["user"],
+        });
+        const projection = { thread, runs, messages };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
-        const selectedRun =
-          selectedRunId === undefined
-            ? undefined
-            : projection.runs.find((run) => run.id === selectedRunId && run.status === "queued");
+        const selectedRun = queued.find((run) => run.id === selectedRunId);
         if (selectedRunId !== undefined) {
           const selectedMessage = projection.messages.find(
             (message) => message.id === selectedRun?.userMessageId,
@@ -17129,12 +17153,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nextRun === undefined
             ? projection.thread.providerInstanceId
             : queuedRunModelSelection(projection, nextRun).instanceId;
-        if (usageLimitHoldsQueue(projection, nextInstanceId)) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "Continue the limited thread before resuming its queue.",
-          });
+        // A manual start only honors a usage limit on the latest executed run.
+        const latest = latestExecutedRun(runs);
+        if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
+          const failure = yield* loadProjectionForCommand(
+            command,
+            ["turnItems", "providerSessions"],
+            {
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+              turnItemRunId: latest.id,
+            },
+          );
+          if (usageLimitHoldsQueue({ ...failure, runs }, nextInstanceId)) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Continue the limited thread before resuming its queue.",
+            });
+          }
         }
         if (
           selectedRun !== undefined &&
@@ -17150,7 +17187,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Provider instance ${nextInstanceId} is disabled for this project. Choose another provider or enable it before sending this message.`,
           });
         }
-        if (worktreeSetupPending(projection)) {
+        // A later run can finish while an older worktree setup still blocks the queue.
+        if (
+          thread.worktreePath === null &&
+          worktreeSetupPending(
+            yield* loadProjectionForCommand(command, ["runs"], {
+              runStatuses: ["failed", "interrupted"],
+            }),
+          )
+        ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -17158,7 +17203,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        const queued = projection.runs.filter((run) => run.status === "queued");
         for (const run of queued) {
           yield* emit(
             events,
@@ -18419,6 +18463,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
+    getWorkspaceMoveBlocker,
+    hasUnsettledCheckpointCapture,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore
