@@ -129,6 +129,6 @@ test(
     await expect.poll(async () => (await scroll())?.end ?? 0).toBeGreaterThanOrEqual(saved);
     await screen.getByRole("button", "Refresh diff", { exact: true }).waitFor();
     await app.screenshot("comparison-after-later-patches-loaded");
-    expect((await scroll())?.top === reading).toBe(true);
+    expect((await scroll())?.top).toBe(reading);
   },
 );
