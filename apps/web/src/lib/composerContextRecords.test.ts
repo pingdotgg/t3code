@@ -221,12 +221,17 @@ describe("composerContextRecords", () => {
     expect(image).toMatchObject({ attachmentId: "uploaded-image" });
   });
 
-  it("shortens a long annotation comment label without splitting an emoji", () => {
+  it("shortens a long annotation comment label without splitting an emoji or leaving a space", () => {
     const record = previewAnnotationContextRecord({
       ...annotation,
       comment: `${"a".repeat(46)}😀 and make the button bigger`,
     });
     expect(record.label).toBe(`${"a".repeat(46)}…`);
+    const betweenWords = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${"a".repeat(46)} make the button bigger`,
+    });
+    expect(betweenWords.label).toBe(`${"a".repeat(46)}…`);
   });
 
   it("shortens a long reply label without splitting an emoji", () => {
@@ -271,6 +276,38 @@ describe("composerContextRecords", () => {
     const record = previewAnnotationContextRecord({ ...annotation, comment: "c".repeat(8_001) });
     expect(record.comment.endsWith("… truncated …")).toBe(true);
     expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+  });
+
+  it("keeps an annotation and its target from a page with a long URL", () => {
+    const pageUrl = `http://localhost:3000/?state=${"x".repeat(2_100)}`;
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageUrl,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageUrl },
+      })),
+    });
+    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
+    expect(decoded).toEqual(record);
+    expect(record.elementIds).toEqual(["el_1"]);
+    expect(record.pageUrl).toBe(`${pageUrl.slice(0, 2_047)}…`);
+  });
+
+  it("keeps an annotation and its target from a page with a long title", () => {
+    const pageTitle = "x".repeat(2_100);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageTitle,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageTitle },
+      })),
+    });
+    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
+    expect(decoded).toEqual(record);
+    expect(record.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
+    expect(record.elements?.[0]?.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
   });
 
   it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
