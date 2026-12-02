@@ -16,7 +16,7 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
@@ -25,7 +25,6 @@ import { cn } from "~/lib/utils";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
@@ -42,6 +41,7 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
@@ -61,6 +61,7 @@ function submitKeys(input: {
     }
     if (event.key === "Escape" && input.onCancel) {
       event.preventDefault();
+      event.stopPropagation();
       input.onCancel();
     }
     if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
@@ -114,7 +115,7 @@ export function PendingReviewCommentCard({
           size="icon-xs"
           variant="ghost"
           className="ml-auto"
-          aria-label={gt("Discard this comment")}
+          aria-label={gt`Discard this comment`}
           onClick={onRemove}
         >
           <Trash2Icon className="size-3.5" />
@@ -147,41 +148,39 @@ export function InlineReviewThreads({
     authors.set(comment.author?.login ?? "ghost", comment.author);
   }
   if (authors.size === 0) authors.set("ghost", null);
-  const label = gt(
-    "{count, plural, =1 {Resolved conversation} other {{count} resolved conversations}}",
+  const label = gt`${plural(
     { count: resolved.length },
-  );
+    {
+      "=1": "Resolved conversation",
+      other: part`${{ count: resolved.length }} resolved conversations`,
+    },
+  )}`;
   return (
     <>
       {resolved.length > 0 ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                data-resolved-threads
-                aria-label={label}
-                aria-expanded={expanded}
-                // Sits on the commented line, which is the row above this annotation.
-                className="absolute right-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                contentEditable={false}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() =>
-                  setShown(new Set((expanded ? open : threads).map((thread) => thread.id)))
-                }
-              />
-            }
-          >
-            {[...authors].slice(0, 3).map(([login, author]) => (
-              <PullRequestActorAvatar
-                key={login}
-                actor={author}
-                className="ring-1 ring-background"
-              />
-            ))}
-          </TooltipTrigger>
-          <TooltipPopup side="left">{label}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              data-resolved-threads
+              aria-label={label}
+              aria-expanded={expanded}
+              // Sits on the commented line, which is the row above this annotation.
+              className="absolute right-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              contentEditable={false}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() =>
+                setShown(new Set((expanded ? open : threads).map((thread) => thread.id)))
+              }
+            />
+          }
+          label={label}
+          side="left"
+        >
+          {[...authors].slice(0, 3).map(([login, author]) => (
+            <PullRequestActorAvatar key={login} actor={author} className="ring-1 ring-background" />
+          ))}
+        </SharedTooltipTrigger>
       ) : null}
       {threads.map((thread) => renderThread(thread, thread.isResolved && !shown.has(thread.id)))}
     </>
@@ -331,14 +330,22 @@ export function ReviewThreadCard({
           onClick={() => setExpanded((current) => !current)}
         >
           {thread.isResolved
-            ? gt("Resolved", { $context: "review thread state" })
-            : gt("Open", { $context: "review thread state" })}{" "}
+            ? gt({ context: "review thread state" })`Resolved`
+            : gt({ context: "review thread state" })`Open`}{" "}
           ·{" "}
-          {gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-            count: commentCount,
-          })}
+          {gt`${plural(
+            { count: commentCount },
+            {
+              one: part`${{ count: commentCount }} comment`,
+              other: part`${{ count: commentCount }} comments`,
+            },
+          )}`}
         </button>
-        {thread.isOutdated ? <span>outdated</span> : null}
+        {thread.isOutdated ? (
+          <span>
+            <T context="review thread state">Outdated</T>
+          </span>
+        ) : null}
         {onFix ? (
           <Button
             size="compact"
@@ -348,7 +355,7 @@ export function ReviewThreadCard({
             onClick={onFix}
           >
             <HammerIcon className="size-3" />
-            {fixPending ? gt("Preparing...") : (fixLabel ?? gt("Fix in a thread"))}
+            {fixPending ? gt`Preparing...` : (fixLabel ?? gt`Fix in a thread`)}
           </Button>
         ) : null}
         {onAddToChat && comments.some((comment) => visibleBody(comment.body) !== null) ? (
@@ -370,7 +377,7 @@ export function ReviewThreadCard({
             disabled={pending}
             onClick={onToggleResolved}
           >
-            {thread.isResolved ? gt("Unresolve") : gt("Resolve")}
+            {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
           </Button>
         ) : null}
       </div>
@@ -402,7 +409,7 @@ export function ReviewThreadCard({
                     cwd={workspaceRoot}
                     environmentId={environmentId}
                     completionScope={completionScope}
-                    label={gt("Edit comment")}
+                    label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
                     onCancel={() => setEditingId(null)}
@@ -417,7 +424,7 @@ export function ReviewThreadCard({
                     />
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
-                        aria-label={gt("Edit comment")}
+                        aria-label={gt`Edit comment`}
                         onClick={() => setEditingId(comment.id)}
                       />
                     ) : null}
@@ -434,7 +441,7 @@ export function ReviewThreadCard({
                 disabled={loadingMore}
                 onClick={() => void loadMore()}
               >
-                {loadingMore ? gt("Loading...") : gt("Load more comments")}
+                {loadingMore ? gt`Loading...` : gt`Load more comments`}
               </Button>
             </div>
           ) : null}
@@ -459,8 +466,8 @@ export function ReviewThreadCard({
                       size="sm"
                       completionScope={completionScope}
                       value={reply}
-                      placeholder={gt("Reply", { $context: "noun, placeholder" })}
-                      aria-label={gt("Reply to this conversation")}
+                      placeholder={gt({ context: "noun, placeholder" })`Reply`}
+                      aria-label={gt`Reply to this conversation`}
                       onValueChange={setReply}
                       onKeyDown={submitKeys({
                         value: reply,

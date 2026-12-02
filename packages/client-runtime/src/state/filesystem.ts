@@ -9,7 +9,7 @@ import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   connectionErrorText,
@@ -19,6 +19,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
+  collapsePosixRoot,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
   getBrowseParentPath,
@@ -39,7 +40,7 @@ export function resolveFilesystemReadAccess(
     readonly session: SessionGrantInput | null;
     readonly sessionError: string | null;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };
@@ -71,7 +72,7 @@ export function resolveFilesystemReadAccess(
 export function getFilesystemBrowsePath(query: string, platform = "", enabled = true) {
   const isBrowsing = enabled && isFilesystemBrowseQuery(query, platform);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
-  const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : query;
+  const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : collapsePosixRoot(query, platform);
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
   const filterQuery =
     isBrowsing && !hasTrailingPathSeparator(browseQuery)
@@ -162,9 +163,28 @@ export function getFilesystemBrowseTabCompletion(
   const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
-  let prefix = Array.from(first.name);
+  const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
+  if (rawName !== null) return { name: rawName, isComplete: false };
+  // A shared accented prefix spelled decomposed (macOS) and composed has no raw match;
+  // compare composed forms, which must still extend the composed query.
+  const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
+    entryName.normalize("NFC"),
+  );
+  return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
+    ? { name: composedName, isComplete: false }
+    : null;
+}
+
+function sharedNamePrefix(
+  entries: ReadonlyArray<FilesystemBrowseEntry>,
+  lowerQuery: string,
+  spell: (name: string) => string,
+): string | null {
+  const [first, ...rest] = entries;
+  if (first === undefined) return null;
+  let prefix = Array.from(spell(first.name));
   for (const entry of rest) {
-    const characters = Array.from(entry.name);
+    const characters = Array.from(spell(entry.name));
     let length = 0;
     while (
       length < prefix.length &&
@@ -172,12 +192,13 @@ export function getFilesystemBrowseTabCompletion(
     )
       length += 1;
     prefix = prefix.slice(0, length);
+    if (prefix.length === 0) return null;
   }
   const name = prefix.join("");
   const lowerName = name.toLowerCase();
   return lowerName.length > lowerQuery.length &&
-    prefixEntries.every((entry) => entry.name.toLowerCase().startsWith(lowerName))
-    ? { name, isComplete: false }
+    entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))
+    ? name
     : null;
 }
 

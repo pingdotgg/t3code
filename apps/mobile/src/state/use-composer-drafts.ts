@@ -305,13 +305,18 @@ function withReferencedContextFiles(
   };
 }
 
+type ComposerDraftContextHistoryFiles = Map<
+  string,
+  { attachment: FileBackedComposerAttachment; release: () => void }
+>;
+// A native cut leaves its file only in undo history; a paste must still find it there.
+const contextHistoryFiles = new Set<ComposerDraftContextHistoryFiles>();
+
 /** Retains file bytes while native text undo can restore their references. */
 export function createComposerDraftContextHistory() {
   const restoreContext = createComposerContextHistory();
-  const files = new Map<
-    string,
-    { attachment: FileBackedComposerAttachment; release: () => void }
-  >();
+  const files: ComposerDraftContextHistoryFiles = new Map();
+  contextHistoryFiles.add(files);
   return {
     restore(text: string, draft: ComposerDraft) {
       for (const attachment of draft.attachments) {
@@ -355,6 +360,7 @@ export function createComposerDraftContextHistory() {
     dispose() {
       for (const file of files.values()) file.release();
       files.clear();
+      contextHistoryFiles.delete(files);
     },
   };
 }
@@ -621,6 +627,10 @@ export function resetComposerDraftsLoadState(): void {
   persistRetryNeeded = false;
 }
 
+function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
+  return attachment.type === "image" || imageMimeType(attachment) !== null;
+}
+
 function attachmentContextRecord(
   attachment: DraftComposerAttachment,
   contextId = ComposerContextId.make(attachment.id),
@@ -635,7 +645,7 @@ function attachmentContextRecord(
     sizeBytes: attachment.sizeBytes,
   };
   // Document pickers label images as files; promote the record so every client can open them as images.
-  return attachment.type === "image" || imageMimeType(attachment) !== null
+  return isImageDraftAttachment(attachment)
     ? { ...common, kind: "image" as const }
     : { ...common, kind: "file" as const };
 }
@@ -956,10 +966,21 @@ export function findLocalComposerClipboardAttachment(
     const attachment = draft.attachments.find((entry) => entry.id === id);
     if (attachment) return attachment;
   }
-  return queuedMessages
+  const queued = queuedMessages
     .filter((message) => message.environmentId === environmentId)
     .flatMap((message) => message.attachments)
     .find((attachment) => attachment.id === id);
+  if (queued) return queued;
+  for (const files of contextHistoryFiles) {
+    for (const { attachment } of files.values()) {
+      if (
+        attachment.id === id ||
+        (attachment.uploadEnvironmentId === environmentId && attachment.uploadedAttachmentId === id)
+      )
+        return attachment;
+    }
+  }
+  return undefined;
 }
 
 function isComposerAttachmentFileReferenced(fileUri: string): boolean {
@@ -1464,6 +1485,7 @@ export function appendComposerDraftAttachments(
   options?: {
     readonly restore?: boolean;
     readonly appendReference?: boolean;
+    readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number;
   },
@@ -1476,39 +1498,62 @@ export function appendComposerDraftAttachments(
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const retained = options?.appendReference
-      ? draftWithoutInsertionSelection(draftKey, existing, options.insertion)
-      : existing;
-    const seen = [...retained.attachments];
-    const attachments = options?.restore
-      ? incoming
-      : incoming.filter((attachment) => {
-          if (seen.some((other) => isSameAttachment(other, attachment))) return false;
-          seen.push(attachment);
-          return true;
-        });
-    duplicates = incoming.filter((attachment) => !attachments.includes(attachment));
-    const remaining = options?.restore
-      ? attachments.length
-      : Math.max(
-          0,
-          Math.min(
-            PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-            options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          ) - retained.attachments.length,
-        );
-    const contextCapacity =
-      options?.appendReference && !options.restore
+    const skipImageReferences =
+      options?.skipImageReferencesWithoutText === true &&
+      replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    const needsReference = (attachment: DraftComposerAttachment) =>
+      options?.appendReference === true &&
+      !(skipImageReferences && isImageDraftAttachment(attachment));
+    const plan = (retained: ComposerDraft, allowReferences: boolean) => {
+      const seen = [...retained.attachments];
+      const unique = options?.restore
+        ? incoming
+        : incoming.filter((attachment) => {
+            if (seen.some((other) => isSameAttachment(other, attachment))) return false;
+            seen.push(attachment);
+            return true;
+          });
+      if (options?.restore) {
+        return { unique, accepted: unique };
+      }
+      let slots = Math.max(
+        0,
+        Math.min(
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        ) - retained.attachments.length,
+      );
+      let contextSlots = allowReferences
         ? Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - (retained.context?.records.length ?? 0))
-        : attachments.length;
-    const accepted = attachments.slice(0, Math.min(remaining, contextCapacity));
-    rejected = attachments.slice(accepted.length);
+        : 0;
+      const accepted: DraftComposerAttachment[] = [];
+      for (const attachment of unique) {
+        if (slots === 0) break;
+        if (needsReference(attachment)) {
+          if (contextSlots === 0) continue;
+          contextSlots -= 1;
+        }
+        slots -= 1;
+        accepted.push(attachment);
+      }
+      return { unique, accepted };
+    };
+    let planned = incoming.some(needsReference)
+      ? plan(draftWithoutInsertionSelection(draftKey, existing, options?.insertion), true)
+      : undefined;
+    if (!planned?.accepted.some(needsReference)) {
+      planned = plan(existing, false);
+    }
+    const { unique: attachments, accepted } = planned;
+    duplicates = incoming.filter((attachment) => !attachments.includes(attachment));
+    rejected = attachments.filter((attachment) => !accepted.includes(attachment));
     if (accepted.length === 0) {
       return current;
     }
     let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
-    if (options?.appendReference) {
-      const records = accepted.map((attachment) => attachmentContextRecord(attachment));
+    const referenced = accepted.filter(needsReference);
+    if (referenced.length > 0) {
+      const records = referenced.map((attachment) => attachmentContextRecord(attachment));
       const inserted = draftWithInsertedContext(
         draftKey,
         draft,
@@ -1516,8 +1561,8 @@ export function appendComposerDraftAttachments(
           text: records.map(formatComposerContextReference).join(" "),
           context: { version: 1, records },
         },
-        options.insertion,
-        options.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
+        options?.insertion,
+        options?.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
       );
       if (!inserted) {
         rejected = attachments;

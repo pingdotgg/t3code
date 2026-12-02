@@ -7,15 +7,17 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
-import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ThreadPullRequestLink,
+  VcsListRefsInput,
   VcsListRefsResult,
   VcsRef,
 } from "@t3tools/contracts";
@@ -28,7 +30,7 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -180,13 +182,17 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldPullRequestCompletionSearch(query ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
       (entry) =>
         entry.projectId === input.projectId &&
         entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
         words.every((word) =>
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+          foldPullRequestCompletionSearch(
+            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+          ).includes(word),
         ),
     );
     const unique = new Map<string, (typeof found)[number]>();
@@ -290,7 +296,7 @@ export function useBranches(input: {
   readonly cwd: string | null;
   readonly query?: string | null;
 }) {
-  const query = input.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(input.query ?? "");
   return useEnvironmentQuery(
     input.environmentId !== null && input.cwd !== null
       ? vcsEnvironment.listRefs({
@@ -305,12 +311,15 @@ export function useBranches(input: {
   );
 }
 
-export function usePaginatedBranches(target: VcsRefTarget) {
+export function usePaginatedBranches(
+  target: VcsRefTarget & { readonly refKind?: VcsListRefsInput["refKind"] },
+) {
   const resolve = useMessages();
-  const query = target.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(target.query ?? "");
+  const { refKind } = target;
   const targetKey =
     target.environmentId !== null && target.cwd !== null
-      ? JSON.stringify([target.environmentId, target.cwd, query])
+      ? JSON.stringify([target.environmentId, target.cwd, query, refKind])
       : null;
   const [pagination, setPagination] = useState<{
     readonly targetKey: string | null;
@@ -330,12 +339,13 @@ export function usePaginatedBranches(target: VcsRefTarget) {
                 cwd: target.cwd!,
                 ...(query.length > 0 ? { query } : {}),
                 ...(cursor === undefined ? {} : { cursor }),
+                ...(refKind === undefined ? {} : { refKind }),
                 limit: VCS_REF_LIST_LIMIT,
               },
             }),
           )
         : [],
-    [target.environmentId, target.cwd, query, cursors],
+    [target.environmentId, target.cwd, query, refKind, cursors],
   );
   const pagesAtom = useMemo(
     () =>
@@ -349,30 +359,39 @@ export function usePaginatedBranches(target: VcsRefTarget) {
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const value of values) {
-    for (const ref of value.refs) {
-      refs.set(ref.name, ref);
-    }
-  }
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
       : {
-          refs: [...refs.values()],
+          refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
           nextCursor: last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
+  const failed = results.find((result) => result._tag === "Failure");
+  const isPending = results.some((result) => result.waiting);
+  // A new search keeps showing the last refs from the same checkout until its first page arrives.
+  const sourceKey = targetKey === null ? null : JSON.stringify([target.environmentId, target.cwd]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly results: typeof results;
+    readonly data: VcsListRefsResult;
+  } | null>(null);
+  if (data !== null && sourceKey !== null && settled?.results !== results) {
+    setSettled({ sourceKey, results, data });
+  }
+  const shownData =
+    data === null && isPending && failed === undefined && settled?.sourceKey === sourceKey
+      ? settled.data
+      : data;
   const lastResult = results.at(-1);
   const isFetchingNextPage =
     results.length > 1 &&
     lastResult?.waiting === true &&
     Option.isNone(AsyncResult.value(lastResult));
-  const failed = results.find((result) => result._tag === "Failure");
   const error =
     failed?._tag === "Failure"
       ? (() => {
@@ -403,10 +422,10 @@ export function usePaginatedBranches(target: VcsRefTarget) {
   };
 
   return {
-    data,
-    refs: data?.refs ?? EMPTY_REFS,
+    data: shownData,
+    refs: shownData?.refs ?? EMPTY_REFS,
     error,
-    isPending: results.some((result) => result.waiting),
+    isPending,
     isFetchingNextPage,
     refresh,
     loadNext,
@@ -454,10 +473,26 @@ export function useComposerPathSearch(target: ComposerPathSearchTarget) {
   const isSameCheckout =
     normalizedTarget.environmentId === debouncedTarget.environmentId &&
     normalizedTarget.cwd === debouncedTarget.cwd;
+  // A new query keeps showing the last entries from the same checkout until its answer arrives.
+  const sourceKey =
+    searchTarget === null
+      ? null
+      : JSON.stringify([searchTarget.environmentId, searchTarget.input.cwd]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data });
+  }
+  const shownData =
+    result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
+      ? settled.data
+      : result.data;
 
   return {
     // Entries from another checkout must not be offered while the new one is debounced.
-    entries: isSameCheckout ? (result.data?.entries ?? []) : [],
+    entries: isSameCheckout ? (shownData?.entries ?? []) : [],
     error:
       !hasTarget || fileAccess.isPending
         ? null
