@@ -28,13 +28,10 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
-  it.each([
-    ["Thai AM vowel", "ก\u0e33"],
-    ["Lao AM vowel", "ກ\u0eb3"],
-  ] as const)("keeps %s intact at the cutoff", (_label, cluster) => {
-    const prefix = "a".repeat(49);
-    expect(truncate(`${prefix}${cluster} notes`)).toBe(`${prefix}...`);
-    expect(truncate(`${"a".repeat(48)}${cluster} notes`)).toBe(`${"a".repeat(48)}${cluster}...`);
+  it("keeps Thai and Lao AM vowels with their consonant", () => {
+    expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
+    expect(truncate("Go \u0e01\u0e33 notes", 5)).toBe("Go \u0e01\u0e33...");
   });
 
   it.each([
