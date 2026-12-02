@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   ScopedThreadRef,
@@ -6,6 +7,7 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { dispatchCommandPalette, isCommandPaletteMounted } from "../commandPaletteStore";
+import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
@@ -23,6 +25,13 @@ export const threadWorkspaceDialogAtom = Atom.make<{
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
 } | null>(null).pipe(Atom.keepAlive);
+
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(threadWorkspaceDialogAtom);
+  if (current !== null && scopedThreadKey(current.thread) !== threadKey) {
+    appAtomRegistry.set(threadWorkspaceDialogAtom, null);
+  }
+});
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
