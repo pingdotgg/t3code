@@ -28,6 +28,8 @@ export function createCodeViewScrollRestore() {
   let viewer: Viewer | undefined;
   let handle: ScrollRestoreHandle | null = null;
   let pending: number | null = null;
+  // The user scrolled first: the saved position still loads its files but no longer moves them.
+  let userScrolled = false;
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const maxScrollTop = viewer.getScrollHeight() - viewer.getHeight();
@@ -37,7 +39,7 @@ export function createCodeViewScrollRestore() {
     }
     // Pierre lowers an in-range position target by the sticky header, so the last header's
     // height is unreachable; an item target offset back to the saved position is not lowered.
-    if (pending <= 0) {
+    if (userScrolled || pending <= 0) {
       pending = null;
       return;
     }
@@ -60,16 +62,22 @@ export function createCodeViewScrollRestore() {
       if (instance && instance !== viewer) {
         viewer = instance;
         pending = scopeKey === null ? null : (scrollTopByScopeKey.get(scopeKey) ?? null);
+        userScrolled = false;
       }
       flush();
     },
     onScroll(scrollTop: number, source: object) {
-      if (source !== viewer || pending !== null || scopeKey === null) return;
-      scrollTopByScopeKey.set(scopeKey, scrollTop);
+      if (source !== viewer || scopeKey === null) return;
+      // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
+      if (pending !== null && !userScrolled && scrollTop === 0) return;
+      if (pending !== null) userScrolled = true;
+      if (scrollTop === 0) scrollTopByScopeKey.delete(scopeKey);
+      else scrollTopByScopeKey.set(scopeKey, scrollTop);
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
       pending = null;
+      userScrolled = false;
       if (scopeKey !== null) scrollTopByScopeKey.delete(scopeKey);
     },
     flush,
