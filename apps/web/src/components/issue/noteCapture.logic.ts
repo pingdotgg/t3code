@@ -204,10 +204,15 @@ export interface ListedNote {
   readonly repository?: string | undefined;
 }
 
-/** The notes that existed before the first create was sent, and the body that create carried. */
+/** The notes visible before a create was sent, and the body that create carried. */
 export interface NoteSaveAttempt {
   readonly knownKeys: ReadonlySet<string>;
   readonly sentBody: string;
+  readonly pendingCreate?: {
+    readonly result: Promise<{ readonly key: string }>;
+    readonly title: string;
+    readonly repository: string;
+  };
 }
 
 export type NoteSaveOutcome =
@@ -227,12 +232,6 @@ function raceSignal<A>(promise: Promise<A>, signal: AbortSignal | undefined): Pr
   });
 }
 
-/**
- * Saves a note so a retry can never duplicate it. The first try lists the notes before it
- * creates; a retry lists again and, if a note that was not there before matches the one being
- * saved, takes it as the earlier try's answer instead of creating another, writing onto it a body
- * edited since. The signal bounds every call, since a dropped connection may never answer.
- */
 export async function runNoteSave(input: {
   readonly create: IssueCreateInput;
   readonly attempt: NoteSaveAttempt | null;
@@ -243,31 +242,52 @@ export async function runNoteSave(input: {
 }): Promise<NoteSaveOutcome> {
   let attempt = input.attempt;
   try {
+    input.signal?.throwIfAborted();
     const listed = await raceSignal(input.listNotes(), input.signal);
-    if (attempt === null) {
-      attempt = {
-        knownKeys: new Set(listed.map((note) => note.key)),
-        sentBody: input.create.body ?? "",
-      };
-    } else {
+    if (attempt !== null) {
       const known = attempt.knownKeys;
-      const repository = input.create.repository ?? "";
+      const pending = attempt.pendingCreate;
+      const title = pending?.title ?? input.create.title;
+      const repository = pending?.repository ?? input.create.repository ?? "";
       const existing = listed.find(
         (note) =>
           !known.has(note.key) &&
-          note.title.trim() === input.create.title &&
+          note.title.trim() === title &&
           (note.repository ?? "") === repository,
       );
-      if (existing) {
+      // The deadline only stops waiting. A listing can miss a create that is still writing.
+      const key =
+        existing?.key ?? (pending && (await raceSignal(pending.result, input.signal)).key);
+      if (key !== undefined) {
         const body = input.create.body ?? "";
         if (body !== attempt.sentBody) {
-          await raceSignal(input.updateNote(existing.key, body), input.signal);
+          await raceSignal(input.updateNote(key, body), input.signal);
         }
-        return { kind: "created", key: existing.key };
+        return { kind: "created", key };
       }
     }
-    const created = await raceSignal(input.createNote(input.create), input.signal);
-    return { kind: "created", key: created.key };
+    input.signal?.throwIfAborted();
+    attempt = {
+      knownKeys: new Set(listed.map((note) => note.key)),
+      sentBody: input.create.body ?? "",
+    };
+    const result = input.createNote(input.create);
+    try {
+      const created = await raceSignal(result, input.signal);
+      return { kind: "created", key: created.key };
+    } catch (error) {
+      if (input.signal?.aborted) {
+        attempt = {
+          ...attempt,
+          pendingCreate: {
+            result,
+            title: input.create.title,
+            repository: input.create.repository ?? "",
+          },
+        };
+      }
+      throw error;
+    }
   } catch (error) {
     return { kind: "failed", error, attempt };
   }

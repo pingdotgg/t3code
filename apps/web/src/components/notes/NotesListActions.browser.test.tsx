@@ -508,7 +508,7 @@ describe("Add to today", () => {
     expect(element.value).toBe("");
   });
 
-  it("restores the title at 30 seconds and ignores a late response after Retry", async () => {
+  it("restores the title at 30 seconds and lets Retry take the late response instead of creating again", async () => {
     using notes = setup();
     using add = vi.spyOn(toastManager, "add").mockReturnValue("create-deadline");
     const late = Promise.withResolvers<unknown>();
@@ -532,9 +532,12 @@ describe("Add to today", () => {
     expect(element).toBeEnabled();
     expect(element.value).toBe("Order adapters");
     await retry();
-    expect(calls.create).toHaveBeenCalledTimes(2);
-    expect(element.value).toBe("");
+    expect(calls.create).toHaveBeenCalledOnce();
+    expect(element).toBeDisabled();
+    expect(element.value).toBe("Order adapters");
     await act(() => late.resolve(created));
+    expect(calls.create).toHaveBeenCalledOnce();
+    expect(element.value).toBe("");
     expect(calls.refresh.mock.calls).toEqual([["local"]]);
     expect(add).toHaveBeenCalledOnce();
     expect(element).toHaveFocus();
