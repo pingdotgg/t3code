@@ -1,6 +1,5 @@
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { KIN_ONLY } from "../../lib/kinOnly";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -475,21 +474,15 @@ export function SettingsScheduledTasksRouteScreen() {
   return (
     <SettingsScreen
       title={gt`Scheduled tasks`}
-      // In a Kin-only app schedules are made by asking an agent, and there are no projects to
-      // filter by; what exists can still be paused, run, edited and deleted here.
-      actions={
-        KIN_ONLY
-          ? undefined
-          : [
-              {
-                accessibilityLabel: gt`New task`,
-                icon: "plus",
-                disabled: visibleEnvironments.length === 0,
-                onPress: newTask,
-              },
-            ]
-      }
-      menus={KIN_ONLY ? undefined : [environmentMenu]}
+      actions={[
+        {
+          accessibilityLabel: gt`New task`,
+          icon: "plus",
+          disabled: visibleEnvironments.length === 0,
+          onPress: newTask,
+        },
+      ]}
+      menus={[environmentMenu]}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
@@ -1699,10 +1692,7 @@ function EnvironmentTasks({
             <Menu
               actions={[
                 { id: "edit", title: gt`Edit` },
-                // A Kin-only app has no thread screen to open.
-                ...(!KIN_ONLY &&
-                task.threadId !== null &&
-                scheduledTaskThreadMode(task) !== "new_thread"
+                ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
                   : []),
                 {
