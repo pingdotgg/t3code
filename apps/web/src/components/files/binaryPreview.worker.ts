@@ -86,20 +86,28 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
-// GNU sparse 1.0 data starts with a decimal map (run count, then offset/length pairs) padded to a
-// block, followed by the runs themselves; the holes between them read as zeros.
-function sparseContent(content: Uint8Array<ArrayBuffer>, realSize: number) {
-  const numbers: number[] = [];
-  let cursor = 0;
-  while (numbers.length === 0 || numbers.length < 1 + numbers[0]! * 2) {
-    const end = content.indexOf(10, cursor);
-    const line = new TextDecoder().decode(content.subarray(cursor, end));
-    if (end < 0 || end - cursor > 20 || !/^\d+$/.test(line))
+// GNU sparse members store only their data runs; the holes between them read as zeros. Format
+// 0.1 puts the run map (offset,length,...) in GNU.sparse.map. Format 1.0 puts it at the start of
+// the data as decimal lines (run count, then offset and length per run), padded to a block.
+function sparseContent(content: Uint8Array<ArrayBuffer>, realSize: number, paxMap?: string) {
+  let numbers: number[] = [];
+  let data = content;
+  if (paxMap !== undefined) {
+    if (!/^(?:\d+,\d+(?:,\d+,\d+)*)?$/.test(paxMap))
       throw new PreviewError({ code: "archive-entry-damaged" });
-    numbers.push(Number(line));
-    cursor = end + 1;
+    numbers = [0, ...(paxMap ? paxMap.split(",").map(Number) : [])];
+  } else {
+    let cursor = 0;
+    while (numbers.length === 0 || numbers.length < 1 + numbers[0]! * 2) {
+      const end = content.indexOf(10, cursor);
+      const line = new TextDecoder().decode(content.subarray(cursor, end));
+      if (end < 0 || end - cursor > 20 || !/^\d+$/.test(line))
+        throw new PreviewError({ code: "archive-entry-damaged" });
+      numbers.push(Number(line));
+      cursor = end + 1;
+    }
+    data = content.subarray(Math.ceil(cursor / 512) * 512);
   }
-  const data = content.subarray(Math.ceil(cursor / 512) * 512);
   const file = new Uint8Array(realSize);
   let read = 0;
   for (let index = 1; index < numbers.length; index += 2) {
@@ -207,9 +215,16 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
         const key = record.slice(0, equals);
         const value = record.slice(equals + 1);
         if (
-          ["path", "linkpath", "size", "mtime", "GNU.sparse.name", "GNU.sparse.realsize"].includes(
-            key,
-          )
+          [
+            "path",
+            "linkpath",
+            "size",
+            "mtime",
+            "GNU.sparse.name",
+            "GNU.sparse.realsize",
+            "GNU.sparse.size",
+            "GNU.sparse.map",
+          ].includes(key)
         ) {
           if (type === "x") localPax[key] = value;
           else if (value || key === "linkpath") globalPax[key] = value;
@@ -234,10 +249,13 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       const linked = type === "1" ? files.get(linkpath) : undefined;
       // Old (v7) archives mark a folder only by a trailing slash on a plain member.
       const directory = type === "5" || (type !== "1" && path.endsWith("/"));
-      const sparseSize = attributes["GNU.sparse.realsize"];
-      if (sparseSize !== undefined && !/^\d+$/.test(sparseSize))
-        throw new PreviewError({ code: "archive-entry-damaged" });
+      const paxMap = attributes["GNU.sparse.map"];
+      const sparseSize =
+        attributes["GNU.sparse.realsize"] ??
+        (paxMap === undefined ? undefined : attributes["GNU.sparse.size"]);
       const realSize = sparseSize === undefined ? size : Number(sparseSize);
+      if (sparseSize !== undefined && !(/^\d+$/.test(sparseSize) && Number.isSafeInteger(realSize)))
+        throw new PreviewError({ code: "archive-entry-damaged" });
       entries.push({
         path,
         size: typeof linked === "number" ? linked : (linked?.length ?? realSize),
@@ -255,7 +273,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
               ? realSize
               : sparseSize === undefined
                 ? content.slice()
-                : sparseContent(content, realSize)),
+                : sparseContent(content, realSize, paxMap)),
         );
     } else {
       files.delete(path);

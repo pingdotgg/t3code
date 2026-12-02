@@ -533,59 +533,63 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
   }
 });
 
-it("lists and opens a GNU sparse TAR member under its real name and length", async () => {
-  const encode = (value: string) => new TextEncoder().encode(value);
-  const realSize = 4 * 1024 * 1024;
-  const pax = Object.entries({
-    "GNU.sparse.major": "1",
-    "GNU.sparse.minor": "0",
-    "GNU.sparse.name": "disk.img",
-    "GNU.sparse.realsize": String(realSize),
-  })
-    .map(([key, value]) => {
-      const record = ` ${key}=${value}\n`;
-      let length = record.length;
-      while (String(length).length + record.length !== length) length++;
-      return `${length}${record}`;
-    })
-    .join("");
-  // As GNU tar --sparse-version=1.0 writes it: a run map, then the runs, with a hole between.
-  const map = "2\n0\n5\n4194300\n4\n";
-  const members = [
-    { name: "PaxHeaders/disk.img", type: "x", data: encode(pax) },
-    {
-      name: "GNUSparseFile.0/disk.img",
-      type: "0",
-      data: encode(map.padEnd(512, "\0") + "startdone"),
-    },
-  ];
-  const bytes = new Uint8Array(4096);
-  let offset = 0;
-  for (const member of members) {
-    bytes.set(encode(member.name), offset);
-    bytes.set(encode(member.data.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
-    bytes.set(encode("00000000000\0"), offset + 136);
-    bytes.fill(32, offset + 148, offset + 156);
-    bytes.set(encode(member.type), offset + 156);
-    bytes.set(encode("ustar\x0000"), offset + 257);
-    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
-    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
-    bytes.set(member.data, offset + 512);
-    offset += 512 + Math.ceil(member.data.length / 512) * 512;
-  }
+const sparseSize = 4 * 1024 * 1024;
+// Laid out as GNU tar --sparse-version=<format> writes it, with a hole between two data runs.
+it.each([
+  {
+    format: "0.1",
+    pax: { "GNU.sparse.size": String(sparseSize), "GNU.sparse.map": "0,5,4194300,4" },
+    data: "startdone",
+  },
+  {
+    format: "1.0",
+    pax: { "GNU.sparse.major": "1", "GNU.sparse.realsize": String(sparseSize) },
+    data: "2\n0\n5\n4194300\n4\n".padEnd(512, "\0") + "startdone",
+  },
+])(
+  "lists and opens a GNU sparse $format TAR member by its real name and contents",
+  async (sparse) => {
+    const encode = (value: string) => new TextEncoder().encode(value);
+    const pax = Object.entries({ ...sparse.pax, "GNU.sparse.name": "disk.img" })
+      .map(([key, value]) => {
+        const record = ` ${key}=${value}\n`;
+        let length = record.length;
+        while (String(length).length + record.length !== length) length++;
+        return `${length}${record}`;
+      })
+      .join("");
+    const members = [
+      { name: "PaxHeaders/disk.img", type: "x", data: encode(pax) },
+      { name: "GNUSparseFile.0/disk.img", type: "0", data: encode(sparse.data) },
+    ];
+    const bytes = new Uint8Array(4096);
+    let offset = 0;
+    for (const member of members) {
+      bytes.set(encode(member.name), offset);
+      bytes.set(encode(member.data.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+      bytes.set(encode("00000000000\0"), offset + 136);
+      bytes.fill(32, offset + 148, offset + 156);
+      bytes.set(encode(member.type), offset + 156);
+      bytes.set(encode("ustar\x0000"), offset + 257);
+      const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+      bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+      bytes.set(member.data, offset + 512);
+      offset += 512 + Math.ceil(member.data.length / 512) * 512;
+    }
 
-  try {
-    const request = await startWorker();
-    expect(
-      await request({ type: "open", kind: "archive", name: "sparse.tar", bytes: bytes.buffer }),
-    ).toMatchObject({ type: "archive", entries: [{ path: "disk.img", size: realSize }] });
-    const entry = await request({ type: "entry", path: "disk.img" });
-    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
-    const expected = new Uint8Array(realSize);
-    expected.set(encode("start"), 0);
-    expected.set(encode("done"), realSize - 4);
-    expect(entry.bytes).toEqual(expected);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+    try {
+      const request = await startWorker();
+      expect(
+        await request({ type: "open", kind: "archive", name: "sparse.tar", bytes: bytes.buffer }),
+      ).toMatchObject({ type: "archive", entries: [{ path: "disk.img", size: sparseSize }] });
+      const entry = await request({ type: "entry", path: "disk.img" });
+      if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+      const expected = new Uint8Array(sparseSize);
+      expected.set(encode("start"), 0);
+      expected.set(encode("done"), sparseSize - 4);
+      expect(entry.bytes).toEqual(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
