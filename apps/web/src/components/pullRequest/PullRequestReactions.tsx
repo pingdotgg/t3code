@@ -80,11 +80,9 @@ export function ReactionBar({
               size="xs-pill"
               variant={reaction.viewerHasReacted ? "secondary" : "pill"}
               aria-pressed={reaction.viewerHasReacted}
-              aria-label={gt("{reaction}, {count}", {
-                reaction: pullRequestReactionName(reaction.content, messages),
-                count: reaction.count,
-                $context: "reaction button: reaction name and how many people used it",
-              })}
+              aria-label={gt({
+                context: "reaction button: reaction name and how many people used it",
+              })`${{ reaction: pullRequestReactionName(reaction.content, messages) }}, ${{ count: reaction.count }}`}
               disabled={!canReact}
               onClick={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
             />
@@ -99,7 +97,7 @@ export function ReactionBar({
       {canReact ? (
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger
-            render={<Button size="icon-xs-pill" variant="pill" aria-label={gt("Add a reaction")} />}
+            render={<Button size="icon-xs-pill" variant="pill" aria-label={gt`Add a reaction`} />}
           >
             <SmilePlusIcon aria-hidden className="size-3.5" />
           </PopoverTrigger>

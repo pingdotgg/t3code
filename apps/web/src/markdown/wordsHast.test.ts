@@ -3,7 +3,11 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
-import { extractMarkdownLinkHrefs, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 
 import {
   decodeMarkdownLinkEscapes,
@@ -39,6 +43,20 @@ it.each([
   const anchor = paragraph.children[0] as Element;
   expect(decodeURIComponent(String(anchor.properties.href))).toBe(expected);
   expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
+});
+
+it.each([
+  "</tmp/one/a.ts >",
+  "</tmp/one/a&amp;.ts\t>",
+  "< /tmp/one/b.ts >",
+  "</tmp/one/a% é[😀] b.ts >",
+])("keys angle destination %s by the href the renderer writes", (destination) => {
+  const markdown = `[a](${destination})`;
+  const anchor = (markdownTree(markdown).children[0] as Element).children[0] as Element;
+  const href = extractMarkdownLinkHrefs(markdown)[0]!;
+  expect(encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false)).toBe(
+    anchor.properties.href,
+  );
 });
 
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
@@ -170,7 +188,11 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     '<picture><source media="(prefers-color-scheme: dark)" srcset="d.png"><source media="(prefers-color-scheme: light)" srcset="l.png"><img src="l.png" alt="x"></picture>',
-    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png"></picture></p>',
+    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png" data-standalone></picture></p>',
+  ],
+  [
+    '# H\n\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="d.png">\n<img src="l.png" alt="x">\n</picture>\n\nP',
+    '<h1 id="user-content-h" dir="ltr">H</h1>\n<picture>\n\n<img src="l.png" alt="x" data-dark-src="d.png" data-standalone>\n</picture>\n<p dir="ltr">P</p>',
   ],
   [
     "<details>\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n\n**a**\n\n</blockquote></details>",
@@ -315,6 +337,39 @@ describe("wordsHast", () => {
     ).toBe(
       '<ul dir="ltr">\n<li>x\n<pre><code>★ Insight ─────\n</code></pre>\n</li>\n</ul>\n<div dir="ltr">\n★ Insight ─────\n</div>\n<blockquote dir="ltr">\n<p>q\n★ Insight ─────</p>\n</blockquote>',
     );
+    // An opening inside an HTML comment is dropped with it, so it opens nothing.
+    expect(
+      wordsHtml("<!--\n★ Insight ───\n-->\n\n★ Insight ───\nreal insight\n───\n\nAfter", {
+        insights: true,
+      }),
+    ).toBe(
+      '\n<blockquote data-alert="insight" dir="ltr">\n<p>real insight</p>\n</blockquote>\n<p dir="ltr">After</p>',
+    );
+    expect(wordsHtml("<!--\n★ Insight ───\n-->\n\nVisible text", { insights: true })).toBe(
+      '\n<p dir="ltr">Visible text</p>',
+    );
+    const plain = "★ Insight ───\nThe note\n───";
+    for (const text of [plain, `\uFEFF${plain}`]) {
+      expect(wordsHtml(text, { insights: true })).toBe(
+        '<blockquote data-alert="insight" dir="ltr">\n<p>The note</p>\n</blockquote>',
+      );
+      expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+        "The note",
+      ]);
+    }
+    const multiline = "★ Insight ───\nfirst line\nsecond line\n───";
+    const multilineSegments = (text: string) =>
+      searchableMessageSegments({ role: "assistant", text, streaming: false });
+    expect(multilineSegments(`\uFEFF${multiline}`)).toEqual(multilineSegments(multiline));
+    expect(multilineSegments(multiline)).toHaveLength(2);
+    // Only one leading BOM is metadata; a second stays text, so `#` opens no heading.
+    expect(
+      searchableMessageSegments({
+        role: "assistant",
+        text: `\uFEFF\uFEFF# heading\nnext\n\n${plain}`,
+        streaming: false,
+      }),
+    ).toEqual(["\uFEFF# heading", " next", "The note"]);
     // What follows an opening keeps its offsets in the message, which components slice.
     const insight =
       "[x](./x.ts)\n\n★ Insight ─────\nSee [a](./a.ts)\n```sh\nls\n```\n─────\n\n[y](./y.ts)\n\n★ Insight ─────\n[z](./z.ts)\n─────";
@@ -402,6 +457,20 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+  });
+
+  it("lays out inline math left to right inside a right-to-left paragraph", () => {
+    const hast = wordsHast("הקבועים הם $e$, $i$ ו-$\\pi$.", { ...ASSISTANT, math: true });
+    const paragraph = hast.children[0] as Element;
+    expect(paragraph.properties.dir).toBe("rtl");
+    const directions: Array<unknown> = [];
+    const visit = (node: Element, ltr: boolean) => {
+      const own = ltr || node.properties.dir === "ltr";
+      if (node.tagName === "svg") return void directions.push(own);
+      for (const child of node.children) if (child.type === "element") visit(child, own);
+    };
+    for (const child of paragraph.children) if (child.type === "element") visit(child, false);
+    expect(directions).toEqual([true, true, true]);
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
@@ -493,6 +562,14 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    'Before :codex-followup{prompt="Look at [foo]"} after',
+    'Before :codex-followup[<!-- x -->]{prompt="go"} after',
+    'Before :codex-followup[:codex-file-citation{path="aaaaaaaaaaaaaaaaaaaaaaaa.ts"}]{prompt="go"} after',
+  ])("copies a follow-up without a visible label as written: %s", (markdown) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(markdown);
+  });
+
+  it.each([
     [
       ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
       "try inner then end",
@@ -509,6 +586,14 @@ describe("wordsHast", () => {
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
       ":codex-followup[read [a.ts](<a.ts>)] end",
     ],
+    [
+      "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
+      "Before [Guide](https://example.com/a]b) after",
+    ],
+    [
+      "Before :codex-followup[**[Guide](https://example.com/a]b)**]{prompt=go} after",
+      "Before **[Guide](https://example.com/a]b)** after",
+    ],
   ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
     expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);
     expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe(expected);
@@ -516,9 +601,12 @@ describe("wordsHast", () => {
 
   it.each([
     ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+    ["See [^note].\n\n[^note]: https://x.dev", []],
     ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
     ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
     ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
+    ["> [user\n> guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
+    ["> > [user\r\n>   > guide]: https://x.dev", ["[user guide]: <https://x.dev>"]],
     ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
     ["<div>\n[a]: https://x.dev\n</div>", []],
     ["- ```\n  [a]: https://x.dev\n  ```", []],

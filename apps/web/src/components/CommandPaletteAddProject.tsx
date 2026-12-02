@@ -102,7 +102,7 @@ export function NewProjectPublishHostPicker(props: {
           if (kind !== null) props.onValueChange(kind);
         }}
       >
-        <SelectTrigger size="xs" variant="ghost" aria-label={gt("Host for the new repository")}>
+        <SelectTrigger size="xs" variant="ghost" aria-label={gt`Host for the new repository`}>
           <SelectValue>
             {(kind: SourceControlProviderKind) => sourceControlClients.get(kind).label}
           </SelectValue>
@@ -138,19 +138,16 @@ export function NewProjectSummary(props: {
         </CommandPaletteTitleIcon>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-foreground text-sm">
-            {props.name.length > 0 ? props.name : gt("New project")}
+            {props.name.length > 0 ? props.name : gt`New project`}
           </span>
           <span className="truncate text-muted-foreground/85 text-xs">
             {props.name.length > 0
               ? environment === null
-                ? gt("Creates {path}", { path: props.pathPreview })
-                : gt("Creates {path} on {environment}", { path: props.pathPreview, environment })
+                ? gt`Creates ${{ path: props.pathPreview }}`
+                : gt`Creates ${{ path: props.pathPreview }} on ${{ environment }}`
               : environment === null
-                ? gt("Goes in {root}", { root: String(props.projectsRoot) })
-                : gt("Goes in {root} on {environment}", {
-                    root: String(props.projectsRoot),
-                    environment,
-                  })}
+                ? gt`Goes in ${{ root: String(props.projectsRoot) }}`
+                : gt`Goes in ${{ root: String(props.projectsRoot) }} on ${{ environment }}`}
           </span>
         </span>
       </div>

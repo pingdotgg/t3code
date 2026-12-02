@@ -92,6 +92,7 @@ const fakeSurface: object = new Proxy(
     hasSelection: () => fixture.selection.length > 0,
     getSelection: () => fixture.selection,
     getSelectionPosition: () => ({ start: { y: 0 }, end: { y: 1 } }),
+    getSelectionRows: () => fixture.selection,
     getSelectionEndClientRect: () => null,
     clearSelection: () => {
       fixture.clearSelection();
@@ -303,21 +304,26 @@ function Drawer(props: {
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
   onAddTerminalContext?: (selection: TerminalContextSelection) => Promise<boolean>;
+  terminalIds?: string[];
+  activeTerminalId?: string;
+  onActiveTerminalChange?: (terminalId: string) => void;
 }) {
+  const terminalIds = props.terminalIds ?? ["term-1"];
+  const activeTerminalId = props.activeTerminalId ?? "term-1";
   return (
     <ThreadTerminalDrawer
       threadRef={props.threadRef}
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
       height={240}
-      terminalIds={["term-1"]}
-      activeTerminalId="term-1"
-      terminalGroups={[{ id: "group-1", terminalIds: ["term-1"] }]}
+      terminalIds={terminalIds}
+      activeTerminalId={activeTerminalId}
+      terminalGroups={[{ id: "group-1", terminalIds }]}
       activeTerminalGroupId="group-1"
       onSplitTerminal={() => {}}
       onSplitTerminalVertical={() => {}}
       onNewTerminal={() => {}}
-      onActiveTerminalChange={() => {}}
+      onActiveTerminalChange={props.onActiveTerminalChange ?? (() => {})}
       onCloseTerminal={props.onCloseTerminal}
       onHeightChange={() => {}}
       onAddTerminalContext={props.onAddTerminalContext}
@@ -384,6 +390,27 @@ it("drops input until the shell runs instead of failing a write for every key", 
     { threadId: original.threadId, data: "ready" },
     { threadId: original.threadId, data: "\u000c" },
   ]);
+});
+
+it("switches terminals from a click anywhere on an inactive terminal tab", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using screen = await render(
+    <Drawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  // Layer 6 names both tabs "Terminal"; the first is the inactive one.
+  const label = screen.getByRole("tab", { name: "Terminal", exact: true }).first().element();
+  const tab = label.parentElement!;
+  const { width, height } = tab.getBoundingClientRect();
+  await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
+  await userEvent.click(tab, { position: { x: width / 2, y: 1 } });
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"], ["term-1"]]);
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

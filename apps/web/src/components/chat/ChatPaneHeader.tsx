@@ -32,7 +32,7 @@ export function ChatPaneHeader({
   return (
     <header
       ref={ref}
-      {...workspaceAreaProps("tabs", 0.5, gt("Thread tabs"))}
+      {...workspaceAreaProps("tabs", 0.5, gt`Thread tabs`)}
       data-chat-header
       data-pane-header
       className={chatPaneHeaderClassName({ leadingEdge, trailingEdge, reserveNativeControlsInset })}

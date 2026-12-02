@@ -1,4 +1,4 @@
-import { decodeOptions } from "gt-react-native";
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -17,13 +17,16 @@ import {
 
 describe("composerChipSizeSuffix", () => {
   it("shows a file chip's size in the app language", () => {
-    const french = ((message: string, options?: Record<string, unknown>) => {
-      const vars = { ...decodeOptions(message), ...options };
-      const units: Record<string, string> = { "{size} KB": "{size} Ko", "{size} MB": "{size} Mo" };
-      return (units[String(vars.$_source)] ?? String(vars.$_source)).replace(
-        "{size}",
-        String(vars.size),
-      );
+    // A catalogue keyed by the message, as the real one is: only a message with a `size` value matches.
+    const units: Record<string, string> = {
+      [JSON.stringify([["size"], " KB"])]: " Ko",
+      [JSON.stringify([["size"], " MB"])]: " Mo",
+    };
+    const french = ((message: string | Msg) => {
+      const unit = typeof message === "string" ? undefined : units[JSON.stringify(message.tree)];
+      return unit === undefined || typeof message === "string"
+        ? mFallback(message)
+        : `${String(message.values.size)}${unit}`;
     }) as MessageResolver;
     expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 12 * 1024 }, french)).toBe("12 Ko");
     expect(composerChipSizeSuffix({ kind: "image", sizeBytes: 3 * 1024 * 1024 }, french)).toBe(

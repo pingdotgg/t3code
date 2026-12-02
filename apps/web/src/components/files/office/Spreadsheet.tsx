@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { Button } from "~/components/ui/button";
 import { observeResize } from "~/lib/observeResize";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import {
@@ -78,9 +78,13 @@ export default function Spreadsheet(props: {
         setPreview({ opened: { ...value, engine } });
         onDetails(
           m(
-            msg("{count, plural, one {{count} sheet} other {{count} sheets}}", {
-              count: value.tabs.length,
-            }),
+            msg`${plural(
+              { count: value.tabs.length },
+              {
+                one: part`${{ count: value.tabs.length }} sheet`,
+                other: part`${{ count: value.tabs.length }} sheets`,
+              },
+            )}`,
           ),
         );
       })
@@ -127,7 +131,7 @@ export default function Spreadsheet(props: {
       />
       <div
         role="tablist"
-        aria-label={gt("Sheets")}
+        aria-label={gt`Sheets`}
         className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
         onKeyDown={(event) => {
           // Focus moves before the worker confirms the selected sheet.
@@ -234,6 +238,7 @@ function SpreadsheetGrid(props: {
     let reachX = 0;
     let reachY = 0;
     let readController: AbortController | undefined;
+    let revealController: AbortController | undefined;
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const at = (cell: { row: number; col: number }) => {
       const merge = layout.merges.find((item) => contains(item, cell));
@@ -413,16 +418,20 @@ function SpreadsheetGrid(props: {
         .catch(() => undefined);
     };
     const select = (next: Selection) => {
+      // A newer selection replaces any jump still waiting for its cell position.
+      revealController?.abort();
       selection = next;
       read();
       schedule();
     };
     const reveal = () => {
       const cell = selection.focus;
+      const revealing = new AbortController();
+      revealController = revealing;
       void engine
-        .call("position", { sheet, cell }, { key: "position", signal: controller.signal })
+        .call("position", { sheet, cell }, { key: "position", signal: revealing.signal })
         .then((position) => {
-          if (!position || controller.signal.aborted) return;
+          if (!position || revealing.signal.aborted) return;
           const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
           const place = (start: number, next: number, current: number, visible: number) =>
             start < current ? start : next > current + visible ? next - visible : current;
@@ -709,6 +718,7 @@ function SpreadsheetGrid(props: {
     return () => {
       controller.abort();
       readController?.abort();
+      revealController?.abort();
       cancelAnimationFrame(raf);
       unobserve();
       window.removeEventListener("resize", schedule);

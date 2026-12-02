@@ -20,7 +20,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   return (
     <div
       role="status"
-      aria-label={gt("Loading issue")}
+      aria-label={gt`Loading issue`}
       className={cn(
         "flex h-[calc(100%+var(--surface-top-inset,0px))] min-h-0 flex-col overflow-hidden bg-(--code-surface) pt-under-header",
         !seed && "motion-safe:animate-skeleton",
