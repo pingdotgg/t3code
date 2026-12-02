@@ -1,7 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@t3tools/contracts";
 import {
@@ -142,10 +142,13 @@ export function agentControlledBrowserCloseConfirmation(
   }
   return [
     resolve(
-      msg(
-        "{count, plural, one {Close {count} browsers while the agent is using them?} other {Close {count} browsers while the agent is using them?}}",
+      msg`${plural(
         { count: activeBrowserCount },
-      ),
+        {
+          one: part`Close ${{ count: activeBrowserCount }} browsers while the agent is using them?`,
+          other: part`Close ${{ count: activeBrowserCount }} browsers while the agent is using them?`,
+        },
+      )}`,
     ),
     resolve(
       msg(
@@ -679,7 +682,7 @@ export async function prepareRevertedMessageAttachments(input: {
         throw new Error(m(msg("The environment returned an invalid attachment URL.")));
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       if (!response.ok)
-        throw new Error(m(msg("Could not restore attachment: {name}", { name: attachment.name })));
+        throw new Error(m(msg`Could not restore attachment: ${{ name: attachment.name }}`));
       const file = new File([await response.blob()], attachment.name, {
         type: attachment.mimeType,
       });
@@ -790,31 +793,43 @@ export function buildExpiredTerminalContextToastCopy(
   if (variant === "empty") {
     return {
       title: resolve(
-        msg(
-          "{count, plural, =1 {Expired terminal context won't be sent} other {Expired terminal contexts won't be sent}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            "=1": "Expired terminal context won't be sent",
+            other: "Expired terminal contexts won't be sent",
+          },
+        )}`,
       ),
       description: resolve(
-        msg(
-          "{count, plural, =1 {Remove it or re-add it to include terminal output.} other {Remove them or re-add them to include terminal output.}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            "=1": "Remove it or re-add it to include terminal output.",
+            other: "Remove them or re-add them to include terminal output.",
+          },
+        )}`,
       ),
     };
   }
   return {
     title: resolve(
-      msg(
-        "{count, plural, =1 {Expired terminal context omitted from message} other {Expired terminal contexts omitted from message}}",
+      msg`${plural(
         { count },
-      ),
+        {
+          "=1": "Expired terminal context omitted from message",
+          other: "Expired terminal contexts omitted from message",
+        },
+      )}`,
     ),
     description: resolve(
-      msg(
-        "{count, plural, =1 {Re-add it if you want that terminal output included.} other {Re-add them if you want that terminal output included.}}",
+      msg`${plural(
         { count },
-      ),
+        {
+          "=1": "Re-add it if you want that terminal output included.",
+          other: "Re-add them if you want that terminal output included.",
+        },
+      )}`,
     ),
   };
 }
@@ -1021,6 +1036,8 @@ export interface LocalDispatchSnapshot {
   startedAt: string;
   preparingWorktree: boolean;
   submissionIntent: ComposerSubmissionIntent;
+  /** The send's provider; the thread still names the previous one until the server switches. */
+  providerInstanceId: ProviderInstanceId | null;
   latestUserMessageId: ChatMessage["id"] | null;
   latestRunId: RunId | null;
   latestRunRequestedAt: string | null;
@@ -1037,6 +1054,7 @@ export function createLocalDispatchSnapshot(
     preparingWorktree?: boolean;
     latestUserMessageId?: ChatMessage["id"] | null;
     submissionIntent?: ComposerSubmissionIntent;
+    providerInstanceId?: ProviderInstanceId;
   },
 ): LocalDispatchSnapshot {
   const environmentId = options?.environmentId ?? activeThread?.environmentId;
@@ -1048,6 +1066,7 @@ export function createLocalDispatchSnapshot(
     ).toISOString(),
     preparingWorktree: Boolean(options?.preparingWorktree),
     submissionIntent: options?.submissionIntent ?? "foreground",
+    providerInstanceId: options?.providerInstanceId ?? null,
     latestUserMessageId: options?.latestUserMessageId ?? null,
     latestRunId: latestRun?.runId ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
@@ -1366,9 +1385,7 @@ export function makeModelDisabledReason(
       resolve,
     );
     return reason
-      ? resolve(
-          msg("{reason} Start a new thread to use this model.", { reason: reason.description }),
-        )
+      ? resolve(msg`${{ reason: reason.description }} Start a new thread to use this model.`)
       : null;
   };
 }
@@ -1571,10 +1588,9 @@ export function deriveComposerSendTitle(
     terminalLabels.values().next().value,
     reviewComment
       ? resolve(
-          msg("Review: {label}", {
-            label: reviewCommentContextLabel(reviewComment, resolve),
-            $context: "title seed for a new thread started from a review comment",
-          }),
+          msg({
+            context: "title seed for a new thread started from a review comment",
+          })`Review: ${{ label: reviewCommentContextLabel(reviewComment, resolve) }}`,
         )
       : undefined,
     previewAnnotation ? previewAnnotationContextLabel(previewAnnotation, resolve) : undefined,
