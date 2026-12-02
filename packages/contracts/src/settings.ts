@@ -1122,6 +1122,13 @@ export const SlackSettings = Schema.Struct({
 });
 export type SlackSettings = typeof SlackSettings.Type;
 
+export const JarvisSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  bunPath: makeBinaryPathSetting("bun"),
+  repoPath: makeBinaryPathSetting("~/dev/jarvis"),
+});
+export type JarvisSettings = typeof JarvisSettings.Type;
+
 export const SourceControlWritingStyleMode = Schema.Literals([
   "repo_conventions",
   "conventional_commits",
@@ -1688,6 +1695,7 @@ export const ServerSettings = Schema.Struct({
   ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   slack: SlackSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  jarvis: JarvisSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2106,6 +2114,13 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   slack: Schema.optionalKey(Schema.Struct({ command: Schema.optionalKey(TrimmedString) })),
+  jarvis: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      bunPath: Schema.optionalKey(TrimmedString),
+      repoPath: Schema.optionalKey(TrimmedString),
+    }),
+  ),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */
   sourceControlHosts: Schema.optionalKey(Schema.Record(Schema.String, SourceControlHostSettings)),
   offeredSourceControlProviders: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
@@ -2177,6 +2192,10 @@ export function requiredScopesForServerSettingsPatch(
       key === "mcpServers"
     ) {
       changesProviders = true;
+    } else if (key === "jarvis") {
+      // The Jarvis paths are a command the server runs, like a provider binary.
+      changesProviders = true;
+      changesSettings = true;
     } else {
       changesSettings = true;
     }

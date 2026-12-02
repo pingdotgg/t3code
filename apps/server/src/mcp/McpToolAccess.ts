@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  isJarvisThread,
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -15,8 +16,9 @@ import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import { McpSchema } from "effect/ai";
-import type { Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import type * as Toolkit from "effect/ai/Toolkit";
 
 import {
   DispatchModeLimit,
@@ -438,6 +440,26 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
 ]);
 
+const refuseJarvisWrite = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.thread === undefined
+      ? Effect.void
+      : loadCaller().pipe(
+          Effect.flatMap(({ caller }) =>
+            caller !== undefined && isJarvisThread(caller)
+              ? Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message:
+                      "A Jarvis thread can only read and propose; the owner confirms actions in RuCode.",
+                  }),
+                )
+              : Effect.void,
+          ),
+        ),
+  ),
+);
+
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
@@ -463,19 +485,28 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       return yield* Effect.die(
         `${name} acts as its calling thread, so outside clients must not be offered it.`,
       );
-    if (!takesLinkedEnvironment(tool)) continue;
-    const forwarded = forwardedOf(declaration) as
-      | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
-      | undefined;
-    if (remote === undefined)
-      return yield* Effect.die(
-        `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
-      );
     const here = handlers[name] as (
       params: object,
-    ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
-    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
-      Effect.gen(function* () {
+    ) => Effect.Effect<
+      unknown,
+      Tool.Failure<Tools[keyof Tools]> | OrchestratorMcpFailure,
+      Tool.HandlerServices<Tools[keyof Tools]> | CheckServices
+    >;
+    let handle = here;
+    if (takesLinkedEnvironment(tool)) {
+      if (remote === undefined)
+        return yield* Effect.die(
+          `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
+        );
+      const forwarded = forwardedOf(declaration) as
+        | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
+        | undefined;
+      handle = Effect.fn("McpToolAccess.routeCall")(function* ({
+        environmentId,
+        ...params
+      }: {
+        readonly environmentId?: EnvironmentId;
+      }) {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
@@ -488,6 +519,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
+    }
+    handlers[name] =
+      Context.getOrUndefined(tool.annotations, Tool.Readonly) === true
+        ? handle
+        : (params: object) => refuseJarvisWrite.pipe(Effect.flatMap(() => handle(params)));
   }
   return handlers as Toolkit.HandlersFrom<Tools>;
 });

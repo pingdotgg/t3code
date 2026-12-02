@@ -23,6 +23,7 @@ export interface ProcessRunInput {
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly inheritEnv?: boolean | undefined;
   readonly stdin?: string | undefined;
   /** Receives every stdout chunk, including bytes beyond the buffered output limit. */
   readonly onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined;
@@ -273,12 +274,15 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
-  const extendEnv = input.env !== undefined;
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.command,
-    input.args,
-    input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  const extendEnv = input.inheritEnv !== false;
+  const env = extendEnv ? input.env : (input.env ?? {});
+  const spawnCommand = extendEnv
+    ? yield* resolveSpawnCommand(
+        input.command,
+        input.args,
+        env === undefined ? {} : { env, extendEnv },
+      )
+    : { command: input.command, args: input.args, shell: false };
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
@@ -296,12 +300,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
-        ...(input.env !== undefined
-          ? {
-              env: input.env,
-              extendEnv,
-            }
-          : {}),
+        ...(env === undefined ? {} : { env, extendEnv }),
         shell: spawnCommand.shell,
         forceKillAfter: FORCE_KILL_AFTER,
       }),

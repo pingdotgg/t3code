@@ -145,6 +145,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
+  isJarvisThread,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -200,6 +201,7 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
+import * as JarvisCli from "../../jarvis/JarvisCli.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -2626,7 +2628,15 @@ export function makeClaudeQueryOptions(input: {
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
+  readonly settingSources?: ReadonlyArray<
+    NonNullable<ClaudeQueryOptions["settingSources"]>[number]
+  >;
   readonly permissionMode?: PermissionMode;
+  /**
+   * Keeps every launch argument that can carry capability (permission mode, plugins, settings,
+   * directories, other flags) out of the options. The caller leaves launch settings out of sdkSettings.
+   */
+  readonly restrictedLaunch?: boolean;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
@@ -2649,10 +2659,16 @@ export function makeClaudeQueryOptions(input: {
     "append-system-prompt-file": _launchArgAppendSystemPromptFile,
     // The SDK replaces this flag with options.settings, so it arrives read as sdkSettings.
     settings: _launchArgSettings,
-    ...extraArgs
+    ...launchExtraArgs
   } = input.settings === undefined
     ? {}
     : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  const restrictedLaunch = input.restrictedLaunch === true;
+  const extraArgs: Record<string, string | null> = restrictedLaunch
+    ? launchExtraArgs["thinking-display"] === undefined
+      ? {}
+      : { "thinking-display": launchExtraArgs["thinking-display"] }
+    : launchExtraArgs;
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -2667,9 +2683,11 @@ export function makeClaudeQueryOptions(input: {
     extraArgs["thinking-display"] = "summarized";
   }
   const pluginDirectories =
-    input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+    input.settings === undefined || restrictedLaunch
+      ? []
+      : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
-  if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
+  if (launchArgPluginDir === null && !restrictedLaunch) extraArgs["plugin-dir"] = null;
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
@@ -2732,11 +2750,12 @@ export function makeClaudeQueryOptions(input: {
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+    permissionMode: restrictedLaunch
+      ? (input.permissionMode ?? "default")
+      : ((launchArgPermissionMode as PermissionMode | null | undefined) ??
+        (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
+          ? "bypassPermissions"
+          : (input.permissionMode ?? "default"))),
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
@@ -2748,6 +2767,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.resumeSessionAt === undefined ? {} : { resumeSessionAt: input.resumeSessionAt }),
     ...(input.allowedTools === undefined ? {} : { allowedTools: [...input.allowedTools] }),
     ...(input.disallowedTools === undefined ? {} : { disallowedTools: [...input.disallowedTools] }),
+    ...(input.settingSources === undefined ? {} : { settingSources: [...input.settingSources] }),
     ...(input.canUseTool === undefined ? {} : { canUseTool: input.canUseTool }),
     ...(input.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
@@ -2776,6 +2796,7 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(restrictedLaunch ? { strictMcpConfig: true } : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -2815,7 +2836,7 @@ export function makeClaudeQueryOptions(input: {
     ...(input.cwd === null ? [] : [input.cwd]),
     ...(input.workspace?.extraRoots ?? []),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
-    ...claudeLaunchArgDirectories(input.settings?.launchArgs),
+    ...(restrictedLaunch ? [] : claudeLaunchArgDirectories(input.settings?.launchArgs)),
   ];
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
@@ -2934,6 +2955,25 @@ const CLAUDE_T3_MCP_SERVER = "t3-code";
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
+const CLAUDE_JARVIS_MCP_SERVER = "jarvis";
+const CLAUDE_JARVIS_MCP_TOOL_PREFIX = `mcp__${CLAUDE_JARVIS_MCP_SERVER}__`;
+
+// t3_mcp_servers_read shows the environment's MCP server commands, URLs and variable names to an
+// agent that reads untrusted Slack and merge-request text, and Jarvis needs no MCP configuration.
+const CLAUDE_JARVIS_ALLOWED_TOOLS: ReadonlyArray<string> = [
+  ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.filter(
+    (tool) => tool !== "mcp__t3-code__t3_mcp_servers_read",
+  ),
+  `${CLAUDE_JARVIS_MCP_TOOL_PREFIX}*`,
+];
+
+function isClaudeJarvisAllowedTool(toolName: string): boolean {
+  return (
+    toolName.startsWith(CLAUDE_JARVIS_MCP_TOOL_PREFIX) ||
+    CLAUDE_JARVIS_ALLOWED_TOOLS.includes(toolName)
+  );
+}
+
 // allowedTools pre-approves calls; tools controls availability. Pre-approve T3 tools for headless modes,
 // limited to annotated read-only tools in read-only sandboxes.
 
@@ -2941,12 +2981,37 @@ export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
+  /**
+   * Set for a Jarvis thread, with Jarvis's server when Jarvis is reachable. The user's own servers
+   * stay out: nothing on such a thread may pre-approve them, so they would only add tool text.
+   */
+  readonly jarvis?: { readonly server: Option.Option<JarvisCli.JarvisMcpServer> };
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
 } {
   const session = input.mcpSession;
+  if (input.jarvis !== undefined) {
+    const servers: NonNullable<ClaudeQueryOptions["mcpServers"]> = {
+      ...(session === undefined ? {} : { [CLAUDE_T3_MCP_SERVER]: claudeT3McpServer(session) }),
+      ...Option.match(input.jarvis.server, {
+        onNone: () => ({}),
+        onSome: (server) => ({
+          [CLAUDE_JARVIS_MCP_SERVER]: {
+            type: server.type,
+            command: server.command,
+            args: [...server.args],
+            env: { ...server.env },
+          },
+        }),
+      }),
+    };
+    return {
+      allowedTools: CLAUDE_JARVIS_ALLOWED_TOOLS,
+      ...(Object.keys(servers).length === 0 ? {} : { mcpServers: servers }),
+    };
+  }
   if (session === undefined) {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
@@ -2960,14 +3025,7 @@ export function claudeMcpQueryOverrides(input: {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
       ...claudeUserMcpServers(tools.servers),
-      [CLAUDE_T3_MCP_SERVER]: {
-        type: "http",
-        url: session.endpoint,
-        headers: {
-          Authorization: session.authorizationHeader,
-        },
-        timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
-      },
+      [CLAUDE_T3_MCP_SERVER]: claudeT3McpServer(session),
     },
     ...(tools.disabledSkills.length === 0
       ? {}
@@ -2981,6 +3039,17 @@ export function claudeMcpQueryOverrides(input: {
             ),
           },
         }),
+  };
+}
+
+function claudeT3McpServer(session: McpProviderSession.McpProviderSessionConfig) {
+  return {
+    type: "http" as const,
+    url: session.endpoint,
+    headers: {
+      Authorization: session.authorizationHeader,
+    },
+    timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
   };
 }
 
@@ -3916,9 +3985,33 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly permissionMode: PermissionMode;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
+  readonly disallowedTools?: ReadonlyArray<string>;
+  readonly settingSources?: ReadonlyArray<
+    NonNullable<ClaudeQueryOptions["settingSources"]>[number]
+  >;
   readonly allowDangerouslySkipPermissions?: true;
   readonly installPermissionCallback: boolean;
 }
+
+// A Jarvis thread reads untrusted Slack and merge-request text, so it runs without built-in tools,
+// settings files (their allow rules, hooks and plugin servers) or bypass, whatever its runtime
+// mode, interaction mode or sandbox say. dontAsk denies every tool allowedTools does not name.
+const CLAUDE_JARVIS_QUERY_POLICY: ClaudeRuntimeQueryPolicy = {
+  permissionMode: "dontAsk",
+  tools: [],
+  disallowedTools: [
+    "Bash",
+    "PowerShell",
+    "Monitor",
+    "Agent",
+    "Workflow",
+    "Task",
+    "mcp__t3-code__t3_thread_send",
+    "mcp__t3-code__t3_mcp_servers_read",
+  ],
+  settingSources: [],
+  installPermissionCallback: false,
+};
 
 interface ClaudeBypassAvailability {
   readonly bypassDisabled: boolean;
@@ -4202,6 +4295,8 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
     permissionMode: policy.permissionMode,
     tools: policy.tools,
     allowedTools: policy.allowedTools,
+    disallowedTools: policy.disallowedTools,
+    settingSources: policy.settingSources,
     allowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
     installPermissionCallback: policy.installPermissionCallback,
   });
@@ -5864,6 +5959,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly jarvisThread: boolean;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -6332,6 +6428,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const jarvisCli = yield* Effect.serviceOption(JarvisCli.JarvisCli);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -6633,6 +6730,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const queryPolicyForTurn = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
+          if (isJarvisThread(turnInput.appThread)) return CLAUDE_JARVIS_QUERY_POLICY;
           if (
             permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
           ) {
@@ -13613,6 +13711,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }
+          const jarvisThread = isJarvisThread(context.input.appThread);
+          // dontAsk already denies these; this holds if a future SDK pre-approves one anyway.
+          if (jarvisThread && !isClaudeJarvisAllowedTool(toolName)) {
+            return {
+              behavior: "deny",
+              message:
+                "A Jarvis thread can use only Jarvis's tools and RuCode's read-only tools. This tool did not run.",
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
 
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
@@ -13746,6 +13854,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (
+            !jarvisThread &&
             context.input.runtimePolicy.interactionMode === "plan" &&
             context.input.runtimePolicy.approvalPolicy === "never"
           ) {
@@ -14292,6 +14401,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          const jarvisThread = isJarvisThread(turnInput.appThread);
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
             readOnlySandbox:
@@ -14299,6 +14409,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
+            ...(jarvisThread
+              ? {
+                  jarvis: {
+                    server: Option.isSome(jarvisCli)
+                      ? yield* jarvisCli.value.mcpServerFor(turnInput.threadId)
+                      : Option.none(),
+                  },
+                }
+              : {}),
           });
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
@@ -14313,6 +14432,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
+            existing.jarvisThread === jarvisThread &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
             const continuationSelection = compileClaudeModelSelection(
@@ -14365,12 +14485,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping;
-          const readLaunchSettings = readClaudeLaunchArgSettings({
-            settings: adapterOptions.settings,
-            cwd: turnInput.runtimePolicy.cwd,
-            fileSystem,
-            path,
-          });
+          const readLaunchSettings = jarvisThread
+            ? Effect.undefined
+            : readClaudeLaunchArgSettings({
+                settings: adapterOptions.settings,
+                cwd: turnInput.runtimePolicy.cwd,
+                fileSystem,
+                path,
+              });
           let launchArgSettings = reuseLaunchSettings
             ? existing.launchArgSettings
             : yield* readLaunchSettings;
@@ -14531,6 +14653,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             permissionMode: queryPolicy.permissionMode,
+            ...(queryPolicy.disallowedTools === undefined
+              ? {}
+              : { disallowedTools: queryPolicy.disallowedTools }),
+            ...(queryPolicy.settingSources === undefined
+              ? {}
+              : { settingSources: queryPolicy.settingSources }),
+            ...(jarvisThread ? { restrictedLaunch: true } : {}),
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
               : {
@@ -14607,6 +14736,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey,
+            jarvisThread,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -15029,6 +15159,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               if (
                 !isClaudeProviderContinuationTurn(turnInput) &&
+                !isJarvisThread(turnInput.appThread) &&
                 permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===
                   "bypassPermissions" &&
                 context.queryPolicy.permissionMode !== "bypassPermissions" &&
