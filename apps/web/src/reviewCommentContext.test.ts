@@ -204,6 +204,45 @@ describe("review comment context parsing", () => {
     );
   });
 
+  it("splits zero-context hunks on either side and keeps their boundaries", () => {
+    const fileDiff = parsePatchFiles(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -5,0 +6,1 @@",
+        "+inserted",
+        "@@ -20,1 +20,0 @@",
+        "-line 20",
+        "@@ -32,1 +32,1 @@",
+        "-line 32",
+        "+changed 32",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-zero-context" },
+    )[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-zero-context",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath: "notes.txt",
+      fileDiff,
+      range: { start: 6, side: "additions", end: 32, endSide: "additions" },
+      text: "Review all three.",
+    });
+
+    expect(comment?.diff).toBe(
+      [
+        "@@ -5,0 +6,1 @@",
+        "+inserted",
+        "@@ -20,1 +20,0 @@",
+        "-line 20",
+        "@@ -32,1 +32,1 @@",
+        "-line 32",
+        "+changed 32",
+      ].join("\n"),
+    );
+  });
+
   it("restores Pierre line selections from persisted diff comment row indexes", () => {
     const fileDiff = parsePatchFiles(
       [
