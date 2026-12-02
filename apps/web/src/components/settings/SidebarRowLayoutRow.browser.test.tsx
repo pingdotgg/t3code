@@ -9,8 +9,7 @@ describe("SidebarRowLayoutRow", () => {
   // A release outside the dialog leaves its outside-press handler armed, and the next click inside
   // closes the dialog.
   it("releases a dragged layout item inside the dialog", async () => {
-    // At the default narrow viewport the overlay ends up away from the pointer, so the release
-    // never lands on it.
+    // Wide enough for the card and the samples side by side, as the dialog opens on a desktop.
     await page.viewport(1280, 900);
     await using screen = await render(<SidebarRowLayoutRow />);
     await userEvent.click(screen.getByRole("button", { name: "Customize" }));

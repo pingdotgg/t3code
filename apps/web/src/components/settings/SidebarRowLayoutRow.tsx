@@ -10,14 +10,11 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   ClockIcon,
-  CpuIcon,
   EyeOffIcon,
   FolderIcon,
   GitBranchIcon,
-  LaptopIcon,
   MoveHorizontalIcon,
   ShuffleIcon,
-  SquareDashedIcon,
   TerminalIcon,
   Trash2Icon,
   TypeIcon,
@@ -32,7 +29,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as Schema from "effect/Schema";
 
@@ -56,7 +53,10 @@ import { type PreviewThread, previewThreads, stageThread } from "./sidebarRowPre
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { ProjectFavicon } from "../ProjectFavicon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -149,7 +149,12 @@ export function SidebarRowLayoutRow() {
           >
             <T>Customize</T>
           </DialogTrigger>
-          <DialogPopup className="max-w-[min(48rem,calc(100vw-2rem))] sm:w-fit">
+          {/* Pinned at the top, so hiding or showing an item grows the dialog downward and the card
+              never moves. */}
+          <DialogPopup
+            placement="content-top"
+            className="max-w-[min(48rem,calc(100vw-2rem))] sm:w-fit"
+          >
             <DialogHeader>
               <DialogTitle>
                 <T>Sidebar thread rows</T>
@@ -288,13 +293,12 @@ function SidebarRowLayoutEditor({
       y: (pointerRef.current.y - geometry.viewport.top) / geometry.scale,
     });
   const handleDragMove = ({ active }: DragMoveEvent) => {
-    const point = pointerRef.current;
-    // The ghost follows the pointer through a transform; nothing else renders per move.
-    if (ghostRef.current) ghostRef.current.style.transform = ghostTransform(point);
     const geometry = geometryRef.current;
-    if (!geometry) return;
     const key = String(active.id);
-    const target = targetAtPointer(geometry, key);
+    const target = geometry ? targetAtPointer(geometry, key) : null;
+    // The ghost follows the pointer through a transform; nothing else renders per move.
+    placeGhost(ghostRef.current, pointerRef.current, geometry, target);
+    if (!geometry) return;
     const current = dragRef.current;
     if (current?.target?.line === target?.line && current?.target?.index === target?.index) return;
     updateDrag({ key, target });
@@ -429,16 +433,18 @@ function SidebarRowLayoutEditor({
       : drag.key === NEW_SPACER
         ? "spacer"
         : (findSidebarRowToken(layout, drag.key)?.token.id ?? null);
-  const hint =
-    drag === null
-      ? gt("Drag off the card to hide")
+  // Rides along under the lifted item: its name, or what a release there does.
+  const ghostCaption =
+    drag === null || draggedId === null
+      ? null
       : drag.target?.line === "hidden"
         ? draggedId === "spacer"
           ? gt("Release to remove")
           : gt("Release to hide")
         : draggedId === "title" && drag.target === null
           ? gt("The title always shows")
-          : null;
+          : label(draggedId);
+  const liftedFromCard = drag !== null && findSidebarRowToken(layout, drag.key)?.line !== "hidden";
 
   return (
     <DndContext
@@ -471,24 +477,24 @@ function SidebarRowLayoutEditor({
     >
       <div
         ref={rootRef}
-        className="grid grid-cols-1 gap-4 sm:grid-cols-[auto_auto] sm:items-stretch"
+        className="grid grid-cols-1 gap-5 sm:grid-cols-[auto_auto] sm:items-stretch"
         style={{ "--row-card-width": `${width}px` } as CSSProperties}
       >
         <div aria-live="polite" className="sr-only">
           {announcement}
         </div>
         {/* As wide as the enlarged card and its margin, so the shelf wraps instead of widening it. */}
-        <div className="flex min-w-0 flex-col gap-3 sm:w-[calc(var(--row-card-width)*1.25+4rem)]">
+        <div className="flex min-w-0 flex-col gap-3 sm:w-[calc(var(--row-card-width)*1.25+3rem)]">
           <Stage
             layout={layout}
             drag={drag}
-            hint={hint}
             width={width}
             cardRef={cardRef}
             geometryRef={geometryRef}
             onKeyMove={moveWithKey}
-          />
-          <Shelf layout={layout} drag={drag} onKeyMove={moveWithKey} onAdd={addFromShelf} />
+          >
+            <Shelf layout={layout} drag={drag} onKeyMove={moveWithKey} onAdd={addFromShelf} />
+          </Stage>
           <SameHeightSwitch layout={layout} />
         </div>
         <Samples layout={layout} width={width} onWidthChange={setWidth} />
@@ -500,12 +506,23 @@ function SidebarRowLayoutEditor({
             <div
               ref={(node) => {
                 ghostRef.current = node;
-                if (node) node.style.transform = ghostTransform(pointerRef.current);
+                placeGhost(node, pointerRef.current, geometryRef.current, drag.target);
               }}
               aria-hidden
-              className="pointer-events-none fixed top-0 left-0 z-[140]"
+              className="pointer-events-none fixed top-0 left-0 z-[140] flex flex-col items-start gap-1"
             >
-              <ItemChip id={draggedId} className="-rotate-2 surface-floating" />
+              {liftedFromCard && draggedId !== "spacer" ? (
+                <LiftedFace cardRef={cardRef} itemKey={drag.key} width={width} />
+              ) : (
+                <ItemChip id={draggedId} className="surface-floating" />
+              )}
+              <Text
+                variant="caption"
+                tone="muted"
+                render={<span className="rounded-item surface-floating px-1.5" />}
+              >
+                {ghostCaption}
+              </Text>
             </div>,
             document.body,
           )
@@ -514,8 +531,44 @@ function SidebarRowLayoutEditor({
   );
 }
 
-const ghostTransform = (point: { x: number; y: number }) =>
-  `translate(${point.x + 8}px, ${point.y + 8}px)`;
+/** Above the pointer and above the line it aims at, so the ghost never covers the drop mark. */
+function placeGhost(
+  ghost: HTMLElement | null,
+  point: { x: number; y: number },
+  geometry: DragGeometry | null,
+  target: DropTarget | null,
+) {
+  if (!ghost) return;
+  const height = ghost.offsetHeight;
+  let top = point.y - height - 14;
+  if (geometry && target && target.line !== "hidden") {
+    const line = geometry.lines[target.line];
+    top = Math.min(top, geometry.viewport.top + line.top * geometry.scale - height - 6);
+  }
+  ghost.style.transform = `translate(${point.x - 14}px, ${top}px)`;
+}
+
+/** The lifted item as the card draws it: a copy of its own markup, taken once when it lifts. */
+function LiftedFace(props: {
+  cardRef: RefObject<HTMLDivElement | null>;
+  itemKey: string;
+  width: number;
+}) {
+  return (
+    <span
+      ref={(node) => {
+        const source = props.cardRef.current?.querySelector<HTMLElement>(
+          `[data-row-item="${CSS.escape(props.itemKey)}"]`,
+        );
+        if (!node || !source) return;
+        const parts = source.classList.contains("contents") ? [...source.children] : [source];
+        node.replaceChildren(...parts.map((part) => part.cloneNode(true)));
+      }}
+      className="flex min-w-0 items-center gap-1.5 overflow-hidden rounded-item px-2 py-1 text-sidebar-foreground surface-floating [zoom:1.25]"
+      style={{ ...SIDEBAR_GROUND_STYLE, maxWidth: props.width }}
+    />
+  );
+}
 
 const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
@@ -549,6 +602,7 @@ function heldOpenLayout(layout: SidebarRowLayout): SidebarRowLayout {
 
 const noop = () => {};
 const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
+const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("sample");
 
 // Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
 function seededRandom(seed: number) {
@@ -577,13 +631,13 @@ function readSidebarWidth() {
 /** What a sample row needs from the environment it pretends to run in. */
 function useSampleContext() {
   const m = useMessages();
-  const environmentId = usePrimaryEnvironmentId();
+  // With no environment connected yet, the samples still draw, under a stand-in id.
+  const environmentId = usePrimaryEnvironmentId() ?? SAMPLE_ENVIRONMENT_ID;
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [now] = useState(() => Date.now());
-  if (environmentId === null) return null;
   const entries = providerEntries.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES;
   return {
     input: {
@@ -601,7 +655,7 @@ function useSampleContext() {
   };
 }
 
-type SampleContext = NonNullable<ReturnType<typeof useSampleContext>>;
+type SampleContext = ReturnType<typeof useSampleContext>;
 
 /** A sample thread drawn by the sidebar's own row, so nothing here can drift from the sidebar. */
 function SampleRow(props: {
@@ -678,8 +732,9 @@ const SIDEBAR_GROUND_STYLE = { backgroundColor: "var(--color-sidebar)" };
 function Stage(props: {
   layout: SidebarRowLayout;
   drag: Drag | null;
-  hint: string | null;
   width: number;
+  /** The shelf, under the card on the same ground: off the card and onto the shelf is one place. */
+  children: ReactNode;
   cardRef: RefObject<HTMLDivElement | null>;
   geometryRef: RefObject<DragGeometry | null>;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
@@ -698,60 +753,52 @@ function Stage(props: {
     measure();
     return observeResize(card, measure);
   });
-  if (context === null) return null;
   const sample = stageThread(context.input);
   const shown = drag === null ? layout : heldOpenLayout(layout);
-  const placed = CARD_LINES.flatMap((line) => layout[line]);
   const geometry = drag === null ? null : props.geometryRef.current;
   return (
-    <div
-      className={cn(
-        "group/stage relative flex items-center justify-center px-8 pt-10 pb-12",
-        SIDEBAR_GROUND_CLASS_NAME,
-      )}
-      style={SIDEBAR_GROUND_STYLE}
-    >
+    <div className={cn("flex flex-col", SIDEBAR_GROUND_CLASS_NAME)} style={SIDEBAR_GROUND_STYLE}>
       {drag !== null && drag.key !== NEW_SPACER ? (
         // Dims the lifted item where it sat, without touching the sidebar row's own markup.
         <style>{`[data-row-stage] [data-row-item="${CSS.escape(drag.key)}"] > * { opacity: 0.25 }`}</style>
       ) : null}
-      <div
-        ref={cardRef}
-        data-row-stage
-        // A step larger than the sidebar, so every item, even a 14px icon, is easy to grab.
-        className="relative max-w-full shrink-0 [zoom:1.25]"
-        style={{ width: props.width }}
-      >
-        <ul role="presentation" inert className="flex flex-col p-(--sidebar-content-inset)">
-          <SampleRow sample={sample} context={context} layout={shown} remoteLabel={null} stage />
-        </ul>
-        {/* Covers the whole card, so its own hover controls and links never wake under the pointer. */}
-        <div className="absolute inset-0">
-          {/* A just-placed item has no box until the card has drawn it, but its handle mounts at
+      <div className="flex justify-center px-4 pt-4 pb-3">
+        <div
+          ref={cardRef}
+          data-row-stage
+          // A step larger than the sidebar, so every item, even a 14px icon, is easy to grab.
+          className="relative max-w-full shrink-0 [zoom:1.25]"
+          style={{ width: props.width }}
+        >
+          <ul role="presentation" inert className="flex flex-col p-(--sidebar-content-inset)">
+            <SampleRow sample={sample} context={context} layout={shown} remoteLabel={null} stage />
+          </ul>
+          {/* Covers the whole card, so its own hover controls and links never wake under the pointer. */}
+          <div className="absolute inset-0">
+            {/* A just-placed item has no box until the card has drawn it, but its handle mounts at
               once so focus can follow a move into the card. */}
-          {placed.map((token) => (
-            <ItemHandle
-              key={token.key}
-              layout={layout}
-              token={token}
-              box={boxes.get(token.key) ?? null}
-              dragging={drag !== null}
-              lifted={drag?.key === token.key}
-              onKeyMove={props.onKeyMove}
-            />
-          ))}
-          {geometry && drag ? (
-            <DropMarks geometry={geometry} target={drag.target} draggedKey={drag.key} />
-          ) : null}
+            {CARD_LINES.flatMap((line) =>
+              layout[line].map((token) => (
+                <ItemHandle
+                  key={token.key}
+                  layout={layout}
+                  token={token}
+                  line={line}
+                  box={boxes.get(token.key) ?? null}
+                  cardRef={cardRef}
+                  dragging={drag !== null}
+                  lifted={drag?.key === token.key}
+                  onKeyMove={props.onKeyMove}
+                />
+              )),
+            )}
+            {geometry && drag ? (
+              <DropMarks geometry={geometry} target={drag.target} draggedKey={drag.key} />
+            ) : null}
+          </div>
         </div>
       </div>
-      <Text
-        variant="caption"
-        tone="dim"
-        render={<span aria-hidden className="absolute inset-x-0 bottom-3 text-center" />}
-      >
-        {props.hint}
-      </Text>
+      {props.children}
     </div>
   );
 }
@@ -819,7 +866,9 @@ function insertionBar(
 function ItemHandle(props: {
   layout: SidebarRowLayout;
   token: SidebarRowToken;
+  line: SidebarRowVisibleLine;
   box: Box | null;
+  cardRef: RefObject<HTMLDivElement | null>;
   dragging: boolean;
   lifted: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
@@ -827,28 +876,42 @@ function ItemHandle(props: {
   const gt = useGT();
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
+  const handleRef = useRef<HTMLSpanElement | null>(null);
   const name = label(props.token.id);
   const spacer = props.token.id === "spacer";
   const box = props.box ?? { left: 0, top: 0, width: 0, height: 0 };
   const width = Math.max(box.width + 4, MIN_GRAB);
   const height = Math.max(box.height, MIN_GRAB);
+  // Beside the card at the item's height, so neither the item nor its line is covered.
+  const besideCard = {
+    getBoundingClientRect: () => {
+      const card = props.cardRef.current?.getBoundingClientRect();
+      const item = handleRef.current?.getBoundingClientRect();
+      if (!card || !item) return new DOMRect();
+      return new DOMRect(card.right, item.top, 0, item.height);
+    },
+  };
   return (
     <Popover>
       <PopoverTrigger
         nativeButton={false}
         render={
           <span
-            ref={setNodeRef}
+            ref={(node) => {
+              setNodeRef(node);
+              handleRef.current = node;
+            }}
             {...attributes}
             {...listeners}
             onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
             data-layout-key={props.token.key}
+            data-layout-item-line={props.line}
             aria-label={gt("Move {item}", { item: name })}
             className={cn(
               "group/handle absolute flex cursor-grab touch-none items-center justify-center rounded-badge outline-none active:cursor-grabbing",
               "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring",
               !props.dragging &&
-                "group-hover/stage:ring-1 group-hover/stage:ring-foreground/8 hover:surface-ghost-hover hover:ring-foreground/30! data-popup-open:surface-ghost-hover data-popup-open:ring-1 data-popup-open:ring-foreground/30",
+                "hover:ring-1 hover:ring-foreground/30 data-popup-open:ring-1 data-popup-open:ring-foreground/30",
               props.dragging && !props.lifted && "pointer-events-none",
               props.box === null && "opacity-0",
             )}
@@ -863,27 +926,37 @@ function ItemHandle(props: {
       >
         {spacer ? <SpacerMark /> : null}
         {props.dragging ? null : (
+          // Off the card: above the top line, below the others.
           <span
             aria-hidden
-            className="pointer-events-none absolute bottom-full left-1/2 mb-1 hidden -translate-x-1/2 rounded-item surface-floating px-2 py-0.5 text-caption whitespace-nowrap text-foreground group-hover/handle:block group-focus-visible/handle:block group-data-popup-open/handle:hidden"
+            className={cn(
+              "pointer-events-none absolute left-1/2 z-10 hidden -translate-x-1/2 rounded-item surface-floating px-2 py-0.5 text-caption whitespace-nowrap text-foreground group-hover/handle:block group-focus-visible/handle:block group-data-popup-open/handle:hidden",
+              props.line === "top" ? "bottom-full mb-1" : "top-full mt-1",
+            )}
           >
             {name}
           </span>
         )}
       </PopoverTrigger>
-      <PopoverPopup side="bottom" align="start" width="md" padding="compact">
+      <PopoverPopup
+        anchor={besideCard}
+        side="right"
+        align="center"
+        sideOffset={8}
+        padding="compact"
+      >
         <ItemOptions layout={props.layout} token={props.token} name={name} />
       </PopoverPopup>
     </Popover>
   );
 }
 
-/** Empty room that stretches: a line between two stops, shown while the card is pointed at. */
+/** Empty room that stretches: a line between two stops, shown while the spacer is pointed at. */
 function SpacerMark() {
   return (
     <span
       aria-hidden
-      className="pointer-events-none flex h-2 w-full items-center border-x border-foreground/35 px-0.5 opacity-0 group-hover/stage:opacity-100 group-focus-visible/handle:opacity-100"
+      className="pointer-events-none flex h-2 w-full items-center border-x border-foreground/35 px-0.5 opacity-0 group-hover/handle:opacity-100 group-focus-visible/handle:opacity-100 group-data-popup-open/handle:opacity-100"
     >
       <span className="h-px flex-1 border-t border-dashed border-foreground/35" />
     </span>
@@ -924,7 +997,7 @@ function ItemOptions(props: { layout: SidebarRowLayout; token: SidebarRowToken; 
             }}
           >
             {forms.map((form) => (
-              <Toggle key={form} value={form} className="flex-1">
+              <Toggle key={form} value={form} className="flex-auto">
                 {formLabel(form)}
               </Toggle>
             ))}
@@ -962,34 +1035,44 @@ function Shelf(props: {
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
   onAdd: (key: string) => void;
 }) {
+  const gt = useGT();
   const hiding = props.drag?.target?.line === "hidden";
+  const timeHidden = props.layout.hidden.some((token) => token.id === "time");
   return (
     <div
       className={cn(
-        "flex min-h-11 flex-wrap items-center gap-2 rounded-control px-2 py-1.5",
+        "flex flex-col gap-2 rounded-b-card border-t border-sidebar-border p-3",
         hiding && "surface-selected-soft ring-1 ring-strong-foreground/35 ring-inset",
       )}
     >
-      <Text variant="meta" tone="dim" render={<h3 />}>
-        <T>Drag in</T>
-      </Text>
-      {props.layout.hidden.map((token) => (
+      <div className="flex flex-wrap content-start items-center gap-1.5">
+        {props.layout.hidden.map((token) => (
+          <ShelfChip
+            key={token.key}
+            id={token.key}
+            item={token.id}
+            dragging={props.drag?.key === token.key}
+            onKeyMove={props.onKeyMove}
+            onAdd={props.onAdd}
+          />
+        ))}
         <ShelfChip
-          key={token.key}
-          id={token.key}
-          item={token.id}
-          dragging={props.drag?.key === token.key}
+          id={NEW_SPACER}
+          item="spacer"
+          dragging={props.drag?.key === NEW_SPACER}
           onKeyMove={props.onKeyMove}
           onAdd={props.onAdd}
         />
-      ))}
-      <ShelfChip
-        id={NEW_SPACER}
-        item="spacer"
-        dragging={props.drag?.key === NEW_SPACER}
-        onKeyMove={props.onKeyMove}
-        onAdd={props.onAdd}
-      />
+        {/* In the chips' own flow, so it never adds a row of its own. */}
+        <Text variant="caption" tone="dim" render={<span aria-hidden className="ps-1" />}>
+          {gt("Drag off the card to hide")}
+        </Text>
+      </div>
+      {timeHidden ? (
+        <Text variant="caption" tone="muted">
+          <T>Status stays at the end of the top line while time is hidden.</T>
+        </Text>
+      ) : null}
     </div>
   );
 }
@@ -1034,27 +1117,66 @@ function ShelfChip(props: {
   );
 }
 
-const ITEM_ICONS: Record<SidebarRowItemId, typeof TypeIcon> = {
-  title: TypeIcon,
-  projectIcon: SquareDashedIcon,
-  projectName: FolderIcon,
-  environment: LaptopIcon,
-  branch: GitBranchIcon,
-  terminals: TerminalIcon,
-  subagents: BotIcon,
-  pullRequest: PullRequestGlyph.pullRequest,
-  issues: IssueGlyph.issue,
-  agents: CpuIcon,
-  time: ClockIcon,
-  spacer: MoveHorizontalIcon,
-};
+/** Each item's own glyph, in the color the card draws it, from the card being arranged. */
+function ItemGlyph(props: { id: SidebarRowItemId }) {
+  const context = useSampleContext();
+  const icon = "size-3.5 shrink-0";
+  switch (props.id) {
+    case "projectIcon":
+      return (
+        <ProjectFavicon project={stageThread(context.input).project} className="size-4 shrink-0" />
+      );
+    case "projectName":
+      return <FolderIcon aria-hidden className={cn(icon, "text-icon-muted")} />;
+    case "environment":
+      return (
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={context.localMachine}
+          className={cn(icon, "text-icon-muted")}
+        />
+      );
+    case "branch":
+      return <GitBranchIcon aria-hidden className={cn(icon, "text-icon-muted")} />;
+    case "terminals":
+      return <TerminalIcon aria-hidden className={cn(icon, "text-success-foreground")} />;
+    case "subagents":
+      return <BotIcon aria-hidden className={cn(icon, "text-icon-muted")} />;
+    case "pullRequest":
+      return (
+        <PullRequestGlyph.pullRequest aria-hidden className={cn(icon, "text-success-foreground")} />
+      );
+    case "issues":
+      return <IssueGlyph.issue aria-hidden className={cn(icon, "text-muted-foreground")} />;
+    case "agents": {
+      const entry = context.entries.values().next().value;
+      return entry ? (
+        <ProviderInstanceIcon
+          driverKind={entry.driverKind}
+          displayName={entry.displayName}
+          accentColor={entry.accentColor}
+          acpRegistryAgentId={entry.acpRegistryAgentId}
+          acpRegistryIconUrl={entry.acpRegistryIconUrl}
+          showBadge={false}
+          size="compact"
+          iconClassName="size-3.5 opacity-80"
+        />
+      ) : null;
+    }
+    case "time":
+      return <ClockIcon aria-hidden className={cn(icon, "text-muted-foreground")} />;
+    case "title":
+      return <TypeIcon aria-hidden className={cn(icon, "text-muted-foreground")} />;
+    case "spacer":
+      return <MoveHorizontalIcon aria-hidden className={cn(icon, "text-muted-foreground")} />;
+  }
+}
 
 function ItemFace(props: { id: SidebarRowItemId }) {
   const label = useItemLabel();
-  const Icon = ITEM_ICONS[props.id];
   return (
     <>
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <ItemGlyph id={props.id} />
       <span className="min-w-0 truncate">{label(props.id)}</span>
     </>
   );
@@ -1112,7 +1234,6 @@ function Samples(props: {
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
-  if (context === null) return null;
   const threads = previewThreads({
     ...context.input,
     random: seed === null ? null : seededRandom(seed),
@@ -1124,18 +1245,17 @@ function Samples(props: {
     : null;
   return (
     <div className="flex min-w-0 flex-col gap-2">
+      {/* Straight on the dialog, not a second well: the samples only watch the card. */}
       <div
-        className={cn(
-          "relative h-64 max-w-full self-center sm:h-auto sm:flex-1 sm:self-auto",
-          SIDEBAR_GROUND_CLASS_NAME,
-        )}
-        style={{ ...SIDEBAR_GROUND_STYLE, width: props.width }}
+        className="relative h-64 max-w-full self-center text-sidebar-foreground sm:h-auto sm:flex-1 sm:self-auto [&_*]:animate-none!"
+        style={{ width: props.width }}
       >
-        {/* Only this list scrolls, inside the height the card and shelf set. */}
+        {/* Only this list scrolls, inside the height the card and shelf set. It fades at the cut
+            instead of slicing a card mid-line. */}
         <ul
           role="presentation"
           inert
-          className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain p-(--sidebar-content-inset) [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain px-(--sidebar-content-inset) pb-12 [-ms-overflow-style:none] [mask-image:linear-gradient(to_bottom,black_calc(100%-3rem),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {threads.map((sample) => (
             <SampleRow
@@ -1209,7 +1329,8 @@ function PreviewWidthHandle(props: {
       aria-label={gt("Preview width")}
       aria-valuenow={props.width}
       tabIndex={0}
-      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-muted-foreground/40 hover:after:bg-primary focus-visible:after:bg-primary"
+      // Hidden until pointed at, like the sidebar's own resize edge.
+      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none outline-none after:absolute after:inset-y-0 after:start-1/2 after:w-px after:-translate-x-1/2 after:bg-primary after:opacity-0 hover:after:opacity-100 focus-visible:after:opacity-100"
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
         dragRef.current = { x: event.clientX, width: props.width };
