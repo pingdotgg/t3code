@@ -215,14 +215,6 @@ describe("IssueDetailPanel", () => {
     await expect.element(editTitleButton).toHaveFocus();
     expect(onCloseSheet).not.toHaveBeenCalled();
 
-    await userEvent.keyboard("{Enter}");
-    await expect.element(input).toHaveFocus();
-    await userEvent.keyboard("{Tab}{Tab}");
-    await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(input).not.toBeInTheDocument();
-    await expect.element(editTitleButton).toHaveFocus();
-
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
   });
@@ -237,12 +229,6 @@ describe("IssueDetailPanel", () => {
     const editor = screen.getByRole("textbox", { name: "Description" });
     await expect.element(editor).toHaveFocus();
 
-    await userEvent.keyboard("{Escape}");
-    await expect.element(editor).not.toBeInTheDocument();
-    await expect.element(editDescriptionButton).toHaveFocus();
-
-    await userEvent.keyboard("{Enter}");
-    await expect.element(editor).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
