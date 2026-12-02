@@ -199,9 +199,9 @@ type Drag = { key: string; target: DropTarget | null };
 type Box = { left: number; top: number; width: number; height: number };
 
 interface DragGeometry {
-  /** Where the press started, in the card's pixels. */
-  origin: { x: number; y: number };
-  /** Viewport pixels per card pixel, while the dialog scales in. */
+  /** The card's corner in viewport pixels. */
+  viewport: { left: number; top: number };
+  /** Viewport pixels per card pixel: the card is drawn larger, and the dialog may be scaling in. */
   scale: number;
   card: Box;
   lines: Record<SidebarRowVisibleLine, Box>;
@@ -252,9 +252,15 @@ function SidebarRowLayoutEditor({
       event.stopPropagation();
       sensor.cancel();
     };
+    // Window capture runs before the sensor's document listener, so a move reads this position.
+    const trackPointer = (event: PointerEvent) => {
+      pointerRef.current = { x: event.clientX, y: event.clientY };
+    };
     window.addEventListener("keydown", cancelOnEscape, true);
+    window.addEventListener("pointermove", trackPointer, { capture: true, passive: true });
     return () => {
       window.removeEventListener("keydown", cancelOnEscape, true);
+      window.removeEventListener("pointermove", trackPointer, { capture: true });
       sensorRef.current?.cancel();
     };
   }, [sensorRef]);
@@ -263,30 +269,29 @@ function SidebarRowLayoutEditor({
     dragRef.current = next;
     setDrag(next);
   };
-  const pointerStartRef = useRef({ x: 0, y: 0 });
+  // The pointer itself: dnd-kit's delta counts from where the drag activated, a few pixels past
+  // the press.
+  const pointerRef = useRef({ x: 0, y: 0 });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lifting opens empty lines in the card; measure them once after that render, not on every pointer move.
   useLayoutEffect(() => {
     if (drag === null || geometryRef.current !== null || !cardRef.current) return;
-    geometryRef.current = measureGeometry(cardRef.current, layout, pointerStartRef.current);
+    geometryRef.current = measureGeometry(cardRef.current, layout);
   });
 
-  const handleDragStart = ({ active, activatorEvent }: DragStartEvent) => {
-    const pointer = activatorEvent as PointerEvent;
-    pointerStartRef.current = { x: pointer.clientX ?? 0, y: pointer.clientY ?? 0 };
+  const handleDragStart = ({ active }: DragStartEvent) => {
     geometryRef.current = null;
     updateDrag({ key: String(active.id), target: null });
   };
-  const handleDragMove = ({ active, delta }: DragMoveEvent) => {
-    const start = pointerStartRef.current;
-    const point = { x: start.x + delta.x, y: start.y + delta.y };
+  const handleDragMove = ({ active }: DragMoveEvent) => {
+    const point = pointerRef.current;
     // The ghost follows the pointer through a transform; nothing else renders per move.
     if (ghostRef.current) ghostRef.current.style.transform = ghostTransform(point);
     const geometry = geometryRef.current;
     if (!geometry) return;
     const key = String(active.id);
     const target = dropTargetAt(geometry, layout, key, {
-      x: geometry.origin.x + delta.x / geometry.scale,
-      y: geometry.origin.y + delta.y / geometry.scale,
+      x: (point.x - geometry.viewport.left) / geometry.scale,
+      y: (point.y - geometry.viewport.top) / geometry.scale,
     });
     const current = dragRef.current;
     if (current?.target?.line === target?.line && current?.target?.index === target?.index) return;
@@ -487,7 +492,7 @@ function SidebarRowLayoutEditor({
             <div
               ref={(node) => {
                 ghostRef.current = node;
-                if (node) node.style.transform = ghostTransform(pointerStartRef.current);
+                if (node) node.style.transform = ghostTransform(pointerRef.current);
               }}
               aria-hidden
               className="pointer-events-none fixed top-0 left-0 z-[140]"
@@ -714,20 +719,19 @@ function Stage(props: {
         </ul>
         {/* Covers the whole card, so its own hover controls and links never wake under the pointer. */}
         <div className="absolute inset-0">
-          {placed.map((token) => {
-            const box = boxes.get(token.key);
-            return box ? (
-              <ItemHandle
-                key={token.key}
-                layout={layout}
-                token={token}
-                box={box}
-                dragging={drag !== null}
-                lifted={drag?.key === token.key}
-                onKeyMove={props.onKeyMove}
-              />
-            ) : null;
-          })}
+          {/* A just-placed item has no box until the card has drawn it, but its handle mounts at
+              once so focus can follow a move into the card. */}
+          {placed.map((token) => (
+            <ItemHandle
+              key={token.key}
+              layout={layout}
+              token={token}
+              box={boxes.get(token.key) ?? null}
+              dragging={drag !== null}
+              lifted={drag?.key === token.key}
+              onKeyMove={props.onKeyMove}
+            />
+          ))}
           {geometry && drag ? (
             <DropMarks geometry={geometry} target={drag.target} draggedKey={drag.key} />
           ) : null}
@@ -807,7 +811,7 @@ function insertionBar(
 function ItemHandle(props: {
   layout: SidebarRowLayout;
   token: SidebarRowToken;
-  box: Box;
+  box: Box | null;
   dragging: boolean;
   lifted: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
@@ -817,7 +821,7 @@ function ItemHandle(props: {
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
   const name = label(props.token.id);
   const spacer = props.token.id === "spacer";
-  const { box } = props;
+  const box = props.box ?? { left: 0, top: 0, width: 0, height: 0 };
   const width = Math.max(box.width + 4, MIN_GRAB);
   const height = Math.max(box.height, MIN_GRAB);
   return (
@@ -838,6 +842,7 @@ function ItemHandle(props: {
               !props.dragging &&
                 "group-hover/stage:ring-1 group-hover/stage:ring-foreground/8 hover:surface-ghost-hover hover:ring-foreground/30! data-popup-open:surface-ghost-hover data-popup-open:ring-1 data-popup-open:ring-foreground/30",
               props.dragging && !props.lifted && "pointer-events-none",
+              props.box === null && "opacity-0",
             )}
             style={{
               left: box.left + box.width / 2 - width / 2,
@@ -1278,11 +1283,7 @@ function sameBoxes(a: ReadonlyMap<string, Box>, b: ReadonlyMap<string, Box>) {
 }
 
 /** Read once per drag, after lifting has opened every line of the card. */
-function measureGeometry(
-  card: HTMLElement,
-  layout: SidebarRowLayout,
-  origin: { x: number; y: number },
-): DragGeometry {
+function measureGeometry(card: HTMLElement, layout: SidebarRowLayout): DragGeometry {
   const cardRect = card.getBoundingClientRect();
   const scale = card.offsetWidth > 0 ? cardRect.width / card.offsetWidth : 1;
   const local = (rect: { left: number; top: number; right: number; bottom: number }): Box => ({
@@ -1302,7 +1303,7 @@ function measureGeometry(
     ]),
   ) as Record<SidebarRowVisibleLine, Box>;
   return {
-    origin: { x: (origin.x - cardRect.left) / scale, y: (origin.y - cardRect.top) / scale },
+    viewport: { left: cardRect.left, top: cardRect.top },
     scale,
     card: local(surface?.getBoundingClientRect() ?? cardRect),
     lines,
