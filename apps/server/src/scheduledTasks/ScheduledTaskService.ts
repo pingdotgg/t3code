@@ -952,6 +952,16 @@ export const layer = Layer.effect(
         runs.find((run) => run.userMessageId === messageId) ??
         runs.find((run) => run.id === messageRunId);
       if (dispatched === undefined) return;
+      const clearHeldWarning = Effect.gen(function* () {
+        const cleared = yield* sql`
+          UPDATE scheduled_tasks
+          SET last_run_status = 'succeeded', last_run_error = NULL
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+          RETURNING task_id
+        `;
+        return cleared.length > 0;
+      });
       let runId = dispatched.id;
       while (true) {
         const { run } = yield* threadManagement.waitForThread({
@@ -966,10 +976,12 @@ export const layer = Layer.effect(
         const currentRunId = messages.find((message) => message.id === messageId)?.runId;
         // A declined steer or a promoted queued message can move into another run.
         if (currentRunId != null && currentRunId !== runId) {
+          if (yield* clearHeldWarning) yield* notifyChanged;
           runId = currentRunId;
           continue;
         }
         if (run.status === "completed") {
+          const cleared = yield* clearHeldWarning;
           const removed = yield* sql`
             DELETE FROM scheduled_tasks
             WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -978,7 +990,7 @@ export const layer = Layer.effect(
               AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
             RETURNING task_id
           `;
-          if (removed.length > 0) yield* notifyChanged;
+          if (cleared || removed.length > 0) yield* notifyChanged;
           return;
         }
         if (run.status === "cancelled" && currentRunId == null) return;

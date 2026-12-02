@@ -9,7 +9,7 @@ import {
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -83,6 +83,19 @@ vi.mock(import("~/state/issues"), async (original) => {
       reload: () => {},
       retry: () => {},
     }),
+    useIssueFilterCandidates: () => ({
+      labels: [
+        { name: "bug", color: "d73a4a", description: null },
+        { name: "docs", color: "0075ca", description: null },
+      ],
+      assignees: [
+        { id: "1", login: "alice", name: null, avatarUrl: null },
+        { id: "2", login: "julius", name: null, avatarUrl: null },
+      ],
+      error: null,
+      isPending: false,
+      truncated: false,
+    }),
   };
 });
 vi.mock(import("~/state/use-atom-command"), async (original) => {
@@ -101,6 +114,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { IssuesPage } from "./IssuesPage";
 
 function setup() {
@@ -132,6 +146,37 @@ describe("IssuesPage shortcuts", () => {
     expect(panelSurfaces()).toEqual([]);
     expect(state.navigate).toHaveBeenCalledOnce();
     expect(state.navigate).toHaveBeenCalledWith({ search: { who: "all", status: "open" } });
+  });
+
+  it("ignores right panel shortcuts while a menu is open", async () => {
+    using _setup = setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(<IssuesPage />);
+    await vi.waitFor(() => expect(panelSurfaces()).toHaveLength(1));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Sort issues:/ }));
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+
+    await act(() => {
+      for (const init of [
+        { key: "b", ctrlKey: true, altKey: true },
+        { key: "w", ctrlKey: true },
+      ]) {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }),
+        );
+      }
+    });
+
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF)
+          .isOpen,
+      ).toBe(true);
+      expect(panelSurfaces()).toHaveLength(1);
+    });
   });
 });
 
@@ -298,5 +343,74 @@ describe("IssuesPage selection", () => {
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(rowReads().length).toBeGreaterThan(readsBeforeClick);
     expect(new Set(rowReads())).toEqual(prefetched);
+  });
+});
+
+describe("IssueFiltersMenu keyboard focus", () => {
+  it("focuses the Labels and Assignee search inputs when opened from the keyboard", async () => {
+    const onLabels = vi.fn();
+    const onAssignee = vi.fn();
+    const Icon = () => null;
+    await using screen = await render(
+      <IssueFiltersMenu
+        state="open"
+        stateOptions={[{ value: "open", label: "Open", Icon }]}
+        onState={() => {}}
+        involvement="all"
+        involvementOptions={[{ value: "all", label: "All", Icon }]}
+        onInvolvement={() => {}}
+        scopes={[]}
+        labels={[]}
+        onLabels={onLabels}
+        assignee={undefined}
+        onAssignee={onAssignee}
+        projects={[]}
+        hiddenProjects={new Set()}
+        onHiddenProjects={() => {}}
+      />,
+      { router: false },
+    );
+
+    const filtersButton = screen.getByRole("button", { name: "Filters" });
+    filtersButton.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    const labelsTrigger = page.getByRole("menuitem", { name: /Labels/ });
+    const assigneeTrigger = page.getByRole("menuitem", { name: /Assignee/ });
+    await expect.element(labelsTrigger).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(labelsTrigger).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+
+    const labelsSearch = page.getByPlaceholder("Search labels");
+    await expect.element(labelsSearch).toHaveFocus();
+    await userEvent.keyboard("docs");
+    await expect.element(page.getByRole("menuitemcheckbox", { name: /docs/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: /bug/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await vi.waitFor(() => {
+      expect(onLabels).toHaveBeenLastCalledWith(["docs"]);
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(labelsTrigger).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+
+    const assigneeSearch = page.getByPlaceholder("Search people");
+    await expect.element(assigneeSearch).toHaveFocus();
+    await userEvent.keyboard("jul");
+    await expect.element(page.getByRole("menuitemradio", { name: /julius/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: /alice/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await vi.waitFor(() => {
+      expect(onAssignee).toHaveBeenLastCalledWith("julius");
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(assigneeTrigger).toHaveFocus();
   });
 });

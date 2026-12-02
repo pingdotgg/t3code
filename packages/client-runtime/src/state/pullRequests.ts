@@ -30,6 +30,7 @@ import {
   type PullRequestState,
   PullRequestOperationError,
   PullRequestSummary,
+  type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -412,6 +413,76 @@ function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
     reader.number === acted.number &&
     reader.expectedAccountId === acted.expectedAccountId
   );
+}
+
+type PullRequestStatusOrder = Pick<PullRequestSummary, "state" | "updatedAt" | "observedAt">;
+
+/** Positive when `incoming` is the newer answer: merged is final, then the host's date, then arrival. */
+export function comparePullRequestSummaries(
+  current: PullRequestStatusOrder,
+  incoming: PullRequestStatusOrder,
+): number {
+  const merged = Number(incoming.state === "merged") - Number(current.state === "merged");
+  if (merged !== 0) return merged;
+  const updated = Date.parse(incoming.updatedAt) - Date.parse(current.updatedAt);
+  if (updated !== 0) return updated;
+  if (current.observedAt === undefined && incoming.observedAt === undefined) return 0;
+  return (incoming.observedAt ?? -Infinity) - (current.observedAt ?? -Infinity);
+}
+
+export function newestPullRequestSummary(
+  current: PullRequestSummary | null,
+  observed: PullRequestSummary | null,
+): PullRequestSummary | null {
+  if (current === null) return observed;
+  if (observed === null) return current;
+  return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
+}
+
+export type ObservedPullRequestStatus = Pick<
+  PullRequestSummary,
+  "state" | "isDraft" | "title" | "updatedAt"
+>;
+
+/**
+ * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
+ * merged since the thread last synced its links shows it. Returns `links` when nothing changes.
+ */
+export function reconcileThreadPullRequestSnapshots(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  observed: (link: ThreadPullRequestLink) => ObservedPullRequestStatus | undefined,
+): ReadonlyArray<ThreadPullRequestLink> {
+  let changed = false;
+  const next = links.map((link) => {
+    const snapshot = link.snapshot;
+    const answer = observed(link);
+    if (snapshot === null || answer === undefined) return link;
+    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
+    const saved = {
+      state: snapshot.state,
+      updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    };
+    if (comparePullRequestSummaries(saved, answer) < 0) return link;
+    const isDraft = answer.isDraft ?? snapshot.isDraft;
+    if (
+      answer.state === snapshot.state &&
+      isDraft === snapshot.isDraft &&
+      answer.title === snapshot.title
+    )
+      return link;
+    changed = true;
+    return {
+      ...link,
+      snapshot: {
+        ...snapshot,
+        state: answer.state,
+        isDraft,
+        title: answer.title,
+        updatedAt: answer.updatedAt,
+      },
+    };
+  });
+  return changed ? next : links;
 }
 
 export function applyPullRequestSummaryEdits(

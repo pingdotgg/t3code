@@ -426,22 +426,31 @@ it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", mode: "queue", heldWarning: true },
   { status: "failed", error: "Weekly usage limit reached", mode: "steer", heldWarning: false },
   { status: "failed", error: "Weekly usage limit reached", mode: "auto", heldWarning: false },
+  // A declined steer: run:2 completes without it and the message moves on to run:3.
   {
-    status: "interrupted",
+    status: "completed",
     error: "The run was stopped.",
     mode: "auto",
     heldWarning: false,
-    followUp: true,
+    movedTo: { runId: "run:3", status: "interrupted" },
   },
   { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
   { status: "cancelled", error: "The run was cancelled.", mode: "queue", heldWarning: false },
-] as const)("a $mode run that ends $status after its message was accepted records it", (outcome) =>
+  { status: "completed", error: null, mode: "queue", heldWarning: true },
+  // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
+  {
+    status: "cancelled",
+    error: null,
+    mode: "queue",
+    heldWarning: true,
+    movedTo: { runId: "run:1", status: "completed" },
+  },
+] as const)("a $mode run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const messageRun = yield* Ref.make("run:2");
-    const followUp = "followUp" in outcome;
     const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -477,14 +486,19 @@ it.effect.each([
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
-                Effect.andThen(Ref.set(messageRun, followUp ? "run:3" : "run:2")),
+                Effect.andThen(
+                  Ref.set(messageRun, "movedTo" in outcome ? outcome.movedTo.runId : "run:2"),
+                ),
                 Effect.as({
                   threadId: input.threadId,
                   run: {
                     ...run,
                     id: input.runId,
                     userMessageId: "",
-                    status: followUp && input.runId === "run:2" ? "completed" : outcome.status,
+                    status:
+                      "movedTo" in outcome && input.runId === outcome.movedTo.runId
+                        ? outcome.movedTo.status
+                        : outcome.status,
                   },
                   timedOut: false,
                 } as never),
