@@ -17,7 +17,7 @@ const RECENT_FILE_TTL_MS = 60_000;
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
-  readonly cr?: boolean | undefined;
+  readonly cr: boolean;
 }
 
 export function countLineBreaks(text: string, prevCr = false): number {
@@ -44,7 +44,7 @@ export const downloadText = (src: string) =>
     // Drops a leading BOM, as the 1 MB preview read does.
     Stream.decodeText,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1 }),
+      (): Downloaded => ({ text: "", lines: 1, cr: false }),
       (file, chunk) => ({
         text: file.text + chunk,
         lines: file.lines + countLineBreaks(chunk, file.cr),
