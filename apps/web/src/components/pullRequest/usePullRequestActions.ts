@@ -473,10 +473,8 @@ export function usePullRequestHandoffs({
           { term: changeRequestTermKind(terminology) },
         ),
       ),
-      data: {
-        onClose: () => {
-          cancelled = true;
-        },
+      onClose: () => {
+        cancelled = true;
       },
     });
     const projectRef = scopeProjectRef(environmentId, detail.projectId);

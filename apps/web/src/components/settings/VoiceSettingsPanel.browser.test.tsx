@@ -364,7 +364,7 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("No models match.")).toBeVisible();
           await userEvent.clear(search);
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
-          const languageSearch = screen.getByRole("textbox", { name: "Search languages" });
+          const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
@@ -373,12 +373,15 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
           await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
           expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
-          await userEvent.click(languages);
+          languages.element().focus();
+          await userEvent.keyboard("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
             .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
-          await userEvent.fill(languageSearch, "fr");
+          await expect.element(languageSearch).toHaveFocus();
+          await userEvent.keyboard("fr");
+          await expect.element(languageSearch).toHaveValue("fr");
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
           await expect.element(result).toBeVisible();
@@ -952,4 +955,38 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps a newer microphone list when an older refresh finishes last", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, voiceMicrophone: "usb", voiceMicrophones: [] });
+  const input = (deviceId: string, label: string) =>
+    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
+  const usb = input("usb", "USB microphone");
+  const internal = input("internal", "Internal microphone");
+  using devices = vi
+    .spyOn(navigator.mediaDevices, "enumerateDevices")
+    .mockResolvedValue([usb, internal]);
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const row = screen
+    .getByRole("list", { name: "Microphones, preferred first" })
+    .getByRole("listitem")
+    .nth(0);
+  await expect.element(row).toHaveTextContent("1USB microphoneIn use");
+
+  const olderScan = Promise.withResolvers<MediaDeviceInfo[]>();
+  devices.mockReturnValueOnce(olderScan.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
+  devices.mockResolvedValue([internal]);
+  navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+  await expect.element(row).toHaveTextContent("1USB microphoneNot connected");
+
+  await act(async () => olderScan.resolve([usb, internal]));
+  expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
 });

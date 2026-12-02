@@ -21,6 +21,7 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
+  selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import {
   compareArchiveRows,
@@ -120,6 +121,8 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The worker answers entry requests in order; replies to members the user left are dropped.
+  const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -157,8 +160,16 @@ export default function BinaryViewer(props: {
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
       const result = event.data;
+      const replies = entryRepliesRef.current;
+      if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
+        replies.pending -= 1;
+        if (replies.dismissed > 0) {
+          replies.dismissed -= 1;
+          return;
+        }
+      }
+      if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(previewFailureText(result));
@@ -207,7 +218,12 @@ export default function BinaryViewer(props: {
   for (const item of archive?.entries ?? []) {
     // Give directories a trailing slash so the root marker "." normalizes like "./".
     const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath.replace(/^(?:\.?\/)+|\/+$/g, "").replace(/\/{2,}/g, "/");
+    const name = memberPath
+      .split("/")
+      .filter(
+        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
+      )
+      .join("/");
     if (!name.startsWith(folder)) continue;
     const rest = name.slice(folder.length);
     if (!rest) continue;
@@ -239,6 +255,12 @@ export default function BinaryViewer(props: {
             onPress={() => {
               setError(null);
               setEntry(null);
+              const replies = entryRepliesRef.current;
+              if (selectedPath && replies.pending > replies.dismissed) {
+                replies.dismissed += 1;
+                if (timerRef.current) clearTimeout(timerRef.current);
+                setBusy(false);
+              }
               if (selectedPath) setSelectedPath(null);
               else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}
@@ -342,7 +364,11 @@ export default function BinaryViewer(props: {
           <ArchiveFile key={entry.path} path={entry.path} bytes={entry.bytes} />
         ) : null
       ) : archive ? (
-        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
+        <div
+          tabIndex={-1}
+          onKeyDown={selectRenderedContentOnSelectAll}
+          className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
+        >
           <table
             aria-label={gt("Archive entries")}
             className="w-full border-separate border-spacing-0 text-xs"
@@ -375,6 +401,7 @@ export default function BinaryViewer(props: {
                         else {
                           setSelectedPath(item.path);
                           setEntry(null);
+                          entryRepliesRef.current.pending += 1;
                           send({ type: "entry", path: item.entryPath });
                         }
                       }}
@@ -404,7 +431,11 @@ export default function BinaryViewer(props: {
           ) : null}
         </div>
       ) : rows ? (
-        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
+        <div
+          tabIndex={0}
+          onKeyDown={selectRenderedContentOnSelectAll}
+          className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
+        >
           <table
             aria-label={`${props.name}: ${rows.table}`}
             className="min-w-full border-separate border-spacing-0 text-xs"

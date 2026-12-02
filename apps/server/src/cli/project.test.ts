@@ -160,6 +160,22 @@ it.live("uses the literal folder when a relative project path starts with a spac
   }).pipe(Effect.provide(layerCliRuntime)),
 );
 
+it.effect.each(["", "   "])(
+  "refuses a blank project path (%j) instead of adding this folder",
+  (path) =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-blank-"));
+      const error = yield* runCli(["project", "add", path, "--base-dir", baseDir]).pipe(
+        Effect.match({
+          onFailure: (failure) => failure,
+          onSuccess: () => assert.fail("Expected a blank project path to fail."),
+        }),
+      );
+      assert.equal(error.message, "Project path cannot be empty.");
+      assert.deepEqual((yield* readProjects(baseDir)).projects, []);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect(
   "adds, renames, and removes projects, and tracks folders on add, through the V2 project CLI domain",
   () =>
