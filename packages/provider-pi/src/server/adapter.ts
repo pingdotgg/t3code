@@ -412,7 +412,8 @@ interface PendingPiPrompt {
   readonly nativeRequestId: string;
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
-  readonly approvalKey: string;
+  /** Null for dialogs raised by lifecycle hooks; their session may not be the one that continues. */
+  readonly approvalKey: string | null;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -1978,7 +1979,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestId,
           method,
           questionId: nativeRequestId,
-          approvalKey,
+          approvalKey: extensionStatusReset === null ? approvalKey : null,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -3870,6 +3871,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             // A pending lifecycle request may land in another native session; grant nothing during it.
             if (
               pending.method === "confirm" &&
+              pending.approvalKey !== null &&
               requestInput.decision === "acceptForSession" &&
               extensionStatusReset === null
             ) {

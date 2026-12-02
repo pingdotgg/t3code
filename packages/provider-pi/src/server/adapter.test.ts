@@ -5697,7 +5697,7 @@ describe("PiAdapterV2", () => {
     );
 
     it.effect.each(["switch", "rollback"] as const)(
-      "revokes grants answered during a %s lifecycle hook",
+      "grants nothing for dialogs raised during a %s lifecycle hook",
       (boundary) =>
         Effect.gen(function* () {
           const { fake, runtime, providerThread, takeEvent, takeApproval, grant, askAgain } =
@@ -5752,12 +5752,6 @@ describe("PiAdapterV2", () => {
             destination.turnItem.type !== "approval_request"
           )
             return;
-          yield* runtime.respondToRuntimeRequest({
-            requestId: destination.turnItem.requestId,
-            decision: "acceptForSession",
-          });
-          assert.equal((yield* fake.takeRequest("extension_ui_response"))["confirmed"], true);
-          assert.equal((yield* takeApproval).status, "resolved");
           fake.queueState({ sessionFile: "/fake/other.jsonl" });
           yield* fake.emit({
             type: "response",
@@ -5767,6 +5761,13 @@ describe("PiAdapterV2", () => {
             data: { cancelled: false },
           });
           yield* Fiber.join(operation);
+          // A hook's dialog answered after the lifecycle request still grants nothing.
+          yield* runtime.respondToRuntimeRequest({
+            requestId: destination.turnItem.requestId,
+            decision: "acceptForSession",
+          });
+          assert.equal((yield* fake.takeRequest("extension_ui_response"))["confirmed"], true);
+          assert.equal((yield* takeApproval).status, "resolved");
           assert.equal(yield* askAgain, "pending");
         }).pipe(Effect.scoped, Effect.provide(layerTest)),
     );
