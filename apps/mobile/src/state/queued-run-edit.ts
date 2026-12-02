@@ -166,7 +166,9 @@ export function beginQueuedRunEdit(
     stripAttachmentOnlyBootstrapPrompt(edit.originalText),
     (text) => [
       ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-      ...collectComposerModelMentions(text),
+      ...collectComposerModelMentions(text).filter((mention) =>
+        /\s/u.test(text[mention.end] ?? ""),
+      ),
     ],
   );
   clearComposerDraft(draftKey);

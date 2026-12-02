@@ -202,21 +202,24 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
   });
 
-  it("keeps a trailing skill a chip and treats the edit as untouched", () => {
-    const threadKey = "env-exit:thread-trailing-skill";
-    const runId = RunId.make("run-1");
-    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    beginQueuedRunEdit(threadKey, { ...edit([]), originalText: "polish it $ui-taste" }, runs);
+  it.each(["polish it $ui-taste", "ask model:codex/gpt-5"])(
+    "keeps a trailing chip and treats the edit as untouched (%j)",
+    (sentText) => {
+      const threadKey = `env-exit:thread-trailing-${sentText}`;
+      const runId = RunId.make("run-1");
+      const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>(
+        [{ id: runId, status: "queued" }],
+      );
+      beginQueuedRunEdit(threadKey, { ...edit([]), originalText: sentText }, runs);
 
-    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(
-      "polish it $ui-taste ",
-    );
-    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
-    expect(getComposerDraftSnapshot(threadKey).text).toBe("");
-    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
-  });
+      expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(
+        `${sentText} `,
+      );
+      appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+      expect(getComposerDraftSnapshot(threadKey).text).toBe("");
+      expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
+    },
+  );
 
   it("recovers text after a server attachment was removed", async () => {
     await waitForComposerDraftsLoaded();
