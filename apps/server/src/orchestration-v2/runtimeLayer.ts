@@ -40,6 +40,7 @@ import * as BotService from "../bots/BotService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
 import * as PipelineService from "../bots/PipelineService.ts";
 import * as PipelineStore from "../bots/PipelineStore.ts";
+import * as RunReportService from "../bots/RunReportService.ts";
 import * as TeamService from "../bots/TeamService.ts";
 import * as TeamStore from "../bots/TeamStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -372,6 +373,36 @@ const layerRecoveryHookProvided = Layer.unwrap(
     });
   }),
 ).pipe(Layer.provide(layerDowntimeRecoveryProvided));
+const layerRunReportServiceProvided = RunReportService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerWorkflowsProvided)),
+);
+// The hook publishes through the report service; the service never depends on
+// scheduled tasks, so there is no layer cycle. A disabled feature rejects the
+// publish, which the hook swallows as a no-op.
+const layerScheduledTaskRunReportHookProvided = Layer.unwrap(
+  Effect.gen(function* () {
+    const reports = yield* RunReportService.RunReportService;
+    const onTaskRunFinished: ScheduledTaskService.ScheduledTaskRunReportHookShape["onTaskRunFinished"] =
+      (input) =>
+        reports
+          .publish({
+            dedupeKey: input.dedupeKey,
+            sourceKind: "scheduled_task",
+            sourceId: input.task.id,
+            title: input.task.title,
+            outcome: input.outcome,
+            summary: input.summary,
+            projectId: input.task.projectId,
+            scheduledTaskId: input.task.id,
+            ...(input.task.botId === undefined ? {} : { botId: input.task.botId }),
+            ...(input.threadId === null ? {} : { threadId: input.threadId }),
+            evidence: input.evidence,
+          })
+          .pipe(Effect.asVoid, Effect.ignore);
+    return Layer.succeed(ScheduledTaskService.ScheduledTaskRunReportHook, { onTaskRunFinished });
+  }),
+).pipe(Layer.provide(layerRunReportServiceProvided));
+
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -381,6 +412,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerSecretRequestsProvided,
       layerBotHookProvided,
       layerRecoveryHookProvided,
+      layerScheduledTaskRunReportHookProvided,
     ),
   ),
 );
@@ -520,6 +552,7 @@ export const layerProduction = Layer.mergeAll(
   layerTeamServiceProvided,
   layerPipelineServiceProvided,
   layerBotServiceProvided,
+  layerRunReportServiceProvided,
   layerBotImportProvided,
   layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,

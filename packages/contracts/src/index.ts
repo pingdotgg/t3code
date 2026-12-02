@@ -73,6 +73,8 @@ export * from "./worktreeMcp.ts";
 export * from "./resourceUsage.ts";
 export * from "./bot.ts";
 export * from "./downtimeRecovery.ts";
+export * from "./verificationEvidence.ts";
+export * from "./botRunReport.ts";
 export * from "./rpc.ts";
 export * from "./worktreeSetup.ts";
 export * from "./secretRequest.ts";

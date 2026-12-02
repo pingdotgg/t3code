@@ -37,6 +37,10 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  parseScheduledTaskQuickAdd,
+  type QuickAddParseResult,
+} from "@t3tools/client-runtime/scheduled-task-quick-add";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -99,6 +103,7 @@ import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from ".
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   applyBotToDraft,
+  applyQuickAddToDraft,
   changeDraftProject,
   moveDraftToThread,
   scheduleDraftErrors,
@@ -1500,6 +1505,92 @@ function ScheduledTaskDestination({
   );
 }
 
+/**
+ * Natural-language quick-add (English + Romanian). Purely a draft filler: parsing runs locally,
+ * applying only edits the draft, and the existing Save button still confirms the task.
+ */
+function ScheduledTaskQuickAddField({
+  serverTimeZone,
+  allowOnce,
+  disabled,
+  onApply,
+}: {
+  readonly serverTimeZone: string | undefined;
+  readonly allowOnce: boolean;
+  readonly disabled: boolean;
+  readonly onApply: (parsed: Extract<QuickAddParseResult, { readonly ok: true }>) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [value, setValue] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clientTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const trimmed = value.trim();
+  const parsed =
+    trimmed.length === 0
+      ? null
+      : parseScheduledTaskQuickAdd(trimmed, {
+          nowMs,
+          clientTimeZone,
+          serverTimeZone,
+          allowOnce,
+          resolve: messages,
+        });
+  const apply = () => {
+    if (parsed !== null && parsed.ok) {
+      onApply(parsed);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="scheduled-task-quick-add">
+        <T>Quick add</T>
+      </Label>
+      <div className="flex items-center gap-2">
+        <Input
+          id="scheduled-task-quick-add"
+          value={value}
+          disabled={disabled}
+          placeholder={gt("every Monday at 9 / în fiecare luni la 9")}
+          onChange={(event) => {
+            setNowMs(Date.now());
+            setValue(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              apply();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled || parsed === null || !parsed.ok}
+          onClick={apply}
+        >
+          <T>Apply to draft</T>
+        </Button>
+      </div>
+      {parsed !== null ? (
+        <div role="status" className="text-xs">
+          {parsed.ok ? (
+            <div className="flex flex-col gap-0.5 text-muted-foreground">
+              <span className="text-foreground">{parsed.summary}</span>
+              {parsed.notes.map((note) => (
+                <span key={note}>{note}</span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-destructive">{parsed.message}</span>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
@@ -1533,6 +1624,7 @@ function ScheduledTaskEditorForm({
     connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
     messages,
   );
+  const quickAddEnabled = useClientSettings((settings) => settings.scheduledTaskQuickAddEnabled);
   const allProjects = useProjects();
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
@@ -2091,6 +2183,14 @@ function ScheduledTaskEditorForm({
               </p>
             ) : null}
             {/* Wraps the toggle below the label when both don't fit, as on phones. */}
+            {quickAddEnabled ? (
+              <ScheduledTaskQuickAddField
+                serverTimeZone={tasksQuery.data?.timeZone}
+                allowOnce={offersOnce}
+                disabled={saving}
+                onApply={(parsed) => setDraft((current) => applyQuickAddToDraft(current, parsed))}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>
                 <T>Schedule</T>

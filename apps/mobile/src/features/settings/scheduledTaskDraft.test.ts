@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import {
   applyBotToDraft,
+  applyQuickAddToMobileDraft,
   createDraft,
   editDraft,
   scheduledTaskDefaultModel,
@@ -294,5 +295,61 @@ describe("applyBotToDraft", () => {
     expect(applied.title).toBe("Nightly triage");
     expect(applied.prompt).toBe("Triage issues");
     expect(applied.threadId).toBeNull();
+  });
+});
+
+describe("applyQuickAddToMobileDraft", () => {
+  const fixedParsed = {
+    ok: true as const,
+    schedule: { type: "fixed_time" as const, timeOfDay: "09:00", weekdays: [1] },
+    matchedPhrase: "every Monday at 9",
+    suggestedTitle: "Triage issues",
+    effectiveTimeZone: "Europe/Bucharest",
+    timeZoneDiffers: false,
+    notes: [],
+    summary: "Every Monday at 09:00",
+  };
+
+  it("fills the schedule and an empty title", () => {
+    const base = { ...createDraft(ProjectId.make("project"), null), title: "" };
+    const draft = applyQuickAddToMobileDraft(base, fixedParsed);
+    expect(draft.schedule.mode).toBe("fixed_time");
+    expect(draft.schedule.timeOfDay).toBe("09:00");
+    expect(draft.schedule.weekdays).toEqual([1]);
+    expect(draft.title).toBe("Triage issues");
+  });
+
+  it("never overwrites a non-empty title or other run settings", () => {
+    const base = {
+      ...createDraft(ProjectId.make("project"), null),
+      title: "Existing title",
+      prompt: "Existing prompt",
+    };
+    const draft = applyQuickAddToMobileDraft(base, fixedParsed);
+    expect(draft.title).toBe("Existing title");
+    expect(draft.prompt).toBe("Existing prompt");
+    expect(draft.projectId).toBe(base.projectId);
+    expect(draft.botId).toBe(base.botId);
+    expect(draft.modelSelection).toEqual(base.modelSelection);
+  });
+
+  it("maps intervals and one-time runs", () => {
+    const base = createDraft(ProjectId.make("project"), null);
+    const interval = applyQuickAddToMobileDraft(base, {
+      ...fixedParsed,
+      schedule: { type: "interval", everyMs: 15 * 60_000 },
+    });
+    expect(interval.schedule.mode).toBe("interval");
+    expect(interval.schedule.intervalMinutes).toBe("15");
+    const once = applyQuickAddToMobileDraft(base, {
+      ...fixedParsed,
+      schedule: {
+        type: "once",
+        runAtIso: "2026-12-03T09:00:00+02:00",
+        runAtLocal: "2026-12-03T09:00",
+      },
+    });
+    expect(once.schedule.mode).toBe("once");
+    expect(once.schedule.runAt).toBe("2026-12-03T09:00:00+02:00");
   });
 });

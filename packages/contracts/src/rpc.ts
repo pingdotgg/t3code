@@ -507,6 +507,13 @@ import {
   DowntimeRecoveryResumeInput,
   DowntimeRecoveryResumeResult,
 } from "./downtimeRecovery.ts";
+import {
+  BotRunReportError,
+  BotRunReportListInput,
+  BotRunReportListResult,
+  BotRunReportResumeInput,
+  BotRunReportResumeResult,
+} from "./botRunReport.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -713,6 +720,9 @@ export const WS_METHODS = {
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
   botsSubscribe: "bots.subscribe",
+  botRunReportsList: "botRunReports.list",
+  botRunReportsSubscribe: "botRunReports.subscribe",
+  botRunReportsResume: "botRunReports.resume",
   botsGet: "bots.get",
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
@@ -2554,6 +2564,25 @@ const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
   stream: true,
 });
 
+const WsBotRunReportsListRpc = Rpc.make(WS_METHODS.botRunReportsList, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
+const WsBotRunReportsSubscribeRpc = Rpc.make(WS_METHODS.botRunReportsSubscribe, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotRunReportsResumeRpc = Rpc.make(WS_METHODS.botRunReportsResume, {
+  payload: BotRunReportResumeInput,
+  success: BotRunReportResumeResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
   payload: BotGetInput,
   success: BotGetResult,
@@ -2807,6 +2836,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotRunReportsListRpc,
+  WsBotRunReportsSubscribeRpc,
+  WsBotRunReportsResumeRpc,
   WsBotsGetRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
