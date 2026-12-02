@@ -2,7 +2,7 @@
 
 The code keeps the earlier name "Kin" in its identifiers (commands, file and folder names, environment variables, tool names), and this document writes them as they are.
 
-Templates for the private memory repo (`kin-memory`). This public repo holds only the templates and the code they run; never copy memory into it. The design is in [Memory repo guard rails](../../../docs/kin/specs/triggers.md#memory-repo-guard-rails).
+Templates for the private memory repo (`kin-memory`). This public repo holds only the templates and the code they run; never copy memory into it. The design is in [Memory repo guard rails](../../../docs/kin/specs/triggers.md#dreaming-pipeline-one-per-org-per-night).
 
 | File                  | Goes to                                     | What it does                                                                                                             |
 | --------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
