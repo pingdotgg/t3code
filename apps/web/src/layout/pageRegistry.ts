@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { ChartNoAxesColumnIcon, SettingsIcon, WorkflowIcon } from "lucide-react";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 
@@ -17,8 +17,8 @@ type WorkspacePageIcon = ComponentType<{ className?: string; "aria-hidden"?: boo
 interface WorkspacePageCommon {
   path: string;
   defaultHref: () => string;
-  label: string;
-  openLabel: string;
+  label: string | Msg;
+  openLabel: string | Msg;
   Icon: WorkspacePageIcon;
   searchTerms: readonly string[];
 }
@@ -32,7 +32,7 @@ interface WorkspaceModalPage extends WorkspacePageCommon {
 interface WorkspaceTabPage extends WorkspacePageCommon {
   opensAs: "tab";
   Page: LazyExoticComponent<ComponentType>;
-  launcherLabel: string;
+  launcherLabel: string | Msg;
   closedViewRef: ScopedThreadRef;
   keepsPaneParam: boolean;
 }
@@ -69,7 +69,7 @@ export const WORKSPACE_PAGE_REGISTRY = {
   },
   issues: {
     ...WORKSPACE_PAGE_ROUTES.issues,
-    label: msg("Issues", { $context: "sidebar link to the list of issues" }),
+    label: msg({ context: "sidebar link to the list of issues" })`Issues`,
     openLabel: msg("Open issues"),
     launcherLabel: msg("All issues"),
     Icon: IssueGlyph.issue,

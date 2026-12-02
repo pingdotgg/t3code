@@ -41,6 +41,7 @@ import {
 import { useAcknowledgeThreadWoke, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
@@ -686,11 +687,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         icon={<AlarmClockIcon />}
         label={
           snoozeWake
-            ? gt("Snoozed, {remaining} left", { remaining: snoozeWake })
-            : gt("Snoozed", { $context: "thread status" })
+            ? gt`Snoozed, ${{ remaining: snoozeWake }} left`
+            : gt({ context: "thread status" })`Snoozed`
         }
         clockMinute={nowMinute}
-        actionLabel={isUnsnoozing ? gt("Waking...") : gt("Wake now")}
+        actionLabel={isUnsnoozing ? gt`Waking...` : gt`Wake now`}
         actionDisabled={!canTriageThread || isUnsnoozing}
         onAction={() => void handleUnsnoozeActiveThreadStable()}
       />
@@ -700,21 +701,19 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       icon={<CheckCircle2Icon />}
       label={
         settledAt
-          ? gt("Settled {time}", {
-              time: formatRelativeTimeLabel(settledAt, statusNowMs, messages),
-            })
-          : gt("Settled", { $context: "thread status" })
+          ? gt`Settled ${{ time: formatRelativeTimeLabel(settledAt, statusNowMs, messages) }}`
+          : gt({ context: "thread status" })`Settled`
       }
       clockMinute={nowMinute}
-      actionLabel={isUnsettling ? gt("Un-settling...") : gt("Un-settle")}
+      actionLabel={isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
       actionDisabled={!canTriageThread || isUnsettling}
       onAction={() => void handleUnsettleActiveThreadStable()}
     />
   ) : activeThreadWokeVisible ? (
     <ThreadStatusLine
       icon={<AlarmClockIcon />}
-      label={gt("Woke from snooze")}
-      actionLabel={gt("Dismiss")}
+      label={gt`Woke from snooze`}
+      actionLabel={gt`Dismiss`}
       onAction={acknowledgeActiveThreadWokeStable}
     />
   ) : null;
@@ -731,9 +730,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     };
   const shortcuts = {
-    "thread.settle": () => {
+    "thread.settle": ({ event }) => {
+      if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return false;
       if (!threadTriagePermitted(environmentId)) return false;
-      if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      // A held key would toggle back on every repeat; act on the first press only.
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       if (activeThreadSettled) {
         void handleUnsettleActiveThread();
         return;
@@ -744,6 +745,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       );
     },
     "thread.pin": ({ event }) => {
+      if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return false;
       // An open project list pins its highlighted project with this key instead.
       if (
         event.target instanceof Element &&
@@ -752,7 +754,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       }
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-      if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       void (
         activeThreadPinned ? confirmAndUnpinThread(activeThreadRef) : pinThread(activeThreadRef)
       ).then(
@@ -761,9 +763,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         ),
       );
     },
-    "thread.regenerateTitle": () => {
+    "thread.regenerateTitle": ({ event }) => {
+      if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return false;
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
-      if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       if (activeThreadShell.titleRegeneration != null) return;
       void regenerateThreadTitle({
         environmentId: activeThreadRef.environmentId,

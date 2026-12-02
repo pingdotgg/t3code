@@ -12,25 +12,26 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
+  type ProjectId,
+  type PullRequestSummary,
   type ScopedThreadRef,
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
+  isThreadPullRequestDismissed,
   pullRequestListLines,
   type PullRequestListLine,
   resolveThreadCurrentPullRequestLink,
-  resolveThreadPullRequestBadge,
   resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
-  visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
 import {
@@ -46,7 +47,12 @@ import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
 import { useEnvironmentQuery } from "../state/query";
-import { linkedPullRequestDetailAtom, useSharedPullRequestSummary } from "../state/pullRequests";
+import {
+  linkedPullRequestDetailAtom,
+  useLinkedThreadPullRequestSummary,
+  useSharedPullRequestSummary,
+  useSharedThreadPullRequestBadge,
+} from "../state/pullRequests";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
@@ -99,10 +105,11 @@ export function useLinkedThreadPullRequest(
   enabled = true,
   pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
   branchPullRequest?: ThreadLinkedPullRequest | null,
+  projectId?: ProjectId,
 ): LinkedThreadPullRequestStatus | null {
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
-  const currentStatus = current === null ? null : linkedPullRequestSnapshotStatus(current);
+  const currentStatus = useLinkedPullRequestStatus(environmentId, projectId ?? null, current);
   const fallback =
     current === null ? ((!supportsLinks ? linkedPullRequest : null) ?? branchPullRequest) : null;
   // Preserve reference identity so sidebar renders do not touch the summary cache.
@@ -114,18 +121,31 @@ export function useLinkedThreadPullRequest(
       : linkedPullRequestDetailAtom({ environmentId, input: reference }),
   );
   const detail = useSharedPullRequestSummary(environmentId, reference);
+  return currentStatus ?? (detail === null ? null : summaryStatus(detail));
+}
 
-  if (current !== null) return currentStatus;
-  return detail === null
-    ? null
-    : {
-        pr: pullRequestDetailToVcsStatus(detail),
-        sourceControlProvider: {
-          kind: detail.provider,
-          name: sourceControlClients.get(detail.provider).label,
-          baseUrl: "",
-        },
-      };
+function summaryStatus(detail: PullRequestSummary): LinkedThreadPullRequestStatus {
+  return {
+    pr: pullRequestDetailToVcsStatus(detail),
+    sourceControlProvider: {
+      kind: detail.provider,
+      name: sourceControlClients.get(detail.provider).label,
+      baseUrl: "",
+    },
+  };
+}
+
+export function useLinkedPullRequestStatus(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  link: ThreadPullRequestLink | null,
+): LinkedThreadPullRequestStatus | null {
+  const summary = useLinkedThreadPullRequestSummary(environmentId, projectId, link);
+  return summary === null
+    ? link === null
+      ? null
+      : linkedPullRequestSnapshotStatus(link)
+    : summaryStatus(summary);
 }
 
 /** The pull request a thread shows: its current link, else the one found for its branch. */
@@ -133,7 +153,7 @@ export function useThreadDisplayedPullRequest(
   environmentId: EnvironmentId,
   thread: Pick<
     EnvironmentThreadShell,
-    "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+    "projectId" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
   > | null,
   branchPr: ThreadPr = null,
   branchSourceControlProvider?: VcsStatusResult["sourceControlProvider"],
@@ -146,14 +166,20 @@ export function useThreadDisplayedPullRequest(
     true,
     thread?.pullRequests,
     thread?.branchPullRequest,
+    thread?.projectId,
   );
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
     : null;
   const pr = linkedStatus?.pr ?? (currentLink === null ? branchPr : null);
+  const badge = useSharedThreadPullRequestBadge(
+    environmentId,
+    thread?.projectId,
+    supportsLinks ? thread?.pullRequests : undefined,
+  );
   return {
     currentLink,
-    badge: supportsLinks ? resolveThreadPullRequestBadge(thread?.pullRequests) : null,
+    badge,
     pr,
     status: prStatusIndicator(
       pr,
@@ -175,7 +201,7 @@ function changeRequestTerminologyForUrl(url: string | undefined) {
   return (host ?? sourceControlClients.get(undefined)).changeRequest;
 }
 
-export function linkedPullRequestSnapshotStatus(
+function linkedPullRequestSnapshotStatus(
   link: ThreadPullRequestLink,
 ): LinkedThreadPullRequestStatus | null {
   const snapshot = link.snapshot;
@@ -197,11 +223,6 @@ export function linkedPullRequestSnapshotStatus(
     sourceControlProvider: { kind, name: kind, baseUrl: "" },
   };
 }
-
-export {
-  resolveThreadPullRequestBadge,
-  type ThreadPullRequestBadge,
-} from "@t3tools/client-runtime/thread-pull-requests";
 
 export interface ThreadPullRequestBadgePresentation {
   readonly Icon: PullRequestGlyphIcon;
@@ -225,31 +246,99 @@ function stackBadgeLabel(
   switch (state) {
     case "open":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, open`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, open`,
+          },
+        )}`,
       );
     case "draft":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, draft`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, draft`,
+          },
+        )}`,
       );
     case "closed":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, closed`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, closed`,
+          },
+        )}`,
       );
     case "merged":
       return resolve(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged}}",
-          { count, term },
-        ),
+        msg`${plural(
+          { count },
+          {
+            one: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, merged`,
+            other: part`Stack of ${{ count }} ${select(
+              { term },
+              {
+                mr: "merge requests",
+                cr: "change requests",
+                other: "pull requests",
+              },
+            )}, merged`,
+          },
+        )}`,
       );
   }
 }
@@ -263,31 +352,43 @@ function moreLinkedBadgeLabel(
   switch (state) {
     case "open":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall open} other {{tooltip}, and {others} more linked; overall open}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall open`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall open`,
+          },
+        )}`,
       );
     case "draft":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall draft} other {{tooltip}, and {others} more linked; overall draft}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall draft`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall draft`,
+          },
+        )}`,
       );
     case "closed":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall closed} other {{tooltip}, and {others} more linked; overall closed}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall closed`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall closed`,
+          },
+        )}`,
       );
     case "merged":
       return resolve(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall merged} other {{tooltip}, and {others} more linked; overall merged}}",
-          { tooltip, others },
-        ),
+        msg`${plural(
+          { others },
+          {
+            one: part`${{ tooltip }}, and ${{ others }} more linked; overall merged`,
+            other: part`${{ tooltip }}, and ${{ others }} more linked; overall merged`,
+          },
+        )}`,
       );
   }
 }
@@ -302,49 +403,37 @@ function prStatusLabels(
     case "open":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} open", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} open`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Open", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Open`,
         ),
       };
     case "draft":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} draft", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} draft`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Draft", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Draft`,
         ),
       };
     case "closed":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} closed", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} closed`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Closed", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Closed`,
         ),
       };
     case "merged":
       return {
         label: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} merged", { term }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} merged`,
         ),
         tooltipLead: resolve(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Merged", {
-            term,
-            number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Merged`,
         ),
       };
   }
@@ -385,10 +474,14 @@ function resolveThreadPullRequestBadgePresentation(
   const tooltip =
     status?.tooltip ??
     resolve(
-      msg("{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending", {
-        term: changeRequestTermKind(terminology),
-        number,
-      }),
+      msg`${select(
+        { term: changeRequestTermKind(terminology) },
+        {
+          mr: "MR",
+          cr: "change request",
+          other: "PR",
+        },
+      )} #${{ number }}, status pending`,
     );
   if (badge?.kind === "pull-request" && badge.others > 0) {
     const aggregate = PULL_REQUEST_STATE_PRESENTATION[badge.state];
@@ -412,6 +505,8 @@ function resolveThreadPullRequestBadgePresentation(
 export function ThreadPullRequestBadgeControl({
   render,
   badge,
+  environmentId,
+  projectId,
   pullRequests,
   number,
   url,
@@ -425,6 +520,8 @@ export function ThreadPullRequestBadgeControl({
 }: {
   render: ReactElement<{ render?: useRender.RenderProp }>;
   badge: ThreadPullRequestBadge | null;
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   number?: number | undefined;
   url?: string | undefined;
@@ -448,6 +545,8 @@ export function ThreadPullRequestBadgeControl({
       url={url}
       number={number}
       status={status}
+      environmentId={environmentId}
+      projectId={projectId}
       pullRequests={pullRequests}
       onOpenList={onOpenList}
       onOpenPullRequest={onOpenPullRequest}
@@ -466,6 +565,8 @@ function PullRequestBadge({
   url,
   number,
   status,
+  environmentId,
+  projectId,
   pullRequests,
   onOpenList,
   onOpenPullRequest,
@@ -480,6 +581,8 @@ function PullRequestBadge({
   url: string | undefined;
   number: number | undefined;
   status: PrStatusIndicator | null;
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   onOpenList: () => void;
   onOpenPullRequest: (event: MouseEvent<HTMLElement>, url?: string) => void;
@@ -528,8 +631,10 @@ function PullRequestBadge({
       }
       side={side}
     >
-      {visibleThreadPullRequests(pullRequests).length > 0 ? (
+      {pullRequests.some((link) => link.source !== "stack-dismissed") ? (
         <ThreadPullRequestsMiniList
+          environmentId={environmentId}
+          projectId={projectId}
           pullRequests={pullRequests}
           onOpenPullRequest={onOpenPullRequest}
           onPressPullRequest={onPressPullRequest}
@@ -642,11 +747,15 @@ export function LinkedItemsOverflow({
 }
 
 export function ThreadPullRequestsMiniList({
+  environmentId,
+  projectId,
   pullRequests,
   onOpenPullRequest,
   onPressPullRequest,
   onShowAll,
 }: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   onOpenPullRequest?: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
   onPressPullRequest?: (event: PointerEvent<HTMLElement>, url: string) => void;
@@ -664,24 +773,16 @@ export function ThreadPullRequestsMiniList({
   );
   // Interactive rows carry their own hover padding; the header and the note line up with them.
   const inset = onOpenPullRequest ? "px-1" : undefined;
-  const row = (line: PullRequestListLine) => {
-    const snapshot = line.link.snapshot;
-    return (
-      <ThreadPullRequestMiniListItem
-        key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
-        number={line.link.number}
-        url={line.link.url}
-        title={snapshot?.title ?? line.link.repository}
-        presentation={
-          snapshot === null
-            ? null
-            : resolvePullRequestState({ state: snapshot.state, isDraft: snapshot.isDraft })
-        }
-        onOpenPullRequest={onOpenPullRequest}
-        onPressPullRequest={onPressPullRequest}
-      />
-    );
-  };
+  const row = (line: PullRequestListLine) => (
+    <LinkedPullRequestMiniListItem
+      key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
+      environmentId={environmentId}
+      projectId={projectId}
+      line={line}
+      onOpenPullRequest={onOpenPullRequest}
+      onPressPullRequest={onPressPullRequest}
+    />
+  );
   return (
     <>
       <ul className={cn("flex flex-col", onOpenPullRequest ? "gap-1" : "gap-1.5")}>
@@ -703,10 +804,27 @@ export function ThreadPullRequestsMiniList({
                   <T context="noun, a stack of pull requests">Stack</T>
                 </span>
                 <span className="min-w-0 truncate">
-                  {gt(
-                    "{count, plural, one {{count} {term, select, mr {merge request} cr {change request} other {pull request}}} other {{count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}}}",
-                    { count: group.length, term },
-                  )}
+                  {gt`${plural(
+                    { count: group.length },
+                    {
+                      one: part`${{ count: group.length }} ${select(
+                        { term },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}`,
+                      other: part`${{ count: group.length }} ${select(
+                        { term },
+                        {
+                          mr: "merge requests",
+                          cr: "change requests",
+                          other: "pull requests",
+                        },
+                      )}`,
+                    },
+                  )}`}
                 </span>
               </div>
               <ul
@@ -746,6 +864,37 @@ function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
 }
 
 /** One line of a thread's hover list: a pull request, or an issue with its own key. */
+/** A linked row reads the pull request's live status, so a merge shows before the link resyncs. */
+function LinkedPullRequestMiniListItem({
+  environmentId,
+  projectId,
+  line,
+  onOpenPullRequest,
+  onPressPullRequest,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | null;
+  line: PullRequestListLine;
+  onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
+  onPressPullRequest: ((event: PointerEvent<HTMLElement>, url: string) => void) | undefined;
+}) {
+  const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
+  return (
+    <ThreadPullRequestMiniListItem
+      number={line.link.number}
+      url={line.link.url}
+      title={pr?.title ?? line.link.repository}
+      presentation={
+        pr === null
+          ? null
+          : resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft ?? false })
+      }
+      onOpenPullRequest={onOpenPullRequest}
+      onPressPullRequest={onPressPullRequest}
+    />
+  );
+}
+
 export function ThreadPullRequestMiniListItem({
   number,
   keyLabel,
@@ -822,7 +971,7 @@ export function prStatusIndicator(
     label,
     colorClass: state.toneClassName,
     Icon: state.Icon,
-    tooltip: resolve(msg("{tooltipLead}: {title}", { tooltipLead, title: pr.title })),
+    tooltip: resolve(msg`${{ tooltipLead }}: ${{ title: pr.title }}`),
     tooltipLead,
     tooltipTitle: pr.title,
     url: pr.url,
@@ -856,6 +1005,7 @@ export function resolveDisplayedThreadPr(input: {
   gitStatus: VcsStatusResult | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
+  pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
 }): ThreadPr | null {
   const { threadBranch, gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
@@ -865,7 +1015,8 @@ export function resolveDisplayedThreadPr(input: {
     threadBranch !== null &&
     gitStatus !== null &&
     gitStatus.refName === threadBranch &&
-    gitStatus.pr?.state === "open"
+    gitStatus.pr?.state === "open" &&
+    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr.url)
   ) {
     return gitStatus.pr;
   }
@@ -928,10 +1079,13 @@ export function ThreadTerminalStatusButton({
   const terminalId = terminalIds[0];
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds, messages);
-  const label = gt(
-    "{count, plural, one {{count} terminal process running. Open terminal} other {{count} terminal processes running. Open terminal}}",
+  const label = gt`${plural(
     { count: terminalIds.length },
-  );
+    {
+      one: part`${{ count: terminalIds.length }} terminal process running. Open terminal`,
+      other: part`${{ count: terminalIds.length }} terminal processes running. Open terminal`,
+    },
+  )}`;
   return (
     <SharedTooltipTrigger
       render={
@@ -973,8 +1127,8 @@ export function ThreadWorktreeIndicator({
 
   const displayPath = formatWorktreePathForDisplay(worktreePath);
   const tooltip = thread.branch
-    ? gt("Worktree: {path} ({branch})", { path: displayPath, branch: thread.branch })
-    : gt("Worktree: {path}", { path: displayPath });
+    ? gt`Worktree: ${{ path: displayPath }} (${{ branch: thread.branch }})`
+    : gt`Worktree: ${{ path: displayPath }}`;
 
   return (
     <SharedTooltipTrigger
@@ -1067,6 +1221,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     leaseLiveStatus,
     thread.pullRequests,
     thread.branchPullRequest,
+    thread.projectId,
   );
   const gitStatus = useEnvironmentQuery(
     leaseLiveStatus &&
@@ -1088,6 +1243,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     gitStatus: visibleGitStatus,
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
+    pullRequests: thread.pullRequests,
   };
   const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
   const prStatus = prStatusIndicator(
@@ -1135,13 +1291,14 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       {pendingLink ? (
         <PullRequestGlyph.pullRequest
           className="size-3 text-muted-foreground"
-          aria-label={gt(
-            "{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending",
+          aria-label={gt`${select(
+            { term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)) },
             {
-              term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)),
-              number: pendingLink.number,
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
             },
-          )}
+          )} #${{ number: pendingLink.number }}, status pending`}
         />
       ) : null}
       {threadStatus ? <ThreadStatusLabel status={threadStatus} /> : null}
@@ -1161,7 +1318,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
   const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? gt("Remote", { $context: "machine location" }))
+    ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
     : null;
   const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
@@ -1193,7 +1350,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         <SharedTooltipTrigger
           render={
             <span
-              aria-label={threadEnvironmentLabel ?? gt("Remote", { $context: "machine location" })}
+              aria-label={threadEnvironmentLabel ?? gt({ context: "machine location" })`Remote`}
               className="inline-flex items-center justify-center"
             />
           }
@@ -1239,12 +1396,15 @@ export function ThreadSearchPullRequestNumber({
     enabled && matched,
     thread.pullRequests,
     thread.branchPullRequest,
+    thread.projectId,
   );
   const m = useMessages();
+  const badge = useSharedThreadPullRequestBadge(
+    thread.environmentId,
+    thread.projectId,
+    matched && supportsMultiplePullRequests ? thread.pullRequests : undefined,
+  );
   if (!matched) return null;
-  const badge = supportsMultiplePullRequests
-    ? resolveThreadPullRequestBadge(thread.pullRequests)
-    : null;
   const current = supportsMultiplePullRequests
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;

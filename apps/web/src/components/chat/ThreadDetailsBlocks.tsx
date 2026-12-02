@@ -145,33 +145,25 @@ export function ThreadDetailsBlocks(props: {
       sensors={sensors}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt(
-            "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-          ),
+          draggable: gt`To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.`,
         },
         announcements: {
-          onDragStart: ({ active }) => gt("Picked up {item}.", { item: blockName(active.id) }),
+          onDragStart: ({ active }) => gt`Picked up ${{ item: blockName(active.id) }}.`,
           // dnd-kit calls this only when the target changes, so moving within one stays quiet.
           onDragOver: ({ active, over }) =>
             over === null
               ? undefined
               : over.id === active.id
                 ? leftPlace.current
-                  ? gt("{item} is back in its place.", { item: blockName(active.id) })
+                  ? gt`${{ item: blockName(active.id) }} is back in its place.`
                   : undefined
-                : gt("{item} is over {target}.", {
-                    item: blockName(active.id),
-                    target: blockName(over.id),
-                  }),
+                : gt`${{ item: blockName(active.id) }} is over ${{ target: blockName(over.id) }}.`,
           onDragMove: () => undefined,
           onDragEnd: ({ active, over }) =>
             over === null || over.id === active.id
-              ? gt("Put {item} back.", { item: blockName(active.id) })
-              : gt("Dropped {item} at {target}.", {
-                  item: blockName(active.id),
-                  target: blockName(over.id),
-                }),
-          onDragCancel: ({ active }) => gt("Put {item} back.", { item: blockName(active.id) }),
+              ? gt`Put ${{ item: blockName(active.id) }} back.`
+              : gt`Dropped ${{ item: blockName(active.id) }} at ${{ target: blockName(over.id) }}.`,
+          onDragCancel: ({ active }) => gt`Put ${{ item: blockName(active.id) }} back.`,
         },
       }}
       collisionDetection={closestCenter}
@@ -246,7 +238,7 @@ export function ThreadDetailsBlocks(props: {
               <section
                 // Stable while blocks move within a tray, so the tray keeps its children's state.
                 key={`tray-${trays.length}`}
-                aria-label={gt("Workspace")}
+                aria-label={gt`Workspace`}
                 data-thread-details-card
                 className="surface-tray rounded-pane p-1 not-has-[[data-thread-details-block]:not(:empty)]:hidden"
               >
@@ -356,7 +348,7 @@ const BlockGrip = memo(function BlockGrip(props: {
           data-dragging={isDragging || undefined}
           {...attributes}
           {...listeners}
-          aria-label={gt("Move {name}", { name: m(props.block.label) })}
+          aria-label={gt`Move ${{ name: m(props.block.label) }}`}
           // Sized to the dots with even room, so the focus ring encloses them.
           className="h-3.75 w-2.75 cursor-grab touch-none active:cursor-grabbing"
         >

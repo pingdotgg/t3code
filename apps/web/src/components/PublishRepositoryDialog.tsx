@@ -114,12 +114,7 @@ function getPublishProviderReadiness(
       hint:
         Option.getOrNull(discovered.auth.detail) ??
         resolve(
-          msg(
-            "{provider} is not authenticated. Open Settings -> Source control & issues for setup guidance.",
-            {
-              provider: discovered.label,
-            },
-          ),
+          msg`${{ provider: discovered.label }} is not authenticated. Open Settings -> Source control & issues for setup guidance.`,
         ),
     };
   }
@@ -171,7 +166,7 @@ function PublishProviderTile(props: {
     <SharedTooltipTrigger
       render={tile}
       label={
-        readiness.hint ?? gt("Open Settings -> Source control & issues to configure this provider.")
+        readiness.hint ?? gt`Open Settings -> Source control & issues to configure this provider.`
       }
     />
   );
@@ -278,7 +273,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          setPublishError(thrownErrorMessage(error, m) ?? gt("An error occurred."));
+          setPublishError(thrownErrorMessage(error, m) ?? gt`An error occurred.`);
         }
         return;
       }
@@ -320,19 +315,13 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
             <DialogHeader>
               <DialogTitle>
                 {publishResult.status === "pushed"
-                  ? gt("Repository published")
-                  : gt("Repository created")}
+                  ? gt`Repository published`
+                  : gt`Repository created`}
               </DialogTitle>
               <DialogDescription>
                 {publishResult.status === "pushed"
-                  ? gt("{branch} is now live on {provider}.", {
-                      branch: publishResult.branch,
-                      provider: providerOption.label,
-                    })
-                  : gt(
-                      'Remote "{remote}" is set up. Make a commit and push it to share your code.',
-                      { remote: publishResult.remoteName },
-                    )}
+                  ? gt`${{ branch: publishResult.branch }} is now live on ${{ provider: providerOption.label }}.`
+                  : gt`Remote "${{ remote: publishResult.remoteName }}" is set up. Make a commit and push it to share your code.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -364,9 +353,9 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>{gt("Publish repository")}</DialogTitle>
+              <DialogTitle>{gt`Publish repository`}</DialogTitle>
               <DialogDescription>
-                {gt("Pick where to host it, then point us at a repo to push to.")}
+                {gt`Pick where to host it, then point us at a repo to push to.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -377,7 +366,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <div
                   className="grid grid-cols-3 gap-1.5 sm:grid-cols-6"
                   role="group"
-                  aria-label={gt("Provider")}
+                  aria-label={gt`Provider`}
                 >
                   {offeredProviderOptions.map((option) => (
                     <PublishProviderTile
@@ -406,7 +395,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     size="sm"
                     value={owner}
                     onChange={(event) => setOwnerOverride(event.target.value)}
-                    placeholder={gt("owner", { $context: "placeholder, repository owner" })}
+                    placeholder={gt({ context: "placeholder, repository owner" })`owner`}
                     disabled={isPending}
                   />
                 </div>
@@ -425,7 +414,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       event.preventDefault();
                       submit();
                     }}
-                    placeholder={gt("repository", { $context: "placeholder, repository name" })}
+                    placeholder={gt({ context: "placeholder, repository name" })`repository`}
                     disabled={isPending}
                   />
                 </div>
@@ -438,7 +427,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   </Label>
                   <ToggleGroup
                     className="w-full"
-                    aria-label={gt("Visibility")}
+                    aria-label={gt`Visibility`}
                     value={[visibility]}
                     onValueChange={(next) => {
                       const value = next[0];
@@ -447,10 +436,10 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     disabled={isPending}
                   >
                     <Toggle className="flex-1" value="private">
-                      {gt("Private")}
+                      {gt`Private`}
                     </Toggle>
                     <Toggle className="flex-1" value="public">
-                      {gt("Public")}
+                      {gt`Public`}
                     </Toggle>
                   </ToggleGroup>
                 </div>
@@ -460,7 +449,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   </Label>
                   <ToggleGroup
                     className="w-full"
-                    aria-label={gt("Remote protocol")}
+                    aria-label={gt`Remote protocol`}
                     value={[protocol]}
                     onValueChange={(next) => {
                       const value = next[0];

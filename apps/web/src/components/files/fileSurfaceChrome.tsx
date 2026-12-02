@@ -131,7 +131,7 @@ export function FileRenderedViewToggle(props: {
   const { mode } = props;
   return (
     <ToggleGroup
-      aria-label={gt("File view")}
+      aria-label={gt`File view`}
       className="shrink-0"
       value={[props.rendered ? "rendered" : "source"]}
       onValueChange={(value) => {
@@ -142,32 +142,32 @@ export function FileRenderedViewToggle(props: {
       <ToggleGroupItem
         aria-label={
           mode === "mermaid"
-            ? gt("Show rendered diagram")
+            ? gt`Show rendered diagram`
             : mode === "markdown"
-              ? gt("Show rendered markdown")
+              ? gt`Show rendered markdown`
               : mode === "table"
-                ? gt("Show table")
-                : gt("Show rendered page")
+                ? gt`Show table`
+                : gt`Show rendered page`
         }
         value="rendered"
       >
         {mode === "table"
-          ? gt("Table", { $context: "view mode, rendered table" })
-          : gt("Preview", { $context: "view mode, rendered file" })}
+          ? gt({ context: "view mode, rendered table" })`Table`
+          : gt({ context: "view mode, rendered file" })`Preview`}
       </ToggleGroupItem>
       <ToggleGroupItem
         aria-label={
           mode === "mermaid"
-            ? gt("Show Mermaid source")
+            ? gt`Show Mermaid source`
             : mode === "markdown"
-              ? gt("Show markdown source")
+              ? gt`Show markdown source`
               : mode === "table"
-                ? gt("Show source")
-                : gt("Show HTML source")
+                ? gt`Show source`
+                : gt`Show HTML source`
         }
         value="source"
       >
-        {gt("Source", { $context: "view mode, file source" })}
+        {gt({ context: "view mode, file source" })`Source`}
       </ToggleGroupItem>
     </ToggleGroup>
   );
@@ -189,7 +189,7 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
   return (
     <div
       role="status"
-      aria-label={gt("Loading file")}
+      aria-label={gt`Loading file`}
       className={cn(
         "flex min-h-0 flex-1 items-center justify-center text-muted-foreground",
         props.className,
@@ -236,7 +236,7 @@ export function FileSurfaceFailure(props: {
     <FileSurfaceState
       role="alert"
       icon={<FileWarning />}
-      title={props.title ?? gt("Can't open this file")}
+      title={props.title ?? gt`Can't open this file`}
       description={props.message}
       action={
         props.onRetry ? (

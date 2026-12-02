@@ -74,7 +74,7 @@ export function ThreadContextChip(props: {
                 draggable={false}
               />
             }
-            aria-label={gt("Thread, {title}", { title })}
+            aria-label={gt`Thread, ${{ title }}`}
             onPointerDown={(event) => {
               if (props.inPromptEditor) return;
               beginLayoutContentDrag(event, {

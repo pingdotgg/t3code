@@ -1,7 +1,8 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
-import { useState } from "react";
+import { msg, T, useGT, select } from "gt-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { m } from "~/i18n/messages";
@@ -71,12 +72,14 @@ export function PullRequestTitleEditor({
       onDraftChange={onValueChange}
       saving={titleSaving}
       canSave={canWriteSourceControl}
-      label={gt(
-        "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
+      label={gt`${select(
+        { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
         {
-          term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+          mr: "Merge request",
+          cr: "Change request",
+          other: "Pull request",
         },
-      )}
+      )} title`}
       onSave={(next) => void saveTitle(next)}
     />
   );
@@ -106,6 +109,11 @@ export function WorkItemTitleEditor({
   onSave: (draft: string) => void;
 }) {
   const gt = useGT();
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelTitle = () => {
+    flushSync(() => onDraftChange(null));
+    editButtonRef.current?.focus({ preventScroll: true });
+  };
   if (draft === null) {
     return (
       <PullRequestDetailTitleRow className="group gap-1">
@@ -119,7 +127,8 @@ export function WorkItemTitleEditor({
         />
         {canEdit ? (
           <PullRequestEditButton
-            aria-label={gt("Edit title")}
+            ref={editButtonRef}
+            aria-label={gt`Edit title`}
             onClick={() => onDraftChange(title)}
           />
         ) : null}
@@ -143,12 +152,12 @@ export function WorkItemTitleEditor({
           } else if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            onDraftChange(null);
+            cancelTitle();
           }
         }}
       />
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={saving} onClick={() => onDraftChange(null)}>
+        <Button size="xs" variant="ghost" disabled={saving} onClick={cancelTitle}>
           <T>Cancel</T>
         </Button>
         <Button
@@ -157,7 +166,7 @@ export function WorkItemTitleEditor({
           disabled={!canSave || saving || draft.trim().length === 0}
           onClick={() => onSave(draft)}
         >
-          {saving ? gt("Saving...") : gt("Save")}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

@@ -257,7 +257,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
       modelSelection: context.serverThread?.modelSelection,
     }),
     onError: (description) =>
-      toastManager.add({ type: "error", title: gt("Could not open side chat"), description }),
+      toastManager.add({ type: "error", title: gt`Could not open side chat`, description }),
   });
   const serverConfigLoaded = context.serverConfig !== null;
   const shell = context.serverThread;
@@ -290,14 +290,14 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
   // Why the browser cannot open here: each case its own reason.
   const browserUnavailableReason =
     sessionStatus === "Initial"
-      ? gt("Connecting to the environment.")
+      ? gt`Connecting to the environment.`
       : sessionStatus === "Failure"
-        ? gt("Can't reach the environment.")
+        ? gt`Can't reach the environment.`
         : !canOperatePreview
-          ? gt("Ask the environment owner for preview access.")
+          ? gt`Ask the environment owner for preview access.`
           : isPreviewSupportedInRuntime() || serverBrowser
             ? null
-            : gt("Only available in the desktop app.");
+            : gt`Only available in the desktop app.`;
   const available: Record<LauncherSurfaceKind, boolean> = {
     browser: browserUnavailableReason === null,
     terminal: context.gitCwd !== null && canOperateTerminal,
@@ -355,7 +355,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: gt("Unable to open browser"),
+                title: gt`Unable to open browser`,
                 description: error.message,
               }),
             );
@@ -540,7 +540,7 @@ function useThreadTitle(threadRef: ScopedThreadRef): string | null {
   const shell = useQuietThreadShell(threadRef);
   const draft = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const gt = useGT();
-  return shell?.title ?? (draft ? gt("New thread") : null);
+  return shell?.title ?? (draft ? gt`New thread` : null);
 }
 
 function ThreadSurfacePane({
@@ -685,11 +685,11 @@ function ThreadGoneState({ threadless, onClose }: { threadless: boolean; onClose
         <EmptyMedia variant="icon">
           <Unlink2Icon />
         </EmptyMedia>
-        <EmptyTitle>{threadless ? gt("Its project is gone") : gt("Its thread is gone")}</EmptyTitle>
+        <EmptyTitle>{threadless ? gt`Its project is gone` : gt`Its thread is gone`}</EmptyTitle>
         <EmptyDescription>
           {threadless
-            ? gt("The project this was opened in no longer exists.")
-            : gt("The thread this was opened from no longer exists.")}
+            ? gt`The project this was opened in no longer exists.`
+            : gt`The thread this was opened from no longer exists.`}
         </EmptyDescription>
         <div className="mt-4 flex justify-center">
           <Button size="sm" variant="secondary" onClick={onClose}>
@@ -904,8 +904,8 @@ function ThreadSurfaceContent({
         return (
           <PullRequestsUnavailableState
             icon={IssueGlyph.issue}
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's T3 Code server to browse issues.")}
+            title={gt`Issues unavailable`}
+            error={gt`Update this environment's T3 Code server to browse issues.`}
           />
         );
       }
@@ -951,7 +951,7 @@ function ThreadSurfaceContent({
               1
               ? {
                   onBack: () => openInPane("pull-requests"),
-                  backLabel: gt("Back to linked items"),
+                  backLabel: gt`Back to linked items`,
                 }
               : {})}
           />
@@ -979,8 +979,8 @@ function ThreadSurfaceContent({
         return (
           <FileSurfaceState
             icon={<FolderX />}
-            title={gt("No project folder")}
-            description={gt("This thread has no workspace folder, so there are no files to show.")}
+            title={gt`No project folder`}
+            description={gt`This thread has no workspace folder, so there are no files to show.`}
           />
         );
       }
