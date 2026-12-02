@@ -61,7 +61,8 @@ export interface HeldWorktreeSetup {
   readonly released: boolean;
 }
 
-// The tracker restarts sequences once it drops a finished setup, so the next attempt wins.
+// The tracker restarts sequences once it drops a finished setup, so a client that missed the
+// drop tells a new attempt from a replay of the held one by its later start.
 export function holdWorktreeSetupSnapshot(
   held: HeldWorktreeSetup | null,
   latest: WorktreeSetupSnapshot | null,
@@ -75,7 +76,8 @@ export function holdWorktreeSetupSnapshot(
   return held &&
     !held.released &&
     held.snapshot.threadId === latest.threadId &&
-    held.snapshot.sequence > latest.sequence
+    held.snapshot.sequence > latest.sequence &&
+    Date.parse(latest.startedAt) <= Date.parse(held.snapshot.startedAt)
     ? held
     : { snapshot: latest, released: false };
 }
