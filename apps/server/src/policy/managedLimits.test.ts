@@ -409,6 +409,25 @@ it.effect(
           ),
         ),
       );
+      // Effect's spawner types that throw.
+      yield* ManagedLimits.closeTailscaleServeTo(desktopAndLocal, {
+        host: "127.0.0.1",
+        port: 3773,
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "BadResource",
+                module: "ChildProcess",
+                method: "spawn",
+                cause: Object.assign(new Error("spawn ENOTDIR"), { code: "ENOTDIR" }),
+              }),
+            ),
+          ),
+        ),
+      );
       // A CLI that is there but will not run might still front a daemon with a mapping.
       yield* spawnFailing("PermissionDenied").pipe(Effect.flip);
       // Another app holds the port: its route is not ours, and it could let go before the bind.
