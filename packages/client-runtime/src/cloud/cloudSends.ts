@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { DraftProvisionRequest } from "./provisionRequests.ts";
 import {
@@ -31,10 +31,7 @@ export interface CloudSendDriverPorts extends Pick<CloudProvisionPorts, "request
  * draft. Everything it needs survives a reload, so a page loading a draft mid-setup resumes it, and
  * one page running both a send and a resume joins them into one drive.
  */
-export function createCloudSendDriver(
-  ports: CloudSendDriverPorts,
-  resolve: MFunctionType = mFallback,
-) {
+export function createCloudSendDriver(ports: CloudSendDriverPorts, resolve: M = mFallback) {
   const { requests } = ports;
   const drives = new Map<
     string,

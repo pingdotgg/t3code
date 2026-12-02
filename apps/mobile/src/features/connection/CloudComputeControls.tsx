@@ -39,13 +39,11 @@ export function CloudComputeControls({
         input: { environmentId },
       });
       if (AsyncResult.isFailure(result))
-        setMessage(gt("Compute command failed. Refresh to check the provider state."));
+        setMessage(gt`Compute command failed. Refresh to check the provider state.`);
       else if (result.value.kind === "refused") setMessage(result.value.message);
       else if (action === "start" && !onStarted(environmentId))
         setMessage(
-          gt(
-            "Started. Choose this environment in T3 Connect or pair with it to connect this device.",
-          ),
+          gt`Started. Choose this environment in T3 Connect or pair with it to connect this device.`,
         );
     } finally {
       setPending(null);
@@ -56,7 +54,7 @@ export function CloudComputeControls({
     <View className="mt-4 gap-3 rounded-[24px] bg-card p-4">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="flex-1 text-xs text-foreground-muted">
-          {gt("Cloud compute managed by {managerLabel}", { managerLabel })}
+          {gt`Cloud compute managed by ${{ managerLabel }}`}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -64,12 +62,12 @@ export function CloudComputeControls({
           onPress={query.refresh}
           className="p-2"
         >
-          <Text className="text-sm text-foreground">{gt("Refresh")}</Text>
+          <Text className="text-sm text-foreground">{gt`Refresh`}</Text>
         </Pressable>
       </View>
       {query.error ? (
         <Text className="text-xs text-foreground-muted">
-          {gt("Cloud controls unavailable. The manager must be connected and configured.")}
+          {gt`Cloud controls unavailable. The manager must be connected and configured.`}
         </Text>
       ) : null}
       {query.data?.map((environment) => (
@@ -80,12 +78,12 @@ export function CloudComputeControls({
           <View className="flex-1">
             <Text className="text-sm text-foreground">{environment.label}</Text>
             <Text className="text-xs text-foreground-muted">
-              {gt("Compute: {state}", {
+              {gt`Compute: ${{
                 state:
                   environment.state.kind === "unavailable"
                     ? environment.state.message
                     : environment.state.kind,
-              })}
+              }}`}
             </Text>
           </View>
           <Pressable
@@ -101,10 +99,10 @@ export function CloudComputeControls({
           >
             <Text className="text-sm text-foreground">
               {pending === environment.environmentId
-                ? gt("Working…")
+                ? gt`Working…`
                 : environment.state.kind === "running"
-                  ? gt("Stop", { $context: "verb, stops a cloud machine" })
-                  : gt("Start", { $context: "verb, starts a cloud machine" })}
+                  ? gt({ context: "verb, stops a cloud machine" })`Stop`
+                  : gt({ context: "verb, starts a cloud machine" })`Start`}
             </Text>
           </Pressable>
         </View>

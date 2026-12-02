@@ -78,6 +78,7 @@ function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<
     babelrc: false,
     configFile: false,
     cwd: mobileRoot,
+    plugins: babelConfig.plugins,
     presets,
     caller: metroCaller,
     code: false,

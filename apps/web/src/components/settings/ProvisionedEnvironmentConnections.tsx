@@ -88,7 +88,7 @@ function ProvisionedEnvironmentRow({
             onClick={() => onKeep(cleanup.action === "keep")}
           >
             {cleanup.action === "keep"
-              ? messages(msg("Keep", { $context: "verb, keep this cloud machine from cleanup" }))
+              ? messages(msg({ context: "verb, keep this cloud machine from cleanup" })`Keep`)
               : messages(msg("Allow cleanup"))}
           </Button>
         ) : null}
@@ -191,8 +191,7 @@ export function ProvisionedEnvironmentConnections({
         environmentId: managerId,
         input: { environmentId: environment.environmentId },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not resume this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not resume this machine. Try again.`;
       return result.value.kind === "resumed" ? null : result.value.message;
     });
   const keepEnvironment = (environment: DiscoveredProvisionedEnvironment, kept: boolean) =>
@@ -201,8 +200,7 @@ export function ProvisionedEnvironmentConnections({
         environmentId: managerId,
         input: { requestId: environment.requestId, keep: kept },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not update this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not update this machine. Try again.`;
       return result.value.kind === "updated" ? null : result.value.message;
     });
   const deleteEnvironment = async (
@@ -211,10 +209,8 @@ export function ProvisionedEnvironmentConnections({
   ) => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       [
-        gt('Delete the cloud machine for "{title}"?', { title }),
-        gt(
-          "This stops it and ends any running work. A chat's machine can be restored here for 30 days. The chat's history stays.",
-        ),
+        gt`Delete the cloud machine for "${{ title }}"?`,
+        gt`This stops it and ends any running work. A chat's machine can be restored here for 30 days. The chat's history stays.`,
       ].join("\n"),
       { variant: "destructive" },
     );
@@ -224,9 +220,8 @@ export function ProvisionedEnvironmentConnections({
         environmentId: managerId,
         input: { requestId: environment.requestId },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not delete this machine. Try again.");
-      if (result.value.kind !== "disposed") return gt("The host could not delete this machine.");
+      if (result._tag === "Failure") return gt`The host could not delete this machine. Try again.`;
+      if (result.value.kind !== "disposed") return gt`The host could not delete this machine.`;
       // A machine that can be restored keeps its chat's lease, so a restore brings both back.
       if (environment.threadId !== null && result.value.restorableUntil === undefined)
         forgetProvisionedSandbox(scopeThreadRef(environment.environmentId, environment.threadId));
@@ -239,8 +234,8 @@ export function ProvisionedEnvironmentConnections({
   ) => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       [
-        gt('Remove "{title}" from this device?', { title }),
-        gt("This forgets its cached threads here. Its cloud machine stays as the host keeps it."),
+        gt`Remove "${{ title }}" from this device?`,
+        gt`This forgets its cached threads here. Its cloud machine stays as the host keeps it.`,
       ].join("\n"),
       { variant: "destructive" },
     );
@@ -248,7 +243,7 @@ export function ProvisionedEnvironmentConnections({
     await act(environment, async () => {
       if (saved.has(environment.environmentId)) {
         const result = await removeSaved(environment.environmentId);
-        if (result._tag === "Failure") return gt("This device could not remove it. Try again.");
+        if (result._tag === "Failure") return gt`This device could not remove it. Try again.`;
       }
       if (environment.threadId !== null)
         forgetProvisionedSandbox(scopeThreadRef(environment.environmentId, environment.threadId));
@@ -262,8 +257,7 @@ export function ProvisionedEnvironmentConnections({
         environmentId: managerId,
         input: { leaseId: environment.leaseId },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not restore this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not restore this machine. Try again.`;
       return result.value.kind === "restored" ? null : result.value.message;
     });
 

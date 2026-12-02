@@ -79,45 +79,40 @@ export function ProvisionedEnvironmentRows(props: {
     query.refresh();
   }
   const resumeEnvironment = (environment: DiscoveredProvisionedEnvironment) =>
-    act(environment, gt("Resuming…"), async () => {
+    act(environment, gt`Resuming…`, async () => {
       const result = await resume({
         environmentId: managerId,
         input: { environmentId: environment.environmentId },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not resume this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not resume this machine. Try again.`;
       return result.value.kind === "resumed" ? null : result.value.message;
     });
   const keepEnvironment = (environment: DiscoveredProvisionedEnvironment, kept: boolean) =>
-    act(environment, kept ? gt("Keeping…") : gt("Allowing cleanup…"), async () => {
+    act(environment, kept ? gt`Keeping…` : gt`Allowing cleanup…`, async () => {
       const result = await keep({
         environmentId: managerId,
         input: { requestId: environment.requestId, keep: kept },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not update this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not update this machine. Try again.`;
       return result.value.kind === "updated" ? null : result.value.message;
     });
   const deleteEnvironment = (environment: DiscoveredProvisionedEnvironment, title: string) =>
     Alert.alert(
-      gt("Delete this cloud machine?"),
-      gt(
-        "This stops the machine for \"{title}\" and ends any running work. A chat's machine can be restored here for 30 days. The chat's history stays.",
-        { title },
-      ),
+      gt`Delete this cloud machine?`,
+      gt`This stops the machine for \"${{ title }}\" and ends any running work. A chat's machine can be restored here for 30 days. The chat's history stays.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete", { $context: "button, deletes a cloud machine" }),
+          text: gt({ context: "button, deletes a cloud machine" })`Delete`,
           style: "destructive",
           onPress: () =>
-            void act(environment, gt("Deleting…"), async () => {
+            void act(environment, gt`Deleting…`, async () => {
               const result = await dispose({
                 environmentId: managerId,
                 input: { requestId: environment.requestId },
               });
               if (result._tag === "Failure" || result.value.kind !== "disposed")
-                return gt("The host could not delete this machine. Try again.");
+                return gt`The host could not delete this machine. Try again.`;
               // A machine that can be restored keeps its chat's lease, so a restore brings both back.
               if (environment.threadId !== null && result.value.restorableUntil === undefined)
                 provisionedSandboxLeases.forget(
@@ -130,24 +125,19 @@ export function ProvisionedEnvironmentRows(props: {
     );
   const forgetEnvironment = (environment: DiscoveredProvisionedEnvironment, title: string) =>
     Alert.alert(
-      gt("Remove from this device?"),
-      gt(
-        'Forget "{title}" and its cached threads on this device. Its cloud machine stays as the host keeps it.',
-        { title },
-      ),
+      gt`Remove from this device?`,
+      gt`Forget "${{ title }}" and its cached threads on this device. Its cloud machine stays as the host keeps it.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Remove", {
-            $context: "button, forgets a deleted cloud machine on this device",
-          }),
+          text: gt({ context: "button, forgets a deleted cloud machine on this device" })`Remove`,
           style: "destructive",
           onPress: () =>
-            void act(environment, gt("Removing…"), async () => {
+            void act(environment, gt`Removing…`, async () => {
               if (saved.has(environment.environmentId)) {
                 const result = await removeSaved(environment.environmentId);
                 if (result._tag === "Failure")
-                  return gt("This device could not remove it. Try again.");
+                  return gt`This device could not remove it. Try again.`;
               }
               if (environment.threadId !== null)
                 provisionedSandboxLeases.forget(
@@ -160,13 +150,12 @@ export function ProvisionedEnvironmentRows(props: {
       ],
     );
   const restoreEnvironment = (environment: DiscoveredProvisionedEnvironment) =>
-    act(environment, gt("Restoring…"), async () => {
+    act(environment, gt`Restoring…`, async () => {
       const result = await restore({
         environmentId: managerId,
         input: { leaseId: environment.leaseId },
       });
-      if (result._tag === "Failure")
-        return gt("The host could not restore this machine. Try again.");
+      if (result._tag === "Failure") return gt`The host could not restore this machine. Try again.`;
       return result.value.kind === "restored" ? null : result.value.message;
     });
 
@@ -178,13 +167,13 @@ export function ProvisionedEnvironmentRows(props: {
           className="min-w-0 flex-1 text-sm font-t3-bold uppercase text-foreground-muted"
           numberOfLines={1}
         >
-          {gt("Cloud machines · {managerLabel}", { managerLabel: props.managerLabel })}
+          {gt`Cloud machines · ${{ managerLabel: props.managerLabel }}`}
         </Text>
         <View className="flex-row items-center gap-2">
           {canCreate ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("New cloud chat")}
+              accessibilityLabel={gt`New cloud chat`}
               onPress={() =>
                 navigation.navigate("NewTaskCloudMachine", {
                   environmentId: String(props.managerId),
@@ -202,7 +191,7 @@ export function ProvisionedEnvironmentRows(props: {
           ) : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Refresh cloud machines")}
+            accessibilityLabel={gt`Refresh cloud machines`}
             disabled={query.isPending}
             onPress={query.refresh}
             className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70 disabled:opacity-50"
@@ -223,15 +212,13 @@ export function ProvisionedEnvironmentRows(props: {
       {query.error ? (
         <View collapsable={false} className="rounded-[24px] bg-card p-5">
           <Text className="text-sm text-foreground-muted">
-            {gt("Cloud machines could not be loaded. Refresh to try again.")}
+            {gt`Cloud machines could not be loaded. Refresh to try again.`}
           </Text>
         </View>
       ) : rows.length === 0 ? (
         <View collapsable={false} className="rounded-[24px] bg-card p-5">
           <Text className="text-sm text-foreground-muted">
-            {gt(
-              "No cloud machines yet. Start a cloud chat and its machine keeps running after you close the app.",
-            )}
+            {gt`No cloud machines yet. Start a cloud chat and its machine keeps running after you close the app.`}
           </Text>
         </View>
       ) : (
@@ -287,7 +274,7 @@ function ProvisionedEnvironmentRowView(props: {
     ...(environment.lifecycle === "paused"
       ? [
           {
-            label: gt("Resume", { $context: "button, wakes a paused cloud machine" }),
+            label: gt({ context: "button, wakes a paused cloud machine" })`Resume`,
             onPress: props.onResume,
           },
         ]
@@ -298,15 +285,15 @@ function ProvisionedEnvironmentRowView(props: {
           {
             label:
               presentation.cleanupAction === "keep"
-                ? gt("Keep", { $context: "button, keeps a cloud machine from automatic cleanup" })
-                : gt("Allow cleanup"),
+                ? gt({ context: "button, keeps a cloud machine from automatic cleanup" })`Keep`
+                : gt`Allow cleanup`,
             onPress: () => props.onKeep(presentation.cleanupAction === "keep"),
           },
         ]),
     ...(thread !== null && threadRef !== null
       ? [
           {
-            label: gt("Open chat"),
+            label: gt`Open chat`,
             onPress: () =>
               selectDetail({
                 name: "Thread",
@@ -321,7 +308,7 @@ function ProvisionedEnvironmentRowView(props: {
     ...(presentation.restorable
       ? [
           {
-            label: gt("Restore", { $context: "button, restores a deleted cloud machine" }),
+            label: gt({ context: "button, restores a deleted cloud machine" })`Restore`,
             onPress: props.onRestore,
           },
         ]
@@ -329,15 +316,15 @@ function ProvisionedEnvironmentRowView(props: {
     ...(presentation.forgettable
       ? [
           {
-            label: gt("Remove", {
-              $context: "button, forgets a deleted cloud machine on this device",
-            }),
+            label: gt({
+              context: "button, forgets a deleted cloud machine on this device",
+            })`Remove`,
             onPress: () => props.onForget(presentation.title),
           },
         ]
       : [
           {
-            label: gt("Delete", { $context: "button, deletes a cloud machine" }),
+            label: gt({ context: "button, deletes a cloud machine" })`Delete`,
             onPress: () => props.onDelete(presentation.title),
           },
         ]),

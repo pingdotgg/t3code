@@ -121,10 +121,10 @@ export function usageLimitRecoveryBannerItem(
   const resetDescription =
     formattedTime !== null
       ? resumesUpcoming
-        ? resolve(msg("Resumes {time}", { time: formattedTime }))
+        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
         : resetPassed
-          ? resolve(msg("Reset {time}", { time: formattedTime }))
-          : resolve(msg("Resets {time}", { time: formattedTime }))
+          ? resolve(msg`Reset ${{ time: formattedTime }}`)
+          : resolve(msg`Resets ${{ time: formattedTime }}`)
       : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
@@ -246,12 +246,12 @@ function RecoveryActions({
           onClick={() => void toggle("resume")}
         >
           {pending
-            ? gt("Saving...")
+            ? gt`Saving...`
             : scheduled
-              ? gt("Cancel auto-resume")
+              ? gt`Cancel auto-resume`
               : resetPassed
-                ? gt("Resume now")
-                : gt("Resume at reset")}
+                ? gt`Resume now`
+                : gt`Resume at reset`}
         </InlineButton>
       ) : null}
       {canSchedule ? (
@@ -260,7 +260,7 @@ function RecoveryActions({
           disabled={pending || switching || (!snoozed && resetPassed)}
           onClick={() => void toggle("snooze")}
         >
-          {pending ? gt("Saving...") : snoozed ? gt("Wake now") : gt("Snooze until reset")}
+          {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
         </InlineButton>
       ) : null}
       {accountSwitch !== null ? (
@@ -269,7 +269,7 @@ function RecoveryActions({
           disabled={pending || switching}
           onClick={() => void moveToAnotherAccount()}
         >
-          {switching ? gt("Switching...") : gt("Switch account")}
+          {switching ? gt`Switching...` : gt`Switch account`}
         </InlineButton>
       ) : null}
     </span>

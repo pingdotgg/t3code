@@ -99,7 +99,7 @@ function NewTaskCloudMachine({
         managerId={managerId}
         managerLabel={
           manager?.environmentLabel ??
-          gt("The host", { $context: "fallback name for the server that starts a cloud machine" })
+          gt({ context: "fallback name for the server that starts a cloud machine" })`The host`
         }
         {...(repository ? { initialRepository: repository } : {})}
         creation={creation}

@@ -34,6 +34,7 @@ import { IssuesScreen } from "../../issues/IssuesScreen";
 import {
   WorkspaceTabsContext,
   WorkspaceTabsProvider,
+  useWorkspaceTabControls,
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
@@ -62,10 +63,10 @@ function WorkspaceRootTitle(props: {
   const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
   const enabled = useEnabledNavigationTabs();
   const tabTitle = settingsOpen
-    ? gt("Settings")
+    ? gt`Settings`
     : enabled.length
       ? m(TAB_TITLES[state.selectedTab])
-      : gt("Navigation", { $context: "screen title when every navigation tab is hidden" });
+      : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`;
   return (
     <View style={{ width: maxWidth, minHeight: 32, justifyContent: "center" }}>
       <WorkspaceConnectionTitle
@@ -74,7 +75,7 @@ function WorkspaceRootTitle(props: {
             <SharedSlotTitle tab={state.selectedTab} />
           ) : (
             <CompactBrandTitle
-              accessibilityLabel={gt("{product}, {title}", { product: "T3 Code", title: tabTitle })}
+              accessibilityLabel={gt`${{ product: "T3 Code" }}, ${{ title: tabTitle }}`}
               fit
             />
           )
@@ -110,6 +111,7 @@ function WorkspaceRootContent() {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const workspace = useWorkspaceTabs()!;
+  const controls = useWorkspaceTabControls()!;
   const { state } = workspace;
   // Settings is a workspace tab too; its list takes the place of the selected tab's.
   const settingsOpen = workspace.settingsOpen;
@@ -135,7 +137,7 @@ function WorkspaceRootContent() {
                 ? 80
                 : 16
               : WORKSPACE_DOCK.height + WORKSPACE_DOCK.bottomGap + 16);
-  const context = { ...workspace, bottomClearance };
+  const context = { ...controls, bottomClearance };
 
   return (
     <WorkspaceTabsContext value={context}>
@@ -150,12 +152,10 @@ function WorkspaceRootContent() {
           ]}
           options={{
             title: settingsOpen
-              ? gt("Settings")
+              ? gt`Settings`
               : enabled.length
                 ? m(TAB_TITLES[state.selectedTab])
-                : gt("Navigation", {
-                    $context: "screen title when every navigation tab is hidden",
-                  }),
+                : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
             headerShown: true,
             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
@@ -205,7 +205,7 @@ function WorkspaceRootContent() {
 }
 
 export function WorkspaceRootScreen() {
-  const workspace = useWorkspaceTabs();
+  const workspace = useWorkspaceTabControls();
   return workspace ? (
     <WorkspaceRootContent />
   ) : (

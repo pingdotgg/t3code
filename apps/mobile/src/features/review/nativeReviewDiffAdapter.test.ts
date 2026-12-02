@@ -318,6 +318,43 @@ describe("getCachedNativeReviewDiffData", () => {
       expect(getCachedNativeReviewDiffData(input)).toEqual(buildNativeReviewDiffData(input));
     }
   });
+
+  it("does not move a draft comment onto another line after its anchor leaves the diff", () => {
+    const addedLinesPatch = (lines: ReadonlyArray<string>) =>
+      [
+        "diff --git a/a b/a",
+        "--- a/a",
+        "+++ b/a",
+        `@@ -0,0 +1,${lines.length} @@`,
+        ...lines.map((line) => `+${line}`),
+      ].join("\n");
+    const comment: ReviewInlineComment = {
+      ...makeComment("On THREE"),
+      filePath: "a",
+      startIndex: 2,
+      endIndex: 2,
+      rangeLabel: "+3",
+    };
+    const rowsAfter = (lines: ReadonlyArray<string>) =>
+      getCachedNativeReviewDiffData({
+        parsedDiff: buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree"),
+        comments: [comment],
+      }).rows.flatMap((row) =>
+        row.kind === "line"
+          ? [`line ${row.newLineNumber}: ${row.content}`]
+          : row.kind === "comment"
+            ? [`comment: ${row.commentText}`]
+            : [],
+      );
+
+    expect(rowsAfter(["one", "two", "THREE"])).toEqual([
+      "line 1: one",
+      "line 2: two",
+      "line 3: THREE",
+      "comment: On THREE",
+    ]);
+    expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
+  });
 });
 
 describe("buildNativeReviewDiffData row bound", () => {

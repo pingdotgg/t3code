@@ -63,12 +63,10 @@ export function HomeSettings() {
   if (environmentId === null || folders === null) {
     return (
       <SettingsPageContainer>
-        <SettingsSection title={gt("Home")}>
+        <SettingsSection title={gt`Home`}>
           <SettingsRow
             {...searchableSetting("home")}
-            description={gt(
-              "Home runs in the desktop app, or on a server started with Home turned on.",
-            )}
+            description={gt`Home runs in the desktop app, or on a server started with Home turned on.`}
           />
         </SettingsSection>
       </SettingsPageContainer>
@@ -79,7 +77,7 @@ export function HomeSettings() {
     .toSorted((left, right) => left.name.localeCompare(right.name));
   return (
     <SettingsPageContainer>
-      <SettingsSection title={gt("Home")}>
+      <SettingsSection title={gt`Home`}>
         <HomeRows
           environmentId={environmentId}
           home={defaultHome(homes)}
@@ -91,7 +89,7 @@ export function HomeSettings() {
           <HomeRows environmentId={environmentId} home={group} folder={folders[group.id]} />
         </SettingsSection>
       ))}
-      <SettingsSection title={gt("New group")}>
+      <SettingsSection title={gt`New group`}>
         <NewGroupForm
           environmentId={environmentId}
           defaultHomeThreadId={defaultHome(homes).threadId}
@@ -221,7 +219,7 @@ function HomeOffRows({ environmentId, home }: { environmentId: EnvironmentId; ho
         reportHomeFailure(
           isDefault
             ? m(msg("Could not turn on Home"))
-            : m(msg("Could not turn on {name}", { name: home.name })),
+            : m(msg`Could not turn on ${{ name: home.name }}`),
           squashAtomCommandFailure(result),
         );
       }
@@ -233,13 +231,11 @@ function HomeOffRows({ environmentId, home }: { environmentId: EnvironmentId; ho
   return (
     <SettingsRow
       {...(isDefault ? searchableSetting("home") : {})}
-      title={gt("Off")}
+      title={gt`Off`}
       description={
         isDefault
           ? messages(HOME_DESCRIPTION)
-          : gt(
-              "Its folder and notes are kept. Turning it off lets go of the chats you added to it.",
-            )
+          : gt`Its folder and notes are kept. Turning it off lets go of the chats you added to it.`
       }
       control={
         <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -313,7 +309,7 @@ function HomeOnRows(props: {
         reportHomeFailure(
           isDefault
             ? m(msg("Could not start a fresh Home"))
-            : m(msg("Could not start fresh in {name}", { name: home.name })),
+            : m(msg`Could not start fresh in ${{ name: home.name }}`),
           squashAtomCommandFailure(result),
         );
       }
@@ -330,7 +326,7 @@ function HomeOnRows(props: {
       reportHomeFailure(
         isDefault
           ? m(msg("Could not turn off Home"))
-          : m(msg("Could not turn off {name}", { name: home.name })),
+          : m(msg`Could not turn off ${{ name: home.name }}`),
         squashAtomCommandFailure(result),
       );
     }
@@ -349,9 +345,9 @@ function HomeOnRows(props: {
     <>
       <SettingsRow
         {...(isDefault ? searchableSetting("home") : {})}
-        title={gt("Coordinator chat")}
+        title={gt`Coordinator chat`}
         description={
-          isDefault ? messages(HOME_DESCRIPTION) : gt("Its own chat, notes and watched threads.")
+          isDefault ? messages(HOME_DESCRIPTION) : gt`Its own chat, notes and watched threads.`
         }
         control={
           <Button
@@ -365,16 +361,16 @@ function HomeOnRows(props: {
       />
       {modelLabel === null ? null : (
         <SettingsRow
-          title={gt("Model")}
+          title={gt`Model`}
           control={<span className="text-sm text-muted-foreground">{modelLabel}</span>}
         />
       )}
       <SettingsRow
-        title={gt("Start fresh")}
+        title={gt`Start fresh`}
         description={
           isDefault
-            ? gt("New Home thread. The current one stays as a normal thread.")
-            : gt("New chat for this group. The current one stays as a normal thread.")
+            ? gt`New Home thread. The current one stays as a normal thread.`
+            : gt`New chat for this group. The current one stays as a normal thread.`
         }
         control={
           <Button
@@ -389,9 +385,9 @@ function HomeOnRows(props: {
       />
       {folder === undefined ? null : (
         <SettingsRow
-          title={gt("Instructions")}
+          title={gt`Instructions`}
           description={
-            isDefault ? gt("AGENTS.md in the Home folder.") : gt("AGENTS.md in the group folder.")
+            isDefault ? gt`AGENTS.md in the Home folder.` : gt`AGENTS.md in the group folder.`
           }
           control={
             <Button size="sm" variant="outline" onClick={() => void editInstructions()}>
@@ -401,11 +397,11 @@ function HomeOnRows(props: {
         />
       )}
       <SettingsRow
-        title={gt("Turn off")}
+        title={gt`Turn off`}
         description={
           isDefault
-            ? gt("Home stops. Its threads stay.")
-            : gt("The group stops. Its threads, folder and notes stay.")
+            ? gt`Home stops. Its threads stay.`
+            : gt`The group stops. Its threads, folder and notes stay.`
         }
         control={
           <Button
@@ -420,10 +416,8 @@ function HomeOnRows(props: {
       />
       {isDefault ? null : (
         <SettingsRow
-          title={gt("Remove group")}
-          description={gt(
-            "Forgets the group. Its threads and folder stay, so a new group with the same name finds its notes.",
-          )}
+          title={gt`Remove group`}
+          description={gt`Forgets the group. Its threads and folder stay, so a new group with the same name finds its notes.`}
           control={<RemoveGroupButton environmentId={environmentId} home={home} />}
         />
       )}
@@ -488,20 +482,20 @@ function NewGroupForm(props: {
         void submit();
       }}
     >
-      <FormField label={gt("Name")}>
+      <FormField label={gt`Name`}>
         <Input
           value={name}
           maxLength={60}
-          placeholder={gt("Automations")}
+          placeholder={gt`Automations`}
           onChange={(event) => setName(event.target.value)}
         />
       </FormField>
-      <FormField label={gt("What does it own?")}>
+      <FormField label={gt`What does it own?`}>
         <Textarea
           value={instructions}
           rows={3}
           maxLength={4000}
-          placeholder={gt("Scheduled tasks and the chats that run them.")}
+          placeholder={gt`Scheduled tasks and the chats that run them.`}
           onChange={(event) => setInstructions(event.target.value)}
         />
       </FormField>

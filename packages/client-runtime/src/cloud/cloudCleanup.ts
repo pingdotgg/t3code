@@ -1,30 +1,38 @@
 // @effect-diagnostics globalDate:off - cleanup times are ISO timestamps compared with the caller's clock.
 import type { ProvisionedCleanup } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, part, plural } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-function removedIn(remainingMs: number, resolve: MFunctionType): string {
+function removedIn(remainingMs: number, resolve: M): string {
   if (remainingMs <= 0) return resolve(msg("Removed soon"));
   if (remainingMs < HOUR_MS) {
-    return resolve(
-      msg("Removed in {minutes} min", { minutes: Math.ceil(remainingMs / MINUTE_MS) }),
-    );
+    return resolve(msg`Removed in ${{ minutes: Math.ceil(remainingMs / MINUTE_MS) }} min`);
   }
   if (remainingMs < DAY_MS) {
+    const hours = Math.round(remainingMs / HOUR_MS);
     return resolve(
-      msg("{count, plural, one {Removed in {count} hour} other {Removed in {count} hours}}", {
-        count: Math.round(remainingMs / HOUR_MS),
-      }),
+      msg`${plural(
+        { count: hours },
+        {
+          one: part`Removed in ${{ count: hours }} hour`,
+          other: part`Removed in ${{ count: hours }} hours`,
+        },
+      )}`,
     );
   }
+  const days = Math.round(remainingMs / DAY_MS);
   return resolve(
-    msg("{count, plural, one {Removed in {count} day} other {Removed in {count} days}}", {
-      count: Math.round(remainingMs / DAY_MS),
-    }),
+    msg`${plural(
+      { count: days },
+      {
+        one: part`Removed in ${{ count: days }} day`,
+        other: part`Removed in ${{ count: days }} days`,
+      },
+    )}`,
   );
 }
 
@@ -36,20 +44,19 @@ function removedIn(remainingMs: number, resolve: MFunctionType): string {
 export function describeCloudCleanup(
   cleanup: ProvisionedCleanup | undefined,
   now: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly text: string; readonly action: "keep" | "allow" | null } | null {
   if (cleanup === undefined) return null;
   if (cleanup.kind === "kept")
     return cleanup.reason === "user"
       ? {
-          text: resolve(msg("Kept", { $context: "cloud machine exempt from cleanup" })),
+          text: resolve(msg({ context: "cloud machine exempt from cleanup" })`Kept`),
           action: "allow",
         }
       : { text: resolve(msg("Kept · work could not be backed up")), action: null };
   const text = removedIn(Date.parse(cleanup.at) - now, resolve);
   return {
-    text:
-      cleanup.reason === "settled" ? resolve(msg("Settled · {removal}", { removal: text })) : text,
+    text: cleanup.reason === "settled" ? resolve(msg`Settled · ${{ removal: text }}`) : text,
     action: "keep",
   };
 }
@@ -63,15 +70,12 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export function describeRestorable(
   restorableUntil: string | null | undefined,
   now: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (!restorableUntil) return null;
   const until = new Date(restorableUntil);
   if (!(until.getTime() > now)) return null;
   return resolve(
-    msg("Restorable until {month} {day}", {
-      month: MONTHS[until.getMonth()],
-      day: until.getDate(),
-    }),
+    msg`Restorable until ${{ month: MONTHS[until.getMonth()]! }} ${{ day: until.getDate() }}`,
   );
 }

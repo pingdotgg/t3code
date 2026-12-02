@@ -165,11 +165,11 @@ export function useCloudThreadActions() {
       api.dialogs.confirm(
         [
           m(
-            msg('Stop the cloud machine for "{title}"?', {
+            msg`Stop the cloud machine for "${{
               title:
                 thread?.title ??
-                m(msg("this thread", { $context: "fallback name inside a confirmation question" })),
-            }),
+                m(msg({ context: "fallback name inside a confirmation question" })`this thread`),
+            }}"?`,
           ),
           m(msg("This permanently stops the cloud machine and ends any running work.")),
           m(msg("The thread and conversation will remain.")),

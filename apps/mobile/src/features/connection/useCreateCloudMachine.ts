@@ -43,7 +43,7 @@ export function createCloudMachineProgressText(
   const label = cloudEnvironmentLabel(provider);
   switch (phase) {
     case "creating":
-      return resolve(msg("Starting your {label} machine…", { label }));
+      return resolve(msg`Starting your ${{ label }} machine…`);
     case "pairing":
       return resolve(msg("Connecting this device to it…"));
     case "loading-project":

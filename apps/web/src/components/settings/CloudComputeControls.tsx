@@ -39,13 +39,11 @@ export function CloudComputeControls({
     });
     setPending(null);
     if (AsyncResult.isFailure(result))
-      setMessage(gt("Compute command failed. Refresh to check the provider state."));
+      setMessage(gt`Compute command failed. Refresh to check the provider state.`);
     else if (result.value.kind === "refused") setMessage(result.value.message);
     else if (action === "start" && !onStarted(environmentId))
       setMessage(
-        gt(
-          "Started. Choose this environment in T3 Connect or pair with it to connect this device.",
-        ),
+        gt`Started. Choose this environment in T3 Connect or pair with it to connect this device.`,
       );
   }
   if (!query.error && !query.data?.length) return null;
@@ -98,10 +96,10 @@ export function CloudComputeControls({
             }
           >
             {pending === environment.environmentId
-              ? gt("Working…")
+              ? gt`Working…`
               : environment.state.kind === "running"
-                ? gt("Stop", { $context: "verb, stops cloud compute" })
-                : gt("Start", { $context: "verb, starts cloud compute" })}
+                ? gt({ context: "verb, stops cloud compute" })`Stop`
+                : gt({ context: "verb, starts cloud compute" })`Start`}
           </Button>
         </div>
       ))}

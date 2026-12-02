@@ -17,7 +17,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
 import { joinProvisionedEnvironment } from "../connection/provisioned.ts";
@@ -401,7 +401,7 @@ export function cloudProviderVendor(provider: ProvisionProvider): string {
 /** What a client tells the user after asking a host to move a cloud chat onto another account. */
 export function describeAccountSwitch(
   result: EnvironmentProvisionSwitchAccountResult,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): {
   readonly switched: boolean;
   readonly title: string;
@@ -416,7 +416,7 @@ export function describeAccountSwitch(
   }
   return {
     switched: true,
-    title: resolve(msg("Switched to {account}", { account: result.account })),
+    title: resolve(msg`Switched to ${{ account: result.account }}`),
     // The host already sent the continue message when `continued`, so the client must not resume.
     description: result.continued
       ? resolve(msg("Continuing where it left off."))
@@ -476,7 +476,7 @@ export type CloudProvisionOutcome =
 export async function provisionCloudEnvironment(
   draft: CloudProvisionDraft,
   ports: CloudProvisionPorts,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): Promise<CloudProvisionOutcome> {
   const { requests, leases } = ports;
   const label = cloudEnvironmentLabel(draft.input.provider);
@@ -501,9 +501,7 @@ export async function provisionCloudEnvironment(
         message:
           created.kind === "refused"
             ? created.message
-            : resolve(
-                msg("{message} Send again to resume this request.", { message: created.message }),
-              ),
+            : resolve(msg`${{ message: created.message }} Send again to resume this request.`),
       };
     }
     const environment = created.environment;
@@ -535,9 +533,7 @@ export async function provisionCloudEnvironment(
         pair: async (pairingUrl) => {
           const paired = await ports.pair(pairingUrl);
           if (paired === null) {
-            throw new Error(
-              resolve(msg("{label} was created but could not be connected.", { label })),
-            );
+            throw new Error(resolve(msg`${{ label }} was created but could not be connected.`));
           }
           return paired;
         },
@@ -576,10 +572,7 @@ export async function provisionCloudEnvironment(
       return {
         kind: "failed",
         message: resolve(
-          msg(
-            "{label} ready, but its project is still loading. Open a new {label} chat after the project appears.",
-            { label },
-          ),
+          msg`${{ label }} ready, but its project is still loading. Open a new ${{ label }} chat after the project appears.`,
         ),
       };
     }

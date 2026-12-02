@@ -119,7 +119,7 @@ export function cloudMachineAccountDetail(
 ): string | null {
   return option.usedPercent === null
     ? null
-    : resolve(msg("{percent}% used", { percent: Math.round(option.usedPercent) }));
+    : resolve(msg`${{ percent: Math.round(option.usedPercent) }}% used`);
 }
 
 /**

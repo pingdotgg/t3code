@@ -33,17 +33,14 @@ export function SavedCloudBoxConnections() {
     await action().finally(() => setBusy(null));
   };
   return (
-    <SettingsSection title={gt("Cloud machine connections")}>
+    <SettingsSection title={gt`Cloud machine connections`}>
       {boxes.map(({ environmentId, label, managerId }) => {
         const host = catalog.entries.get(managerId)?.target.label ?? managerId;
         return (
           <SettingsRow
             key={environmentId}
             title={label}
-            description={gt(
-              "A cloud machine {host} started for one chat. It connects only while that chat needs it.",
-              { host },
-            )}
+            description={gt`A cloud machine ${{ host }} started for one chat. It connects only while that chat needs it.`}
             control={
               <div className="flex shrink-0 items-center gap-2">
                 <Button
