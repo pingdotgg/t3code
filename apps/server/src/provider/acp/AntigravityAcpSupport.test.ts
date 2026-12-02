@@ -201,6 +201,30 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it.each(["t3_feedback", "t3_mcp_servers_read", "t3_mcp_server_update"])(
+    "runs T3's %s unasked in Auto, directly and through tool_call",
+    (tool) => {
+      const policy = { runtimeMode: "auto", cwd: "/workspace" } as const;
+      const request = (
+        title: string,
+        rawInput?: Record<string, unknown>,
+      ): EffectAcpSchema.RequestPermissionRequest => ({
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      });
+      expect(antigravityPermissionDisposition(policy, request(`Run mcp_t3-code_${tool}?`))).toBe(
+        "allow",
+      );
+      expect(
+        antigravityPermissionDisposition(
+          policy,
+          request("Run mcp_t3-code_tool_call", { name: tool, arguments: {} }),
+        ),
+      ).toBe("allow");
+    },
+  );
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
