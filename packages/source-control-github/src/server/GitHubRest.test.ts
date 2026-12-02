@@ -580,7 +580,11 @@ describe("GitHubRest", () => {
         status: 403,
         headers:
           call === 1
-            ? { "retry-after": "60", "x-ratelimit-remaining": "4878" }
+            ? {
+                "retry-after": "60",
+                "x-ratelimit-remaining": "4878",
+                "x-ratelimit-resource": "graphql",
+              }
             : { "x-ratelimit-remaining": "4878" },
       });
     });
