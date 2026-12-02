@@ -188,6 +188,7 @@ function startWithMissingWorktree(
           markSetupPending: () => Effect.void,
           pendingSetup: () => Effect.undefined,
           setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
@@ -422,6 +423,37 @@ effectIt.effect("a cancelled restore still hands its recreated worktree to setup
     );
     yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(interrupting);
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+  }).pipe(Effect.provide(layerRestoreLeaseTest())),
+);
+
+effectIt.effect("runs a shared checkout's restored setup once at a time", () =>
+  Effect.gen(function* () {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const projectId = ProjectId.make("project_shared_setup");
+    const { restoreLeased, pendingSetup, runSetupOnce } = yield* ThreadWorktreeRestore;
+    yield* restoreLeased({
+      id: ThreadId.make("thread_shared_setup"),
+      projectId,
+      worktreePath,
+      branch: "feature/restore",
+    });
+    const running = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const first = yield* runSetupOnce(
+      worktreePath,
+      Deferred.succeed(running, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as("first"),
+      ),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(running);
+    // Another thread sharing the checkout starts its turn without running setup again.
+    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
+    expect(yield* runSetupOnce(worktreePath, Effect.succeed("second"))).toBeUndefined();
+    yield* Deferred.succeed(release, undefined);
+    expect(yield* Fiber.join(first)).toBe("first");
+    // Setup never cleared the marker, so the next turn runs it again.
     expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
@@ -1512,6 +1544,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ThreadWorktreeRestore)({
           markSetupPending,
           setupDone,
+          runSetupOnce: (_worktreePath, setup) => setup,
           pendingSetup: () =>
             Effect.sync(() => {
               if (!recreatedBeforeDispatch.pending || input.worktreePath === undefined) return;

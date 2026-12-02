@@ -498,6 +498,7 @@ export function layerWithRegistry<Error>(
           markSetupPending: () => Effect.void,
           pendingSetup: () => Effect.undefined,
           setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
         }),
       ),
     ),

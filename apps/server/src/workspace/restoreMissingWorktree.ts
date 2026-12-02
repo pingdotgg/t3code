@@ -297,6 +297,11 @@ export class ThreadWorktreeRestore extends Context.Service<
       thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
     ) => Effect.Effect<RecreatedWorktree | undefined>;
     readonly setupDone: (worktreePath: string) => Effect.Effect<void, PlatformError.PlatformError>;
+    /** Runs `setup` unless the checkout's setup is already running, so threads sharing it run it once. */
+    readonly runSetupOnce: <A, E, R>(
+      worktreePath: string,
+      setup: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A | undefined, E, R>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -320,6 +325,9 @@ export const layerThreadWorktreeRestore = Layer.effect(
           .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
           .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash)))),
     );
+    // The marker stays until setup succeeds, so this keeps a second thread sharing the checkout
+    // from starting the same setup while the first one runs.
+    const setupRunning = new Set<string>();
     const markSetupPending = Effect.fn("ThreadWorktreeRestore.markSetupPending")(function* (
       worktreePath: string,
     ) {
@@ -351,7 +359,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
         projectId,
         worktreePath,
       }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
-        if (worktreePath === null) return undefined;
+        if (worktreePath === null || setupRunning.has(path.resolve(worktreePath))) return undefined;
         const marker = yield* pendingSetupMarker(worktreePath);
         if (!(yield* fileSystem.exists(marker).pipe(Effect.orElseSucceed(() => false)))) {
           return undefined;
@@ -366,6 +374,17 @@ export const layerThreadWorktreeRestore = Layer.effect(
       // A marker left behind would rerun setup on the retried start, so this fails instead.
       setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
         yield* fileSystem.remove(yield* pendingSetupMarker(worktreePath), { force: true });
+      }),
+      runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
+        worktreePath: string,
+        setup: Effect.Effect<A, E, R>,
+      ) {
+        const key = path.resolve(worktreePath);
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => !setupRunning.has(key) && setupRunning.add(key).has(key)),
+          (claimed): Effect.Effect<A | undefined, E, R> => (claimed ? setup : Effect.undefined),
+          (claimed) => Effect.sync(() => claimed && setupRunning.delete(key)),
+        );
       }),
     };
   }),

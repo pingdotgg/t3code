@@ -2066,6 +2066,12 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function () {
     return Effect.void;
   }),
+  runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
+    _worktreePath: string,
+    setup: Effect.Effect<A, E, R>,
+  ) {
+    return yield* setup;
+  }),
 });
 
 const layerLegacyV1ThreadImporterNoop = Layer.succeed(
