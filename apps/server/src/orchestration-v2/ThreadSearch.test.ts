@@ -509,6 +509,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           thread(parent, project),
           message(parent, "parent", "user", "Rename ThreadSearchService before shipping"),
+          message(parent, "distant-filter", "user", `to ${"padding ".repeat(40)}deploy`),
           message(
             parent,
             "webhook",
@@ -539,6 +540,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
       assert.lengthOf((yield* search.search({ query: "renam be" })).matches, 1);
       assert.lengthOf((yield* search.search({ query: "renam ab" })).matches, 0);
+      assert.deepEqual(
+        (yield* search.search({ query: "to deploy" })).matches.map((match) => match.snippet),
+        ["…padding padding deploy"],
+      );
     }),
   );
 
