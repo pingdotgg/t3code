@@ -1,4 +1,5 @@
 import { KIN_OWNER_LEVEL } from "../work/teamView.ts";
+import { reminderLateNoteMs } from "../handler/stale.ts";
 import {
   type KinAuthor,
   KinChatId,
@@ -41,7 +42,7 @@ import { memoryDateMillis } from "../memory/frontMatter.ts";
 import { GithubLinkState, githubRef } from "./deferralGithub.ts";
 
 export const HEADS_UP_MS = 30 * 60_000;
-const LATE_NOTE_MS = 10 * 60_000;
+
 export type OnDue = KinDeferralCard["onDue"];
 export type DeferralPhase = "heads_up" | "due";
 
@@ -210,7 +211,7 @@ export function ownerTime(at: number, now: number, clock: TextClock): string {
     : ownerDateTime(at, clock);
 }
 
-const isLate = (dueAt: number, now: number) => now - dueAt > LATE_NOTE_MS;
+const isLate = (dueAt: number, now: number) => now - dueAt > reminderLateNoteMs;
 
 export const lateNote = (dueAt: number, now: number, clock: TextClock) =>
   isLate(dueAt, now) ? ` This was due at ${ownerTime(dueAt, now, clock)}.` : "";

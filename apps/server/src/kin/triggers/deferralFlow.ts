@@ -1,20 +1,13 @@
+import { makeDeferralReads } from "../handler/kinds/reminder.ts";
 import {
-  KinAgentId,
-  KinChatId,
   KinDeferralCard,
-  KinEvent,
-  KinEventId,
   KinMemoryItemId,
   KinMessageId,
   KinOrgId,
   KinPersonId,
-  type KinCardAsker,
-  type KinReminderCard,
   type KinTriggerFired,
   type KinTriggerFireId,
-  KinWidgetId,
   type MemoryItemHead,
-  kinReminderWidgetId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -30,35 +23,14 @@ import { isSqlError } from "effect/sql/SqlError";
 import { PersistenceDecodeError, toPersistenceSqlError } from "../../persistence/Errors.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as Chat from "../chat/KinChatService.ts";
-import * as Repository from "../chat/KinChatRepository.ts";
 import { textLocale, type TextClock } from "../work/companyProfile.ts";
 import { KinRecords } from "../work/KinRecords.ts";
-import * as KinBudget from "../lead/KinBudget.ts";
-import type * as KinLevels from "../lead/KinLevels.ts";
-import * as LeadDelivery from "../lead/LeadDelivery.ts";
-import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
-import { isOrgPaused } from "../lead/orgState.ts";
 import * as Memory from "../memory/Memory.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
-import { holdCoversRecord, liveHolds, recordHoldScopes } from "../pulse/holds.ts";
-import { personHandledRecords } from "../pulse/factState.ts";
-import { pauseTriggers } from "./KinTriggerStore.ts";
 import { readGithubLinks } from "./deferralGithub.ts";
-import {
-  askerOf,
-  askersChat,
-  cardChatFor,
-  directChatWith,
-  sharedChatOf,
-  wordsReadable,
-} from "./deferralOrigin.ts";
 import {
   DeferralSnapshot,
   HEADS_UP_MS,
-  deferralRecordReferences,
-  deferralTriggerId,
-  deferralWidgetId,
-  lateNote,
   ownerDateTime,
   snapshotChanges,
   askCopy,
@@ -71,7 +43,6 @@ import {
   startsAtLevel,
   makeDeferralCards,
   makeDeferralStarter,
-  hex,
 } from "./deferrals.ts";
 import * as KinTriggerInbox from "./KinTriggerInbox.ts";
 import * as Pings from "./pings.ts";
@@ -89,23 +60,16 @@ export class KinDeferralFlow extends Context.Service<
   KinDeferralFlow,
   {
     /**
-     * Consumes this org's pending deferral fires (including heads-up asks and due reminders),
+     * Consumes this org's pending deferral starts, asks and chases,
      * then sweeps its pings so chases deliver once quiet hours end.
      */
     readonly drain: (orgId: KinOrgId) => Effect.Effect<void, KinDeferralFlowError>;
   }
 >()("t3/kin/triggers/deferralFlow/KinDeferralFlow") {}
 
-interface Run {
-  readonly state: string;
-  readonly dueAt: number | null;
-  readonly onDue: string;
-  readonly snapshot: string;
-}
 /** The run's due time, if the fire still belongs to it. */
 function dueForFire(
-  run: Run | undefined,
-  snoozedUntil: number | undefined,
+  run: Effect.Success<ReturnType<Effect.Success<typeof makeDeferralReads>["readRun"]>>,
   phase: "heads_up" | "due",
   fireAt: number,
   now: number,
@@ -119,16 +83,10 @@ function dueForFire(
       now < dueAt
       ? dueAt
       : undefined;
-  if (fireAt === dueAt) return run.state === "armed" ? dueAt : undefined;
-  // A snoozed reminder re-arms its due trigger at the snooze's end.
-  if (run.onDue === "remind" && run.state === "snoozed" && fireAt === snoozedUntil) return dueAt;
-  return undefined;
+  return fireAt === dueAt && run.state === "armed" ? dueAt : undefined;
 }
 
-const decodeCard = Schema.decodeUnknownEffect(KinDeferralCard);
-const encodeReferences = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeOnDue = Schema.decodeUnknownEffect(KinDeferralCard.fields.onDue);
-const decodeEvent = Schema.decodeUnknownEffect(KinEvent);
 const decodeSnapshot = Schema.decodeUnknownEffect(Schema.fromJsonString(DeferralSnapshot));
 const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(DeferralSnapshot));
 const isDecodeError = Schema.is(PersistenceDecodeError);
@@ -153,200 +111,19 @@ const make = Effect.gen(function* () {
   const memory = yield* Memory.Memory;
   const cache = yield* MemoryCache.MemoryCache;
   const chat = yield* Chat.KinChatService;
-  const repo = yield* Repository.KinChatRepository;
   const pings = yield* Pings.KinPings;
   const ticks = yield* Scheduler.Scheduler;
   const cards = yield* makeDeferralCards;
   const start = yield* makeDeferralStarter;
   const redraw = yield* makeDeferralRedraw;
-  const budget = yield* KinBudget.KinBudget;
-  const deliveries = yield* LeadDelivery.KinLeadDelivery;
   const queue = yield* KinEventQueue.KinEventQueue;
   // A question's default that runs its own action writes through it (`settleDue`).
   const records = yield* Effect.serviceOption(KinRecords);
   // Task news held for a banner rings through it (`deliverHeld`).
+  const { readRun, readCommitted, cardChat, recordSetAside, skipSetAside } =
+    yield* makeDeferralReads;
   const push = Option.getOrUndefined(yield* Effect.serviceOption(KinPushSender));
 
-  /**
-   * Hands a due reminder to its lead, who writes it in its own voice; the server attaches the
-   * card. Without a lead, budget or a running Kin, Kin posts its own line with the card at once.
-   */
-  const remind = Effect.fn("KinDeferralFlow.remind")(function* (input: {
-    readonly orgId: KinOrgId;
-    readonly itemId: KinMemoryItemId;
-    readonly title: string;
-    readonly fire: KinTriggerFired;
-    readonly fireAt: number;
-    readonly now: number;
-    readonly clock: TextClock;
-    /** Set when a wake-up can run now. */
-    readonly lead:
-      | {
-          readonly agentId: KinAgentId;
-          readonly ownerChatId: KinChatId;
-          readonly origin: KinLevels.KinOrigin | undefined;
-        }
-      | undefined;
-    readonly leadName: string | undefined;
-    readonly fallbackChat: KinChatId | null;
-    /** Set when someone set it in their own chat with the lead: Kin reminds them there. */
-    readonly askersChat: { readonly chatId: KinChatId; readonly theirs: boolean } | undefined;
-    /**
-     * A shared chat's own (`sharedChatOf`): its lead writes it there. Once it can't (`moved`),
-     * Kin's line goes to whoever asked, saying where it was meant for.
-     */
-    readonly inChat:
-      | {
-          readonly chatId: KinChatId;
-          readonly askedBy: KinCardAsker | undefined;
-          readonly moved: { readonly to: KinChatId; readonly why: string } | undefined;
-          /** The chat's bare line, when someone there now couldn't read where it was set. */
-          readonly bare: string | undefined;
-          /** One bare line for the owner, when neither the chat nor the asker can be reached. */
-          readonly owner: { readonly to: KinChatId; readonly body: string } | undefined;
-        }
-      | undefined;
-  }) {
-    const { orgId, itemId, title, fire, fireAt, now } = input;
-    const card = {
-      itemId,
-      title,
-      dueAt: iso(fireAt),
-      status: "due",
-    } as const satisfies KinReminderCard;
-    const widgetId = KinWidgetId.make(kinReminderWidgetId(orgId, itemId, fireAt));
-    const reminder = `Reminder: ${title}.${lateNote(fireAt, now, input.clock)}`;
-    const fallbackBody = `${reminder} (${input.leadName ?? "Your agent"} couldn't write this one, so Kin sent it.)`;
-    if (input.inChat !== undefined) {
-      const { chatId, askedBy, moved, bare, owner } = input.inChat;
-      const state = { ...card, ...(askedBy === undefined ? {} : { askedBy }) };
-      if (bare !== undefined)
-        yield* chat.notice({
-          orgId,
-          chatId,
-          messageId: KinMessageId.make(`reminder-bare-${fire.fireId}`),
-          audience: "chat",
-          body: bare,
-        });
-      if (owner !== undefined)
-        yield* chat.notice({
-          orgId,
-          chatId: owner.to,
-          messageId: KinMessageId.make(`reminder-unreached-${fire.fireId}`),
-          audience: "owner",
-          body: owner.body,
-        });
-      if (bare !== undefined || owner !== undefined || moved !== undefined) {
-        if (moved === undefined) return;
-        yield* deliveries.fallback({
-          orgId,
-          eventId: KinEventId.make(`reminder-moved-${fire.fireId}`),
-          kind: "reminder",
-          agentId: KinAgentId.make("kin"),
-          chatId: moved.to,
-          widget: { widgetId, type: "reminder", state: card },
-          fallbackBody: `${reminder} ${moved.why}`,
-          deadlineAt: now,
-          forChat: true,
-        });
-        return;
-      }
-      if (input.lead !== undefined) {
-        const dedupeKey = fire.fireId;
-        const eventId = KinEventId.make(`reminder_${hex(`${orgId.length}:${orgId}${dedupeKey}`)}`);
-        const event = yield* decodeEvent({
-          _tag: "deferral.due",
-          eventId,
-          orgId,
-          agentId: input.lead.agentId,
-          receivedAt: fire.firedAt,
-          provenance: { _tag: "system" },
-          dedupeKey,
-          subject: { type: "reminder", itemId },
-          lateByMs: Math.max(0, now - fireAt),
-          origin: { agentId: input.lead.agentId, chatId },
-          chatId,
-        });
-        yield* deliveries.handOff(event, {
-          orgId,
-          eventId,
-          kind: "reminder",
-          agentId: input.lead.agentId,
-          chatId,
-          widget: { widgetId, type: "reminder", state },
-          fallbackBody,
-          deadlineAt: now + LeadDelivery.DELIVERY_DEADLINE_MS.reminder,
-        });
-        return;
-      }
-      yield* deliveries.fallback({
-        orgId,
-        eventId: KinEventId.make(`reminder-fallback-${fire.fireId}`),
-        kind: "reminder",
-        agentId: KinAgentId.make("kin"),
-        chatId,
-        widget: { widgetId, type: "reminder", state: { ...state, fallback: true } },
-        fallbackBody,
-        deadlineAt: now,
-        forChat: true,
-      });
-      return;
-    }
-    // The lead's wake-up answers in its owner's chat, so a teammate's own reminder is Kin's line.
-    if (input.askersChat !== undefined) {
-      const theirs = input.askersChat.theirs;
-      yield* deliveries.fallback({
-        orgId,
-        eventId: KinEventId.make(`reminder-own-${fire.fireId}`),
-        kind: "reminder",
-        agentId: KinAgentId.make("kin"),
-        chatId: input.askersChat.chatId,
-        widget: { widgetId, type: "reminder", state: { ...card, theirs } },
-        fallbackBody: reminder,
-        deadlineAt: now,
-        forChat: true,
-      });
-      return;
-    }
-    if (input.lead !== undefined) {
-      const dedupeKey = fire.fireId;
-      const eventId = KinEventId.make(`reminder_${hex(`${orgId.length}:${orgId}${dedupeKey}`)}`);
-      const event = yield* decodeEvent({
-        _tag: "deferral.due",
-        eventId,
-        orgId,
-        agentId: input.lead.agentId,
-        receivedAt: fire.firedAt,
-        provenance: { _tag: "system" },
-        dedupeKey,
-        subject: { type: "reminder", itemId },
-        lateByMs: Math.max(0, now - fireAt),
-        ...(input.lead.origin === undefined ? {} : { origin: input.lead.origin }),
-      });
-      yield* deliveries.handOff(event, {
-        orgId,
-        eventId,
-        kind: "reminder",
-        agentId: input.lead.agentId,
-        chatId: input.lead.ownerChatId,
-        widget: { widgetId, type: "reminder", state: card },
-        fallbackBody,
-        deadlineAt: now + LeadDelivery.DELIVERY_DEADLINE_MS.reminder,
-      });
-      return;
-    }
-    if (input.fallbackChat === null) return;
-    yield* deliveries.fallback({
-      orgId,
-      eventId: KinEventId.make(`reminder-fallback-${fire.fireId}`),
-      kind: "reminder",
-      agentId: KinAgentId.make("kin"),
-      chatId: input.fallbackChat,
-      widget: { widgetId, type: "reminder", state: { ...card, fallback: true } },
-      fallbackBody,
-      deadlineAt: now,
-    });
-  });
   // Per process: the 24 h give-up is the durable bound, so a restart only retries sooner.
   const retries = new Map<
     KinOrgId,
@@ -354,20 +131,6 @@ const make = Effect.gen(function* () {
   >();
   const sweptAt = new Map<KinOrgId, number>();
 
-  const readRun = (orgId: KinOrgId, itemId: KinMemoryItemId) =>
-    sql<Run>`SELECT state, due_at AS "dueAt", on_due AS "onDue", snapshot_json AS snapshot
-      FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId} ORDER BY item_id`.pipe(
-      Effect.map((rows) => rows[0]),
-    );
-  /** The committed item with its body, which a decision card's fingerprint covers. */
-  const readCommitted = (orgId: KinOrgId, itemId: KinMemoryItemId) =>
-    memory.readItemQuietly(orgId, itemId, "triggers").pipe(
-      Effect.map((item): { head: MemoryItemHead; body: string } | undefined => item),
-      Effect.catchTags({
-        MemoryNotFound: () => Effect.undefined,
-        MemoryDuplicateId: () => Effect.undefined,
-      }),
-    );
   const readItem = (orgId: KinOrgId, itemId: KinMemoryItemId) =>
     memory.readItemQuietly(orgId, itemId, "triggers").pipe(
       Effect.map((item): MemoryItemHead | undefined => item.head),
@@ -376,21 +139,6 @@ const make = Effect.gen(function* () {
         MemoryDuplicateId: () => Effect.undefined,
       }),
     );
-  // The item's chat when it belongs to the org and was never shared, else an owner chat: the
-  // owner chat of the lead it fires with once that chat was shared, else the first lead's.
-  const cardChat = Effect.fn("KinDeferralFlow.cardChat")(function* (
-    orgId: KinOrgId,
-    item: MemoryItemHead | undefined,
-  ) {
-    if (item?.chat !== undefined) {
-      const lead = yield* promiserLead(sql, orgId, item);
-      const chatId = yield* cardChatFor(sql, orgId, item.chat, lead?.ownerChatId ?? null);
-      if (chatId !== null) return chatId;
-    }
-    const lead = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
-    return lead === undefined ? null : lead.ownerChatId;
-  });
-
   /** Whether the item asks a person here other than whoever asked for it. */
   const asksAnother = Effect.fn("KinDeferralFlow.asksAnother")(function* (
     orgId: KinOrgId,
@@ -400,74 +148,6 @@ const make = Effect.gen(function* () {
     const [person] = yield* sql`SELECT 1 FROM kin_people WHERE org_id = ${orgId}
       AND handle = ${item.owner} AND removed_at IS NULL ORDER BY person_id LIMIT 1`;
     return person !== undefined;
-  });
-
-  /**
-   * Where a shared chat's own reminder goes and who asked. Its words go to the chat only while
-   * everyone reading it now could read where it was set (`wordsReadable`); else the chat gets a
-   * bare line and the asker the reminder, in their own chat with a live agent. Gone, archived or
-   * left by its agent: the asker alone; with no chat of theirs, the owner one bare line.
-   */
-  const inChatReminder = Effect.fn("KinDeferralFlow.inChatReminder")(function* (
-    orgId: KinOrgId,
-    item: MemoryItemHead | undefined,
-    chat: NonNullable<Effect.Success<ReturnType<typeof sharedChatOf>>>,
-    clock: TextClock,
-  ) {
-    const askedBy = item === undefined ? undefined : yield* askerOf(sql, orgId, item.said_by);
-    const readable =
-      item?.source_event !== undefined && (yield* wordsReadable(sql, orgId, item.source_event));
-    const base = {
-      chatId: chat.chatId,
-      askedBy,
-      moved: undefined,
-      bare: undefined,
-      owner: undefined,
-    };
-    if (chat.open && readable) return base;
-    const agent =
-      chat.lead === undefined
-        ? (yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN }))?.agentId
-        : chat.agentId;
-    const theirs =
-      askedBy === undefined || askedBy.left === true || agent === undefined
-        ? undefined
-        : yield* directChatWith(sql, orgId, askedBy.personId, agent);
-    const name = askedBy?.left === true ? "Someone who has left" : (askedBy?.name ?? "Someone");
-    const set =
-      item === undefined ? "" : ` on ${ownerDateTime(Date.parse(item.recorded_at), clock)}`;
-    if (chat.open)
-      return {
-        ...base,
-        bare: `A reminder ${name} set${set} is due.`,
-        moved:
-          theirs === undefined
-            ? undefined
-            : {
-                to: theirs,
-                why: `${chat.name} got only that it is due: someone there now couldn't read where you set it.`,
-              },
-      };
-    if (theirs !== undefined)
-      return {
-        ...base,
-        moved: {
-          to: theirs,
-          why: `It was for ${chat.name}, which ${chat.lead?.name ?? "its agent"} can no longer post in.`,
-        },
-      };
-    const lead = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
-    if (lead === undefined) return base;
-    const [inRoom] = yield* sql`SELECT 1 FROM kin_chat_members WHERE org_id = ${orgId}
-      AND chat_id = ${chat.chatId} AND principal_kind = 'person'
-      AND person_id = ${lead.ownerPersonId} AND left_at IS NULL LIMIT 1`;
-    return {
-      ...base,
-      owner: {
-        to: lead.ownerChatId,
-        body: `A reminder ${name} set${set}${inRoom === undefined ? "" : ` for ${chat.name}`} is due, but it couldn't reach them or that chat.`,
-      },
-    };
   });
 
   const prepareChase = Effect.fn("KinDeferralFlow.prepareChase")(function* (
@@ -503,47 +183,6 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const recordSetAside = Effect.fn("KinDeferralFlow.recordSetAside")(function* (
-    orgId: KinOrgId,
-    item: MemoryItemHead | undefined,
-    now: number,
-  ) {
-    if (item === undefined || item.trust === "owner" || item.trust === "member") return undefined;
-    const references = deferralRecordReferences(item.title, item.links);
-    if (references.size === 0) return undefined;
-    const rows = yield* sql<{ recordId: string; key: string; number: string | null }>`
-      WITH wanted AS (SELECT value FROM json_each(${yield* encodeReferences([...references])}))
-      SELECT record_id AS "recordId", key, json_extract(fields_json, '$.number') AS number
-      FROM kin_records WHERE org_id = ${orgId}
-        AND (key IN (SELECT upper(value) FROM wanted)
-          OR json_extract(fields_json, '$.number') IN (SELECT value FROM wanted))
-      ORDER BY key`;
-    const keys = new Map(rows.map((row) => [row.key, row]));
-    const numbers = new Map<string, (typeof rows)[number] | null>();
-    for (const row of rows)
-      if (row.number !== null) numbers.set(row.number, numbers.has(row.number) ? null : row);
-    const records = new Map<string, string>();
-    for (const reference of references) {
-      const record = keys.get(reference.toUpperCase()) ?? numbers.get(reference);
-      if (record != null) records.set(record.recordId, record.key);
-    }
-    const firstKey = [...records.values()].sort()[0];
-    if (firstKey === undefined) return undefined;
-    const pending = new Set(records.keys());
-    const holds = (yield* liveHolds(orgId, now)).filter(
-      (hold) => hold.forPersonId === null && (hold.byKind === "person" || hold.onWordOf !== null),
-    );
-    if (holds.length > 0) {
-      const scopes = yield* recordHoldScopes(orgId, [...records.values()]);
-      for (const row of scopes)
-        if (holds.some((hold) => holdCoversRecord(hold, row))) pending.delete(row.recordId);
-      if (pending.size === 0) return firstKey;
-    }
-
-    const handled = yield* personHandledRecords(orgId, pending, now);
-    return handled.size === pending.size ? firstKey : undefined;
-  });
-
   const process = Effect.fn("KinDeferralFlow.process")(function* (
     orgId: KinOrgId,
     fire: KinTriggerFired,
@@ -554,8 +193,9 @@ const make = Effect.gen(function* () {
   ) {
     const fireAt = Date.parse(fire.dueAt);
     const run = yield* readRun(orgId, itemId).pipe(NodeSqliteClient.readOnly);
+    if (run?.onDue === "remind") return "reminder" as const;
     const snapshot = run === undefined ? undefined : yield* decodeSnapshot(run.snapshot);
-    const dueAt = dueForFire(run, snapshot?.snoozedUntil, phase, fireAt, now);
+    const dueAt = dueForFire(run, phase, fireAt, now);
     if (dueAt === undefined || run === undefined || snapshot === undefined)
       return yield* inbox.markConsumed(orgId, [fire.fireId]).pipe(Effect.as(false));
 
@@ -574,35 +214,6 @@ const make = Effect.gen(function* () {
       gates.push(...snapshotChanges(snapshot, item, github));
       gates.push("Kin asks before every start for now");
     }
-    // A reminder is the lead's to write when a wake-up can run; budget is read outside the writer.
-    const willRemind = skippedRecord === undefined && onDue === "remind";
-    const chatOwn = willRemind ? yield* sharedChatOf(sql, orgId, item) : undefined;
-    const inChat =
-      chatOwn === undefined ? undefined : yield* inChatReminder(orgId, item, chatOwn, clock);
-    const ownChat =
-      willRemind && chatOwn === undefined ? yield* askersChat(sql, orgId, item) : undefined;
-    const reminderLead =
-      willRemind && ownChat === undefined
-        ? chatOwn === undefined
-          ? yield* deferralLead(sql, orgId, item)
-          : inChat?.moved === undefined &&
-              inChat?.bare === undefined &&
-              inChat?.owner === undefined &&
-              chatOwn.lead !== undefined
-            ? { agentId: chatOwn.agentId, ...chatOwn.lead, origin: undefined }
-            : undefined
-        : undefined;
-    const reminderAdmitted =
-      reminderLead === undefined
-        ? false
-        : (yield* budget.admit(orgId, "P1").pipe(
-            // Held for a limit: the owner hears it once a day, with what waits.
-            Effect.tap((admission) =>
-              admission.allowed ? Effect.void : budget.notifyOwner(orgId, "org"),
-            ),
-            Effect.map((admission) => admission.allowed),
-            Effect.orElseSucceed(() => false),
-          )) && !(yield* isOrgPaused(orgId).pipe(Effect.provideService(SqlClient.SqlClient, sql)));
     // No memory or GitHub I/O below: the memory lock can wait on this writer.
     return yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -611,7 +222,8 @@ const make = Effect.gen(function* () {
         const current = yield* readRun(orgId, itemId);
         // Moved or handled since the reads above: classify again on the next tick.
         if (
-          current?.state !== run.state ||
+          current?.onDue !== run.onDue ||
+          current.state !== run.state ||
           current.dueAt !== run.dueAt ||
           current.snapshot !== run.snapshot
         )
@@ -625,45 +237,11 @@ const make = Effect.gen(function* () {
           return "section_off" as const;
         }
         if (skippedRecord !== undefined) {
-          const json = yield* encodeSnapshot({
-            ...snapshot,
-            skipped: { record: skippedRecord, at: now },
-          });
-          yield* sql`UPDATE kin_deferral_runs SET state = 'undone', snapshot_json = ${json},
-              updated_at = ${now}
-            WHERE org_id = ${orgId} AND item_id = ${itemId} AND due_at = ${dueAt}
-              AND state = ${run.state}`;
-          yield* pauseTriggers(
-            orgId,
-            [deferralTriggerId(itemId, "heads_up"), deferralTriggerId(itemId, "due")],
-            now,
-          ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          yield* skipSetAside(orgId, itemId, run, snapshot, skippedRecord, now);
           yield* inbox.markConsumed(orgId, [fire.fireId]);
-          const widgetId = KinWidgetId.make(deferralWidgetId(orgId, itemId));
-          const existing = yield* repo.getWidget({ orgId, widgetId });
-          if (Option.isSome(existing) && existing.value.closedAt === null) {
-            const widget = existing.value;
-            const card = yield* decodeCard(widget.state);
-            const at = iso(now);
-            const closed = yield* repo.updateWidget({
-              ...widget,
-              audience: "chat",
-              expectedRevision: widget.revision,
-              state: { ...card, actions: [] },
-              closedAt: at,
-              updatedAt: at,
-            });
-            yield* cards.publish({ type: "widget.updated", orgId, widget: closed });
-          }
-          yield* Effect.logInfo("Kin follow-up skipped: its record is set aside", {
-            orgId,
-            itemId,
-            record: skippedRecord,
-          });
           return false;
         }
-        // A reminder never asks, so it needs no lead here.
-        const lead = onDue === "remind" ? undefined : yield* deferralLead(sql, orgId, item);
+        const lead = yield* deferralLead(sql, orgId, item);
         // A tap's start needs the item's chat and source event, which the run keeps from here on.
         const startable = item !== undefined && lead !== undefined;
         // What the card is drawn from: the links just checked and the committed work, which a
@@ -743,23 +321,6 @@ const make = Effect.gen(function* () {
             yield* inbox.markConsumed(orgId, [fire.fireId]);
             return true;
           }
-        } else {
-          yield* remind({
-            orgId,
-            itemId,
-            title,
-            fire,
-            fireAt,
-            now,
-            clock,
-            lead: reminderAdmitted ? reminderLead : undefined,
-            leadName: reminderLead?.name,
-            fallbackChat: reminderLead?.ownerChatId ?? (yield* cardChat(orgId, item)),
-            askersChat: ownChat,
-            inChat,
-          });
-          yield* setState("reminded");
-          yield* cards.close({ orgId, itemId, now, closed: undefined, fired: true });
         }
         yield* inbox.markConsumed(orgId, [fire.fireId]);
         return false;
@@ -886,7 +447,13 @@ const make = Effect.gen(function* () {
         let after: KinTriggerFireId | undefined;
         while (remaining > 0) {
           const limit = remaining;
-          const fires = yield* inbox.listPending(orgId, limit, "deferral", undefined, after);
+          const fires = yield* inbox.listPending(
+            orgId,
+            limit,
+            "decision_deferral",
+            undefined,
+            after,
+          );
           // Catch-up fires share received_at; handle them by due time.
           for (const fire of fires.toSorted(
             (a, b) =>
@@ -943,7 +510,7 @@ const make = Effect.gen(function* () {
                 }),
               ),
             );
-            if (result === "section_off") remaining++;
+            if (result === "section_off" || result === "reminder") remaining++;
           }
           if (fires.length < limit) {
             for (const fireId of unseenRetries) orgRetries.delete(fireId);
