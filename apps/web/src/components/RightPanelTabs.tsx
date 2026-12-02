@@ -1,4 +1,3 @@
-import { hasOpenShortcutLayer } from "~/shortcuts/shortcutLayers";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -127,6 +126,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { hasOpenShortcutLayer } from "~/shortcuts/shortcutLayers";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;

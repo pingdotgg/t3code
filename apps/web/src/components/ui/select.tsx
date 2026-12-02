@@ -1,4 +1,3 @@
-import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { useRender } from "@base-ui/react/use-render";
@@ -8,6 +7,7 @@ import type * as React from "react";
 
 import { cn } from "~/lib/utils";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,

@@ -1,5 +1,5 @@
-import { hasOpenShortcutLayer } from "../../shortcuts/shortcutLayers";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { hasOpenShortcutLayer } from "../../shortcuts/shortcutLayers";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",

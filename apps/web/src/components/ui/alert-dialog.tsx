@@ -1,4 +1,3 @@
-import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useRender } from "@base-ui/react/use-render";
 
@@ -14,6 +13,7 @@ import {
   renderRetainedPopup,
   useDialogActionInitialFocus,
 } from "~/components/ui/dialog";
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 
 function AlertDialog<Payload>(props: AlertDialogPrimitive.Root.Props<Payload>) {
   return (

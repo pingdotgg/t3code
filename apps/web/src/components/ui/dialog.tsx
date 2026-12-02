@@ -1,4 +1,3 @@
-import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
@@ -23,6 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 

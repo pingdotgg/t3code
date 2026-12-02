@@ -1,4 +1,3 @@
-import { hasOpenShortcutLayer } from "../../shortcuts/shortcutLayers";
 import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
 import { isInSideChatPane } from "../../lib/sideChatPane";
@@ -9,6 +8,7 @@ import {
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
+import { hasOpenShortcutLayer } from "../../shortcuts/shortcutLayers";
 
 /**
  * Which thread the mounted timeline list opened on. LegendList's

@@ -1,4 +1,3 @@
-import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -13,6 +12,7 @@ import ChatView from "../ChatView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 
 /** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
 export function useOpenThreadPage(): (

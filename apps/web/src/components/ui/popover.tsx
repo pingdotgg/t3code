@@ -1,10 +1,10 @@
-import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn } from "~/lib/utils";
 
 import { renderClosingPositioner } from "./closing-positioner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 
 const PopoverCreateHandle = PopoverPrimitive.createHandle;
 

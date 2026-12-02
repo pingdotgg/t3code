@@ -1,7 +1,7 @@
-import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { type ReactNode, useDeferredValue, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 
 type ComposerCommandMenuPosition = {
   bottom: number;

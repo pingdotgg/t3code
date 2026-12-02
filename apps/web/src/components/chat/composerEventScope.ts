@@ -1,6 +1,6 @@
-import { COMPOSER_FLOATING_LAYER_SELECTOR } from "../../shortcuts/shortcutLayers";
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { COMPOSER_FLOATING_LAYER_SELECTOR } from "../../shortcuts/shortcutLayers";
 
 export const composerFloatingLayerProps = {
   "data-chat-composer-floating-layer": "true",

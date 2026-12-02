@@ -1,4 +1,3 @@
-import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -41,6 +40,7 @@ import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { closeThreadFindIn } from "./threadFindStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 
 /**
  * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
