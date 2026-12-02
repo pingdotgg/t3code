@@ -37,15 +37,15 @@ export function notePatch(saved: NoteFields, draft: NoteFields): NotePatch | nul
   return Object.keys(patch).length === 0 ? null : patch;
 }
 
-export type NoteAutosaveStatus = "saved" | "saving" | "failed";
+type NoteAutosaveStatus = "saved" | "saving" | "failed";
 
-export interface NoteAutosaveSnapshot {
+interface NoteAutosaveSnapshot {
   readonly draft: NoteFields;
   readonly status: NoteAutosaveStatus;
   readonly titleInvalid: boolean;
 }
 
-export interface NoteAutosave {
+interface NoteAutosave {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => NoteAutosaveSnapshot;
   /** Title and body wait for a pause in typing; `immediate` sends at once. */
