@@ -30,13 +30,8 @@ export function ComposerContextWindow({ threadRef }: { readonly threadRef: Scope
   const used = maxTokens !== null ? usage.usedPercentage : null;
   const label =
     maxTokens !== null
-      ? gt("Context: {used} of {max} tokens", {
-          used: usage.usedTokens.toLocaleString(locale),
-          max: maxTokens.toLocaleString(locale),
-        })
-      : gt("Context: {usedTokens} tokens used", {
-          usedTokens: usage.usedTokens.toLocaleString(locale),
-        });
+      ? gt`Context: ${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`
+      : gt`Context: ${{ usedTokens: usage.usedTokens.toLocaleString(locale) }} tokens used`;
 
   return (
     <View accessible accessibilityLabel={label} className="gap-1.5 px-3 pt-2">
@@ -46,7 +41,7 @@ export function ComposerContextWindow({ threadRef }: { readonly threadRef: Scope
         paddingHorizontal={0}
         style={{ flexWrap: "wrap", justifyContent: "space-between" }}
       >
-        <Text className="text-xs text-foreground-muted">{gt("Context window")}</Text>
+        <Text className="text-xs text-foreground-muted">{gt`Context window`}</Text>
         <Text className="text-xs text-foreground-muted" style={{ fontVariant: ["tabular-nums"] }}>
           {maxTokens !== null
             ? `${formatContextWindowTokens(usage.usedTokens)} / ${formatContextWindowTokens(maxTokens)}`

@@ -11,7 +11,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
 import { m } from "../i18n/messages";
@@ -56,7 +56,7 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
  * Resolves when the clone finishes, or null once it is removed. A failed or
  * cancelled clone keeps waiting, since the composer offers a retry.
  */
-function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
+function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOnFailure: boolean) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     const atom = environmentProjectClonesAtom(environmentId);
     let seen = false;
@@ -66,14 +66,20 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
       if (settled) return;
       const clone = clones.find((candidate) => candidate.projectId === projectId);
       if (clone) seen = true;
-      const result = clone?.phase === "done" ? clone : !clone && seen ? null : undefined;
+      const result =
+        clone?.phase === "done" || (stopOnFailure && clone && clone.phase !== "running")
+          ? clone
+          : !clone && seen
+            ? null
+            : undefined;
       if (result === undefined) return;
       settled = true;
       unsubscribe?.();
       resolve(result);
     };
     unsubscribe = appAtomRegistry.subscribe(atom, check);
-    check(appAtomRegistry.get(atom));
+    if (settled) unsubscribe();
+    else check(appAtomRegistry.get(atom));
   });
 }
 
@@ -82,7 +88,7 @@ export type ProjectFileCopy =
   | {
       readonly phase: "failed";
       /** A `msg()`, resolved where it is shown so it follows the UI language. */
-      readonly title: string;
+      readonly title: string | Msg;
       readonly failures: ReadonlyArray<string>;
     };
 
@@ -108,11 +114,13 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
 }
 
 /**
- * Clones onto another machine, then relays the chosen ignored files, since the
- * two servers never talk. Resolves with the cloning project once it starts; the
- * caller decides whether to open it and show progress in the composer.
+ * Clones onto another machine and relays ignored files through this client.
+ * A handoff waits for setup to finish before it uses the project.
  */
-export async function addProjectToMachine(input: AddProjectToMachineInput): Promise<ProjectId> {
+export async function addProjectToMachine(
+  input: AddProjectToMachineInput,
+  options?: { readonly waitUntilReady: true },
+): Promise<ProjectId> {
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -163,12 +171,13 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
     }
   }
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
-  if (reads.length === 0) return projectId;
+  if (reads.length === 0 && !options) return projectId;
 
-  void (async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId);
-    if (!clone) {
+  const finish = async () => {
+    const clone = await waitForClone(input.target.environmentId, projectId, options !== undefined);
+    if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
+      if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
       return;
     }
     const failed: Array<string> = [];
@@ -201,13 +210,19 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
         ? null
         : {
             phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
             failures: failed,
           },
     );
-  })();
+    if (options && failed.length > 0) throw new Error(failed.join("\n"));
+  };
+  if (options) await finish();
+  else void finish();
   return projectId;
 }
