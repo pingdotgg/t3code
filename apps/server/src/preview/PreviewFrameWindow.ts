@@ -1,7 +1,7 @@
 const MAX_FRAMES_IN_FLIGHT = 6;
 const STALE_AFTER_MS = 2_000;
 const FRAME_INTERVAL_MS = 33;
-const SLOW_FRAMES_TO_LEAVE = 2;
+const FRAMES_TO_SWITCH = 2;
 
 // Whether a viewer's link is fast: it carries a frame in less time than frames arrive, so
 // several can be unacked without one waiting behind another. An empty message sent ahead of
@@ -11,14 +11,14 @@ export const makePreviewFrameWindow = () => {
   let lastAckAt = Number.NEGATIVE_INFINITY;
   let latency = Number.POSITIVE_INFINITY;
   let fast = false;
-  let slowFrames = 0;
+  let contrary = 0;
   const inFlight: Array<{ readonly sentAt: number; readonly probe: boolean }> = [];
 
   const forgetStale = (now: number) => {
     if (now - lastAckAt <= STALE_AFTER_MS) return;
     latency = Number.POSITIVE_INFINITY;
     fast = false;
-    slowFrames = 0;
+    contrary = 0;
   };
 
   return {
@@ -44,12 +44,13 @@ export const makePreviewFrameWindow = () => {
         latency = roundTrip;
         return "probe" as const;
       }
-      // One late ack is not a slow link; a link that became slow delays every frame.
-      if (roundTrip - latency <= FRAME_INTERVAL_MS) {
-        fast = true;
-        slowFrames = 0;
-      } else if (++slowFrames >= SLOW_FRAMES_TO_LEAVE) {
-        fast = false;
+      // One frame does not decide: a late ack is not a slow link, and an empty message
+      // whose ack was held up until its image arrived makes a slow link look fast.
+      if (roundTrip - latency <= FRAME_INTERVAL_MS === fast) {
+        contrary = 0;
+      } else if (++contrary >= FRAMES_TO_SWITCH) {
+        fast = !fast;
+        contrary = 0;
       }
       return "frame" as const;
     },

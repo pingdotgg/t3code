@@ -258,19 +258,23 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     expect(released).toEqual([2, 3]);
 
     // The first ack answers the empty message sent ahead of frame 1 and gives the link's
-    // latency; the second answers frame 1 and shows the link is done with it.
+    // latency; the second answers frame 1, and only then is Chromium released for it.
+    const ackProbeAndFrame = () => {
+      socket.send(JSON.stringify({ type: "ack" }));
+      socket.send(JSON.stringify({ type: "ack" }));
+    };
     next = Promise.withResolvers();
-    socket.send(JSON.stringify({ type: "ack" }));
-    socket.send(JSON.stringify({ type: "ack" }));
+    ackProbeAndFrame();
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe", 4]);
-    // Chromium waited for the viewer's ack of frame 1; frame 4 goes out on a link now
-    // measured as fast, so Chromium is released as it is sent.
-    yield* releasedCount(4);
-    expect(released).toEqual([2, 3, 1, 4]);
+    yield* releasedCount(3);
+    expect(released).toEqual([2, 3, 1]);
 
-    // The fast link takes frames without waiting for each ack, up to six unacked.
-    // The frame waiting behind them is replaced by a newer one, never sent after it.
+    // Two frames in a row came back as fast as the empty message ahead of them, so the
+    // link takes up to six frames unacked and Chromium is released as each is sent. The
+    // frame waiting behind them is replaced by a newer one, never sent after it.
+    ackProbeAndFrame();
+    yield* releasedCount(4);
     const receivedCount = (count: number) =>
       Effect.promise(async () => {
         while (received.length < count) {
@@ -279,16 +283,16 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
         }
       });
     yield* Queue.offerAll(output, [
-      ...[5, 6, 7, 8, 9, 10, 11].map(frame),
+      ...[5, 6, 7, 8, 9, 10, 11, 12].map(frame),
       { _tag: "probe", x: 0, y: 0, editable: false },
     ]);
-    yield* receivedCount(9);
-    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, "probe"]);
-    // Frame 4 went out on an idle link, so an empty message is acked ahead of it again.
-    socket.send(JSON.stringify({ type: "ack" }));
-    socket.send(JSON.stringify({ type: "ack" }));
     yield* receivedCount(10);
-    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, "probe", 11]);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, 10, "probe"]);
+    yield* releasedCount(11);
+    expect(released).toEqual([2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11]);
+    ackProbeAndFrame();
+    yield* receivedCount(11);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, 10, "probe", 12]);
 
     const closed = new Promise<void>((resolve) =>
       socket.addEventListener("close", () => resolve(), { once: true }),

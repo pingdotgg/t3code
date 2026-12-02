@@ -138,3 +138,15 @@ it("late acks cost a jittery link a few frames, not its window", () => {
   // 12 bursts of 152 frames are offered; one frame per round trip would be 61 each.
   expect(sent).toBeGreaterThan(12 * 152 * 0.9);
 });
+
+it("an empty message acked only with its image does not make a slow link fast", () => {
+  const window = makePreviewFrameWindow();
+  // A busy viewer answers both at 330 ms, so the frame seems to take no time beyond latency.
+  window.sent(0, true);
+  window.sent(0, false);
+  window.acked(330);
+  window.acked(330);
+  window.sent(330, true);
+  window.sent(330, false);
+  expect(window.canSend(363)).toBe(false);
+});

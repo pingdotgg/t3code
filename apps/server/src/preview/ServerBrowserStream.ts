@@ -141,14 +141,18 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
-      const write = (data: Uint8Array | string) =>
+      const writeAll = (messages: Parameters<typeof writer.writeAll>[0]) =>
         Effect.suspend(() => {
-          const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
-          if (transport.writableLength + bytes + 14 > MAX_SOCKET_BUFFER_BYTES) {
+          let bytes = 0;
+          for (const data of messages) {
+            bytes += (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) + 14;
+          }
+          if (transport.writableLength + bytes > MAX_SOCKET_BUFFER_BYTES) {
             return disconnectSlowViewer;
           }
-          return writer.write(data);
+          return writer.writeAll(messages);
         });
+      const write = (data: Uint8Array | string) => writeAll([data]);
       // Frames are frequent and share the session span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
         // Viewers ack every binary message and cannot decode an empty one, so it paints
@@ -160,8 +164,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // capture at the frames Chromium leaves unacked per round trip.
         const release = window.fast();
         held.push(release ? null : frame.ack);
-        if (probing) yield* write(LATENCY_PROBE);
-        yield* write(frame.data);
+        // One write, so no other frame can come between the empty message and its image.
+        yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
         if (release) yield* Effect.forkScoped(frame.ack);
       });
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
