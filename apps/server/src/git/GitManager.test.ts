@@ -8178,13 +8178,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
-    { recordedHead: "none", expectedHead: "updated", onTarget: true },
-    { recordedHead: "updated", expectedHead: "updated", onTarget: true },
-    { recordedHead: "stale", expectedHead: "stale", onTarget: true },
-    { recordedHead: "missing", expectedHead: "stale", onTarget: false },
+    { state: "open", recordedHead: "none", expectedHead: "updated", onTarget: true },
+    { state: "open", recordedHead: "stale", expectedHead: "updated", onTarget: true },
+    { state: "merged", recordedHead: "updated", expectedHead: "updated", onTarget: true },
+    { state: "merged", recordedHead: "stale", expectedHead: "stale", onTarget: true },
+    { state: "merged", recordedHead: "missing", expectedHead: "stale", onTarget: false },
+    { state: "merged", recordedHead: "none", expectedHead: "stale", onTarget: false },
   ] as const)(
-    "moves a reused PR worktree without a head ref to the $expectedHead head (recorded head: $recordedHead)",
-    ({ recordedHead, expectedHead, onTarget }) =>
+    "moves a reused $state PR worktree without a head ref to the $expectedHead head (recorded head: $recordedHead)",
+    ({ state, recordedHead, expectedHead, onTarget }) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -8222,7 +8224,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               url: "https://github.com/pingdotgg/codething-mvp/pull/84",
               baseRefName: "main",
               headRefName: "feature/pr-reused-stale",
-              state: recordedHead === "none" ? "open" : "merged",
+              state,
               ...(recordedHead === "none" ? {} : { headSha: heads[recordedHead] }),
             },
           },
