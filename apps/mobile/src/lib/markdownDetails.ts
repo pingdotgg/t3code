@@ -93,7 +93,7 @@ export function splitMarkdownDetails(
     segments.push({
       kind: "details",
       summary:
-        label || resolve(msg("Details", { $context: "fallback summary of a collapsed section" })),
+        label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
       body,
       open: fold.open,
       sourceOffset: fold.start,

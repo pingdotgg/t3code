@@ -2,7 +2,9 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -46,4 +48,13 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   const row = page.getByTestId("sidebar-row-folder").filter({ hasText: thread.title });
   await expect.element(row.getByRole("button", { name: "Settle thread" })).toBeInTheDocument();
   await expect.element(row.getByRole("button", { name: "Snooze thread" })).toBeInTheDocument();
+
+  // Hovered, the actions keep the slot's height and the hidden status label takes no clicks.
+  await userEvent.hover(row);
+  const settle = row.getByRole("button", { name: "Settle thread" }).element();
+  const label = settle.parentElement?.previousElementSibling;
+  expect(label && getComputedStyle(label).pointerEvents).toBe("none");
+  for (const name of ["Settle thread", "Snooze thread"]) {
+    expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
+  }
 });
