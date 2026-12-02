@@ -8,6 +8,7 @@ import {
   type OrchestrationV2TurnItem,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   NodeId,
   ProviderThreadId,
@@ -427,6 +428,94 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       } else {
         expect(next).toBe(projection);
       }
+    });
+
+    it("retains active app_owned subagent updates below the watermark in turnItems without showing them in visibleTurnItems", () => {
+      const first = runItem("item-first", steerRunId, 3_000_001);
+      const later = runItem("item-later", steerRunId, 3_000_003);
+      const rolledBackRun = {
+        ...run,
+        id: RunId.make("run-rolled-back"),
+        ordinal: 0,
+        status: "rolled_back" as const,
+      };
+      const projection = windowOf([rolledBackRun, run, steerRun], [first, later]);
+      const delegatedItem = (
+        id: string,
+        overrides: {
+          readonly status: Extract<
+            OrchestrationV2TurnItem,
+            { readonly type: "subagent" }
+          >["status"];
+          readonly progress?: string;
+          readonly runId?: RunId | null;
+        },
+      ): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(id),
+        threadId,
+        runId: overrides.runId === undefined ? runId : overrides.runId,
+        nodeId: NodeId.make(`node-${id}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 100,
+        status: overrides.status,
+        title: "Pre-handoff work",
+        startedAt: now,
+        completedAt: overrides.status === "completed" ? now : null,
+        updatedAt: now,
+        type: "subagent",
+        subagentId: NodeId.make(`node-${id}`),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make(`child-${id}`),
+        prompt: "Pre-handoff work",
+        ...(overrides.progress === undefined ? {} : { progress: overrides.progress }),
+        result: null,
+      });
+
+      const active = delegatedItem("active", { status: "running", progress: "Scanning files" });
+      const withActive = applyOrchestrationV2ProjectionEvent(projection, itemEvent(active), {
+        partialTimeline: true,
+        latestLocalTurnOrdinal: later.ordinal,
+      });
+      expect(withActive?.turnItems.map((item) => item.id)).toContain(active.id);
+      expect(withActive?.visibleTurnItems.map((row) => row.item.id)).toEqual([first.id, later.id]);
+
+      const completedActive = delegatedItem("active", { status: "completed" });
+      const afterComplete = applyOrchestrationV2ProjectionEvent(
+        withActive!,
+        itemEvent(completedActive),
+        {
+          partialTimeline: true,
+          latestLocalTurnOrdinal: later.ordinal,
+        },
+      );
+      expect(afterComplete?.turnItems.find((item) => item.id === active.id)?.status).toBe(
+        "completed",
+      );
+      expect(afterComplete?.visibleTurnItems.map((row) => row.item.id)).toEqual([
+        first.id,
+        later.id,
+      ]);
+
+      const settled = delegatedItem("settled", { status: "completed" });
+      expect(
+        applyOrchestrationV2ProjectionEvent(projection, itemEvent(settled), {
+          partialTimeline: true,
+          latestLocalTurnOrdinal: later.ordinal,
+        }),
+      ).toBe(projection);
+
+      const rewound = delegatedItem("rewound", { status: "running", runId: rolledBackRun.id });
+      expect(
+        applyOrchestrationV2ProjectionEvent(projection, itemEvent(rewound), {
+          partialTimeline: true,
+          latestLocalTurnOrdinal: later.ordinal,
+        }),
+      ).toBe(projection);
     });
   });
 

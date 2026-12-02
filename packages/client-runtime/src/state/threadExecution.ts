@@ -18,6 +18,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2RemoteTaskChild,
   type ProviderOptionDescriptor,
   type ServerProvider,
   type ServerProviderModel,
@@ -522,6 +523,7 @@ export function deriveThreadStructureRuntime(
       latestRun: latestRunProjection,
       providerThreads: projection.providerThreads,
       turnItems: projection.turnItems,
+      subagents: projection.subagents,
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       runs: projection.runs,
       pullRequests: projection.thread.pullRequests,
@@ -804,6 +806,70 @@ export interface PendingBackgroundWorkItem {
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+}
+
+export interface ResolvedPendingBackgroundWorkTask {
+  readonly item: ThreadStructureTurnItem | undefined;
+  readonly subagent: ThreadStructure["subagents"][number] | undefined;
+  readonly remoteChild: OrchestrationV2RemoteTaskChild | undefined;
+  readonly progress: string | undefined;
+  readonly startedAt: DateTime.Utc | null;
+  readonly updatedAt: DateTime.Utc | null;
+}
+
+export function resolvePendingBackgroundWorkTask(
+  task: Pick<
+    OrchestrationV2PendingBackgroundTask,
+    "taskId" | "kind" | "itemId" | "nativeItemId"
+  > & { readonly childThreadId?: ThreadId | undefined },
+  turnItems: ThreadStructure["turnItems"],
+  subagents: ThreadStructure["subagents"] = [],
+): ResolvedPendingBackgroundWorkTask {
+  const itemKey = task.nativeItemId ?? task.taskId;
+  const item =
+    turnItems.findLast((candidate) =>
+      task.itemId === undefined
+        ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
+        : candidate.id === task.itemId,
+    ) ??
+    (task.kind === "subagent"
+      ? turnItems.findLast(
+          (candidate) =>
+            candidate.type === "subagent" &&
+            (candidate.subagentId === itemKey ||
+              (task.childThreadId !== undefined && candidate.childThreadId === task.childThreadId)),
+        )
+      : undefined);
+  const subagentItem = item?.type === "subagent" ? item : undefined;
+  const subagent =
+    task.kind !== "subagent"
+      ? undefined
+      : (subagents.findLast(
+          (candidate) =>
+            (subagentItem !== undefined && candidate.id === subagentItem.subagentId) ||
+            (candidate.nativeTaskRef?.nativeId || candidate.id) === itemKey ||
+            candidate.id === task.taskId,
+        ) ??
+        (task.childThreadId === undefined
+          ? undefined
+          : subagents.findLast((candidate) => candidate.childThreadId === task.childThreadId)));
+  const remoteChild =
+    task.kind === "subagent" ? (subagentItem?.remoteChild ?? subagent?.remoteChild) : undefined;
+  const itemUpdatedAt = subagentItem?.updatedAt ?? null;
+  const subagentUpdatedAt = subagent?.updatedAt ?? null;
+  const subagentIsFresher =
+    subagentUpdatedAt !== null &&
+    (itemUpdatedAt === null ||
+      DateTime.toEpochMillis(subagentUpdatedAt) >= DateTime.toEpochMillis(itemUpdatedAt));
+  const progress =
+    task.kind !== "subagent"
+      ? undefined
+      : subagentIsFresher
+        ? (subagent?.progress ?? subagentItem?.progress)
+        : (subagentItem?.progress ?? subagent?.progress);
+  const startedAt = item?.startedAt ?? subagent?.startedAt ?? null;
+  const updatedAt = subagentIsFresher ? subagentUpdatedAt : (itemUpdatedAt ?? subagentUpdatedAt);
+  return { item, subagent, remoteChild, progress, startedAt, updatedAt };
 }
 
 export interface PendingBackgroundWorkPresentation {

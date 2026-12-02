@@ -639,6 +639,52 @@ describe("threadHistoryPaging", () => {
       } else {
         expect(bounded.projection.visibleTurnItems).toHaveLength(1);
       }
+
+      const delegatedCard: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("delegated-subagent-card"),
+        type: "subagent",
+        threadId: THREAD,
+        runId: null,
+        nodeId: NODE,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running",
+        title: "Pre-handoff worker",
+        subagentId: NODE,
+        origin: "app_owned",
+        driver: "codex" as never,
+        providerInstanceId: "codex" as never,
+        childThreadId: ThreadId.make("child-delegated"),
+        prompt: "p".repeat(questionBytes),
+        result: null,
+        startedAt: NOW,
+        completedAt: null,
+        updatedAt: NOW,
+      };
+      const withDelegated = buildBoundedThreadProjection({
+        projection: {
+          ...makeProjection(rows),
+          turnItems: [delegatedCard, ...rows.map((row) => row.item)],
+        },
+        snapshotSequence: 9,
+        policy,
+      });
+      expect(withDelegated.projection.turnItems).toContain(delegatedCard);
+      expect(
+        withDelegated.projection.visibleTurnItems.some(
+          (row) => row.sourceItemId === delegatedCard.id,
+        ),
+      ).toBe(false);
+      if (questionBytes < policy.maxEncodedBytes) {
+        expect(
+          Buffer.byteLength(JSON.stringify(withDelegated.projection), "utf8"),
+        ).toBeLessThanOrEqual(policy.maxEncodedBytes);
+      } else {
+        expect(withDelegated.projection.visibleTurnItems).toHaveLength(1);
+      }
     },
   );
 
