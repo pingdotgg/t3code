@@ -38,7 +38,7 @@ import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import { useDeferredChangeRequestLinkOpen, useOpenChangeRequestLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -89,6 +89,11 @@ function ThreadPullRequestLink() {
       Pull request
     </a>
   );
+}
+
+function DeferredThreadLink({ onStart }: { onStart: (isCurrent: () => boolean) => void }) {
+  const start = useDeferredChangeRequestLinkOpen(threadRef);
+  return <button onClick={() => onStart(start())}>Slow reference</button>;
 }
 
 function setup() {
@@ -216,4 +221,22 @@ it("opens a thread's pull request beside it when its project is a folder with no
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
   expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["nothing else happens", async () => {}, true],
+  ["a newer pull request link opens", () => page.getByRole("link").click(), false],
+  ["the panel closes", () => act(() => useRightPanelStore.getState().close(threadRef)), false],
+] as const)("lets a slow link open only when %s", async (_case, newer, expected) => {
+  setup();
+  let isCurrent = () => true;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <DeferredThreadLink onStart={(check) => (isCurrent = check)} />
+      <ThreadPullRequestLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Slow reference" }).click();
+  await newer();
+  expect(isCurrent()).toBe(expected);
 });
