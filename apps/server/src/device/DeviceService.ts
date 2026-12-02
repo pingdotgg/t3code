@@ -866,8 +866,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         // Retained entries predate the boot, so only a complete listing confirms the booted device.
         device = state.hostStatuses[host.id]?.incompletePlatforms?.includes(device.platform)
           ? undefined
-          : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!device) {
+          : findDevice(state, host.id, bootedId);
+        if (!device?.booted) {
           return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: bootedId });
         }
       } else if (device.booted) {
