@@ -68,14 +68,15 @@ const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
-const CODEX_THREAD_SOURCE = {
+// Kin's tool-free structured text has no Codex name, so it keeps Codex's default tag.
+const CODEX_THREAD_SOURCE: Partial<Record<TextGenerationOperations.Operation, string>> = {
   generateThreadTitle: "thread_title",
   generateCommitMessage: "commit_message",
   generatePrContent: "pr_content",
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
-} as const satisfies Record<TextGenerationOperations.Operation, string>;
+};
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (
   snapshot: CodexTextGenerationSnapshot,
@@ -83,10 +84,12 @@ const codexThreadSourceArgs = (
 ) => {
   const version =
     snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-  return version != null &&
+  const source = CODEX_THREAD_SOURCE[operation];
+  return source !== undefined &&
+    version != null &&
     parseSemver(version) !== null &&
     compareSemverVersions(version, "0.150.0") >= 0
-    ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
+    ? ["--thread-source", source]
     : [];
 };
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (

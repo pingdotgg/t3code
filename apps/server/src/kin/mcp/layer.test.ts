@@ -140,6 +140,11 @@ import { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapte
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { ThreadImportService } from "../../orchestration-v2/ThreadImportService.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+import { HostResources } from "../../resourceTelemetry/HostResources.ts";
 import { PeerForwarding } from "../../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
@@ -281,6 +286,11 @@ const toolHandlerServices = Layer.mergeAll(
   }),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
+  Layer.mock(HostResources)({}),
+  ThreadViewers.layer,
+  Layer.mock(ThreadImportService)({}),
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+  HandoffTestkit.layerUnused,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.effect.each([true, false])(
@@ -377,6 +387,7 @@ it.effect.each([true, false])(
               }),
             ),
           ),
+          Layer.provide(NodeCrypto.layer),
         );
         const http = yield* HttpRouter.toHttpEffect(routes);
         // The wake-up runner, the chat wake bridge, the worker tracker, the finished-task watch,

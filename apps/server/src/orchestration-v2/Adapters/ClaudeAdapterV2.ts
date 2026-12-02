@@ -7398,7 +7398,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (tokenUsage.inputTokens <= 0) return;
             context.compactionTokens = undefined;
             const id = context.streamUsage?.messageId;
-            if (id !== undefined) recordClaudeRequestUsage(context.requests, id, usage, false);
+            if (id !== undefined && typeof usage !== "number")
+              recordClaudeRequestUsage(context.requests, id, usage, false);
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
