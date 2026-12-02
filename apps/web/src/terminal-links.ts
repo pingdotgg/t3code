@@ -169,7 +169,7 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
-    const lineAfterQuote =
+    const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
             line.slice(start + trimmed.length),
@@ -177,7 +177,7 @@ function collectMatches(
         : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text: lineAfterQuote === undefined ? text : `${text}:${lineAfterQuote}`,
+      text: lineAfterPath === undefined ? text : `${text}:${lineAfterPath}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
