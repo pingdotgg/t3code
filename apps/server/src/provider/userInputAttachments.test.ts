@@ -798,6 +798,22 @@ describe("question answer paths", () => {
           absent: ["Skipped document part"],
         },
         {
+          ext: "epub",
+          bounded: true,
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="schedule" href="departure.csv" media-type="text/csv" fallback="dawn"/><item id="dawn" href="dawn.xhtml" media-type="application/xhtml+xml"/><item id="arrival" href="arrival.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="schedule"/><itemref idref="arrival"/></spine></package>',
+            "departure.csv": "ferry,07:15\n",
+            "dawn.xhtml":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Take the 07:15 ferry.</p></body></html>',
+            "arrival.xhtml":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
