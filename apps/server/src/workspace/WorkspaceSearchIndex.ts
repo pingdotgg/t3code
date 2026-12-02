@@ -1212,7 +1212,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
-    if (events.some((event) => IGNORE_FILE_PATH.test(event.path))) ignoreFilesGeneration += 1;
+    // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
+    if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
+      ignoreFilesGeneration += 1;
+    }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
     const editsOnly = events.every(
       (event) =>

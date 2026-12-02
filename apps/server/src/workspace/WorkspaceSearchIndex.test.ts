@@ -800,19 +800,19 @@ it.live("reloads ignore paths after the watcher reports an ignore-file change", 
       expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
 
       yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
-      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".gitignore") }]);
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
       expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
 
       yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!ignored.ts\n");
-      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".ignore") }]);
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
       expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
 
       yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "");
-      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".ignore") }]);
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
       expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
 
       yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
-      notifyWatchers([{ kind: "modified", path: path.join(cwd, ".gitignore") }]);
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
       expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
     }),
   ).pipe(Effect.provide(testLayer)),
@@ -868,9 +868,7 @@ it.live("content search reloads ignore paths after the watcher reports an ignore
     expect(yield* matchedPaths).toEqual(["visible.ts"]);
 
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
-    watchers.forEach((watcher) =>
-      watcher([{ kind: "modified", path: path.join(cwd, ".gitignore") }]),
-    );
+    watchers.forEach((watcher) => watcher([{ kind: "rescan", path: cwd }]));
     expect(yield* matchedPaths).toEqual(["ignored.ts", "visible.ts"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
