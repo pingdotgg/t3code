@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,18 @@ interface RateLimitEntry {
   readonly retryAt: number;
 }
 
+/**
+ * When a limited host takes requests again, in words an agent acts on. Without the time agents
+ * retried the same refused call two to six times.
+ */
+export function rateLimitResumeText(retryAt: number | undefined): string {
+  if (retryAt === undefined || !Number.isFinite(retryAt)) {
+    return "Retrying before the limit resets fails the same way.";
+  }
+  const at = DateTime.formatIso(DateTime.makeUnsafe(Math.ceil(retryAt / 1_000) * 1_000));
+  return `Requests resume at ${at.slice(11, 19)} UTC (${at.slice(0, 10)}); retrying sooner fails the same way.`;
+}
+
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
   "SourceControlRateLimitPausedError",
   {
@@ -50,7 +63,7 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
   },
 ) {
   get detail(): string {
-    return `${this.provider} requests to ${this.host} are paused until the rate limit resets.`;
+    return `${this.provider} requests to ${this.host} are paused until the rate limit resets. ${rateLimitResumeText(this.retryAt)}`;
   }
 
   override get message(): string {

@@ -549,10 +549,9 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       const limited = yield* read("limited");
       yield* TestClock.adjust("500 millis");
       const error = yield* Fiber.join(limited);
-      assert.include(
-        error.detail,
-        "rate limit exceeded. Requests resume at 1970-01-01 00:02:03 UTC.",
-      );
+      assert.include(error.detail, "rate limit exceeded");
+      // The agent learns when to come back, not only that it must.
+      assert.include(error.detail, "Requests resume at 00:02:03 UTC (1970-01-01)");
       assert.propertyVal(error.cause, "retryAt", 123_000);
     }).pipe(Effect.provide(layer));
   });

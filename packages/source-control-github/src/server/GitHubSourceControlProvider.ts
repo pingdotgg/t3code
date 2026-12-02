@@ -384,13 +384,6 @@ const PULL_REQUEST_NOT_FOUND = "Pull request not found. Check the PR number or U
 const REPOSITORY_NOT_FOUND = "Repository not found. Check the owner and name and try again.";
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
-function rateLimitReset(retryAt: number | undefined): string {
-  return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
-    onNone: () => "when the limit resets",
-    onSome: (reset) => `at ${DateTime.formatIso(reset).slice(0, 19).replace("T", " ")} UTC`,
-  });
-}
-
 function fromGitHubApiError(
   error: GitHubRequestPolicy.GitHubApiError,
   notFound = PULL_REQUEST_NOT_FOUND,
@@ -412,10 +405,7 @@ function fromGitHubApiError(
       );
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
-      return failure(
-        `GitHub API rate limit exceeded. Requests resume ${rateLimitReset(error.retryAt)}.`,
-        error,
-      );
+      return failure(error.message, error);
     case "GitHubApiNotFoundError":
       return failure(notFound, error);
     case "GitHubCliFailedError":
