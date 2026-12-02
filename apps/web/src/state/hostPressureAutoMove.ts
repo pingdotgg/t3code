@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   autoMoveCandidate,
   chooseLoadBalancedEnvironment,
+  overloadStamps,
 } from "@t3tools/client-runtime/load-balancing";
 import {
   executeAtomQuery,
@@ -24,13 +25,6 @@ import { environmentThreadShells } from "./threads";
 
 const severe = (pressure: HostPressure | undefined) =>
   pressure?.memory === "severe" || pressure?.cpu === "severe";
-
-// The server stamps each severe kind with when it began. An overload is handled once any of
-// its stamps has been, so one kind recovering or joining does not start another move.
-const overloadStamps = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
-  (["memory", "cpu"] as const).flatMap((kind) =>
-    severeSince?.[kind] === undefined ? [] : [`${environmentId}:${kind}:${severeSince[kind]}`],
-  );
 
 const MOVED_KEY = "t3code:host-pressure-auto-moved";
 // Storage can throw where the browser blocks it; a lost entry only allows one more move.

@@ -8,7 +8,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { autoMoveCandidate, chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import {
+  autoMoveCandidate,
+  chooseLoadBalancedEnvironment,
+  overloadStamps,
+} from "../load-balancing.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
@@ -106,6 +110,15 @@ describe("load balancing shared project machines", () => {
     expect(autoMoveCandidate({ ...pressure, memory: "elevated" }, shellOf)).toBeNull();
     const failed = { state: "failed" } as never;
     expect(autoMoveCandidate(pressure, () => ({ handoff: failed, runtime: null }))).toBeNull();
+  });
+
+  it("keeps one overload while either resource stays severe", () => {
+    const stamps = (severeSince: { memory?: number; cpu?: number }) =>
+      overloadStamps(environmentId, { ...CALM_HOST_PRESSURE, severeSince });
+    const handled = stamps({ memory: 1 });
+    const same = (next: ReadonlyArray<string>) => next.some((stamp) => handled.includes(stamp));
+    expect(same(stamps({ memory: 1, cpu: 2 }))).toBe(true);
+    expect(same(stamps({ memory: 3 }))).toBe(false);
   });
 });
 const repositoryIdentity = {

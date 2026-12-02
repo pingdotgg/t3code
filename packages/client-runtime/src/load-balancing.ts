@@ -1,4 +1,9 @@
-import type { HostPressure, HostResourcesSnapshot, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  HostPressure,
+  HostResourcesSnapshot,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
 
@@ -59,3 +64,12 @@ export function autoMoveCandidate(
   }
   return null;
 }
+
+/**
+ * The server stamps each severe kind with when it began. An overload is handled once any of
+ * its stamps has been, so one kind recovering or joining does not start another move.
+ */
+export const overloadStamps = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
+  (["memory", "cpu"] as const).flatMap((kind) =>
+    severeSince?.[kind] === undefined ? [] : [`${environmentId}:${kind}:${severeSince[kind]}`],
+  );
