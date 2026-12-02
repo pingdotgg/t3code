@@ -552,7 +552,6 @@ function WorkflowRunPanel({
       mode={mode}
       restoreFocusOnUnmount={runRowFocusOrigin}
       keybindings={keybindings}
-      getShortcutContext={getWorkflowsShortcutContext}
       widthStorageKey="t3code:workflow-run-panel-width"
       defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
       surfaces={panel.surfaces}

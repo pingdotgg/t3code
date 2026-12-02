@@ -2036,7 +2036,7 @@ function TimelineHistoryDivider({
 }) {
   const rule = cn(
     "h-px flex-1",
-    dashed ? "border-border/70 border-t border-dashed" : "bg-border/70",
+    dashed ? "border-t border-dashed border-divider" : "bg-border/70",
   );
   return (
     <button

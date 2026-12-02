@@ -340,6 +340,9 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
     const Icon = () => null;
     await using screen = await render(
       <PullRequestFiltersMenu
+        state="open"
+        stateOptions={[{ value: "open", label: "Open", Icon }]}
+        onState={() => {}}
         involvement="all"
         involvementOptions={[{ value: "all", label: "All", Icon }]}
         onInvolvement={() => {}}
@@ -375,8 +378,7 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
     const labelsTrigger = page.getByRole("menuitem", { name: /Labels/ });
     await expect.element(authorTrigger).toBeVisible();
 
-    // Layer 3's menu opens on Involvement; State is its own control.
-    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await expect.element(authorTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
 

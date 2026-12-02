@@ -221,7 +221,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
         aria-label={props.label}
         aria-expanded={expanded}
         aria-controls={expanded ? listId : undefined}
-        onClick={() => setExpanded((open) => !open)}
+        onClick={() => setExpanded(!expanded)}
       >
         <HistoryIcon />
         <MenuItemLabel className="min-w-0 flex-1">
@@ -600,6 +600,7 @@ function DelegatedFromRow(props: {
 function useThreadLineage(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly showLineage?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -773,7 +774,7 @@ function useThreadLineage(props: {
   // Idle children are omitted from the shell. Load the family once an omitted child row is visible
   // (typically when Previous agents is expanded).
   const family = useEnvironmentQuery(
-    props.showLineage &&
+    (props.showLineage ?? true) &&
       (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
@@ -800,6 +801,7 @@ function useThreadLineage(props: {
     id: string;
     label: string | null;
     rows: ReadonlyArray<LineageRow>;
+    expanded?: boolean;
   }> = [
     { id: "related", label: null, rows: related },
     { id: "active", label: null, rows: [...active, ...remoteActive] },
@@ -968,6 +970,10 @@ function useThreadLineage(props: {
     canOperateWorkflow,
     stopWorkflow,
     stopSubagent,
+    liveShellIds,
+    familyShellById,
+    threadScopeKey,
+    setExpandedPreviousKey,
   };
 }
 
@@ -1016,6 +1022,10 @@ export function ThreadRelationshipsPanel(props: {
     canOperateWorkflow,
     stopWorkflow,
     stopSubagent,
+    liveShellIds,
+    familyShellById,
+    threadScopeKey,
+    setExpandedPreviousKey,
   } = useThreadLineage(props);
   const gt = useGT();
   const m = useMessages();
