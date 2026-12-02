@@ -1,5 +1,5 @@
 import {
-  buildConnectClerkAuthorizeUrl,
+  buildConnectAuthorizeUrl,
   connectLoopbackRedirectUri,
   CONNECT_OAUTH_SCOPES,
   type ConnectAuthorizeRequest,
@@ -17,7 +17,7 @@ export function buildConnectCliAuthorizeUrl(request: ConnectAuthorizeRequest): s
   if (!relayUrl) {
     return null;
   }
-  return buildConnectClerkAuthorizeUrl({
+  return buildConnectAuthorizeUrl({
     authorizationEndpoint: `${relayUrl.replace(/\/+$/u, "")}/oauth/authorize`,
     clientId: cliOAuthClientId,
     redirectUri: connectLoopbackRedirectUri(request.loopbackPort),

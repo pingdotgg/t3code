@@ -231,7 +231,7 @@ function OpenConnectAccountOverviewPage() {
                   </h4>
                   <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
                     <T>
-                      All passkeys, OAuth links, mobile device registrations, and T3 Connect
+                      All passkeys, OAuth links, mobile device registrations, and OpenConnect
                       environment links on this account will be deleted.
                     </T>
                   </p>
@@ -294,7 +294,7 @@ export function OpenConnectAccountDialog() {
     <Dialog open={accountOpen && Boolean(isSignedIn)} onOpenChange={(open) => setAccountOpen(open)}>
       <DialogPopup className="max-w-3xl">
         <DialogTitle className="sr-only">
-          <T>T3 Connect account</T>
+          <T>OpenConnect account</T>
         </DialogTitle>
         <div className="flex min-h-[26rem] max-h-[80dvh] flex-col overflow-hidden rounded-[inherit] sm:flex-row">
           <aside className="shrink-0 border-b bg-muted/24 p-3 sm:w-52 sm:border-r sm:border-b-0">

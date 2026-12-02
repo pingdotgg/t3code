@@ -26,18 +26,11 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import {
-  buildConnectAuthorizeRequestUrl,
-  buildConnectClerkAuthorizeUrl,
-} from "@t3tools/shared/connectAuth";
+import { buildConnectAuthorizeUrl } from "@t3tools/shared/connectAuth";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
-import {
-  cloudCliOAuthStrategyConfig,
-  hostedAppUrlConfig,
-  type CloudCliOAuthConfig,
-} from "./publicConfig.ts";
+import { cloudCliOAuthStrategyConfig, type CloudCliOAuthConfig } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
@@ -447,8 +440,7 @@ const OAuthAuthorizationServerDiscovery = Schema.Struct({
 });
 
 interface ResolvedCloudCliOAuthMetadata extends CloudCliOAuthConfig {
-  readonly mode: "clerk" | "openconnect";
-  readonly authorizationEndpoint?: string;
+  readonly authorizationEndpoint: string;
 }
 
 function isAllowedOAuthEndpointUrl(rawUrl: string): boolean {
@@ -469,13 +461,6 @@ function isAllowedOAuthEndpointUrl(rawUrl: string): boolean {
 
 const resolveOAuthMetadata = Effect.fn("cloud.cli_token.resolve_oauth_metadata")(function* () {
   const strategy = yield* cloudCliOAuthStrategyConfig;
-  if (strategy._tag === "Clerk") {
-    return {
-      mode: "clerk",
-      ...strategy.config,
-    } satisfies ResolvedCloudCliOAuthMetadata;
-  }
-
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const discovered = yield* HttpClientRequest.get(strategy.discoveryUrl).pipe(
     httpClient.execute,
@@ -494,7 +479,6 @@ const resolveOAuthMetadata = Effect.fn("cloud.cli_token.resolve_oauth_metadata")
     });
   }
   return {
-    mode: "openconnect",
     authorizationEndpoint: discovered.authorization_endpoint,
     tokenEndpoint: discovered.token_endpoint,
     deviceAuthorizationEndpoint,
@@ -612,23 +596,14 @@ export const make = Effect.gen(function* () {
       ),
       Layer.build,
     );
-    // Clerk routes through /connect so sign-in finishes first; OpenConnect uses standard OAuth2 PKCE directly.
-    const authorizationUrl =
-      metadata.mode === "openconnect" && metadata.authorizationEndpoint !== undefined
-        ? buildConnectClerkAuthorizeUrl({
-            authorizationEndpoint: metadata.authorizationEndpoint,
-            clientId: metadata.clientId,
-            redirectUri: metadata.redirectUri,
-            scopes: metadata.scopes,
-            state,
-            challenge,
-          })
-        : buildConnectAuthorizeRequestUrl({
-            hostedAppUrl: yield* hostedAppUrlConfig,
-            state,
-            challenge,
-            loopbackPort: metadata.loopbackPort,
-          });
+    const authorizationUrl = buildConnectAuthorizeUrl({
+      authorizationEndpoint: metadata.authorizationEndpoint,
+      clientId: metadata.clientId,
+      redirectUri: metadata.redirectUri,
+      scopes: metadata.scopes,
+      state,
+      challenge,
+    });
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,

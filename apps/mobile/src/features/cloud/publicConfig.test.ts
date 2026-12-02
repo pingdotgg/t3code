@@ -36,13 +36,27 @@ describe("resolveCloudPublicConfig", () => {
     });
   });
 
-  it("enables cloud config whenever a secure relay URL is configured", () => {
+  it("defaults to the hosted OpenConnect relay when unconfigured and allows opting out with none or null", () => {
     mockConstants.expoConfig.extra = {
       relay: { url: "https://relay.example.test" },
     };
+    expect(resolveCloudPublicConfig().relay.url).toBe("https://relay.example.test");
     expect(hasCloudPublicConfig()).toBe(true);
 
     mockConstants.expoConfig.extra = {};
+    expect(resolveCloudPublicConfig().relay.url).toBe("https://relay.mvneves.dev");
+    expect(hasCloudPublicConfig()).toBe(true);
+
+    mockConstants.expoConfig.extra = {
+      relay: { url: "none" },
+    };
+    expect(resolveCloudPublicConfig().relay.url).toBeNull();
+    expect(hasCloudPublicConfig()).toBe(false);
+
+    mockConstants.expoConfig.extra = {
+      relay: { url: null },
+    };
+    expect(resolveCloudPublicConfig().relay.url).toBeNull();
     expect(hasCloudPublicConfig()).toBe(false);
   });
 });

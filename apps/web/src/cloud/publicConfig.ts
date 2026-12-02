@@ -1,4 +1,4 @@
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { resolveConfiguredRelayUrl } from "@t3tools/shared/relayUrl";
 
 import { isHostedStaticApp } from "../hostedPairing";
 
@@ -29,8 +29,8 @@ function normalizeSecureUrl(value: string): string | null {
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {
-    relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
+    relayUrl: resolveConfiguredRelayUrl(
+      import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined,
     ),
     cliOAuthClientId:
       trimNonEmpty(import.meta.env.VITE_OPENCONNECT_CLI_CLIENT_ID as string | undefined) ??

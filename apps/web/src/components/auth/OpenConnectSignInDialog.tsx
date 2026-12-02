@@ -179,13 +179,13 @@ export function OpenConnectSignInDialog() {
         <DialogHeader>
           <DialogTitle>
             {mode === "signup" ? (
-              <T>Create T3 Connect account</T>
+              <T>Create mncode OpenConnect account</T>
             ) : mode === "recovery" ? (
               <T>Use a recovery code</T>
             ) : mode === "recovery-codes" ? (
               <T>Save your recovery codes</T>
             ) : (
-              <T>Sign in to T3 Connect</T>
+              <T>Sign in to mncode OpenConnect</T>
             )}
           </DialogTitle>
         </DialogHeader>
@@ -259,13 +259,15 @@ export function OpenConnectSignInDialog() {
                 ) : null}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
-                  <button
-                    className="cursor-pointer underline-offset-4 hover:text-foreground hover:underline"
-                    onClick={() => resetFormState("signup")}
-                    type="button"
-                  >
-                    <T>Create account</T>
-                  </button>
+                  {String(discovery?.signup_mode) !== "closed" ? (
+                    <button
+                      className="cursor-pointer underline-offset-4 hover:text-foreground hover:underline"
+                      onClick={() => resetFormState("signup")}
+                      type="button"
+                    >
+                      <T>Create account</T>
+                    </button>
+                  ) : null}
                   <button
                     className="cursor-pointer underline-offset-4 hover:text-foreground hover:underline"
                     onClick={() => resetFormState("recovery")}

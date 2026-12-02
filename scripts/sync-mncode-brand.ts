@@ -43,8 +43,18 @@ const SKIP_FILES = new Set(["DesktopUserData.ts", "DesktopCliShim.ts"]);
 const ALLOWED_EXTENSIONS = new Set([".ts", ".tsx", ".css", ".svg", ".xml"]);
 
 const SOURCE_REPLACEMENTS: ReadonlyArray<Replacement> = [
+  ["T3 Connect", "OpenConnect"],
   ["T3 Code", "mncode"],
-  ["This T3 home", "This mncode home"],
+  ["T3 Account", "mncode Account"],
+  ["T3 account", "mncode account"],
+  ["T3 home", "mncode home"],
+  ["T3 server", "mncode server"],
+  ["T3 Server", "mncode Server"],
+  ["T3 desktop", "mncode desktop"],
+  ["T3 thread", "mncode thread"],
+  ["T3 tool", "mncode tool"],
+  ["T3 team", "mncode team"],
+  ["T3 system", "mncode system"],
   ['msg("Electron main")', 'msg("mncode desktop main")'],
   ['msg("Electron utility")', 'msg("mncode desktop utility")'],
   ['msg("T3 process")', 'msg("mncode process")'],
@@ -52,8 +62,18 @@ const SOURCE_REPLACEMENTS: ReadonlyArray<Replacement> = [
 ];
 
 const EN_CATALOG_REPLACEMENTS: ReadonlyArray<Replacement> = [
+  ["T3 Connect", "OpenConnect"],
   ["T3 Code", "mncode"],
-  ["This T3 home", "This mncode home"],
+  ["T3 Account", "mncode Account"],
+  ["T3 account", "mncode account"],
+  ["T3 home", "mncode home"],
+  ["T3 server", "mncode server"],
+  ["T3 Server", "mncode Server"],
+  ["T3 desktop", "mncode desktop"],
+  ["T3 thread", "mncode thread"],
+  ["T3 tool", "mncode tool"],
+  ["T3 team", "mncode team"],
+  ["T3 system", "mncode system"],
   ["Electron main process", "mncode desktop main process"],
   ["Electron main", "mncode desktop main"],
   ["Electron utility", "mncode desktop utility"],
@@ -61,11 +81,31 @@ const EN_CATALOG_REPLACEMENTS: ReadonlyArray<Replacement> = [
 ];
 
 const LOCALE_CATALOG_REPLACEMENTS: ReadonlyArray<Replacement> = [
+  ["T3 Connect", "OpenConnect"],
   ["T3 Code", "mncode"],
+  ["T3-Connect", "OpenConnect"],
+  ["T3-Code", "mncode"],
+  ["T3 Account", "mncode Account"],
+  ["T3 account", "mncode account"],
+  ["T3 home", "mncode home"],
+  ["T3-Home", "mncode-Home"],
+  ["T3 server", "mncode server"],
+  ["T3 Server", "mncode Server"],
+  ["T3 desktop", "mncode desktop"],
+  ["T3 thread", "mncode thread"],
+  ["T3-Thread", "mncode-Thread"],
+  ["T3 tool", "mncode tool"],
+  ["T3 team", "mncode team"],
+  ["T3-Team", "mncode-Team"],
+  ["T3 system", "mncode system"],
+  ["T3-System", "mncode-System"],
+  ["T3-Prozess", "mncode-Prozess"],
   ["T3コード", "mncode"],
   ["Electron", "mncode desktop"],
   ["T3 ", "mncode "],
 ];
+
+const STALE_CATALOG_BRAND_STRINGS = ["T3 Code", "T3 Connect", "T3-Code", "T3-Connect"] as const;
 
 const GT_APPS: Record<string, readonly [string, ...string[]]> = {
   "apps/web": [process.execPath, "node_modules/gt/bin/main.js", "generate"],
@@ -224,7 +264,7 @@ function syncMncodeBrand(
     for (const loc of [snap.defaultLocale, ...snap.config.locales]) {
       const catalogPath = NodePath.join(snap.catalogDir, `${loc}.json`);
       const text = NodeFS.readFileSync(catalogPath, "utf8");
-      if (text.includes("T3 Code")) {
+      if (STALE_CATALOG_BRAND_STRINGS.some((needle) => text.includes(needle))) {
         staleCatalogLocales.push(`${app}:${loc}`);
       }
     }

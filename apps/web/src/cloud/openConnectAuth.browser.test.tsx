@@ -64,7 +64,7 @@ function AuthProbe() {
       <button type="button" onClick={() => auth.openSignIn()}>
         Open Sign In
       </button>
-      <button type="button" onClick={() => auth.openAccount("t3-connect")}>
+      <button type="button" onClick={() => auth.openAccount("openconnect")}>
         Open Account
       </button>
     </div>
@@ -161,8 +161,8 @@ describe("OpenConnectAuthProvider and UI", () => {
     await expect.element(page.getByTestId("status")).toHaveTextContent("ready");
     await expect.element(page.getByTestId("signed-in")).toHaveTextContent("false");
 
-    // Clicking "Sign in to T3 Connect" tries immediate mediation first, then falls back to opening the dialog.
-    await userEvent.click(page.getByRole("button", { name: "Sign in to T3 Connect" }));
+    // Clicking "Sign in to OpenConnect" tries immediate mediation first, then falls back to opening the dialog.
+    await userEvent.click(page.getByRole("button", { name: "Sign in to OpenConnect" }));
 
     await expect.element(page.getByRole("dialog")).toBeInTheDocument();
     await expect
@@ -262,8 +262,7 @@ describe("OpenConnectAuthProvider and UI", () => {
     await expect.element(page.getByRole("dialog")).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Account" })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Mobile clients" })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "T3 Connect" })).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "T3 Chat" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "OpenConnect" })).toBeInTheDocument();
 
     await userEvent.click(page.getByRole("button", { name: "Account" }));
     await userEvent.click(page.getByRole("button", { name: "Sign out" }));

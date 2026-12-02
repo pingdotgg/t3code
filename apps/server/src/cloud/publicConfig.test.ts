@@ -1,3 +1,4 @@
+import { DEFAULT_OPENCONNECT_RELAY_URL } from "@t3tools/shared/relayUrl";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -5,7 +6,6 @@ import * as Result from "effect/Result";
 
 import {
   hostedAppUrlConfig,
-  makeCloudCliOAuthConfig,
   makeCloudCliOAuthStrategyConfig,
   makeRelayUrlConfig,
   resolveHasCloudPublicConfig,
@@ -39,21 +39,23 @@ it.effect("rejects malformed or insecure hosted app URLs", () =>
   }),
 );
 
-it.effect("derives direct Clerk OAuth endpoints from statically injected public config", () =>
+it.effect("defaults relay URL to DEFAULT_OPENCONNECT_RELAY_URL and honors MNCODE_RELAY_URL", () =>
   Effect.gen(function* () {
-    const config = yield* makeCloudCliOAuthConfig({
-      clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
-      clerkCliOAuthClientIdFallback: "oauth_client_embedded",
-    }).pipe(provideEnv({}));
-
-    assert.deepEqual(config, {
-      tokenEndpoint: "https://clerk.example.test/oauth/token",
-      deviceAuthorizationEndpoint: "https://clerk.example.test/oauth/device_authorization",
-      clientId: "oauth_client_embedded",
-      loopbackPort: 34338,
-      redirectUri: "http://127.0.0.1:34338/callback",
-      scopes: ["openid", "profile", "email", "offline_access"],
-    });
+    assert.equal(yield* makeRelayUrlConfig().pipe(provideEnv({})), DEFAULT_OPENCONNECT_RELAY_URL);
+    assert.equal(
+      yield* makeRelayUrlConfig().pipe(
+        provideEnv({
+          MNCODE_RELAY_URL: "https://mncode.example.test/",
+          T3CODE_RELAY_URL: "https://legacy.example.test/",
+        }),
+      ),
+      "https://mncode.example.test",
+    );
+    const disabled = yield* makeRelayUrlConfig().pipe(
+      provideEnv({ T3CODE_RELAY_URL: "none" }),
+      Effect.result,
+    );
+    assert.isTrue(Result.isFailure(disabled));
   }),
 );
 
@@ -83,9 +85,15 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
   );
 });
 
-it("enables cloud config from T3CODE_RELAY_URL alone without Clerk env vars", () => {
+it("enables cloud config by default and supports overrides or explicit opt-out", () => {
+  assert.isTrue(resolveHasCloudPublicConfig({}));
+  assert.isFalse(resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "none" }));
+  assert.isFalse(resolveHasCloudPublicConfig({ MNCODE_RELAY_URL: "disabled" }));
   assert.isTrue(
     resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "https://relay.example.test" }, ""),
+  );
+  assert.isTrue(
+    resolveHasCloudPublicConfig({ MNCODE_RELAY_URL: "https://relay.example.test" }, ""),
   );
   assert.isFalse(
     resolveHasCloudPublicConfig({ T3CODE_RELAY_URL: "http://relay.example.test" }, ""),
@@ -93,38 +101,32 @@ it("enables cloud config from T3CODE_RELAY_URL alone without Clerk env vars", ()
   assert.isFalse(resolveHasCloudPublicConfig({}, ""));
 });
 
-it.effect(
-  "uses OpenConnect OIDC discovery when Clerk keys are absent or openconnect mode is forced",
-  () =>
-    Effect.gen(function* () {
-      const noClerk = yield* makeCloudCliOAuthStrategyConfig().pipe(
-        provideEnv({ T3CODE_RELAY_URL: "https://openconnect.example.test" }),
-      );
-      assert.deepEqual(noClerk, {
-        _tag: "OpenConnectDiscovery",
-        relayUrl: "https://openconnect.example.test",
-        discoveryUrl: "https://openconnect.example.test/.well-known/oauth-authorization-server",
-        clientId: "t3-cli",
-        loopbackPort: 34338,
-        redirectUri: "http://127.0.0.1:34338/callback",
-        scopes: ["openid", "profile", "email", "offline_access"],
-      });
+it.effect("uses OpenConnect OIDC discovery with default or overridden relay URL", () =>
+  Effect.gen(function* () {
+    const custom = yield* makeCloudCliOAuthStrategyConfig().pipe(
+      provideEnv({ T3CODE_RELAY_URL: "https://openconnect.example.test" }),
+    );
+    assert.deepEqual(custom, {
+      _tag: "OpenConnectDiscovery",
+      relayUrl: "https://openconnect.example.test",
+      discoveryUrl: "https://openconnect.example.test/.well-known/oauth-authorization-server",
+      clientId: "t3-cli",
+      loopbackPort: 34338,
+      redirectUri: "http://127.0.0.1:34338/callback",
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
 
-      const forcedOpenConnect = yield* makeCloudCliOAuthStrategyConfig({
-        clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
-        clerkCliOAuthClientIdFallback: "oauth_client_embedded",
-      }).pipe(
-        provideEnv({
-          T3CODE_RELAY_URL: "https://openconnect.example.test",
-          T3CODE_OPENCONNECT_AUTH_MODE: "openconnect",
-        }),
-      );
-      assert.equal(forcedOpenConnect._tag, "OpenConnectDiscovery");
-
-      const legacyClerk = yield* makeCloudCliOAuthStrategyConfig({
-        clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
-        clerkCliOAuthClientIdFallback: "oauth_client_embedded",
-      }).pipe(provideEnv({}));
-      assert.equal(legacyClerk._tag, "Clerk");
-    }),
+    const fallback = yield* makeCloudCliOAuthStrategyConfig({
+      relayUrlFallback: "https://fallback.example.test",
+    }).pipe(provideEnv({ T3CODE_OPENCONNECT_CLI_CLIENT_ID: "mncode-cli" }));
+    assert.deepEqual(fallback, {
+      _tag: "OpenConnectDiscovery",
+      relayUrl: "https://fallback.example.test",
+      discoveryUrl: "https://fallback.example.test/.well-known/oauth-authorization-server",
+      clientId: "mncode-cli",
+      loopbackPort: 34338,
+      redirectUri: "http://127.0.0.1:34338/callback",
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
+  }),
 );

@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { resolveConfiguredRelayUrl } from "@t3tools/shared/relayUrl";
 
 export interface CloudPublicConfig {
   readonly relay: {
@@ -52,7 +52,12 @@ function normalizeSecureUrl(value: unknown): string | null {
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
   return {
     relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      url:
+        extra?.relay?.url === null
+          ? null
+          : resolveConfiguredRelayUrl(
+              typeof extra?.relay?.url === "string" ? extra.relay.url : undefined,
+            ),
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),

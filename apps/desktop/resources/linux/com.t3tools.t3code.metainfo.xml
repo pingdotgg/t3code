@@ -10,7 +10,7 @@
   </developer>
   <description>
     <p>
-      mncode is an unofficial open-source fork of mncode for coding agents. Work with your
+      mncode — minimal GUI for coding agents. Work with your
       existing agent subscriptions, review code changes, and run commands in
       your projects.
     </p>
@@ -26,7 +26,7 @@
   <categories>
     <category>Development</category>
   </categories>
-  <url type="homepage">https://t3.codes</url>
-  <url type="bugtracker">https://github.com/pingdotgg/t3code/issues</url>
-  <url type="vcs-browser">https://github.com/pingdotgg/t3code</url>
+  <url type="homepage">https://github.com/mneves75/mncode</url>
+  <url type="bugtracker">https://github.com/mneves75/mncode/issues</url>
+  <url type="vcs-browser">https://github.com/mneves75/mncode</url>
 </component>

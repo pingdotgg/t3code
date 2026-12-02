@@ -1,4 +1,5 @@
 import type { ExpoConfig } from "expo/config";
+import { resolveConfiguredRelayUrl } from "@t3tools/shared/relayUrl";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -25,8 +26,9 @@ const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/;
 const updatesEnabled = Boolean(customUpdatesUrl) && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0";
 const updatesUrl = updatesEnabled ? customUpdatesUrl : undefined;
 
-const relayUrl =
-  repoEnv.T3CODE_RELAY_URL?.trim() || repoEnv.EXPO_PUBLIC_T3CODE_RELAY_URL?.trim() || null;
+const relayUrl = resolveConfiguredRelayUrl(
+  repoEnv.T3CODE_RELAY_URL?.trim() || repoEnv.EXPO_PUBLIC_T3CODE_RELAY_URL?.trim(),
+);
 const relayHostname = (() => {
   if (!relayUrl) return null;
   try {

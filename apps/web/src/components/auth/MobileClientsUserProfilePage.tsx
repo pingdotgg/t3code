@@ -107,7 +107,7 @@ function EmptyMobileClients() {
         </EmptyTitle>
         <EmptyDescription>
           <T>
-            Install mncode on your phone and sign in to T3 Connect to get push notifications and
+            Install mncode on your phone and sign in to OpenConnect to get push notifications and
             Live Activities.
           </T>
         </EmptyDescription>

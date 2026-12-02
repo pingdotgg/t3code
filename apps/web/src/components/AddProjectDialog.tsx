@@ -14,10 +14,12 @@ import {
 import {
   type DesktopDiscoveredSshHost,
   type EnvironmentId,
+  FilesystemBrowseError,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, CornerLeftUpIcon, FolderIcon, TerminalIcon } from "lucide-react";
 import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useState } from "react";
@@ -375,6 +377,19 @@ function PickerRow({
   );
 }
 
+const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
+
+function isMissingBrowsePathError(failure: unknown, error: string | null): boolean {
+  if (error === null) return false;
+  if (isFilesystemBrowseError(failure)) {
+    return (
+      failure.failure === "read_directory_failed" &&
+      (failure.pathMissing === true || failure.pathMissing === undefined)
+    );
+  }
+  return error.startsWith("Failed to browse filesystem path");
+}
+
 function FolderStep({
   environment,
   onBack,
@@ -391,15 +406,17 @@ function FolderStep({
   const path =
     pathOverride ??
     getAddProjectInitialQuery(environment?.serverConfig?.settings.addProjectBaseDirectory);
-  const directory = ensureBrowseDirectoryPath(useDeferredValue(path));
+  const trimmedPath = path.trim();
+  const deferredPath = useDeferredValue(trimmedPath);
+  const browsedExactDirectory = deferredPath.endsWith("/") || deferredPath.endsWith("\\");
   const access = useFilesystemReadAccess(connected ? environmentId : null);
   const browse = useEnvironmentQuery(
-    connected && environmentId !== null && access.canReadFiles && directory.length > 0
-      ? filesystemEnvironment.browse({ environmentId, input: { partialPath: directory } })
+    connected && environmentId !== null && access.canReadFiles && deferredPath.length > 0
+      ? filesystemEnvironment.browse({ environmentId, input: { partialPath: deferredPath } })
       : null,
   );
   const listing = browse.data;
-  const isCurrentListing = listing !== null && directory === ensureBrowseDirectoryPath(path);
+  const isCurrentListing = listing !== null && deferredPath === trimmedPath;
   const parentPath = getBrowseParentPath(listing?.parentPath ?? path);
   const rows = [
     ...(parentPath !== null ? [{ key: "..", name: "..", target: parentPath }] : []),
@@ -424,8 +441,9 @@ function FolderStep({
     setSubmitting(true);
     const added = await addProjectAtPath({
       environmentId,
-      // A loaded listing names the folder exactly, with "~" expanded.
-      rawCwd: isCurrentListing && listing ? listing.parentPath : path.trim(),
+      // A loaded listing for a trailing-slash path names the folder exactly, with "~" expanded.
+      rawCwd:
+        isCurrentListing && listing && browsedExactDirectory ? listing.parentPath : path.trim(),
       platform: getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os),
       currentProjectCwd: null,
     });
@@ -498,6 +516,11 @@ function FolderStep({
               ? browse.error
               : (access.error ?? gt("This connection cannot browse folders."))
           }
+          missingPath={
+            (access.isPending || access.canReadFiles) &&
+            isMissingBrowsePathError(browse.failure, browse.error)
+          }
+          browsedExactDirectory={browsedExactDirectory}
           empty={listing !== null && listing.entries.length === 0}
         />
       </div>
@@ -538,20 +561,32 @@ function FolderStep({
 function FolderListStatus({
   pending,
   error,
+  missingPath,
+  browsedExactDirectory,
   empty,
 }: {
   pending: boolean;
   error: string | null;
+  missingPath: boolean;
+  browsedExactDirectory: boolean;
   empty: boolean;
 }) {
   const gt = useGT();
-  const message = error ?? (empty ? gt("No folders inside.") : null);
+  const isDestructiveError = error !== null && !missingPath;
+  const message = missingPath
+    ? gt("Folder does not exist yet. It will be created when you add the project.")
+    : (error ??
+      (empty
+        ? browsedExactDirectory
+          ? gt("No folders inside.")
+          : gt("No matching folders. This folder will be created when added.")
+        : null));
   if (!pending && message === null) return null;
   return (
     <div
       className={cn(
         "flex items-center gap-2 px-3 py-2 text-xs",
-        error ? "text-destructive-foreground" : "text-muted-foreground",
+        isDestructiveError ? "text-destructive-foreground" : "text-muted-foreground",
       )}
     >
       {pending ? <Spinner size="xs" /> : null}

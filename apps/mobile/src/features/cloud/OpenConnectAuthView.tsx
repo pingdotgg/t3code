@@ -119,7 +119,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
           }}
         >
           <Text className="pb-1 text-lg font-t3-semibold" style={{ color: colors.foreground }}>
-            T3 Connect
+            OpenConnect
           </Text>
 
           <Pressable

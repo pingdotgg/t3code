@@ -9,7 +9,7 @@ import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
 function accountInitials(displayName: string | null, email: string | null): string {
-  const source = (displayName || email || "T3").trim();
+  const source = (displayName || email || "MN").trim();
   const parts = source.split(/[\s@._-]+/u).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
@@ -97,7 +97,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
           <SidebarMenuButton onClick={retryLoad}>
             <RotateCwIcon />
             <span>
-              <T>Retry T3 Connect</T>
+              <T>Retry OpenConnect</T>
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -112,7 +112,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
           <span>
-            <T>Sign in to T3 Connect</T>
+            <T>Sign in to OpenConnect</T>
           </span>
         </SidebarMenuButton>
       </SidebarMenuItem>

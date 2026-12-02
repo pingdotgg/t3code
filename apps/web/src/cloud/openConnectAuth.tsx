@@ -33,7 +33,7 @@ import {
   type WebAuthnCapabilities,
 } from "./webauthn";
 
-export type OpenConnectAccountPageUrl = "account" | "mobile-clients" | "t3-connect" | "t3-chat";
+export type OpenConnectAccountPageUrl = "account" | "mobile-clients" | "openconnect";
 
 export interface OpenConnectAuthResult {
   readonly ok: boolean;
@@ -107,7 +107,7 @@ interface ErrorResponseBody {
 }
 
 const TOKEN_REFRESH_LEEWAY_MS = 30_000;
-const WEB_CLIENT_ID = "t3-web";
+const WEB_CLIENT_ID = "mncode-web";
 
 const NOOP_AUTH_CONTEXT: OpenConnectAuthContextValue = {
   isLoaded: true,
@@ -718,7 +718,7 @@ export function OpenConnectAuthProvider({ children }: { readonly children: React
     setSignInOpen(true);
   };
 
-  const openAccount = (page: OpenConnectAccountPageUrl = "t3-connect") => {
+  const openAccount = (page: OpenConnectAccountPageUrl = "openconnect") => {
     setAccountPage(page);
     setAccountOpen(true);
   };

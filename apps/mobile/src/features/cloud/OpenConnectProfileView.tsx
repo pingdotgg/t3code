@@ -13,7 +13,7 @@ import { useCloudAuth, useCloudUser } from "./CloudAuthProvider";
 import { useOpenConnectTheme } from "./openConnectTheme";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 
-type ProfileTab = "account" | "t3-connect";
+type ProfileTab = "account" | "openconnect";
 
 export function OpenConnectProfileView(props: { readonly onHostBack: () => void }) {
   const gt = useGT();
@@ -61,7 +61,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
     });
   };
 
-  const displayName = user?.displayName ?? user?.email ?? gt("T3 Account");
+  const displayName = user?.displayName ?? user?.email ?? gt("mncode Account");
   const secondaryLabel = user?.email ?? user?.accountId ?? "";
 
   return (
@@ -85,7 +85,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
             <IconChevronLeft size={22} color={colors.foreground} />
           </Pressable>
           <Text className="text-base font-t3-semibold" style={{ color: colors.foreground }}>
-            {activeTab === "account" ? gt("Account") : "T3 Connect"}
+            {activeTab === "account" ? gt("Account") : "OpenConnect"}
           </Text>
           <View className="size-10" />
         </View>
@@ -107,16 +107,16 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
             onPress={() => setActiveTab("account")}
           />
           <TabSegmentButton
-            label="T3 Connect"
-            selected={activeTab === "t3-connect"}
+            label="OpenConnect"
+            selected={activeTab === "openconnect"}
             colors={colors}
             borderRadius={Math.max(borderRadius - 4, 12)}
-            onPress={() => setActiveTab("t3-connect")}
+            onPress={() => setActiveTab("openconnect")}
           />
         </View>
       </View>
 
-      {activeTab === "t3-connect" ? (
+      {activeTab === "openconnect" ? (
         <T3ConnectProfilePage />
       ) : (
         <ScrollView
