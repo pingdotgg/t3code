@@ -131,11 +131,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ServerBrowserTabNotFoundError: () => Effect.succeed({ _tag: "gone" as const }),
             ServerBrowserLaunchError: (error) => {
               const setup = hostSetup(error.cause);
-              if (setup !== undefined)
-                return Effect.succeed({
-                  _tag: "hostSetup" as const,
-                  reason: encodeHostSetup(setup),
-                });
+              if (setup !== undefined) return Effect.succeed({ _tag: "hostSetup" as const, setup });
               return isBrowserUnavailable(error.cause)
                 ? Effect.succeed({ _tag: "unavailable" as const, message: error.cause.message })
                 : Effect.fail(error);
@@ -158,8 +154,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       if (attached._tag === "hostSetup") {
+        yield* writer.write(encodeJson({ type: "hostSetup", ...attached.setup }));
         yield* writer.write(
-          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, attached.reason),
+          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, closeReason(attached.setup)),
         );
         return HttpServerResponse.empty();
       }
@@ -339,6 +336,16 @@ const isBrowserUnavailable = Schema.is(
 );
 const encodeHostSetup = Schema.encodeSync(Schema.fromJsonString(PreviewStreamHostSetup));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+// ws throws on a close reason over 123 bytes; the full command goes ahead as a message.
+const closeReason = (setup: PreviewStreamHostSetup) => {
+  const reason = encodeHostSetup(setup);
+  return Buffer.byteLength(reason) <= 123
+    ? reason
+    : encodeHostSetup({
+        need: setup.need,
+        command: 'sudo env "PATH=$PATH" agentvela browser setup',
+      });
+};
 
 // The request span already covers this download route.
 const serveDownload = Effect.fnUntraced(function* (
