@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -175,8 +176,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
     // Push keeps the tracking ref current, so recovery reads it without fetching.
-    const pushedRef = remoteName === null ? null : `refs/remotes/${remoteName}/${branch}`;
-    if (pushedRef !== null && (yield* gitWorkflow.hasCommit({ cwd, refName: pushedRef }))) {
+    const pushedRef = yield* gitWorkflow.resolvePublishedBranchRef(cwd, branch);
+    if (pushedRef !== null) {
       yield* gitWorkflow.createWorktree({
         cwd,
         refName: pushedRef,
@@ -289,10 +290,22 @@ export class ThreadWorktreeRestore extends Context.Service<
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
-    /** Claims a checkout this service recreated whose setup has not run yet. */
-    readonly takeRecreated: (
+    /** Records that a recreated checkout still needs its setup. */
+    readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
+    /** A checkout this service recreated whose setup has not succeeded yet. */
+    readonly pendingSetup: (
       thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
     ) => Effect.Effect<RecreatedWorktree | undefined>;
+    readonly setupDone: (worktreePath: string) => Effect.Effect<void, PlatformError.PlatformError>;
+    /**
+     * Runs `setup` only while no other setup for the checkout runs and it is still pending, so
+     * threads sharing it run it once. `recreated` runs it even when the marker write failed.
+     */
+    readonly runSetupOnce: <A, E, R>(
+      worktreePath: string,
+      setup: Effect.Effect<A, E, R>,
+      options: { readonly recreated: boolean },
+    ) => Effect.Effect<A | undefined, E, R>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -306,8 +319,8 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
-    // runs setup from this marker. It lives on disk and is keyed by checkout, so a restarted
-    // server or a fork sharing the checkout still runs setup, once.
+    // runs setup from this marker. It lives on disk, is keyed by checkout and is cleared only
+    // once setup succeeds, so a failed, stopped or restarted setup runs again on the next turn.
     const pendingSetupDir = path.join(stateDir, "pending-worktree-setup");
     const digest = yield* Digest.Digest;
     const pendingSetupMarker = Effect.fn("ThreadWorktreeRestore.pendingSetupMarker")(
@@ -316,21 +329,29 @@ export const layerThreadWorktreeRestore = Layer.effect(
           .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
           .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash)))),
     );
+    // The marker stays until setup succeeds, so this keeps a second thread sharing the checkout
+    // from starting the same setup while the first one runs.
+    const setupRunning = new Set<string>();
+    const setupMarkerExists = (worktreePath: string) =>
+      pendingSetupMarker(worktreePath).pipe(
+        Effect.flatMap((marker) => fileSystem.exists(marker)),
+        Effect.orElseSucceed(() => false),
+      );
+    const markSetupPending = Effect.fn("ThreadWorktreeRestore.markSetupPending")(function* (
+      worktreePath: string,
+    ) {
+      yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
+        Effect.andThen(pendingSetupMarker(worktreePath)),
+        Effect.flatMap((marker) => fileSystem.writeFileString(marker, "")),
+        Effect.catch((cause) =>
+          Effect.logWarning("failed to record pending worktree setup", { worktreePath, cause }),
+        ),
+      );
+    });
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
       function* (thread: WorktreeThread) {
         const result = yield* restore(thread);
-        if (result === undefined) return;
-        yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
-          Effect.andThen(pendingSetupMarker(result.worktreePath)),
-          Effect.flatMap((marker) => fileSystem.writeFileString(marker, "")),
-          Effect.catch((cause) =>
-            Effect.logWarning("failed to record pending worktree setup", {
-              threadId: thread.id,
-              worktreePath: result.worktreePath,
-              cause,
-            }),
-          ),
-        );
+        if (result !== undefined) yield* markSetupPending(result.worktreePath);
       },
       // A cancelled request must not leave a recreated checkout without its pending setup.
       Effect.uninterruptible,
@@ -342,26 +363,43 @@ export const layerThreadWorktreeRestore = Layer.effect(
           : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
       ),
       restoreLeased,
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* ({
+      markSetupPending,
+      pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function* ({
         projectId,
         worktreePath,
       }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
-        if (worktreePath === null) return undefined;
-        const marker = yield* pendingSetupMarker(worktreePath);
-        if (!(yield* fileSystem.exists(marker).pipe(Effect.orElseSucceed(() => false)))) {
-          return undefined;
-        }
-        // Resolve the project before claiming, so a failed lookup leaves setup for the next turn.
+        if (worktreePath === null || setupRunning.has(path.resolve(worktreePath))) return undefined;
+        if (!(yield* setupMarkerExists(worktreePath))) return undefined;
+        // A failed lookup leaves the marker, so setup runs on the next turn.
         const project = yield* projects.getById(projectId).pipe(
           Effect.map(Option.getOrUndefined),
           Effect.orElseSucceed(() => undefined),
         );
-        if (project === undefined) return undefined;
-        const claimed = yield* fileSystem.remove(marker).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+        return project === undefined ? undefined : { project, worktreePath };
+      }),
+      // A marker left behind would rerun setup on the retried start, so this fails instead.
+      setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
+        yield* fileSystem.remove(yield* pendingSetupMarker(worktreePath), { force: true });
+      }),
+      runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
+        worktreePath: string,
+        setup: Effect.Effect<A, E, R>,
+        { recreated }: { readonly recreated: boolean },
+      ) {
+        const key = path.resolve(worktreePath);
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => !setupRunning.has(key) && setupRunning.add(key).has(key)),
+          // Another thread may have read the marker before this one's setup finished.
+          (claimed): Effect.Effect<A | undefined, E, R> =>
+            !claimed
+              ? Effect.undefined
+              : recreated
+                ? setup
+                : Effect.flatMap(setupMarkerExists(worktreePath), (pending) =>
+                    pending ? setup : Effect.undefined,
+                  ),
+          (claimed) => Effect.sync(() => claimed && setupRunning.delete(key)),
         );
-        return claimed ? { project, worktreePath } : undefined;
       }),
     };
   }),
