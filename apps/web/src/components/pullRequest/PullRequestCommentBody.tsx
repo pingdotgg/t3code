@@ -5,6 +5,10 @@ import { cn } from "~/lib/utils";
 import { InlineButton } from "../ui/button";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { observeResize } from "~/lib/observeResize";
+import { LRUCache } from "~/lib/lruCache";
+
+// Right-panel tabs unmount when switched away, so expansion outlives the component.
+const expandedComments = new LRUCache<boolean>(256, 64 * 1024);
 
 /** Keep collapse within the comment's scroller, without moving the workspace canvas. */
 function scrollCommentIntoView(element: HTMLElement) {
@@ -26,18 +30,31 @@ export function PullRequestCommentBody({
   className,
   variant = "comment",
   revealCount = 0,
+  expandedKey,
   ...props
 }: ComponentProps<typeof PullRequestMarkdown> & {
   variant?: "comment" | "description";
   revealCount?: number;
+  /** Remembers the expansion across remounts under this key; a description passes none. */
+  expandedKey?: string;
 }) {
   const gt = useGT();
   const maxHeight = variant === "description" ? 64 : 240;
-  const [expanded, setExpanded] = useState(revealCount > 0);
+  const [expanded, setExpandedState] = useState(
+    () =>
+      revealCount > 0 ||
+      (expandedKey !== undefined && (expandedComments.get(expandedKey) ?? false)),
+  );
+  const setExpanded = (next: boolean) => {
+    if (expandedKey !== undefined) {
+      expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    }
+    setExpandedState(next);
+  };
   const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
-    if (revealCount > 0) setExpanded(true);
+    if (revealCount > 0) setExpandedState(true);
   }
   const [overflowing, setOverflowing] = useState(false);
   const clip = useRef<HTMLDivElement>(null);

@@ -1454,9 +1454,8 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     // A label wrapped inside a blockquote continues after `>` prefixes, which may also be text.
     for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
       const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
-      const key = label.trim().toLowerCase();
-      // `[^1]:` is a footnote.
-      if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+      const key = label.replace(/^ | $/g, "").toLowerCase();
+      if (key !== "" && !labels.has(key)) labels.set(key, label);
     }
   }
   if (labels.size === 0) return [];
@@ -1472,7 +1471,11 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     for (const child of node.children) {
       if (child.type !== "element") continue;
       const label = lookups.get(child.position?.start.offset ?? -1);
-      if (child.tagName === "a" && label !== undefined) {
+      if (
+        child.tagName === "a" &&
+        label !== undefined &&
+        child.properties.dataFootnoteRef === undefined
+      ) {
         const href = String(child.properties.href ?? "")
           .replace(/&/g, "&amp;")
           .replace(/[<>\\\n]/g, encodeURIComponent);

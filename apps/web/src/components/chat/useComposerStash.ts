@@ -227,6 +227,17 @@ export function useComposerStash(input: {
       return;
     }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
+    // Taking the entry now would leave its images nowhere to land once they finish saving.
+    const savingImages = usePromptStashStore
+      .getState()
+      .entries.find((candidate) => candidate.id === menuEntry.id)?.pendingImageCount;
+    if (savingImages) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Restore this prompt once its images are saved.")),
+      });
+      return;
+    }
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
