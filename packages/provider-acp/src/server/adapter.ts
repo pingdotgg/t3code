@@ -11018,6 +11018,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
                     });
+                    if (context.interrupted || context.finalized) {
+                      if (!context.finalized) {
+                        yield* finalizeTurn(context, "interrupted");
+                      }
+                      return;
+                    }
                     const recover = Effect.gen(function* () {
                       let configureAfterRestart:
                         | {
@@ -11129,6 +11135,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Effect.forkIn(sessionScope),
                     );
                     context.outcomeRecoveryFiber = recoveryFiber;
+                    if (context.interrupted) {
+                      context.outcomeRecoveryFiber = undefined;
+                      yield* Fiber.interrupt(recoveryFiber).pipe(Effect.forkDetach, Effect.asVoid);
+                      if (!context.finalized) {
+                        yield* finalizeTurn(context, "interrupted");
+                      }
+                    }
                     return;
                   }
                   if (hiddenFailure !== undefined) {
