@@ -146,6 +146,7 @@ import {
 } from "./composer/composerSchemas.ts";
 import { composerImageFile } from "./composer/attachmentFiles.ts";
 import {
+  ComposerAsk,
   ComposerEvents,
   ComposerMessage,
   ComposerModel,
@@ -788,6 +789,15 @@ class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerD
     }),
   );
 }
+
+/** The message that acts on a parent's pending ask. */
+const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
+  ComposerAsk.match(ask, {
+    Insert: ({ text, thread }) =>
+      ComposerMessage.ReceivedInsert({ seq, text, ...(thread ? { thread } : {}) }),
+    Replace: ({ id, text }) => ComposerMessage.ReceivedReplaceRequest({ seq, id, text }),
+    Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+  });
 
 const PlaceCaret = Command.make(
   "t3/ComposerPlaceCaret",
@@ -2279,7 +2289,7 @@ export const ComposerNoDeps = ComposerDef.make({
     }).run(LoadComposerState.make({ draftKey: key }));
   },
   update: {
-    ReceivedInsert: ($, { text, thread }) => {
+    ReceivedInsert: ($, { seq, text, thread }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
@@ -2288,9 +2298,15 @@ export const ComposerNoDeps = ComposerDef.make({
           : thread === undefined
             ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
             : `${current.replace(/\s+$/, "")} ${inserted}`;
-      const step = writeDraft($, next, next.length).evolve({ panel: "none" });
+      const step = writeDraft($, next, next.length)
+        .evolve({ panel: "none" })
+        .emit(ComposerEvents.HandledRequest({ seq }));
       return thread === undefined ? step : step.evolve({ threadMentions: withMention(thread) });
     },
+    ReceivedFocusRequest: ($, { seq }) =>
+      $.run(PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length })).emit(
+        ComposerEvents.HandledRequest({ seq }),
+      ),
     UpdatedDraft: ($, { value }) => {
       const previous = $.model.cursor;
       const cursor =
@@ -2840,11 +2856,13 @@ export const ComposerNoDeps = ComposerDef.make({
       $.run(DisconnectServer.make({ environmentId })),
     SucceededDisconnectServer: ($) =>
       $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
-    ReceivedReplaceRequest: ($, { id, text: sentText }) => {
+    ReceivedReplaceRequest: ($, { seq, id, text: sentText }) => {
       const text = restoreTrailingTokenSpace(sentText, collectComposerPromptInlineTokens);
-      return writeDraft($, text, text.length, { placeCaret: true }).evolve({
-        replacing: { id, previousDraft: $.model.replacing?.previousDraft ?? $.model.draft },
-      });
+      return writeDraft($, text, text.length, { placeCaret: true })
+        .evolve({
+          replacing: { id, previousDraft: $.model.replacing?.previousDraft ?? $.model.draft },
+        })
+        .emit(ComposerEvents.HandledRequest({ seq }));
     },
     CancelledReplacement: ($) => {
       const replacing = $.model.replacing;
@@ -2994,15 +3012,10 @@ export const ComposerNoDeps = ComposerDef.make({
       Subscription.make("earlier-prompts", model.historyLoading.page, () =>
         Stream.succeed(ComposerMessage.ReceivedEarlierPrompts()),
       ),
-    props.insertRequest !== undefined &&
-      props.insertRequest.nonce > 0 &&
-      Subscription.make("insert-request", props.insertRequest.nonce, () =>
-        Stream.succeed(
-          ComposerMessage.ReceivedInsert({
-            text: props.insertRequest?.text ?? "",
-            ...(props.insertRequest?.thread ? { thread: props.insertRequest.thread } : {}),
-          }),
-        ),
+    props.request != null &&
+      Subscription.make(
+        `request:${props.request.seq}`,
+        Stream.succeed(requestMessage(props.request.seq, props.request.ask)),
       ),
     Subscription.make("composer-catalog", catalogMessages),
     // The desktop drops a capture's overlay after 6 s, so its tile stops waiting then too.
@@ -3034,16 +3047,6 @@ export const ComposerNoDeps = ComposerDef.make({
               ),
             ),
           ),
-        ),
-      ),
-    props.replaceRequest !== undefined &&
-      props.replaceRequest.nonce > 0 &&
-      Subscription.make("replace-request", props.replaceRequest.nonce, () =>
-        Stream.succeed(
-          ComposerMessage.ReceivedReplaceRequest({
-            id: props.replaceRequest?.id ?? "",
-            text: props.replaceRequest?.text ?? "",
-          }),
         ),
       ),
     props.threadId !== undefined &&

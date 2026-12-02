@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   ClientSettingsSchema,
   EnvironmentMachineKind,
@@ -86,7 +86,9 @@ export const SettingsProps = Schema.Struct({
   palette: ThemePaletteId,
   inAppNotifications: Schema.Boolean,
   /** A setting to bring into view, from the command palette's settings search. */
-  jump: Schema.optional(Schema.Struct({ targetId: Schema.String, request: Schema.Number })),
+  jump: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, targetId: Schema.String })),
+  ),
   /** The dialog's settings, which a section mounted later starts from. */
   initialSettings: Schema.optionalKey(SettingsSnapshot),
   /** The dialog's T3 Connect sign-in state, so a remounted sidebar footer starts from it. */
@@ -194,7 +196,6 @@ export const SettingsModel = Schema.Struct({
   availability: SettingsAvailabilityModel,
   search: Schema.String,
   searchResultIndex: Schema.Number,
-  searchFocusRequest: Schema.Number,
   scrollTarget: Schema.String,
   scrollRequest: Schema.Number,
   clientSettings: Schema.NullOr(ClientSettingsSchema),
@@ -210,6 +211,7 @@ export const SettingsModel = Schema.Struct({
 export type SettingsModel = typeof SettingsModel.Type;
 
 export const SettingsMessage = UiSchema.TaggedEnum({
+  ReceivedJump: { seq: Schema.Number, targetId: Schema.String },
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   OpenedScopeMenu: { menu: Schema.Literals(["project", "environment", "checkout"]) },
   ClosedScopeMenu: {},
@@ -250,6 +252,8 @@ const settingsEventFields = {
   ToggledInAppNotifications: {},
   RequestedBack: {},
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
+  /** The content brought `jump` into view. */
+  HandledJump: { seq: Schema.Number },
 };
 
 export const SettingsEvents = UiSchema.TaggedEnum(settingsEventFields);
@@ -323,23 +327,12 @@ const ScrollToSettingsTarget = Mount.makeStream(
     ),
 );
 
-/** Focuses the search field when `/` or the find shortcut asks for it. */
-const FocusSettingsSearch = Mount.makeStream(
-  "FocusSettingsSearch",
-  { args: { request: Schema.Number } },
-  (node: HTMLInputElement, _args, changes) =>
-    changes.pipe(
-      Stream.drop(1),
-      Stream.mapEffect(() =>
-        Effect.sync(() => {
-          node.focus();
-          node.select();
-        }),
-      ),
-      Stream.drain,
-      Stream.map(() => Component.noop),
-    ),
-);
+const SettingsSearchInput = Html.ref("SettingsSearch", "input");
+/** `/` and the find shortcut select the search field's text, as apps/web's does. */
+const focusSearch = [
+  HtmlCommand.focus(SettingsSearchInput, () => Component.noop),
+  HtmlCommand.select(SettingsSearchInput, () => Component.noop),
+] as const;
 
 /** The page a route section shows; renamed sections show their new page, as apps/web redirects. */
 function resolveActiveSection(section: string): string {
@@ -412,7 +405,6 @@ const SettingsViewBase = SettingsDef.make({
       availability: NO_ENVIRONMENT_AVAILABILITY,
       search: "",
       searchResultIndex: 0,
-      searchFocusRequest: 0,
       scrollTarget: "",
       scrollRequest: 0,
       clientSettings: $.props.initialSettings?.client ?? null,
@@ -480,9 +472,12 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({
         search: "",
         searchResultIndex: 0,
-        searchFocusRequest: (request) => request + 1,
-      }),
-    PressedSearchShortcut: ($) => $.evolve({ searchFocusRequest: (request) => request + 1 }),
+      }).run(...focusSearch),
+    PressedSearchShortcut: ($) => $.run(...focusSearch),
+    ReceivedJump: ($, { seq, targetId }) =>
+      $.evolve({ scrollTarget: targetId, scrollRequest: (request) => request + 1 }).emit(
+        SettingsEvents.HandledJump({ seq }),
+      ),
     HoveredSearchResult: ($, { index }) => {
       const result = searchSettings(
         $.model.search,
@@ -536,6 +531,12 @@ const SettingsViewBase = SettingsDef.make({
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
+    // App holds a palette jump until the content reports it, so a remount never repeats one.
+    $.props.jump != null &&
+      Subscription.make(
+        `jump:${$.props.jump.seq}`,
+        Stream.succeed(SettingsMessage.ReceivedJump($.props.jump)),
+      ),
     // The scope sentence's project icons; device-only pages draw no sentence.
     ...(DEVICE_ONLY_SECTIONS.has(resolveActiveSection($.props.section))
       ? []
@@ -784,7 +785,7 @@ const SettingsViewBase = SettingsDef.make({
                     .class(
                       "min-w-0 flex-1 bg-transparent text-sm text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
                     )
-                    .onMount(FocusSettingsSearch({ request: model.searchFocusRequest }))
+                    .ref(SettingsSearchInput)
                     .value(model.search)
                     .on("input", ({ value }) => SettingsMessage.UpdatedSearch({ value }))
                     .on(
@@ -974,111 +975,105 @@ const SettingsViewBase = SettingsDef.make({
             }),
           )
           .children(
-            h.div
-              .class("flex w-full flex-col")
-              .onMount(ScrollToSettingsTarget(h.props.jump ?? { targetId: "", request: 0 }))
-              .children(
-                showScope || model.error || model.statusMessage
-                  ? Settings.Page(h, { width: settingsSectionWidth(activeSection) })
-                      .class(
-                        settingsScopeSpacing(
-                          activeSection,
-                          (h.props.projectScope ?? null) !== null,
-                        ),
-                      )
-                      .children(
-                        !showScope
-                          ? null
-                          : CoreScopeSentence(h, m, {
-                              projects: h.props.projects,
-                              project: h.props.projectScope ?? null,
-                              checkout: model.checkoutScope,
-                              favicons: model.favicons,
-                              // Only the primary's server config reaches this page; others read as servers.
-                              environments: (h.props.environments ?? []).map((env) => ({
-                                ...env,
-                                machine: (env.primary ? model.machine : null) ?? "server",
-                                address:
-                                  env.address ??
-                                  (env.primary ? globalThis.location?.host : undefined) ??
-                                  env.environmentId,
-                              })),
-                              primaryEnvironmentId:
-                                (h.props.environments ?? []).find((env) => env.primary)
-                                  ?.environmentId ??
-                                h.props.serverSummary?.environmentId ??
-                                null,
-                              environment: scopedEnvironmentOf(h.props),
-                              singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
-                              openMenu: model.scopeMenu,
-                              query: model.scopeQuery,
-                              onOpen: (menu) => SettingsMessage.OpenedScopeMenu({ menu }),
-                              onClose: () => SettingsMessage.ClosedScopeMenu(),
-                              onQuery: (query) => SettingsMessage.UpdatedScopeQuery({ query }),
-                              onPickCheckout: (checkout) =>
-                                SettingsMessage.PickedScopeCheckout({ checkout }),
-                              onPickProject: (project) =>
-                                SettingsMessage.PickedScopeProject({ project }),
-                              onPickEnvironment: (environmentId) =>
-                                SettingsMessage.SelectedEnvironment({ environmentId }),
-                            }),
-                        model.error
-                          ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
-                          : null,
-                        model.statusMessage
-                          ? Alert(h, { variant: "success" }).children(
-                              resolveCopy(m, model.statusMessage),
-                            )
-                          : null,
-                      )
-                  : null,
-                coreSection,
-                model.restoreConfirmOpen
-                  ? Dialog.AlertRoot(h, {
-                      key: "restore-defaults",
-                      props: { open: true },
-                      onEmit: Dialog.events(h, {
-                        onClose: () => SettingsMessage.PressedCancelRestore(),
-                      }),
-                      view: (dialog) =>
-                        // apps/web asks through its shared confirm dialog: no close button, "Confirm".
-                        Dialog.AlertContent(h, dialog, {
-                          children: [
-                            Dialog.Header(h).children(
-                              Dialog.Title(h, dialog).children(m(msg("Restore default settings?"))),
-                              Dialog.Description(h, dialog).children(
-                                m(
-                                  msg`This will reset: ${{ settings: changedDefaults.map((label) => m(label)).join(", ") }}.`,
-                                ),
+            h.div.class("flex w-full flex-col").children(
+              showScope || model.error || model.statusMessage
+                ? Settings.Page(h, { width: settingsSectionWidth(activeSection) })
+                    .class(
+                      settingsScopeSpacing(activeSection, (h.props.projectScope ?? null) !== null),
+                    )
+                    .children(
+                      !showScope
+                        ? null
+                        : CoreScopeSentence(h, m, {
+                            projects: h.props.projects,
+                            project: h.props.projectScope ?? null,
+                            checkout: model.checkoutScope,
+                            favicons: model.favicons,
+                            // Only the primary's server config reaches this page; others read as servers.
+                            environments: (h.props.environments ?? []).map((env) => ({
+                              ...env,
+                              machine: (env.primary ? model.machine : null) ?? "server",
+                              address:
+                                env.address ??
+                                (env.primary ? globalThis.location?.host : undefined) ??
+                                env.environmentId,
+                            })),
+                            primaryEnvironmentId:
+                              (h.props.environments ?? []).find((env) => env.primary)
+                                ?.environmentId ??
+                              h.props.serverSummary?.environmentId ??
+                              null,
+                            environment: scopedEnvironmentOf(h.props),
+                            singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
+                            openMenu: model.scopeMenu,
+                            query: model.scopeQuery,
+                            onOpen: (menu) => SettingsMessage.OpenedScopeMenu({ menu }),
+                            onClose: () => SettingsMessage.ClosedScopeMenu(),
+                            onQuery: (query) => SettingsMessage.UpdatedScopeQuery({ query }),
+                            onPickCheckout: (checkout) =>
+                              SettingsMessage.PickedScopeCheckout({ checkout }),
+                            onPickProject: (project) =>
+                              SettingsMessage.PickedScopeProject({ project }),
+                            onPickEnvironment: (environmentId) =>
+                              SettingsMessage.SelectedEnvironment({ environmentId }),
+                          }),
+                      model.error
+                        ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
+                        : null,
+                      model.statusMessage
+                        ? Alert(h, { variant: "success" }).children(
+                            resolveCopy(m, model.statusMessage),
+                          )
+                        : null,
+                    )
+                : null,
+              coreSection,
+              model.restoreConfirmOpen
+                ? Dialog.AlertRoot(h, {
+                    key: "restore-defaults",
+                    props: { open: true },
+                    onEmit: Dialog.events(h, {
+                      onClose: () => SettingsMessage.PressedCancelRestore(),
+                    }),
+                    view: (dialog) =>
+                      // apps/web asks through its shared confirm dialog: no close button, "Confirm".
+                      Dialog.AlertContent(h, dialog, {
+                        children: [
+                          Dialog.Header(h).children(
+                            Dialog.Title(h, dialog).children(m(msg("Restore default settings?"))),
+                            Dialog.Description(h, dialog).children(
+                              m(
+                                msg`This will reset: ${{ settings: changedDefaults.map((label) => m(label)).join(", ") }}.`,
                               ),
                             ),
-                            Dialog.Footer(h).children(
-                              Button(h, {
-                                variant: "outline",
-                                onPress: SettingsMessage.PressedCancelRestore(),
-                              }).children(m(msg("Cancel"))),
-                              Button(h, {
-                                variant: "destructive",
-                                onPress: SettingsMessage.PressedConfirmRestore(),
-                              }).children(m(msg("Confirm"))),
-                            ),
-                          ],
-                        }),
-                    })
-                  : null,
+                          ),
+                          Dialog.Footer(h).children(
+                            Button(h, {
+                              variant: "outline",
+                              onPress: SettingsMessage.PressedCancelRestore(),
+                            }).children(m(msg("Cancel"))),
+                            Button(h, {
+                              variant: "destructive",
+                              onPress: SettingsMessage.PressedConfirmRestore(),
+                            }).children(m(msg("Confirm"))),
+                          ),
+                        ],
+                      }),
+                  })
+                : null,
 
-                coreSection === null
-                  ? renderRegisteredSettingsSection(h, activeSection, {
-                      serverSummary: summary,
-                      projects: h.props.projects,
-                      projectScope: h.props.projectScope ?? null,
-                      checkoutScope: model.checkoutScope,
-                      searchTarget: model.scrollTarget,
-                      machine: model.machine,
-                      environmentId: scopedEnvironmentOf(h.props),
-                    })
-                  : null,
-              ),
+              coreSection === null
+                ? renderRegisteredSettingsSection(h, activeSection, {
+                    serverSummary: summary,
+                    projects: h.props.projects,
+                    projectScope: h.props.projectScope ?? null,
+                    checkoutScope: model.checkoutScope,
+                    searchTarget: model.scrollTarget,
+                    machine: model.machine,
+                    environmentId: scopedEnvironmentOf(h.props),
+                  })
+                : null,
+            ),
           ),
       ),
     );

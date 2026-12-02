@@ -63,7 +63,9 @@ import {
   storedSidebarOpen,
   UpdateTheme,
 } from "./app/appCommands.ts";
-import { AppMessage, AppModel, AppProps } from "./app/appSchema.ts";
+import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
+import { ThreadAsk } from "./thread/messages.ts";
+import { PanelAsk } from "./panel/panelRequest.ts";
 import {
   activeThreadOf,
   homeRoute,
@@ -216,6 +218,35 @@ function mostRecentProject(shell: {
   );
 }
 
+/** The fields that hand the page or a thread's view `pageAsk`; the target answers `HandledRequest`. */
+const ask = (model: AppModel, pageAsk: PageAsk) => {
+  const seq = model.requestSeq + 1;
+  return { requestSeq: seq, request: { seq, ask: pageAsk } };
+};
+
+/** The find shortcut's ask: the list page's search, or the shown thread's find bar. */
+const findAsk = (model: AppModel): PageAsk | null => {
+  const route = model.route;
+  if (route._tag === "PullRequests" || route._tag === "Issues") {
+    return PageAsk.FindInList({ page: route._tag });
+  }
+  const threadKey = rightPanelKey(model);
+  return threadKey === null ? null : PageAsk.Thread({ threadKey, ask: ThreadAsk.Find() });
+};
+
+/** Whether `route` leaves the page an unhandled page ask was for. */
+const pageAskLeft = (request: AppRequest | null, route: AppRoute) => {
+  if (request === null) return false;
+  switch (request.ask._tag) {
+    case "Thread":
+      return false;
+    case "FindInList":
+      return route._tag !== request.ask.page;
+    case "JumpToSetting":
+      return route._tag !== "Settings" && route._tag !== "SettingsSection";
+  }
+};
+
 export const App = Html.component({
   name: "App",
   props: AppProps,
@@ -225,6 +256,8 @@ export const App = Html.component({
   // them (about 600 kB on real data) into history.state.
   restore: (model) => ({
     ...model,
+    // An ask belongs to the moment it was made; Back must not repeat it.
+    request: null,
     connectionStatus: "connecting",
     projects: [],
     threads: [],
@@ -264,9 +297,6 @@ export const App = Html.component({
         sidebarOpen: !narrowViewport() && storedSidebarOpen.readOr(true),
         tooltip: null,
         rightPanelOpenByThread: loadRightPanelOpen(),
-        panelReopenRequests: {},
-        surfaceRequest: null,
-        previewToggleRequest: null,
         terminalOpenByThread: loadTerminalOpen(),
         unlistedThread: null,
         commandPaletteOpen: false,
@@ -274,10 +304,8 @@ export const App = Html.component({
         commandPaletteWorkspaceFolder: null,
         threadWorkspaceDialog: null,
         commandPaletteQuery: null,
-        findRequest: 0,
-        threadFindRequest: null,
-        settingsJump: { targetId: "", request: 0 },
-        openFileRequest: null,
+        request: null,
+        requestSeq: 0,
         error: null,
       }).run(CheckAuth.make({}));
       // A route that only forwards does so on load too, not only on navigation.
@@ -337,10 +365,8 @@ export const App = Html.component({
                 ].slice(0, KEPT_THREAD_VIEWS),
               }
             : {}),
-          // A picked setting is scrolled to once; leaving Settings drops it so a reopen starts at the top.
-          ...(route._tag === "Settings" || route._tag === "SettingsSection"
-            ? {}
-            : { settingsJump: { targetId: "", request: $.model.settingsJump.request } }),
+          // A page's ask that its page never took is dropped once that page is left.
+          ...(pageAskLeft($.model.request, route) ? { request: null } : {}),
         });
         return step;
       },
@@ -655,11 +681,13 @@ export const App = Html.component({
           commandPaletteOpen: false,
           lastActiveThread: thread,
           rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
-          surfaceRequest: (previous) => ({
-            threadKey: key,
-            kind: "pullRequests" as const,
-            requestId: String(Number(previous?.requestId ?? 0) + 1),
-          }),
+          ...ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: key,
+              ask: ThreadAsk.Panel({ ask: PanelAsk.OpenSurface({ kind: "pullRequests" }) }),
+            }),
+          ),
         }).run(
           PersistRightPanel.make({ threadKey: key, open: true }),
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
@@ -732,21 +760,23 @@ export const App = Html.component({
           }),
         );
       },
-      RequestedFindInThread: ($) =>
-        $.evolve({ findRequest: (n) => n + 1, threadFindRequest: rightPanelKey($.model) }),
+      RequestedFindInThread: ($) => {
+        const find = findAsk($.model);
+        return find === null ? $ : $.evolve(ask($.model, find));
+      },
       RequestedOpenFile: ($, { path, line }) => {
         const threadKey = rightPanelKey($.model);
         return $.evolve({
           commandPaletteOpen: false,
-          openFileRequest: (previous) =>
-            threadKey === null
-              ? null
-              : {
+          ...(threadKey === null
+            ? {}
+            : ask(
+                $.model,
+                PageAsk.Thread({
                   threadKey,
-                  path,
-                  line,
-                  requestId: `palette:${Number(previous?.requestId.split(":")[1] ?? 0) + 1}`,
-                },
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.OpenFile({ path, line }) }),
+                }),
+              )),
         });
       },
       PressedShortcut: ($, { command }) => {
@@ -796,11 +826,13 @@ export const App = Html.component({
             const show = $.model.rightPanelOpenByThread[key] !== true;
             return $.evolve({
               rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
-              previewToggleRequest: (previous) => ({
-                threadKey: key,
-                requestId: String(Number(previous?.requestId ?? 0) + 1),
-                show,
-              }),
+              ...ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.TogglePreview({ show }) }),
+                }),
+              ),
             }).run(PersistRightPanel.make({ threadKey: key, open: true }));
           }
           case "view.reopenClosed": {
@@ -808,14 +840,19 @@ export const App = Html.component({
             if (key === null) return $;
             return $.evolve({
               rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
-              panelReopenRequests: (requests) => ({ ...requests, [key]: true }),
+              ...ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.ReopenClosed() }),
+                }),
+              ),
             }).run(PersistRightPanel.make({ threadKey: key, open: true }));
           }
-          case "chat.find":
-            return $.evolve({
-              findRequest: (n) => n + 1,
-              threadFindRequest: rightPanelKey($.model),
-            });
+          case "chat.find": {
+            const find = findAsk($.model);
+            return find === null ? $ : $.evolve(ask($.model, find));
+          }
           case "chat.new": {
             // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
             // one open group, or none at all, needs no picker.
@@ -847,7 +884,7 @@ export const App = Html.component({
             );
           case "themeEditor.toggle":
             return $.evolve({
-              settingsJump: (jump) => ({ targetId: "theme-editor", request: jump.request + 1 }),
+              ...ask($.model, PageAsk.JumpToSetting({ targetId: "theme-editor" })),
             }).run(
               Router.push(
                 AppRoute,
@@ -922,8 +959,7 @@ export const App = Html.component({
         ),
       RequestedSettingsSection: ($, { section, targetId }) =>
         $.evolve({
-          settingsJump: (jump) =>
-            targetId === undefined ? jump : { targetId, request: jump.request + 1 },
+          ...(targetId === undefined ? {} : ask($.model, PageAsk.JumpToSetting({ targetId }))),
         }).run(
           Router.push(AppRoute, AppRoute.SettingsSection({ params: { section } })).pipe(
             Command.asNoop,
@@ -948,14 +984,8 @@ export const App = Html.component({
         return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
       },
       PressedEscapeOnPullRequests: ($) => $.run(BackInSession.make({})),
-      HandledFindRequest: ($) => $.evolve({ threadFindRequest: null }),
-      HandledOpenFileRequest: ($) => $.evolve({ openFileRequest: null }),
-      HandledPanelReopen: ($) => {
-        const key = rightPanelKey($.model);
-        if (key === null) return $;
-        const { [key]: _handled, ...rest } = $.model.panelReopenRequests;
-        return $.evolve({ panelReopenRequests: rest });
-      },
+      HandledRequest: ($, { seq }) =>
+        $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
       RequestedGoHome: ($) => $.run(Router.push(AppRoute, homeRoute($.model)).pipe(Command.asNoop)),
       SucceededCreateThread: ($, { thread }) =>
         $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),

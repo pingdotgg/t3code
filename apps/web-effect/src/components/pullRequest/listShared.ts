@@ -1,11 +1,10 @@
-import { Command, Component, Mount } from "effect/ui";
+import { Command, Component } from "effect/ui";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import {
   Bookmark,
@@ -669,21 +668,3 @@ export function ListPanel<M, C extends View.Children<M>>(
       input.children,
     );
 }
-
-/** Focuses the list's search field as it mounts (apps/web's autoFocus) and on each find shortcut. */
-export const FocusListSearch = Mount.makeStream(
-  "FocusListSearch",
-  { args: { request: Schema.Number } },
-  (node: HTMLElement, _args, changes) =>
-    changes.pipe(
-      Stream.mapEffect(() =>
-        Effect.sync(() => {
-          const input = node.querySelector("input");
-          input?.focus();
-          input?.select();
-        }),
-      ),
-      Stream.drain,
-      Stream.map(() => Component.noop),
-    ),
-);

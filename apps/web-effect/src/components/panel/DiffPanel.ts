@@ -101,12 +101,12 @@ export type TimelineDiffFile = typeof TimelineDiffFile.Type;
 
 /**
  * apps/web's chat diff link: shows `path` in `scope` ("branch", "turn:<count>", ...) and keeps it
- * visible while test files are hidden. A new `requestId` reveals it again.
+ * visible while test files are hidden. The panel acts once and emits `HandledReveal` with `seq`.
  */
 export const DiffRevealRequest = Schema.Struct({
+  seq: Schema.Number,
   path: Schema.String,
   scope: Schema.String,
-  requestId: Schema.String,
 });
 export type DiffRevealRequest = typeof DiffRevealRequest.Type;
 
@@ -310,6 +310,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   RequestedRevealFile: { path: Schema.String, scope: Schema.String },
+  ActedOnReveal: { seq: Schema.Number },
 });
 export type DiffPanelMessage = typeof DiffPanelMessage.Type;
 
@@ -317,6 +318,8 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
   /** A review comment on diff lines, formatted for the composer. */
   SubmittedReviewComment: { text: Schema.String },
+  /** The panel acted on `revealRequest`. */
+  HandledReveal: { seq: Schema.Number },
 });
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
@@ -1065,6 +1068,7 @@ export const DiffPanelNoDeps = Html.component({
       ),
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => $.evolve({ turns }),
+    ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
       const requested = { ...$.model, requestedPath: path, revealPending: true };
       if (scope === $.model.scope) {
@@ -1443,19 +1447,17 @@ export const DiffPanelNoDeps = Html.component({
     Subscription.make("cwd", props.cwd, (cwd) =>
       Stream.make(DiffPanelMessage.ObservedCwd({ cwd })),
     ),
-    ...(props.revealRequest
-      ? [
-          Subscription.make(
-            `reveal-${props.revealRequest.requestId}`,
-            Stream.make(
-              DiffPanelMessage.RequestedRevealFile({
-                path: props.revealRequest.path,
-                scope: props.revealRequest.scope,
-              }),
-            ),
-          ),
-        ]
-      : []),
+    props.revealRequest != null &&
+      Subscription.make(
+        `reveal:${props.revealRequest.seq}`,
+        Stream.make(
+          DiffPanelMessage.RequestedRevealFile({
+            path: props.revealRequest.path,
+            scope: props.revealRequest.scope,
+          }),
+          DiffPanelMessage.ActedOnReveal({ seq: props.revealRequest.seq }),
+        ),
+      ),
     ...(props.environmentId !== undefined && props.threadId.length > 0
       ? [
           Subscription.make(

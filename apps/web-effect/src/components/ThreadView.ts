@@ -62,13 +62,14 @@ import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
+import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
+import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { Icons } from "./Icons.ts";
-import { ServerFindMatch, ThreadViewMessage } from "./thread/messages.ts";
+import { ServerFindMatch, ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
 import {
   FocusOnMount,
-  FocusPromptOnRequest,
   FollowTimeline,
   CiteSelectionToolbar,
   HighlightFindMatches,
@@ -104,7 +105,6 @@ import {
 } from "./thread/ThreadTimeline.ts";
 import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
-import { SurfaceKind } from "./panel/SurfaceLauncher.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
   snapshotFromDetail,
@@ -163,25 +163,8 @@ export const ThreadViewProps = Schema.Struct({
   diffPanelOpen: Schema.Boolean,
   terminalOpen: Schema.Boolean,
   theme: Schema.Literals(["dark", "light"]),
-  /** The app asked to open the find bar; the view reports `HandledFindRequest` once it did. */
-  findRequested: Schema.optional(Schema.Boolean),
-  /** The palette's "Go to file" for the right panel; the view reports `HandledOpenFileRequest`. */
-  openFileRequest: Schema.optional(
-    Schema.Struct({ path: Schema.String, line: Schema.Number, requestId: Schema.String }),
-  ),
-  /**
-   * Opens the right panel on a surface ("pull-requests", linked items…) each time `requestId`
-   * changes; the app's "Show linked items" sets it.
-   */
-  openSurfaceRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
-  ),
-  /** The app's preview.toggle, handed to the right panel. */
-  previewToggleRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ requestId: Schema.String, show: Schema.Boolean })),
-  ),
-  /** The app's reopen-closed-tab shortcut, handed to the right panel until it says it acted. */
-  panelReopenRequest: Schema.optional(Schema.Boolean),
+  /** App's pending ask; the view reports `HandledRequest` with its `seq` once it took it. */
+  request: Schema.optional(Schema.NullOr(ThreadRequest)),
   /** False while App keeps this view bound but shows another thread. */
   onScreen: Schema.optional(Schema.Boolean),
 });
@@ -225,39 +208,23 @@ export const ThreadViewModel = Schema.Struct({
   minimapHover: Schema.NullOr(Schema.String),
   /** The first timeline item on screen, where a new find search starts. */
   firstVisibleRowId: Schema.NullOr(Schema.String),
-  composerInsert: Schema.Struct({
-    text: Schema.String,
-    nonce: Schema.Number,
-    /** A thread mention instead of text: the Diff panel's "Add to chat" on a side chat. */
-    thread: Schema.optional(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
-  }),
+  /** An ask of the composer it has not reported handled: insert, load a queued message, focus. */
+  composerRequest: Schema.NullOr(ComposerRequest),
   floatingPreviewTabId: Schema.NullOr(Schema.String),
   /** The project's own icon file for the header, from the shared favicon atoms. */
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
   parentTitle: Schema.NullOr(Schema.String),
-  /** A side chat the details card asked the right panel to open; each request is new. */
-  sideChatRequest: Schema.NullOr(Schema.Struct({ threadId: ThreadId, requestId: Schema.String })),
-  /** Bumped when the details card's Changes row asks the right panel for its Diff tab. */
-  changesRequest: Schema.Number,
-  panelFileRequest: Schema.NullOr(
-    Schema.Struct({
-      path: Schema.String,
-      line: Schema.Number,
-      requestId: Schema.String,
-      directory: Schema.optional(Schema.Boolean),
-    }),
-  ),
+  /** An ask of the right panel it has not reported handled; the panel opens for it. */
+  panelRequest: Schema.NullOr(PanelRequest),
+  /** The last `seq` given to a composer or panel ask. */
+  requestSeq: Schema.Number,
   editingQueuedRunId: Schema.NullOr(RunId),
   /** The queue lists every message instead of the first few. */
   showAllQueued: Schema.Boolean,
-  /** apps/web edits a queued message in the composer: each new nonce loads `text` there. */
-  queuedReplace: Schema.Struct({ id: Schema.String, text: Schema.String, nonce: Schema.Number }),
   atBottom: Schema.Boolean,
   scrollRequest: ScrollRequest,
   timestampFormat: TimestampFormat,
-  /** Bumped when find closes, which hands focus back to the prompt. */
-  composerFocus: Schema.Number,
   /**
    * apps/web's citation request: the quote the location's hash names in this thread, while its
    * turns load ("loading") and once the timeline jumped to it ("revealed"). Each one is new.
@@ -295,9 +262,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { threadId: ThreadId },
   /** A response fork finished; it opens only while this thread is still the one on screen. */
   CreatedFork: { threadId: ThreadId },
-  HandledPanelReopen: {},
-  HandledFindRequest: {},
-  HandledOpenFileRequest: {},
+  /** The view took App's `request`. */
+  HandledRequest: { seq: Schema.Number },
   /** The right panel's pull request actions, routed as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
@@ -807,7 +773,6 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.RequestedOpenFileInPanel({
         path: event.path,
         line: event.line ?? 1,
-        requestId: "markdown",
         ...(event.isDirectory ? { directory: true } : {}),
       });
     case "RequestedOpenInEditor":
@@ -873,7 +838,8 @@ const ThreadViewBase = Html.component({
   reads: { i18n: { owner: I18n, optional: true } },
   // The snapshot is the whole timeline; Back reads it again from ThreadApi's recent threads
   // instead of encoding megabytes into history on every switch.
-  restore: (model) => ({ ...model, snapshot: null }),
+  // A pending ask belongs to the moment it was made; Back must not repeat it.
+  restore: (model) => ({ ...model, snapshot: null, composerRequest: null, panelRequest: null }),
 })
   .make({
     init: ($) => {
@@ -897,20 +863,17 @@ const ThreadViewBase = Html.component({
         minimapHover: null,
         keybindings: null,
         firstVisibleRowId: null,
-        composerInsert: { text: "", nonce: 0 },
+        composerRequest: null,
         floatingPreviewTabId: null,
         faviconUrl: null,
         parentTitle: null,
-        sideChatRequest: null,
-        changesRequest: 0,
-        panelFileRequest: null,
+        panelRequest: null,
+        requestSeq: 0,
         editingQueuedRunId: null,
         showAllQueued: false,
-        queuedReplace: { id: "", text: "", nonce: 0 },
         atBottom: true,
         scrollRequest: { rowId: null, nonce: 0 },
         timestampFormat: "locale",
-        composerFocus: 0,
         citationReveal: null,
         workspaceAccess: null,
         workspaceCheck: null,
@@ -940,8 +903,15 @@ const ThreadViewBase = Html.component({
         $.emit(ThreadViewEvents.RequestedOpenThreadRef({ thread })),
       ForwardedCheckoutThread: ($, { project, branch, worktreePath, prompt }) =>
         $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
-      ReceivedSurfaceRequest: ($) =>
-        $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      ReceivedRequest: ($, { seq, ask }) =>
+        ThreadAsk.match(ask, {
+          Find: () => $.evolve({ findOpen: true }),
+          Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
+        }).emit(ThreadViewEvents.HandledRequest({ seq })),
+      HandledPanelRequest: ($, { seq }) =>
+        $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $,
+      HandledComposerRequest: ($, { seq }) =>
+        $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $,
       RequestedShowPreview: ($) =>
         $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
       RequestedOpenPath: ($, { path, line, reveal }) =>
@@ -1084,16 +1054,11 @@ const ThreadViewBase = Html.component({
       PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
       ToggledFind: ($) =>
         $.model.findOpen
-          ? $.evolve({
-              findOpen: false,
-              findQuery: "",
-              findIndex: 0,
-              findServer: null,
-              composerFocus: (n) => n + 1,
-            })
+          ? askComposer(
+              $.evolve({ findOpen: false, findQuery: "", findIndex: 0, findServer: null }),
+              ComposerAsk.Focus(),
+            )
           : $.evolve({ findOpen: true }),
-      ReceivedFindRequest: ($) =>
-        $.evolve({ findOpen: true }).emit(ThreadViewEvents.HandledFindRequest()),
       UpdatedFindQuery: ($, { value }) => {
         const rows = $.model.snapshot?.rows ?? [];
         const result = findInRows(rows, value);
@@ -1249,13 +1214,12 @@ const ThreadViewBase = Html.component({
       SelectedMinimapTurn: ($, { rowId }) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
       SucceededRewind: ($, { text }) =>
-        text.length === 0
-          ? $
-          : $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
-      RequestedOpenFileInPanel: ($, request) => openFileInPanel($, request, $.props.diffPanelOpen),
-      ReceivedOpenFileRequest: ($, request) =>
-        openFileInPanel($, request, $.props.diffPanelOpen).emit(
-          ThreadViewEvents.HandledOpenFileRequest(),
+        text.length === 0 ? $ : askComposer($, ComposerAsk.Insert({ text })),
+      RequestedOpenFileInPanel: ($, { path, line, directory }) =>
+        askPanel(
+          $,
+          PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
+          $.props.diffPanelOpen,
         ),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
@@ -1268,14 +1232,11 @@ const ThreadViewBase = Html.component({
         if (pathname !== ownPath) return $;
         // Only a side chat's redirect lands here with another thread's quote: open it in its tab.
         if (citation.threadId !== $.props.threadId) {
-          const serial = Number($.model.sideChatRequest?.requestId ?? 0) + 1;
-          const step = $.evolve({
-            citationReveal: null,
-            sideChatRequest: { threadId: citation.threadId, requestId: String(serial) },
-          });
-          return $.props.diffPanelOpen
-            ? step
-            : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+          return askPanel(
+            $.evolve({ citationReveal: null }),
+            PanelAsk.OpenSideChat({ threadId: citation.threadId }),
+            $.props.diffPanelOpen,
+          );
         }
         return revealCitation(
           $.evolve({
@@ -1290,33 +1251,14 @@ const ThreadViewBase = Html.component({
           messagesFor($.reads.i18n?.locale),
         );
       },
-      RequestedComposerInsert: ($, { text }) =>
-        $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
+      RequestedComposerInsert: ($, { text }) => askComposer($, ComposerAsk.Insert({ text })),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
-        $.evolve({
-          composerInsert: (prev) => ({
-            text: "",
-            nonce: prev.nonce + 1,
-            thread: { threadId, title },
-          }),
-        }),
-      PressedOpenChanges: ($) => {
-        const step = $.evolve({ changesRequest: (nonce) => nonce + 1 });
-        return $.props.diffPanelOpen
-          ? step
-          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
-      },
-      HandledOpenChanges: ($) => $.evolve({ changesRequest: 0 }),
-      PressedSideChat: ($, { threadId }) => {
-        const serial = Number($.model.sideChatRequest?.requestId ?? 0) + 1;
-        const step = $.evolve({ sideChatRequest: { threadId, requestId: String(serial) } });
-        return $.props.diffPanelOpen
-          ? step
-          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
-      },
+        askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
+      PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
+      PressedSideChat: ($, { threadId }) =>
+        askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
-      ForwardedPanelReopen: ($) => $.emit(ThreadViewEvents.HandledPanelReopen()),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
       PressedResolveGuestMessage: ($, { guestMessageId, decision }) =>
@@ -1365,22 +1307,17 @@ const ThreadViewBase = Html.component({
         const newest = $.model.snapshot?.meta.queued.findLast((entry) => entry.editable);
         return newest === undefined
           ? $
-          : $.evolve({
-              editingQueuedRunId: newest.runId,
-              queuedReplace: ({ nonce }) => ({
-                id: newest.runId,
-                text: newest.text,
-                nonce: nonce + 1,
-              }),
-              showAllQueued: true,
-            });
+          : askComposer(
+              $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }),
+              ComposerAsk.Replace({ id: newest.runId, text: newest.text }),
+            );
       },
       ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
       PressedEditQueued: ($, { runId, text }) =>
-        $.evolve({
-          editingQueuedRunId: runId,
-          queuedReplace: ({ nonce }) => ({ id: runId, text, nonce: nonce + 1 }),
-        }),
+        askComposer(
+          $.evolve({ editingQueuedRunId: runId }),
+          ComposerAsk.Replace({ id: runId, text }),
+        ),
       SubmittedQueuedEdit: ($, { id, text }) => {
         const runId = $.model.editingQueuedRunId;
         const trimmed = text.trim();
@@ -1558,23 +1495,12 @@ const ThreadViewBase = Html.component({
           }),
         ),
       ),
-      // The app holds each request until the view reports it handled, so a remount never replays one.
-      props.openFileRequest !== undefined &&
-        Subscription.make("open-file-request", props.openFileRequest.requestId, () =>
-          Stream.succeed(
-            ThreadViewMessage.ReceivedOpenFileRequest({
-              path: props.openFileRequest?.path ?? "",
-              line: props.openFileRequest?.line ?? 1,
-              requestId: props.openFileRequest?.requestId ?? "",
-            }),
-          ),
+      // App holds each ask until the view reports it took it, so a remount never repeats one.
+      props.request != null &&
+        Subscription.make(
+          `request:${props.request.seq}`,
+          Stream.succeed(ThreadViewMessage.ReceivedRequest(props.request)),
         ),
-      props.openSurfaceRequest != null &&
-        Subscription.make("open-surface-request", props.openSurfaceRequest.requestId, () =>
-          Stream.succeed(ThreadViewMessage.ReceivedSurfaceRequest()),
-        ),
-      props.findRequested === true &&
-        Subscription.make("find-request", Stream.succeed(ThreadViewMessage.ReceivedFindRequest())),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
@@ -1947,7 +1873,6 @@ const ThreadViewBase = Html.component({
               .attr("tabindex", "-1")
               .attr("role", meta?.providerSubagent != null ? "region" : undefined)
               .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
-              .onMount(FocusPromptOnRequest({ nonce: model.composerFocus }))
               .class(
                 "transition-[padding] sm:px-7",
                 detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_52px)]" : "",
@@ -1984,7 +1909,7 @@ const ThreadViewBase = Html.component({
                           : {}),
                         promptHistory: derived.promptHistory,
                         promptHistoryEarlier: derived.earlierPrompts,
-                        insertRequest: model.composerInsert,
+                        request: model.composerRequest,
                         ...(meta?.parentLink === "sideChat"
                           ? {
                               sideChatDisabledReason: m(msg("Side chats cannot start side chats.")),
@@ -2002,9 +1927,6 @@ const ThreadViewBase = Html.component({
                           : {}),
                         projectId: h.props.fallbackThread?.projectId,
                         hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
-                        ...(model.queuedReplace.nonce > 0
-                          ? { replaceRequest: model.queuedReplace }
-                          : {}),
                       },
                       onEmit: (event) => {
                         switch (event._tag) {
@@ -2015,6 +1937,8 @@ const ThreadViewBase = Html.component({
                             });
                           case "CancelledReplacement":
                             return ThreadViewMessage.CancelledQueuedEdit();
+                          case "HandledRequest":
+                            return ThreadViewMessage.HandledComposerRequest({ seq: event.seq });
                           case "PressedCommand":
                             return event.command === "thread.editQueuedMessage"
                               ? ThreadViewMessage.PressedEditNewestQueued()
@@ -2048,7 +1972,6 @@ const ThreadViewBase = Html.component({
                             return ThreadViewMessage.RequestedOpenFileInPanel({
                               path: event.path,
                               line: 1,
-                              requestId: "composer",
                             });
                         }
                       },
@@ -2068,7 +1991,6 @@ const ThreadViewBase = Html.component({
                     : ThreadViewMessage.RequestedOpenFileInPanel({
                         path: event.path,
                         line: event.line,
-                        requestId: "terminal",
                       }),
               }),
           ),
@@ -2084,17 +2006,12 @@ const ThreadViewBase = Html.component({
               turnCount: derived.turnCount,
               editor: model.editor,
               projectName: h.props.projectTitle,
-              openFileRequest: model.panelFileRequest,
+              request: model.panelRequest,
               terminalOpen: h.props.terminalOpen,
               environmentId: h.props.environmentId,
-              openSideChatRequest: model.sideChatRequest,
-              openChangesRequest: model.changesRequest,
-              openSurfaceRequest: h.props.openSurfaceRequest ?? null,
-              previewToggleRequest: h.props.previewToggleRequest ?? null,
               ...(meta?.startsSideChats === true
                 ? { sideChats: { hasMessages: derived.hasPrompts } }
                 : {}),
-              ...(h.props.panelReopenRequest === true ? { reopenClosedRequest: true } : {}),
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -2119,10 +2036,8 @@ const ThreadViewBase = Html.component({
                     threadId: event.threadId,
                     title: event.title,
                   });
-                case "HandledReopenClosed":
-                  return ThreadViewMessage.ForwardedPanelReopen();
-                case "HandledOpenChanges":
-                  return ThreadViewMessage.HandledOpenChanges();
+                case "HandledRequest":
+                  return ThreadViewMessage.HandledPanelRequest({ seq: event.seq });
                 case "RequestedLaunchThread":
                   return ThreadViewMessage.ForwardedLaunchThread(event);
                 case "RequestedOpenThread":
@@ -2303,22 +2218,17 @@ type ThreadViewStep<R, L> = Component.Step<
  * apps/web's citation procedure: jump to the quoted row, loading the turns around it first when
  * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
  */
-function openFileInPanel<R, L>(
-  step: ThreadViewStep<R, L>,
-  request: { path: string; line: number; requestId: string; directory?: boolean | undefined },
-  panelOpen: boolean,
-) {
-  const previous = step.model.panelFileRequest?.requestId ?? "";
-  const serial = Number(previous.split(":").pop() ?? 0) + 1;
-  const opened = step.evolve({
-    panelFileRequest: {
-      path: request.path,
-      line: request.line,
-      requestId: `${request.requestId}:${serial}`,
-      ...(request.directory === true ? { directory: true } : {}),
-    },
-  });
-  return panelOpen ? opened : opened.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+/** Hands the right panel an ask, opening the panel for it. */
+function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: boolean) {
+  const seq = step.model.requestSeq + 1;
+  const asked = step.evolve({ requestSeq: seq, panelRequest: { seq, ask } });
+  return panelOpen ? asked : asked.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+}
+
+/** Hands the composer an ask. */
+function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
+  const seq = step.model.requestSeq + 1;
+  return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });
 }
 
 function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: M) {

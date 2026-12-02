@@ -49,6 +49,7 @@ import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ThreadApi from "./services/ThreadApi.ts";
 import { ComposerMessage } from "./components/Composer.ts";
 import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
+import { ThreadAsk } from "./components/thread/messages.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -654,7 +655,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-      findRequested: true,
+      request: { seq: 1, ask: ThreadAsk.Find() },
     }).pipe(
       Effect.provide(
         ThreadApi.makeMemory({

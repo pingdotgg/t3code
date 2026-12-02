@@ -35,6 +35,21 @@ import {
   ThreadMention,
 } from "./composerSchemas.ts";
 
+/** What a parent asks of the composer. */
+export const ComposerAsk = UiSchema.TaggedEnum({
+  /** Append `text`, or with `thread` link that thread as a picked `@` mention does. */
+  Insert: { text: Schema.String, thread: Schema.optional(ThreadMention) },
+  /** Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`. */
+  Replace: { id: Schema.String, text: Schema.String },
+  /** Hand focus back to the prompt. */
+  Focus: {},
+});
+export type ComposerAsk = typeof ComposerAsk.Type;
+
+/** A pending ask; `seq` tells two asks apart and names the one `HandledRequest` answers. */
+export const ComposerRequest = Schema.Struct({ seq: Schema.Number, ask: ComposerAsk });
+export type ComposerRequest = typeof ComposerRequest.Type;
+
 export const ComposerProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** The thread's environment; side chats open there. */
@@ -69,16 +84,11 @@ export const ComposerProps = Schema.Struct({
    */
   promptHistoryEarlier: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * Appends `text` to the draft each time `nonce` changes (rewind, diff review comments). With
-   * `thread`, it links that thread as a picked `@` mention does, so its context record is sent.
+   * The parent's pending ask: insert text or a thread mention, load a replacement, or focus the
+   * prompt. The composer acts once and emits `HandledRequest` with its `seq`, so the parent clears
+   * it and a remounted composer finds nothing to repeat.
    */
-  insertRequest: Schema.optional(
-    Schema.Struct({
-      text: Schema.String,
-      nonce: Schema.Number,
-      thread: Schema.optional(ThreadMention),
-    }),
-  ),
+  request: Schema.optional(Schema.NullOr(ComposerRequest)),
   /** Why `/side` cannot start a side chat here, such as inside one; shown in its menu row. */
   sideChatDisabledReason: Schema.optional(Schema.String),
   /** Narrows `#` pull request mentions to this project. */
@@ -90,13 +100,6 @@ export const ComposerProps = Schema.Struct({
    * Keys are `modelKey(provider, model)`, the primary first.
    */
   selectedModels: Schema.optional(Schema.Array(Schema.String)),
-  /**
-   * Loads `text` into the prompt to replace something, such as a queued message, each time
-   * `nonce` changes. Sending emits `SubmittedReplacement` instead of a prompt.
-   */
-  replaceRequest: Schema.optional(
-    Schema.Struct({ id: Schema.String, text: Schema.String, nonce: Schema.Number }),
-  ),
   /** The thread has queued messages, so Alt+ArrowUp and Mod+Shift+Enter act on them. */
   hasQueuedMessages: Schema.optional(Schema.Boolean),
   /** History the next send would summarize first; offers the Compact / Keep toggle. */
@@ -250,7 +253,12 @@ export type ComposerModel = typeof ComposerModel.Type;
 
 export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { value: Schema.String },
-  ReceivedInsert: { text: Schema.String, thread: Schema.optional(ThreadMention) },
+  ReceivedInsert: {
+    seq: Schema.Number,
+    text: Schema.String,
+    thread: Schema.optional(ThreadMention),
+  },
+  ReceivedFocusRequest: { seq: Schema.Number },
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
@@ -424,7 +432,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   DismissedServerUpdate: { key: Schema.String },
   ElapsedDisconnectDelay: { environmentId: EnvironmentId },
   PressedDisconnectServer: { environmentId: EnvironmentId },
-  ReceivedReplaceRequest: { id: Schema.String, text: Schema.String },
+  ReceivedReplaceRequest: { seq: Schema.Number, id: Schema.String, text: Schema.String },
   CancelledReplacement: {},
   ReceivedLimitRecovery: { notice: Schema.NullOr(LimitRecoveryNotice) },
   PassedRecoveryDeadline: { at: Schema.String },
@@ -468,7 +476,7 @@ export const ComposerEvents = UiSchema.TaggedEnum({
    * `thread.editQueuedMessage`, `thread.steerQueuedMessage`.
    */
   PressedCommand: { command: Schema.String },
-  /** The prompt edited after a `replaceRequest`, sent in its place. */
+  /** The prompt edited after a `Replace` request, sent in its place. */
   SubmittedReplacement: { id: Schema.String, text: Schema.String },
   CancelledReplacement: { id: Schema.String },
   RequestedStop: {},
@@ -481,6 +489,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   SelectedRuntimeMode: { runtimeMode: RuntimeModeValue },
   /** A file mention chip in the prompt, pressed to preview the file. */
   RequestedOpenFile: { path: Schema.String },
+  /** The composer acted on `request`. */
+  HandledRequest: { seq: Schema.Number },
 });
 export type ComposerEvents = typeof ComposerEvents.Type;
 

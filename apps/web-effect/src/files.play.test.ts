@@ -21,6 +21,7 @@ import * as FilesApi from "./services/FilesApi.ts";
 import * as Layers from "./services/layers.ts";
 import * as ServerConfig from "./services/ServerConfig.ts";
 import * as T3Server from "./services/T3Server.ts";
+import { PanelAsk } from "./components/panel/panelRequest.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -149,7 +150,10 @@ it.effect("keeps a requested test file shown while test files are hidden", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, {
       ...panelProps,
-      diffRevealRequest: { path: "src/math.test.ts", scope: "branch", requestId: "chip-1" },
+      request: {
+        seq: 1,
+        ask: PanelAsk.RevealDiff({ path: "src/math.test.ts", scope: "branch" }),
+      },
     });
 
     // The request opens the Diff tab on the file; hiding test files in either state keeps it.

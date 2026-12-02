@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
   IssueInvolvement,
@@ -135,29 +135,10 @@ export const IssuesProps = Schema.Struct({
   labelEnvironments: Schema.optional(Schema.Boolean),
   /** The page's route; its search holds the filters and the open issue. */
   route: Schema.optional(IssuesRoutes),
-  /** Counts the shell's find shortcut; each change focuses the search field. */
-  findRequest: Schema.optional(Schema.Number),
+  /** The shell's pending find, by `seq`: the page focuses its search and emits `HandledFindRequest`. */
+  findRequest: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type IssuesProps = typeof IssuesProps.Type;
-
-/** Focuses the search field on each find shortcut after the page mounts. */
-const FocusIssueSearch = Mount.makeStream(
-  "FocusIssueSearch",
-  { args: { request: Schema.Number } },
-  (node: HTMLElement, _args, changes) =>
-    changes.pipe(
-      Stream.drop(1),
-      Stream.mapEffect(() =>
-        Effect.sync(() => {
-          const input = node.querySelector("input");
-          input?.focus();
-          input?.select();
-        }),
-      ),
-      Stream.drain,
-      Stream.map(() => Component.noop),
-    ),
-);
 
 const DetailOverride = Schema.Struct({
   stateName: Schema.String,
@@ -209,6 +190,7 @@ export const IssuesMessage = UiSchema.TaggedEnum({
   PressedClearFilters: {},
   PressedShowAllProjects: {},
   UpdatedQuery: { query: Schema.String },
+  ReceivedFindRequest: { seq: Schema.Number },
   CompletedWaitBeforeSearch: { query: Schema.String },
   PressedRefresh: {},
   PressedLoadMore: {},
@@ -238,6 +220,8 @@ export const IssuesEvents = UiSchema.TaggedEnum({
     prompt: Schema.String,
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** The page focused its search for `findRequest`. */
+  HandledFindRequest: { seq: Schema.Number },
   RequestedOpenCommandPalette: { query: Schema.String, linkedThreads: PaletteLinkedThreads },
 });
 export type IssuesEvents = typeof IssuesEvents.Type;
@@ -325,6 +309,12 @@ function copy(text: string, label: string) {
   );
 }
 
+const IssueSearchInput = Html.ref("IssuesSearch", "input");
+const focusSearch = [
+  HtmlCommand.focus(IssueSearchInput, () => Component.noop),
+  HtmlCommand.select(IssueSearchInput, () => Component.noop),
+] as const;
+
 export const IssuesView = Html.component({
   name: "IssuesView",
   props: IssuesProps,
@@ -356,6 +346,8 @@ export const IssuesView = Html.component({
       notice: null,
     }),
     update: {
+      ReceivedFindRequest: ($, { seq }) =>
+        $.run(...focusSearch).emit(IssuesEvents.HandledFindRequest({ seq })),
       PressedListKey: ($, { key }) => {
         const delta = listNavigationStep(key);
         if (delta === null) return $;
@@ -498,6 +490,13 @@ export const IssuesView = Html.component({
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(IssuesEvents.RequestedOpenThread({ thread })),
     },
+    subscriptions: ({ props }) => [
+      props.findRequest != null &&
+        Subscription.make(
+          `find:${props.findRequest}`,
+          Stream.succeed(IssuesMessage.ReceivedFindRequest({ seq: props.findRequest })),
+        ),
+    ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
       const listResult = h.queries.list;
@@ -981,9 +980,8 @@ export const IssuesView = Html.component({
                               placeholder: m(msg("Search issues")),
                               value: search.q ?? "",
                               onUpdate: (query) => IssuesMessage.UpdatedQuery({ query }),
-                            })
-                              .class("h-9.5 sm:h-8.5")
-                              .onMount(FocusIssueSearch({ request: h.props.findRequest ?? 0 })),
+                              inputRef: IssueSearchInput,
+                            }).class("h-9.5 sm:h-8.5"),
                           ),
                         ChoiceMenu(h, {
                           key: "issue-sort",

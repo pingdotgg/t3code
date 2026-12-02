@@ -1,5 +1,6 @@
-import { Command, Component, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
+import * as Stream from "effect/Stream";
 import {
   PullRequestInvolvement,
   PullRequestListState,
@@ -54,7 +55,6 @@ import {
 import {
   ChoiceMenu,
   FiltersMenu,
-  FocusListSearch,
   ListMenuState,
   OpenExternal,
   PanelTabStrip,
@@ -177,8 +177,8 @@ export const PullRequestsProps = Schema.Struct({
   environments: Schema.optional(Schema.Array(PullRequestEnvironment)),
   /** The page's route; its search holds the filters and the open pull request. */
   route: Schema.optional(PullRequestsRoutes),
-  /** Counts the shell's find shortcut; each change focuses the search field. */
-  findRequest: Schema.optional(Schema.Number),
+  /** The shell's pending find, by `seq`: the page focuses its search and emits `HandledFindRequest`. */
+  findRequest: Schema.optional(Schema.NullOr(Schema.Number)),
   /** The projects' repository hosts, which the host menu offers until the hosts answer. */
   expectedHosts: Schema.optional(
     Schema.Array(Schema.Struct({ host: Schema.String, kind: Schema.String })),
@@ -228,6 +228,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ClosedFilterSubmenu: {},
   PressedClearFilters: {},
   UpdatedQuery: { query: Schema.String },
+  ReceivedFindRequest: { seq: Schema.Number },
   CompletedWaitBeforeSearch: { query: Schema.String },
   PressedRefresh: {},
   PressedLoadMore: {},
@@ -269,6 +270,8 @@ export const PullRequestsEvents = UiSchema.TaggedEnum({
     prompt: Schema.String,
   },
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** The page focused its search for `findRequest`. */
+  HandledFindRequest: { seq: Schema.Number },
   /** The pull request is checked out; open a thread on that branch, in that worktree. */
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
@@ -444,6 +447,12 @@ function listState(
 
 const NO_STATS: Stats = new Map();
 
+const PullRequestSearchInput = Html.ref("PullRequestsSearch", "input");
+const focusSearch = [
+  HtmlCommand.focus(PullRequestSearchInput, () => Component.noop),
+  HtmlCommand.select(PullRequestSearchInput, () => Component.noop),
+] as const;
+
 export const PullRequestsView = Html.component({
   name: "PullRequestsView",
   props: PullRequestsProps,
@@ -521,22 +530,26 @@ export const PullRequestsView = Html.component({
   },
 })
   .make({
-    init: ($) => ({
-      localRoute: PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search: {} }),
-      menu: CLOSED_MENU,
-      panelOpen: true,
-      panelMaximized: false,
-      panelWidth: panelWidthStore.readOr(null),
-      scrollRequest: 0,
-      sentQuery: ($.props.route?.search.q ?? "").trim(),
-      overrides: {},
-      savedViews: savedViewsStore.readOr([]),
-      activeViewId: "",
-      namingView: null,
-      rowMenu: null,
-      notice: null,
-    }),
+    // apps/web's autoFocus: the list opens with its search focused.
+    init: ($) =>
+      $.set({
+        localRoute: PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search: {} }),
+        menu: CLOSED_MENU,
+        panelOpen: true,
+        panelMaximized: false,
+        panelWidth: panelWidthStore.readOr(null),
+        scrollRequest: 0,
+        sentQuery: ($.props.route?.search.q ?? "").trim(),
+        overrides: {},
+        savedViews: savedViewsStore.readOr([]),
+        activeViewId: "",
+        namingView: null,
+        rowMenu: null,
+        notice: null,
+      }).run(HtmlCommand.focus(PullRequestSearchInput, () => Component.noop)),
     update: {
+      ReceivedFindRequest: ($, { seq }) =>
+        $.run(...focusSearch).emit(PullRequestsEvents.HandledFindRequest({ seq })),
       PickedFilter: ($, { group, value }) => {
         if (group === "labels") {
           // A label is a checkbox: the menu stays open for the next one.
@@ -713,6 +726,13 @@ export const PullRequestsView = Html.component({
       RequestedCheckoutFromDetail: ($, input) =>
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
     },
+    subscriptions: ({ props }) => [
+      props.findRequest != null &&
+        Subscription.make(
+          `find:${props.findRequest}`,
+          Stream.succeed(PullRequestsMessage.ReceivedFindRequest({ seq: props.findRequest })),
+        ),
+    ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
       const nowMs = Date.now();
@@ -1331,9 +1351,8 @@ export const PullRequestsView = Html.component({
                               clearOnEscape: true,
                               resolve: m,
                               onUpdate: (query) => PullRequestsMessage.UpdatedQuery({ query }),
-                            })
-                              .class("h-9.5 sm:h-8.5")
-                              .onMount(FocusListSearch({ request: h.props.findRequest ?? 0 })),
+                              inputRef: PullRequestSearchInput,
+                            }).class("h-9.5 sm:h-8.5"),
                           ),
                         ChoiceMenu(h, {
                           key: "pr-sort",

@@ -306,6 +306,9 @@ it.effect("pull requests: closing the title editor returns focus to Edit title",
   Effect.gen(function* () {
     focused.length = 0;
     const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    // apps/web's autoFocus: the list opens with its search focused.
+    assert.deepStrictEqual(focused, ["Search pull requests"]);
+    focused.length = 0;
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     const title = HtmlLocator.label("Pull request title");
 

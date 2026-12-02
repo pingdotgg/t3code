@@ -1,3 +1,4 @@
+import type { Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -29,6 +30,8 @@ export const SearchInput = <M>(
     /** Sent on Enter, for a search that runs on submit. */
     readonly onEnter?: M | undefined;
     readonly autoFocus?: boolean | undefined;
+    /** Names the input, so the caller can focus it with `HtmlCommand.focus`. */
+    readonly inputRef?: Renderer.Ref<HTMLInputElement> | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
     readonly resolve?: Messages | undefined;
   },
@@ -36,11 +39,12 @@ export const SearchInput = <M>(
   const resolve = options.resolve ?? mFallback;
   const iconSize = options.size === "sm" ? 12 : options.size === "lg" ? 16 : 13;
   const cleared = options.onClear ?? options.onUpdate("");
-  const input = InputGroup.Input(h, {
+  const field = InputGroup.Input(h, {
     value: options.value,
     onUpdate: options.onUpdate,
     disabled: options.disabled,
   });
+  const input = options.inputRef === undefined ? field : field.ref(options.inputRef);
   return InputGroup.Root(h, { size: options.size, variant: options.variant })
     .attr("data-slot", "search-input")
     .attr("aria-busy", options.busy ? "true" : undefined)

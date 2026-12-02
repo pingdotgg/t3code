@@ -49,6 +49,7 @@ import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
+import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { ThreadRelations } from "./thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -79,16 +80,6 @@ const LinkedItemsPanel = Component.lazy("LinkedItemsPanel", () =>
   import("./panel/LinkedItemsPanel.ts").then((module) => module.LinkedItemsPanel),
 );
 
-/** Asks the panel to open a file tab; a new `requestId` opens it again. */
-export const OpenFileRequest = Schema.Struct({
-  path: Schema.String,
-  line: Schema.Number,
-  requestId: Schema.String,
-  /** A folder: the Files tab opens on it instead of a file tab. A trailing slash says so too. */
-  directory: Schema.optional(Schema.Boolean),
-});
-export type OpenFileRequest = typeof OpenFileRequest.Type;
-
 /** A timeline file edit; kept as the original name so ThreadView's import stays valid. */
 export const DiffFileEntry = TimelineDiffFile;
 export type DiffFileEntry = TimelineDiffFile;
@@ -103,10 +94,6 @@ export const DiffViewProps = Schema.Struct({
   turnCount: Schema.optional(Schema.Number),
   editor: Schema.optional(EditorId),
   projectName: Schema.optional(Schema.String),
-  /** Opens a file tab, e.g. from a path clicked in terminal output. */
-  openFileRequest: Schema.optional(Schema.NullOr(OpenFileRequest)),
-  /** Opens the Diff tab on a file, e.g. from a file chip in the timeline. */
-  diffRevealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
   /** Given, the panel draws apps/web's terminal drawer toggle beside its own controls. */
   terminalOpen: Schema.optional(Schema.Boolean),
   /** The thread's environment; its side chats live there. */
@@ -116,28 +103,8 @@ export const DiffViewProps = Schema.Struct({
    * whether one can start yet.
    */
   sideChats: Schema.optional(Schema.Struct({ hasMessages: Schema.Boolean })),
-  /**
-   * Set by the app's `view.reopenClosed`, which opens the panel first when it is closed: the
-   * panel reopens its last closed tab and emits `HandledReopenClosed` so the app clears it.
-   */
-  reopenClosedRequest: Schema.optional(Schema.Boolean),
-  /** Opens a side chat's tab, e.g. from the details card; a new `requestId` opens it again. */
-  openSideChatRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ threadId: ThreadId, requestId: Schema.String })),
-  ),
-  /** apps/web's details-card Changes row: each new nonce shows the Diff tab. */
-  openChangesRequest: Schema.optional(Schema.Number),
-  /** Opens a surface as the "+" menu would, e.g. the panel opened on Linked items; a new `requestId` opens it again. */
-  /**
-   * apps/web's preview.toggle: each new `requestId` shows the preview, or closes the panel when
-   * the preview is already in front, unless `show` (the app just opened the panel for it).
-   */
-  previewToggleRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ requestId: Schema.String, show: Schema.Boolean })),
-  ),
-  openSurfaceRequest: Schema.optional(
-    Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
-  ),
+  /** The thread's pending ask of the panel. */
+  request: Schema.optional(Schema.NullOr(PanelRequest)),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
@@ -188,6 +155,8 @@ const storedExplorerOpen = storedJson("t3code.fileExplorerOpen", Schema.Boolean)
 
 export const DiffViewModel = Schema.Struct({
   surfaces: Schema.Array(Surface),
+  /** A chat diff link's file, handed to the Diff tab until it reports that it showed it. */
+  diffReveal: Schema.NullOr(DiffRevealRequest),
   activeId: Schema.String,
   width: Schema.Number,
   explorerOpen: Schema.Boolean,
@@ -266,7 +235,6 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedPreviewToggle: { show: Schema.Boolean },
   PressedToggleTerminal: {},
   RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
-  RequestedRevealDiffFile: {},
   ReceivedOpenChanges: {},
   RequestedMentionFromPanel: { path: Schema.String },
   RequestedToggleExplorerFilePreview: {},
@@ -295,6 +263,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedOpenSideChat: { threadId: ThreadId },
   FinishedTabClose: { closePanel: Schema.Boolean },
   ReceivedReopenClosed: {},
+  ReceivedDiffReveal: { path: Schema.String, scope: Schema.String },
+  HandledDiffReveal: { seq: Schema.Number },
+  ActedOnRequest: { seq: Schema.Number },
   ReceivedRelations: { relations: ThreadRelations },
   RequestedRevealFolder: { path: Schema.String },
   ChangedGitRepository: { isRepository: Schema.Boolean },
@@ -329,10 +300,8 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedFloatPreview: { tabId: Schema.String },
   /** Adds a side chat to the main thread's next message as a thread chip. */
   RequestedAddThreadToChat: { threadId: ThreadId, title: Schema.String },
-  /** The panel acted on `reopenClosedRequest`. */
-  HandledReopenClosed: {},
-  /** The panel showed the Diff tab for `openChangesRequest`. */
-  HandledOpenChanges: {},
+  /** The panel acted on `request`. */
+  HandledRequest: { seq: Schema.Number },
   /** The Pull request tab's thread actions, which the app routes as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThread: { thread: ScopedThreadRef },
@@ -619,7 +588,7 @@ const tabMenuItems = (
   ];
 };
 // `rightPanel.toggle` and `view.reopenClosed` also work while the panel is closed, so App owns
-// them; `reopenClosedRequest` brings the latter here.
+// them; a `ReopenClosed` request brings the latter here.
 const PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
   "rightPanel.new",
   "rightPanel.close",
@@ -763,6 +732,21 @@ const FocusOpenedSurface = Mount.makeStream(
   },
 );
 
+/** The message that acts on the thread's pending ask. */
+const requestMessage = (ask: PanelAsk): DiffViewMessage =>
+  PanelAsk.match(ask, {
+    OpenFile: ({ path, line, directory }) =>
+      directory === true || path.endsWith("/")
+        ? DiffViewMessage.RequestedRevealFolder({ path })
+        : DiffViewMessage.RequestedOpenFileFromPanel({ path, line }),
+    RevealDiff: ({ path, scope }) => DiffViewMessage.ReceivedDiffReveal({ path, scope }),
+    OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
+    OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
+    OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
+    TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
+    ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
+  });
+
 export const DiffViewNoDeps = Html.component({
   name: "DiffView",
   props: DiffViewProps,
@@ -797,6 +781,7 @@ export const DiffViewNoDeps = Html.component({
       closed: stored?.closed ?? [],
       relations: null,
       linkDialogOpen: false,
+      diffReveal: null,
       filesReveal: "",
       gitRepository: true,
       tabMenu: null,
@@ -973,11 +958,15 @@ export const DiffViewNoDeps = Html.component({
       $.emit(DiffViewEvents.RequestedCheckoutThread(event)),
     ReceivedReopenClosed: ($) => {
       const last = $.model.closed.at(-1);
-      const handled = $.emit(DiffViewEvents.HandledReopenClosed());
-      return last === undefined
-        ? handled
-        : openSurface($, last).emit(DiffViewEvents.HandledReopenClosed());
+      return last === undefined ? $ : openSurface($, last);
     },
+    ReceivedDiffReveal: ($, { path, scope }) =>
+      openSurface($, DIFF_SURFACE).evolve({
+        diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path, scope },
+      }),
+    HandledDiffReveal: ($, { seq }) =>
+      $.model.diffReveal?.seq === seq ? $.evolve({ diffReveal: null }) : $,
+    ActedOnRequest: ($, { seq }) => $.emit(DiffViewEvents.HandledRequest({ seq })),
     FinishedTabClose: ($, { closePanel }) =>
       closePanel && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
     RightClickedTab: ($, { id, x, y }) => {
@@ -1095,9 +1084,7 @@ export const DiffViewNoDeps = Html.component({
       const next = { ...$.model, surfaces, activeId: id };
       return $.evolve({ surfaces, activeId: id }).run(persistPanel($.props, next));
     },
-    RequestedRevealDiffFile: ($) => openSurface($, DIFF_SURFACE),
-    ReceivedOpenChanges: ($) =>
-      openSurface($, DIFF_SURFACE).emit(DiffViewEvents.HandledOpenChanges()),
+    ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
     RequestedToggleExplorerFilePreview: ($) =>
       $.evolve({ explorerOpen: !$.model.explorerOpen }).run(
         storedExplorerOpen.save(!$.model.explorerOpen),
@@ -1241,55 +1228,14 @@ export const DiffViewNoDeps = Html.component({
         },
         { preventDefault: true },
       ),
-      ...(props.openFileRequest
-        ? [
-            Subscription.make(
-              `open-file-${props.openFileRequest.requestId}`,
-              Stream.make(
-                props.openFileRequest.directory === true || props.openFileRequest.path.endsWith("/")
-                  ? DiffViewMessage.RequestedRevealFolder({ path: props.openFileRequest.path })
-                  : DiffViewMessage.RequestedOpenFileFromPanel({
-                      path: props.openFileRequest.path,
-                      line: props.openFileRequest.line,
-                    }),
-              ),
-            ),
-          ]
-        : []),
-      props.previewToggleRequest &&
+      props.request != null &&
         Subscription.make(
-          `preview-toggle-${props.previewToggleRequest.requestId}`,
+          `request:${props.request.seq}`,
           Stream.make(
-            DiffViewMessage.ReceivedPreviewToggle({ show: props.previewToggleRequest.show }),
+            requestMessage(props.request.ask),
+            DiffViewMessage.ActedOnRequest({ seq: props.request.seq }),
           ),
         ),
-      props.openSurfaceRequest &&
-        Subscription.make(
-          `open-surface-${props.openSurfaceRequest.requestId}`,
-          Stream.make(DiffViewMessage.PickedAddSurface({ kind: props.openSurfaceRequest.kind })),
-        ),
-      props.reopenClosedRequest === true &&
-        Subscription.make("reopen-closed", Stream.make(DiffViewMessage.ReceivedReopenClosed())),
-      props.openSideChatRequest &&
-        Subscription.make(
-          `open-side-chat-${props.openSideChatRequest.requestId}`,
-          Stream.make(
-            DiffViewMessage.RequestedOpenSideChat({ threadId: props.openSideChatRequest.threadId }),
-          ),
-        ),
-      (props.openChangesRequest ?? 0) > 0 &&
-        Subscription.make(
-          `open-changes-${props.openChangesRequest}`,
-          Stream.make(DiffViewMessage.ReceivedOpenChanges()),
-        ),
-      ...(props.diffRevealRequest
-        ? [
-            Subscription.make(
-              `reveal-diff-${props.diffRevealRequest.requestId}`,
-              Stream.make(DiffViewMessage.RequestedRevealDiffFile()),
-            ),
-          ]
-        : []),
       Subscription.make(
         "browser-profiles",
         Stream.unwrap(
@@ -1676,12 +1622,18 @@ export const DiffViewNoDeps = Html.component({
               environmentId: props.environmentId,
               timelineFiles: props.files,
               theme: props.theme,
-              revealRequest: props.diffRevealRequest ?? null,
+              revealRequest: model.diffReveal,
             },
-            onEmit: (event) =>
-              event._tag === "RequestedOpenFile"
-                ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
-                : DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text }),
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedOpenFile":
+                  return DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 });
+                case "SubmittedReviewComment":
+                  return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
+                case "HandledReveal":
+                  return DiffViewMessage.HandledDiffReveal({ seq: event.seq });
+              }
+            },
           });
         case "files":
           return FileBrowser(h, {

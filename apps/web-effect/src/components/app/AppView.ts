@@ -279,9 +279,11 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
       (ref) => shownThread === null || !sameThreadRef(ref, shownThread),
     ),
   ];
+  const request = model.request;
+  const listFind = (page: "PullRequests" | "Issues") =>
+    request?.ask._tag === "FindInList" && request.ask.page === page ? request.seq : null;
   const threadViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
     const key = scopedThreadKey(ref);
-    const active = activeThread !== null && sameThreadRef(ref, activeThread);
     const context = threadContextOf(model, ref);
     const project = context.project;
     // Until a paged-out thread's own load names its project, nothing borrows another's checkout.
@@ -301,37 +303,12 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
       scripts: project?.scripts,
       modelOptions: modelOptionsFor(ref.environmentId),
       diffPanelOpen: activeThread !== null && model.rightPanelOpenByThread[key] === true,
-      ...(active && model.panelReopenRequests[key] === true ? { panelReopenRequest: true } : {}),
       terminalOpen: model.terminalOpenByThread[key] === true,
       theme: model.theme,
-      ...(model.threadFindRequest !== null && model.threadFindRequest === key
-        ? { findRequested: true }
-        : {}),
-      ...(model.openFileRequest !== null && model.openFileRequest.threadKey === key
-        ? {
-            openFileRequest: {
-              path: model.openFileRequest.path,
-              line: model.openFileRequest.line,
-              requestId: model.openFileRequest.requestId,
-            },
-          }
-        : {}),
-      ...(model.previewToggleRequest?.threadKey === key
-        ? {
-            previewToggleRequest: {
-              requestId: model.previewToggleRequest.requestId,
-              show: model.previewToggleRequest.show,
-            },
-          }
-        : {}),
-      ...(model.surfaceRequest?.threadKey === key
-        ? {
-            openSurfaceRequest: {
-              kind: model.surfaceRequest.kind,
-              requestId: model.surfaceRequest.requestId,
-            },
-          }
-        : {}),
+      request:
+        request?.ask._tag === "Thread" && request.ask.threadKey === key
+          ? { seq: request.seq, ask: request.ask.ask }
+          : null,
     };
   };
   const threadViewMessageOf = (ref: ScopedThreadRef, event: ThreadViewEvents) => {
@@ -356,12 +333,8 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
           prompt: event.prompt,
         });
       }
-      case "HandledPanelReopen":
-        return AppMessage.HandledPanelReopen();
-      case "HandledFindRequest":
-        return AppMessage.HandledFindRequest();
-      case "HandledOpenFileRequest":
-        return AppMessage.HandledOpenFileRequest();
+      case "HandledRequest":
+        return AppMessage.HandledRequest({ seq: event.seq });
       case "RequestedToggleDiffPanel":
         return AppMessage.RequestedToggleDiffPanel();
       case "RequestedToggleTerminal":
@@ -601,7 +574,10 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
                     theme: model.theme,
                     palette: model.palette,
                     inAppNotifications: model.inAppNotifications,
-                    jump: model.settingsJump,
+                    jump:
+                      request?.ask._tag === "JumpToSetting"
+                        ? { seq: request.seq, targetId: request.ask.targetId }
+                        : null,
                     scope: settingsEnvironmentId,
                     environments: model.environments
                       .filter((env) => env.primary || env.phase === "connected")
@@ -629,6 +605,8 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
                         return AppMessage.RequestedSettingsEnvironment({
                           environmentId: event.environmentId,
                         });
+                      case "HandledJump":
+                        return AppMessage.HandledRequest({ seq: event.seq });
                     }
                   },
                 }),
@@ -649,9 +627,11 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
                           .map((p) => p.id),
                       })),
                     expectedHosts: expectedPullRequestHosts(model.projects),
-                    findRequest: model.findRequest,
+                    findRequest: listFind("PullRequests"),
                   },
                   onEmit: (event) => {
+                    if (event._tag === "HandledFindRequest")
+                      return AppMessage.HandledRequest({ seq: event.seq });
                     if (event._tag === "RequestedOpenThread")
                       return AppMessage.SelectedThread({ thread: event.thread });
                     const ref = event.project;
@@ -680,9 +660,11 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
                       route: model.route,
                       projects: model.projects,
                       labelEnvironments: connectedEnvironments.length > 1,
-                      findRequest: model.findRequest,
+                      findRequest: listFind("Issues"),
                     },
                     onEmit: (event) => {
+                      if (event._tag === "HandledFindRequest")
+                        return AppMessage.HandledRequest({ seq: event.seq });
                       if (event._tag === "RequestedOpenThread")
                         return AppMessage.SelectedThread({ thread: event.thread });
                       if (event._tag === "RequestedOpenCommandPalette")

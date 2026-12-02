@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";
 import { ThreadSnapshot } from "./timeline.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -30,6 +31,18 @@ export const ServerFindMatch = Schema.Struct({
   index: Schema.Number,
 });
 export type ServerFindMatch = typeof ServerFindMatch.Type;
+
+/** What App asks of a thread's view. */
+export const ThreadAsk = UiSchema.TaggedEnum({
+  /** Open the find bar. */
+  Find: {},
+  /** Something for the right panel, which opens for it. */
+  Panel: { ask: PanelAsk },
+});
+export type ThreadAsk = typeof ThreadAsk.Type;
+
+export const ThreadRequest = Schema.Struct({ seq: Schema.Number, ask: ThreadAsk });
+export type ThreadRequest = typeof ThreadRequest.Type;
 
 export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: { snapshot: ThreadSnapshot },
@@ -49,8 +62,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedNewThreadInProject: {},
   PressedOpenProjectSettings: {},
   ToggledFind: {},
-  /** The app's find shortcut, pending until this view reports `HandledFindRequest`. */
-  ReceivedFindRequest: {},
+  ReceivedRequest: { seq: Schema.Number, ask: ThreadAsk },
   UpdatedFindQuery: { value: Schema.String },
   PressedFindNext: {},
   PressedFindPrevious: {},
@@ -98,8 +110,9 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
   PressedOpenChanges: {},
-  HandledOpenChanges: {},
-  ForwardedPanelReopen: {},
+  /** The right panel or the composer acted on the ask with this `seq`. */
+  HandledPanelRequest: { seq: Schema.Number },
+  HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
   RequestedFloatPreview: { tabId: Schema.String },
@@ -108,11 +121,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedOpenFileInPanel: {
     path: Schema.String,
     line: Schema.Number,
-    requestId: Schema.String,
     directory: Schema.optional(Schema.Boolean),
   },
-  /** The palette's "Go to file", pending until this view reports `HandledOpenFileRequest`. */
-  ReceivedOpenFileRequest: { path: Schema.String, line: Schema.Number, requestId: Schema.String },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
   ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   ForwardedOpenThread: { thread: ScopedThreadRef },
@@ -122,8 +132,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     worktreePath: Schema.NullOr(Schema.String),
     prompt: Schema.String,
   },
-  /** The app asked for a right-panel surface (Linked items, Pull requests…). */
-  ReceivedSurfaceRequest: {},
   PressedOpenThread: { threadId: ThreadId },
   PressedCancelQueued: { runId: RunId },
   PressedResolveGuestMessage: {

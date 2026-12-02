@@ -21,9 +21,9 @@ import {
 import { AppRoute } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
+import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
-import { SurfaceKind } from "../panel/SurfaceLauncher.ts";
 import { ThreadNotification } from "./ThreadNotifications.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
@@ -35,6 +35,20 @@ const WorkflowsSearch: Schema.Codec<WorkflowsSearchType> = Schema.Struct({
   definitions: Schema.optional(Schema.Literal("true")),
   file: Schema.optional(Schema.String),
 });
+
+/** What App asks of the page or thread view it shows. */
+export const PageAsk = UiSchema.TaggedEnum({
+  /** A thread's view, by `scopedThreadKey`. */
+  Thread: { threadKey: Schema.String, ask: ThreadAsk },
+  /** Focus the pull request or issue list's search. */
+  FindInList: { page: Schema.Literals(["PullRequests", "Issues"]) },
+  /** Bring a setting a palette search picked into view. */
+  JumpToSetting: { targetId: Schema.String },
+});
+export type PageAsk = typeof PageAsk.Type;
+
+export const AppRequest = Schema.Struct({ seq: Schema.Number, ask: PageAsk });
+export type AppRequest = typeof AppRequest.Type;
 
 export const AppModel = Schema.Struct({
   route: AppRoute,
@@ -82,16 +96,6 @@ export const AppModel = Schema.Struct({
   tooltip: Schema.NullOr(Schema.String),
   /** Whether each thread's right panel is open, keyed as apps/web's right-panel store keys it. */
   rightPanelOpenByThread: Schema.Record(Schema.String, Schema.Boolean),
-  /** Reopen-closed-tab requests the thread's panel has not handled yet, by panel key. */
-  panelReopenRequests: Schema.Record(Schema.String, Schema.Boolean),
-  /** A right-panel surface to open on a thread, such as "Show linked items" asks for. */
-  /** apps/web's preview.toggle for a thread's right panel; `show` when the panel was closed. */
-  previewToggleRequest: Schema.NullOr(
-    Schema.Struct({ threadKey: Schema.String, requestId: Schema.String, show: Schema.Boolean }),
-  ),
-  surfaceRequest: Schema.NullOr(
-    Schema.Struct({ threadKey: Schema.String, kind: SurfaceKind, requestId: Schema.String }),
-  ),
   /** Whether each thread's terminal drawer is open, keyed as apps/web's terminal store keys it. */
   terminalOpenByThread: Schema.Record(Schema.String, Schema.Boolean),
   /** The open thread's own load while the shells do not list it. */
@@ -117,21 +121,13 @@ export const AppModel = Schema.Struct({
       linkedThreads: Schema.optional(PaletteLinkedThreads),
     }),
   ),
-  /** Bumped by the find shortcut; the PR and issue lists focus their search on each change. */
-  findRequest: Schema.Number,
-  /** The thread whose find bar the app asked to open, until its view says it opened it. */
-  threadFindRequest: Schema.NullOr(Schema.String),
-  /** The setting a palette search picked, for Settings to scroll to; bumped per pick. */
-  settingsJump: Schema.Struct({ targetId: Schema.String, request: Schema.Number }),
-  /** A file the palette asked a thread's right panel to open, until that view says it did. */
-  openFileRequest: Schema.NullOr(
-    Schema.Struct({
-      threadKey: Schema.String,
-      path: Schema.String,
-      line: Schema.Number,
-      requestId: Schema.String,
-    }),
-  ),
+  /**
+   * An ask of a page or a thread's view that it has not reported handled. The target acts once and
+   * answers `HandledRequest`; one never shown is dropped when its page is left.
+   */
+  request: Schema.NullOr(AppRequest),
+  /** The last `seq` given to an ask. */
+  requestSeq: Schema.Number,
   error: Schema.NullOr(Schema.String),
 });
 export type AppModel = typeof AppModel.Type;
@@ -258,9 +254,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   RequestedGoHome: {},
   PressedEscapeOnPullRequests: {},
-  HandledPanelReopen: {},
-  HandledFindRequest: {},
-  HandledOpenFileRequest: {},
+  /** The page or thread view acted on `request`. */
+  HandledRequest: { seq: Schema.Number },
   SucceededCreateThread: { thread: ScopedThreadRef },
   FailedCommand: { message: Schema.String },
 });

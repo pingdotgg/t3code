@@ -542,7 +542,6 @@ it.effect(
       play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
       yield* play.expect(findBox).toExist();
       assert.isTrue(panelOpen());
-      assert.isNull(play.root.model()?.threadFindRequest);
-      assert.isNull(play.root.model()?.openFileRequest);
+      assert.isNull(play.root.model()?.request);
     }).pipe(Effect.provide(makeTestLayer())),
 );
