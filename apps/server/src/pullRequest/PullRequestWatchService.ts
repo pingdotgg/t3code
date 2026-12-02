@@ -208,7 +208,7 @@ const make = Effect.gen(function* () {
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
-        ...(watching && { expectedEndedWatch }),
+        ...(watching && { expectedEndedWatch, expectedLinked: before !== undefined }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),

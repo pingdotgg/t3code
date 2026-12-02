@@ -5738,6 +5738,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return thread;
           }
+          if (
+            command.type === "thread.pull-request.watch" &&
+            command.watching &&
+            command.expectedLinked === true &&
+            current === undefined
+          ) {
+            return thread;
+          }
           const links =
             command.type === "thread.pull-request.watch" &&
             command.watching &&
