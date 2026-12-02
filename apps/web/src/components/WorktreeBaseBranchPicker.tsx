@@ -2,7 +2,7 @@ import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
 import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../state/query";
@@ -56,12 +56,13 @@ export function WorktreeBaseBranchPicker({
     open && cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
     hasStatusSnapshot,
   );
+  const reconcileRefs = useEffectEvent(() => {
+    if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
   useEffect(() => {
-    if (statusReady && cwd !== null) {
-      void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
-    }
-  }, [statusReady, environmentId, cwd]);
+    if (statusReady) reconcileRefs();
+  }, [statusReady]);
   const branches = usePaginatedBranches(
     {
       environmentId,

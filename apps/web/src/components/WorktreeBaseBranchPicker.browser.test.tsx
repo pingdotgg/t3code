@@ -7,10 +7,12 @@ const mocks = vi.hoisted(() => ({
   resolvedQueries: new Set<string>(),
   refreshLocalStatus: vi.fn(),
 }));
-const statusAtom = Atom.make(AsyncResult.initial<unknown, never>(true)).pipe(Atom.keepAlive);
+const statusAtom = Atom.make<AsyncResult.AsyncResult<unknown, never>>(
+  AsyncResult.initial(true),
+).pipe(Atom.keepAlive);
 
-vi.mock(import("../state/vcs"), async (original) => {
-  const actual = await original();
+vi.mock("../state/vcs", async (original) => {
+  const actual = await original<typeof import("../state/vcs")>();
   return {
     ...actual,
     vcsEnvironment: { ...actual.vcsEnvironment, status: () => statusAtom },
