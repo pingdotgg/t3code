@@ -37,7 +37,7 @@ export function WeeklyLimitChart({
   const [account, setAccount] = useState<string | null>(null);
   const options = members.map((member, index) => ({
     ...member,
-    name: member.account.displayName ?? gt("Account {number}", { number: index + 1 }),
+    name: member.account.displayName ?? gt`Account ${{ number: index + 1 }}`,
   }));
   const selected = options.find((member) => member.account.key === account) ?? options[0];
   if (!selected) return null;
@@ -54,7 +54,7 @@ export function WeeklyLimitChart({
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Usage limit account")}
+            accessibilityLabel={gt`Usage limit account`}
             className="min-h-11 justify-center self-start rounded-lg bg-subtle px-3"
           >
             <Text>{selected.name}</Text>
@@ -67,7 +67,7 @@ export function WeeklyLimitChart({
         onPress={() => openDetails(selected)}
         className="min-h-11 justify-center self-start rounded-lg bg-subtle px-3"
       >
-        <Text>{gt("Account details")}</Text>
+        <Text>{gt`Account details`}</Text>
       </Pressable>
     </View>
   );
@@ -112,15 +112,12 @@ function WeeklyLimitPlot({
       : null;
   const stamp = (time: number) =>
     formatDateTimeShort(new Date(time).toISOString(), undefined, false, locale);
-  const summary = gt("{used}% used · {expected}% expected", {
-    used: plot.used,
-    expected: plot.expected,
-  });
+  const summary = gt`${{ used: plot.used }}% used · ${{ expected: plot.expected }}% expected`;
   return (
     <View className="gap-2">
       <Text className="font-t3-medium text-foreground">{summary}</Text>
       <Text className="text-xs text-foreground-muted">
-        {gt("Last reading {time}", { time: stamp(cycle.at) })}
+        {gt`Last reading ${{ time: stamp(cycle.at) }}`}
       </Text>
       <View
         className="flex-row gap-2"
@@ -172,25 +169,25 @@ function WeeklyLimitPlot({
       </View>
       <View className="flex-row flex-wrap justify-between gap-1">
         <Text className="text-xs text-foreground-muted">
-          {gt("Starts {time}", { time: stamp(cycle.start) })}
+          {gt`Starts ${{ time: stamp(cycle.start) }}`}
         </Text>
         <Text className="text-xs text-foreground-muted">
-          {gt("Resets {resetsAt}", { resetsAt: stamp(cycle.end) })}
+          {gt`Resets ${{ resetsAt: stamp(cycle.end) }}`}
         </Text>
       </View>
       <View className="flex-row flex-wrap gap-3">
         <View className="flex-row items-center gap-1.5">
           <View className="h-0.5 w-4" style={{ backgroundColor: color }} />
-          <Text className="text-xs text-foreground-muted">{gt("Observed usage")}</Text>
+          <Text className="text-xs text-foreground-muted">{gt`Observed usage`}</Text>
         </View>
         <View className="flex-row items-center gap-1.5">
           <View className="w-4 border-t border-dashed border-foreground-muted" />
-          <Text className="text-xs text-foreground-muted">{gt("Expected pace")}</Text>
+          <Text className="text-xs text-foreground-muted">{gt`Expected pace`}</Text>
         </View>
       </View>
       {reads.error && (
         <Text className="text-xs text-foreground-muted">
-          {gt("Earlier limit readings are unavailable.")}
+          {gt`Earlier limit readings are unavailable.`}
         </Text>
       )}
     </View>

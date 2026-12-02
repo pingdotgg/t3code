@@ -43,7 +43,7 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
       if (!m || !p) return;
       const change = paymentPatch(m, { [p]: value });
       if (!change) {
-        setError(gt("Enter a nonnegative USD amount with up to two decimal places."));
+        setError(gt`Enter a nonnegative USD amount with up to two decimal places.`);
         return;
       }
       Object.assign(patch, change);
@@ -54,7 +54,7 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
       : false;
     setBusy(false);
     if (saved) close();
-    else setError(gt("Some payments could not be saved. Reconnect and try again."));
+    else setError(gt`Some payments could not be saved. Reconnect and try again.`);
   };
   return (
     <Dialog
@@ -66,17 +66,15 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {gt("Monthly payments")} · {label ?? destination}
+            {gt`Monthly payments`} · {label ?? destination}
           </DialogTitle>
           <DialogDescription>
-            {gt(
-              "Enter the total paid in USD for each provider. Leave it empty for an unknown payment or enter zero for a free month.",
-            )}
+            {gt`Enter the total paid in USD for each provider. Leave it empty for an unknown payment or enter zero for a free month.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <label className="flex items-center justify-between gap-4">
-            {gt("Payment month")}
+            {gt`Payment month`}
             <Input
               nativeInput
               type="month"
@@ -95,7 +93,7 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
                   nativeInput
                   inputMode="decimal"
                   disabled={!month || busy}
-                  placeholder={gt("Not entered")}
+                  placeholder={gt`Not entered`}
                   value={draft[key] ?? (cents == null ? "" : (cents / 100).toFixed(2))}
                   onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
                 />
@@ -106,13 +104,13 @@ function Payments({ month: initialMonth, close }: { month: string; close: () => 
         </DialogPanel>
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={close}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button
             disabled={busy || destination !== id || !writers.length || !Object.keys(draft).length}
             onClick={() => void save()}
           >
-            {gt("Save payments")}
+            {gt`Save payments`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -167,7 +165,7 @@ function Donut({
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <b>{format(active?.value ?? total)}</b>
-          <small>{active ? PROVIDER_PRESENTATION[active.provider].label : gt("Total")}</small>
+          <small>{active ? PROVIDER_PRESENTATION[active.provider].label : gt`Total`}</small>
         </div>
       </div>
       {rows.map((r) => (
@@ -215,13 +213,13 @@ export function UsageReport(props: ReportProps) {
       payments={
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs text-muted-foreground">
-            {gt("Payment environment")}{" "}
+            {gt`Payment environment`}{" "}
             <select
-              aria-label={gt("Payment environment")}
+              aria-label={gt`Payment environment`}
               value={id ?? ""}
               onChange={(e) => usagePayments.select(EnvironmentId.make(e.target.value))}
             >
-              {!id && <option value="">{gt("Select an environment")}</option>}
+              {!id && <option value="">{gt`Select an environment`}</option>}
               {targets.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -235,7 +233,7 @@ export function UsageReport(props: ReportProps) {
             disabled={!writers.length}
             onClick={() => setEditing(true)}
           >
-            {gt("Monthly payments")}
+            {gt`Monthly payments`}
           </Button>
         </div>
       }
@@ -289,28 +287,24 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <small>{gt("Full payments for the included months")}</small>
+          <small>{gt`Full payments for the included months`}</small>
           <p className="text-2xl font-semibold">
-            {bill.providers.size ? money(bill.paid) : gt("Not entered")}
+            {bill.providers.size ? money(bill.paid) : gt`Not entered`}
           </p>
         </div>
         <div>
-          <small>{gt("Subscription cost for the period")}</small>
+          <small>{gt`Subscription cost for the period`}</small>
           <p className="text-2xl font-semibold">
-            {bill.providers.size ? money(bill.costUsd) : gt("Not entered")}
+            {bill.providers.size ? money(bill.costUsd) : gt`Not entered`}
           </p>
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        {gt(
-          "Monthly payments are prorated by calendar day. Each day is allocated to models and environments by their share of the provider’s tokens.",
-        )}
+        {gt`Monthly payments are prorated by calendar day. Each day is allocated to models and environments by their share of the provider’s tokens.`}
       </p>
       {bill.missing.size > 0 && (
         <p role="status">
-          {gt("Partial cost. Missing monthly payments: {payments}", {
-            payments: [...bill.missing].join(", "),
-          })}
+          {gt`Partial cost. Missing monthly payments: ${{ payments: [...bill.missing].join(", ") }}`}
         </p>
       )}
       {bill.providers.size > 0 && (
@@ -321,7 +315,7 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
           hours={hourly ? enumerateHourStarts(range.sinceTime!, range.untilTime!) : []}
           hourly={bill.hourly}
           metric="cost"
-          intervalTitle={hourly ? gt("Hourly cost") : gt("Daily cost")}
+          intervalTitle={hourly ? gt`Hourly cost` : gt`Daily cost`}
           referenceTime={range.untilTime}
           resolution={hourly ? "hour" : "day"}
           timeZone={range.timeZone}
@@ -332,23 +326,23 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Donut
-              title={gt("Tokens by provider")}
+              title={gt`Tokens by provider`}
               rows={providers.map((p) => ({ provider: p, value: lookup.get(p)?.totalTokens ?? 0 }))}
               format={formatTokens}
             />
             {rows.length ? (
-              <Donut title={gt("Subscription by provider")} rows={rows} format={money} />
+              <Donut title={gt`Subscription by provider`} rows={rows} format={money} />
             ) : (
-              <p>{gt("No payments entered for this period.")}</p>
+              <p>{gt`No payments entered for this period.`}</p>
             )}
           </div>
           <table className="w-full text-start text-sm">
             <thead>
               <tr>
-                <th>{gt("Provider")}</th>
-                <th>{gt("Tokens")}</th>
-                <th>{gt("Full payments")}</th>
-                <th>{gt("Period cost")}</th>
+                <th>{gt`Provider`}</th>
+                <th>{gt`Tokens`}</th>
+                <th>{gt`Full payments`}</th>
+                <th>{gt`Period cost`}</th>
               </tr>
             </thead>
             <tbody>
@@ -365,14 +359,14 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
         </>
       ) : (
         <>
-          <h3>{gt("Subscription by model")}</h3>
+          <h3>{gt`Subscription by model`}</h3>
           <table className="w-full text-sm">
             <thead>
               <tr>
-                <th>{gt("Model")}</th>
-                <th>{gt("Tokens")}</th>
-                <th>{gt("Attributed cost")}</th>
-                <th>{gt("Per 1M tokens")}</th>
+                <th>{gt`Model`}</th>
+                <th>{gt`Tokens`}</th>
+                <th>{gt`Attributed cost`}</th>
+                <th>{gt`Per 1M tokens`}</th>
               </tr>
             </thead>
             <tbody>
@@ -401,7 +395,7 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
               })}
               {bill.unassigned > 0 && (
                 <tr>
-                  <td>{gt("No attributable usage")}</td>
+                  <td>{gt`No attributable usage`}</td>
                   <td>0</td>
                   <td>{money(bill.unassigned)}</td>
                   <td>-</td>
@@ -422,8 +416,8 @@ function SubscriptionPanel(props: ReportProps & { book: Book }) {
             <DialogHeader>
               <DialogTitle>{focus.model}</DialogTitle>
               <DialogDescription>
-                {PROVIDER_PRESENTATION[focus.provider].label} · {gt("Attributed cost")} ·{" "}
-                {detail.providers.size ? money(detail.costUsd) : gt("Not entered")}
+                {PROVIDER_PRESENTATION[focus.provider].label} · {gt`Attributed cost`} ·{" "}
+                {detail.providers.size ? money(detail.costUsd) : gt`Not entered`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -463,41 +457,41 @@ function UsageReportBody(
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">
-          {report ? gt("Usage report") : gt("Subscription cost")}
+          {report ? gt`Usage report` : gt`Subscription cost`}
         </h2>
         <div className="flex gap-2">
           {report && (
             <ToggleGroup
               variant="segmented"
-              aria-label={gt("Cost basis")}
+              aria-label={gt`Cost basis`}
               value={[basis]}
               onValueChange={([v]) => {
                 if (v === "api" || v === "subscription") props.setBasis(v);
               }}
             >
-              <Toggle value="api">{gt("API cost")}</Toggle>
-              <Toggle value="subscription">{gt("Subscription")}</Toggle>
+              <Toggle value="api">{gt`API cost`}</Toggle>
+              <Toggle value="subscription">{gt`Subscription`}</Toggle>
             </ToggleGroup>
           )}
           {basis === "subscription" && props.payments}
         </div>
       </div>
       {!props.environments.some((e) => e.canReadDiagnostics) ? (
-        <p>{gt("Connect an environment to see usage.")}</p>
+        <p>{gt`Connect an environment to see usage.`}</p>
       ) : !props.ready ? (
-        <p>{gt("Scanning provider transcripts…")}</p>
+        <p>{gt`Scanning provider transcripts…`}</p>
       ) : basis === "subscription" ? (
         (props.dailySource ?? <SubscriptionPanel {...props} />)
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Donut
-              title={gt("Tokens by provider")}
+              title={gt`Tokens by provider`}
               rows={merged.providers.map((p) => ({ provider: p.provider, value: p.totalTokens }))}
               format={formatTokens}
             />
             <Donut
-              title={gt("API cost by provider")}
+              title={gt`API cost by provider`}
               rows={merged.providers.map((p) => ({ provider: p.provider, value: p.costUsd }))}
               format={props.money}
             />
@@ -505,9 +499,9 @@ function UsageReportBody(
           <table className="w-full text-sm">
             <thead>
               <tr>
-                <th>{gt("Provider")}</th>
-                <th>{gt("Tokens")}</th>
-                <th>{gt("API estimate")}</th>
+                <th>{gt`Provider`}</th>
+                <th>{gt`Tokens`}</th>
+                <th>{gt`API estimate`}</th>
               </tr>
             </thead>
             <tbody>

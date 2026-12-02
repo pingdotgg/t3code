@@ -70,7 +70,7 @@ export function FullscreenComposerAttachments(props: {
           <Pressable
             key={file.id}
             accessibilityRole="button"
-            accessibilityLabel={gt("Open {name}", { name: file.name })}
+            accessibilityLabel={gt`Open ${{ name: file.name }}`}
             onPress={file.open}
             className="min-h-[44px] flex-row items-center gap-2 rounded-lg px-3 active:bg-subtle"
           >

@@ -74,11 +74,11 @@ export function WallpaperSettingsRows() {
       <SettingsRow
         {...setting("wallpaper")}
         devicePreference
-        description={gt("Show a picture behind the sidebar and chat.")}
+        description={gt`Show a picture behind the sidebar and chat.`}
         resetAction={
           wallpaper !== DEFAULT_UNIFIED_SETTINGS.wallpaper ? (
             <SettingResetButton
-              ariaLabel={gt("Reset wallpaper")}
+              ariaLabel={gt`Reset wallpaper`}
               onClick={() =>
                 updateClientSettings({ wallpaper: DEFAULT_UNIFIED_SETTINGS.wallpaper })
               }
@@ -95,7 +95,7 @@ export function WallpaperSettingsRows() {
                 }
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt("Wallpaper")}>
+              <SelectTrigger size="sm" aria-label={gt`Wallpaper`}>
                 <SelectValue>{m(WALLPAPER_LABELS[wallpaper])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -111,11 +111,11 @@ export function WallpaperSettingsRows() {
           <SettingsRow
             {...setting("setting-wallpaper-blur")}
             devicePreference
-            description={gt("Blur the wallpaper so text in front of it is easier to read.")}
+            description={gt`Blur the wallpaper so text in front of it is easier to read.`}
             resetAction={
               blur !== DEFAULT_UNIFIED_SETTINGS.wallpaperBlur ? (
                 <SettingResetButton
-                  ariaLabel={gt("Reset wallpaper blur")}
+                  ariaLabel={gt`Reset wallpaper blur`}
                   onClick={() =>
                     updateClientSettings({ wallpaperBlur: DEFAULT_UNIFIED_SETTINGS.wallpaperBlur })
                   }
@@ -125,7 +125,7 @@ export function WallpaperSettingsRows() {
             control={
               <WallpaperSlider
                 id="wallpaper-blur"
-                label={gt("Wallpaper blur")}
+                label={gt`Wallpaper blur`}
                 value={blur}
                 max={MAX_WALLPAPER_BLUR}
                 unit="px"
@@ -136,11 +136,11 @@ export function WallpaperSettingsRows() {
           <SettingsRow
             {...setting("setting-wallpaper-dim")}
             devicePreference
-            description={gt("Darken the wallpaper toward the theme's background.")}
+            description={gt`Darken the wallpaper toward the theme's background.`}
             resetAction={
               dim !== DEFAULT_UNIFIED_SETTINGS.wallpaperDim ? (
                 <SettingResetButton
-                  ariaLabel={gt("Reset wallpaper dimming")}
+                  ariaLabel={gt`Reset wallpaper dimming`}
                   onClick={() =>
                     updateClientSettings({ wallpaperDim: DEFAULT_UNIFIED_SETTINGS.wallpaperDim })
                   }
@@ -150,7 +150,7 @@ export function WallpaperSettingsRows() {
             control={
               <WallpaperSlider
                 id="wallpaper-dim"
-                label={gt("Wallpaper dimming")}
+                label={gt`Wallpaper dimming`}
                 value={dim}
                 max={MAX_WALLPAPER_DIM}
                 unit="%"

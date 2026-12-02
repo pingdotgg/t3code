@@ -489,25 +489,25 @@ export function UsageProviderChart({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-xs text-muted-foreground">{gt("Chart type")}</span>
+        <span className="text-xs text-muted-foreground">{gt`Chart type`}</span>
         <ToggleGroup
           variant="segmented"
-          aria-label={gt("Chart type")}
+          aria-label={gt`Chart type`}
           value={[cumulative ? "cumulative" : "interval"]}
           onValueChange={([mode]) => {
             if (mode) setCumulative(mode === "cumulative");
           }}
         >
-          <Toggle value="interval">{gt("Line", { $context: "chart type" })}</Toggle>
-          <Toggle value="cumulative">{gt("Cumulative")}</Toggle>
+          <Toggle value="interval">{gt({ context: "chart type" })`Line`}</Toggle>
+          <Toggle value="cumulative">{gt`Cumulative`}</Toggle>
         </ToggleGroup>
       </div>
       {intervalTitle && (
         <h2 className="text-sm font-medium">
           {cumulative
             ? metric === "tokens"
-              ? gt("Cumulative tokens")
-              : gt("Cumulative cost")
+              ? gt`Cumulative tokens`
+              : gt`Cumulative cost`
             : intervalTitle}
         </h2>
       )}
@@ -599,15 +599,15 @@ export function UsageProviderChart({
           <caption>
             {resolution === "hour"
               ? metric === "tokens"
-                ? gt("Hourly processed tokens by provider")
-                : gt("Hourly cost by provider")
+                ? gt`Hourly processed tokens by provider`
+                : gt`Hourly cost by provider`
               : metric === "tokens"
-                ? gt("Daily processed tokens by provider")
-                : gt("Daily cost by provider")}
+                ? gt`Daily processed tokens by provider`
+                : gt`Daily cost by provider`}
           </caption>
           <thead>
             <tr>
-              <th scope="col">{resolution === "hour" ? gt("Hour") : gt("Day")}</th>
+              <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
               {providers.map((provider) => (
                 <th key={provider} scope="col">
                   {PROVIDER_PRESENTATION[provider].label}

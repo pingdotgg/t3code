@@ -13,7 +13,7 @@ export function CommandProgressMeter({
   return (
     <span
       role="progressbar"
-      aria-label={gt("Command progress")}
+      aria-label={gt`Command progress`}
       aria-valuemin={0}
       aria-valuemax={progress.total}
       aria-valuenow={progress.completed}

@@ -43,7 +43,7 @@ export function UsagePeriodControls(props: {
     <div className="flex flex-wrap items-center justify-between gap-2 border-y py-2">
       <div className="flex flex-wrap items-center gap-1">
         <ToggleGroup
-          aria-label={gt("Usage period")}
+          aria-label={gt`Usage period`}
           className="flex-wrap"
           value={selected}
           onValueChange={([value]) => {
@@ -61,7 +61,7 @@ export function UsagePeriodControls(props: {
             </Toggle>
           ))}
           {(props.report || props.period === "year") && (
-            <Toggle value="year">{gt("Last year")}</Toggle>
+            <Toggle value="year">{gt`Last year`}</Toggle>
           )}
         </ToggleGroup>
         <Button
@@ -71,7 +71,7 @@ export function UsagePeriodControls(props: {
           aria-expanded={open}
           onClick={() => setOpen(true)}
         >
-          {gt("Custom")}
+          {gt`Custom`}
         </Button>
       </div>
       <span className="text-xs text-muted-foreground">{props.windowLabel}</span>
@@ -118,7 +118,7 @@ function UsageDateRangeDialog(props: {
     >
       <DialogPopup className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>{gt("Select a date range")}</DialogTitle>
+          <DialogTitle>{gt`Select a date range`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <Calendar
@@ -140,21 +140,18 @@ function UsageDateRangeDialog(props: {
           />
           <p className="mt-2 text-xs text-muted-foreground" aria-live="polite">
             {until === undefined
-              ? gt("From {start}. Select an end date.", { start: formatDayShort(from, locale) })
-              : gt("From {start} · Until {end}", {
-                  start: formatDayShort(from, locale),
-                  end: formatDayShort(until, locale),
-                })}
+              ? gt`From ${{ start: formatDayShort(from, locale) }}. Select an end date.`
+              : gt`From ${{ start: formatDayShort(from, locale) }} · Until ${{ end: formatDayShort(until, locale) }}`}
           </p>
         </DialogPanel>
         <DialogFooter>
           {history && (
             <Button variant="ghost" onClick={() => props.apply(history)}>
-              {gt("All history")}
+              {gt`All history`}
             </Button>
           )}
           <Button variant="outline" onClick={props.close}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button
             disabled={!range}
@@ -162,7 +159,7 @@ function UsageDateRangeDialog(props: {
               if (range) props.apply(range);
             }}
           >
-            {gt("Apply")}
+            {gt`Apply`}
           </Button>
         </DialogFooter>
       </DialogPopup>

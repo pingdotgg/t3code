@@ -61,7 +61,7 @@ function PromptAttachmentPanel({
   });
   return (
     <aside
-      aria-label={gt("Attachments ({count})", { count: attachments.length })}
+      aria-label={gt`Attachments (${{ count: attachments.length }})`}
       className="max-h-32 shrink-0 overflow-y-auto border-b bg-muted/25 p-2 @md:max-h-none @md:w-[clamp(10rem,32%,17rem)] @md:border-s @md:border-b-0"
     >
       <h3 className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
@@ -72,7 +72,7 @@ function PromptAttachmentPanel({
           const position = file.contextIds
             ?.map((id) => positions.get(id))
             .find((position) => position !== undefined);
-          const locateLabel = gt("Show {name} in prompt", { name: file.name });
+          const locateLabel = gt`Show ${{ name: file.name }} in prompt`;
           return (
             <li key={file.id} className="flex items-center gap-0.5">
               <button
@@ -219,7 +219,7 @@ export function FullscreenPromptEditor({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={gt("Close prompt editor")}
+            aria-label={gt`Close prompt editor`}
             onClick={controls.onClose}
           >
             <XIcon />
@@ -247,10 +247,10 @@ export function FullscreenPromptEditor({
           {promptFormats.map((format, index) => {
             const label =
               typeof format === "number"
-                ? gt("Heading {level}", { level: format })
+                ? gt`Heading ${{ level: format }}`
                 : format === "bold"
-                  ? gt("Bold")
-                  : gt("Italic");
+                  ? gt`Bold`
+                  : gt`Italic`;
             return (
               <Button
                 key={format}

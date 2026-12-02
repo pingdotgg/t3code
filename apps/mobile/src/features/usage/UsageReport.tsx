@@ -142,10 +142,10 @@ function PaymentEditor({ month: initial, close }: { month: string; close: () => 
   return (
     <View className="gap-3">
       <Text className="text-lg font-t3-semibold text-foreground">
-        {gt("Monthly payments")} · {label ?? destination}
+        {gt`Monthly payments`} · {label ?? destination}
       </Text>
-      <Text>{gt("Enter amounts in USD. Empty means unknown. Zero means a free month.")}</Text>
-      <Field label={gt("Payment month (YYYY-MM)")} value={month} change={setMonth} />
+      <Text>{gt`Enter amounts in USD. Empty means unknown. Zero means a free month.`}</Text>
+      <Field label={gt`Payment month (YYYY-MM)`} value={month} change={setMonth} />
       {/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) &&
         PROVIDER_ORDER.map((p) => {
           const key = month + "/" + p,
@@ -160,14 +160,14 @@ function PaymentEditor({ month: initial, close }: { month: string; close: () => 
             />
           );
         })}
-      {error && <Text>{gt("Check the amounts and connection, then try again.")}</Text>}
+      {error && <Text>{gt`Check the amounts and connection, then try again.`}</Text>}
       <View className="flex-row gap-2">
         <Action
-          label={gt("Save payments")}
+          label={gt`Save payments`}
           press={() => void save()}
           disabled={busy || !Object.keys(draft).length}
         />
-        <Action label={gt("Cancel")} press={close} disabled={busy} />
+        <Action label={gt`Cancel`} press={close} disabled={busy} />
       </View>
     </View>
   );
@@ -272,8 +272,8 @@ export function MobileUsageReport({
         <>
           <SegmentedControl
             options={[
-              { value: "api", label: gt("API cost") },
-              { value: "subscription", label: gt("Subscription") },
+              { value: "api", label: gt`API cost` },
+              { value: "subscription", label: gt`Subscription` },
             ]}
             selected={basis}
             onSelect={setBasis}
@@ -283,7 +283,7 @@ export function MobileUsageReport({
       {sub && (
         <>
           <Text>
-            {gt("Payment environment")} · {label ?? gt("Select an environment")}
+            {gt`Payment environment`} · {label ?? gt`Select an environment`}
           </Text>
           {targets.length > 1 && (
             <View className="flex-row flex-wrap gap-2">
@@ -298,35 +298,35 @@ export function MobileUsageReport({
             </View>
           )}
           <Action
-            label={gt("Monthly payments")}
+            label={gt`Monthly payments`}
             disabled={!writers.length}
             press={() => setEdit(true)}
           />
           <Text>
-            {gt("Full payments for the included months")} ·{" "}
-            {bill.providers.size ? money(bill.paid) : gt("Not entered")}
+            {gt`Full payments for the included months`} ·{" "}
+            {bill.providers.size ? money(bill.paid) : gt`Not entered`}
           </Text>
           <Text>
-            {gt("Subscription cost for the period")} ·{" "}
-            {bill.providers.size ? money(bill.costUsd) : gt("Not entered")}
+            {gt`Subscription cost for the period`} ·{" "}
+            {bill.providers.size ? money(bill.costUsd) : gt`Not entered`}
           </Text>
-          <Text>{gt("Monthly payments are prorated by calendar day.")}</Text>
+          <Text>{gt`Monthly payments are prorated by calendar day.`}</Text>
           {bill.missing.size > 0 && (
             <Text>
-              {gt("Missing monthly payments")} · {[...bill.missing].join(", ")}
+              {gt`Missing monthly payments`} · {[...bill.missing].join(", ")}
             </Text>
           )}
         </>
       )}
       {sub && bill.providers.size > 0 && !data.isPending && !billingData.isPending && (
         <View className="gap-2">
-          <Text className="text-xs text-foreground-muted">{gt("Chart type")}</Text>
+          <Text className="text-xs text-foreground-muted">{gt`Chart type`}</Text>
           <SegmentedControl
             selected={mode}
             onSelect={setMode}
             options={[
-              { value: "interval", label: isHourly ? gt("Hourly") : gt("Daily") },
-              { value: "cumulative", label: gt("Cumulative") },
+              { value: "interval", label: isHourly ? gt`Hourly` : gt`Daily` },
+              { value: "cumulative", label: gt`Cumulative` },
             ]}
           />
           {mode === "cumulative" ? (
@@ -337,13 +337,13 @@ export function MobileUsageReport({
         </View>
       )}
       {!data.environments.some((e) => e.canReadDiagnostics) ? (
-        <Text>{gt("Connect an environment to see usage.")}</Text>
+        <Text>{gt`Connect an environment to see usage.`}</Text>
       ) : data.isPending || (sub && billingData.isPending) ? (
-        <Text>{gt("Scanning provider transcripts…")}</Text>
+        <Text>{gt`Scanning provider transcripts…`}</Text>
       ) : report ? (
         <>
           <Shares
-            title={gt("Tokens by provider")}
+            title={gt`Tokens by provider`}
             rows={data.merged.providers.map((p) => ({
               provider: p.provider,
               value: p.totalTokens,
@@ -352,7 +352,7 @@ export function MobileUsageReport({
           />
           {!sub || bill.providers.size ? (
             <Shares
-              title={sub ? gt("Subscription by provider") : gt("API cost by provider")}
+              title={sub ? gt`Subscription by provider` : gt`API cost by provider`}
               rows={
                 sub
                   ? [...bill.providers].map(([provider, p]) => ({ provider, value: p.costUsd }))
@@ -361,24 +361,24 @@ export function MobileUsageReport({
               format={money}
             />
           ) : (
-            <Text>{gt("No payments entered for this period.")}</Text>
+            <Text>{gt`No payments entered for this period.`}</Text>
           )}
           {sub &&
             [...bill.providers].map(([provider, amount]) => (
               <View key={provider} className="gap-1">
                 <Text className="font-t3-semibold text-foreground">{PROVIDER_LABEL[provider]}</Text>
                 <Text>
-                  {gt("Full payments for the included months")} · {money(amount.paid)}
+                  {gt`Full payments for the included months`} · {money(amount.paid)}
                 </Text>
                 <Text>
-                  {gt("Subscription cost for the period")} · {money(amount.costUsd)}
+                  {gt`Subscription cost for the period`} · {money(amount.costUsd)}
                 </Text>
               </View>
             ))}
         </>
       ) : (
         <>
-          <Text>{gt("Subscription by model")}</Text>
+          <Text>{gt`Subscription by model`}</Text>
           {bill.models.map((m) => (
             <Text key={m.provider + "/" + m.model}>
               {m.model} · {money(m.costUsd)}
@@ -386,7 +386,7 @@ export function MobileUsageReport({
           ))}
           {bill.unassigned > 0 && (
             <Text>
-              {gt("No attributable usage")} · {money(bill.unassigned)}
+              {gt`No attributable usage`} · {money(bill.unassigned)}
             </Text>
           )}
         </>

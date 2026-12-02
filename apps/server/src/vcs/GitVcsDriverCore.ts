@@ -50,6 +50,7 @@ import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shel
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -607,15 +608,6 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
     return reason;
   }
   return null;
-}
-
-// `--short` and `--abbrev-ref` print `heads/<name>` when a tag shares the branch's name, so
-// branch reads take the full ref and strip the prefix themselves.
-function branchNameFromHeadRef(value: string): string | null {
-  const ref = trimAsciiWhitespace(value);
-  return ref.startsWith("refs/heads/") && ref.length > "refs/heads/".length
-    ? ref.slice("refs/heads/".length)
-    : null;
 }
 
 function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
@@ -3934,6 +3926,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
     if (filePaths && filePaths.length > 0) {
+      // Status paths are repository-relative, while cwd can be a subdirectory.
+      const pathspecForFile = (file: string) => `:(top,literal)${file}`;
+      const fromStdin = yield* supportsPathspecFromFile(cwd);
+      const buildSelection = (files: readonly string[]) => {
+        const specs = files.map(pathspecForFile);
+        return fromStdin
+          ? {
+              args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
+              stdin: `${specs.join("\0")}\0`,
+            }
+          : { args: ["--", ...specs], stdin: undefined };
+      };
+      const selection = buildSelection(filePaths);
       if (env) {
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
@@ -3949,8 +3954,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { env },
         );
       }
-      // Status paths are repository-relative, while cwd can be a subdirectory.
-      const pathspecForFile = (file: string) => `:(top,literal)${file}`;
       let filesToAdd = filePaths;
       if (!env) {
         const stagedDeletions = new Set(
@@ -3975,24 +3978,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         filesToAdd = filePaths.filter((file) => !stagedDeletions.has(file));
       }
       if (filesToAdd.length > 0) {
-        const addPathspecs = filesToAdd.map(pathspecForFile);
-        const fromStdin = yield* supportsPathspecFromFile(cwd);
+        const addSelection =
+          filesToAdd.length === filePaths.length ? selection : buildSelection(filesToAdd);
         yield* runGit(
           "GitVcsDriver.commit.addSelected",
           cwd,
-          fromStdin
-            ? [...config, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]
-            : [...config, "add", "-A", "--", ...addPathspecs],
+          [...config, "add", "-A", ...addSelection.args],
           {
             ...(env ? { env } : {}),
-            ...(fromStdin
-              ? { stdin: addPathspecs.map((pathspec) => `${pathspec}\0`).join("") }
-              : {}),
+            ...(addSelection.stdin !== undefined ? { stdin: addSelection.stdin } : {}),
           },
         );
       }
       // Commit only these paths so unrelated staged changes survive.
-      return env ? undefined : filePaths.map(pathspecForFile);
+      return env ? undefined : selection;
     } else {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
       const unmergedPaths = (yield* runGitStdoutWithOptions(
@@ -4242,6 +4241,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--no-ext-diff",
       "--no-textconv",
     ];
+    if (
+      options?.expectedBranch !== undefined &&
+      (yield* readCurrentBranch("GitVcsDriver.commit.branch", cwd)) !== options.expectedBranch
+    ) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
+        detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+      });
+    }
     const stage = options?.stage;
     const hasSelection = (stage?.filePaths?.length ?? 0) > 0;
     if (hasSelection) yield* assertCanCommitSelection(cwd);
@@ -4261,13 +4269,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Staging found no changes.",
       });
     }
-    const partialCommitPaths =
-      stage === undefined ? undefined : yield* stageCommitChanges(cwd, stage.filePaths);
-    const hasStagedChanges =
-      partialCommitPaths !== undefined ||
-      (yield* executeGit("GitVcsDriver.commit.stagedChanges", cwd, [...diffCached, "--quiet"], {
-        allowNonZeroExit: true,
-      })).exitCode !== 0;
+    const selection =
+      stage !== undefined ? yield* stageCommitChanges(cwd, stage.filePaths) : undefined;
+    const hasStagedChanges = selection
+      ? yield* runGit(
+          "GitVcsDriver.commit.stagedChanges",
+          cwd,
+          ["commit", "--dry-run", "--short", "--untracked-files=no", "--only", ...selection.args],
+          { stdin: selection.stdin, appendTruncationMarker: true },
+        ).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.exitCode === 1,
+            () => Effect.succeed(false),
+          ),
+        )
+      : (yield* executeGit("GitVcsDriver.commit.stagedChanges", cwd, [...diffCached, "--quiet"], {
+          allowNonZeroExit: true,
+        })).exitCode !== 0;
     if (!hasStagedChanges) {
       // Like git commit, a merge resolved to HEAD's tree still records its merge commit.
       const mergeHeadPath = yield* runGitStdout("GitVcsDriver.commit.mergeHead", cwd, [
@@ -4304,16 +4323,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (trimmedBody.length > 0) {
       args.push("-m", trimmedBody);
     }
-    const onlyFromStdin = partialCommitPaths ? yield* supportsPathspecFromFile(cwd) : false;
-    const onlyPathspecArgs = onlyFromStdin
-      ? ["--pathspec-from-file=-", "--pathspec-file-nul"]
-      : ["--", ...(partialCommitPaths ?? [])];
-    const onlyPathspecStdin =
-      partialCommitPaths && onlyFromStdin
-        ? { stdin: partialCommitPaths.map((pathspec) => `${pathspec}\0`).join("") }
-        : {};
-    if (partialCommitPaths) {
-      args.push("--only", ...onlyPathspecArgs);
+    if (selection) {
+      args.push("--only", ...selection.args);
     }
     const progress =
       options?.progress?.onOutputLine === undefined
@@ -4327,17 +4338,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
     yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
       maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-      ...onlyPathspecStdin,
+      stdin: selection?.stdin,
       ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(progress ? { progress } : {}),
     }).pipe(Effect.asVoid);
-    if (partialCommitPaths) {
+    if (selection) {
       // --only runs hooks on a temporary index, so a hook's `git add` never reaches the real one.
       yield* runGit(
         "GitVcsDriver.commit.syncSelectedIndex",
         cwd,
-        ["reset", "--quiet", "HEAD", ...onlyPathspecArgs],
-        onlyPathspecStdin,
+        ["reset", "--quiet", "HEAD", ...selection.args],
+        { stdin: selection.stdin },
       );
     }
     const commitSha = yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
@@ -4492,6 +4503,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Refresh first so the branch, upstream and divergence reads below stay close together.
     yield* refreshStatusUpstream(cwd);
     const details = yield* readStatusDetailsRemote(cwd, false, false);
+    if (options?.expectedBranch !== undefined && details.branch !== options.expectedBranch) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pushCurrentBranch",
+          cwd,
+          args: ["push"],
+        }),
+        detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was pushed.`,
+      });
+    }
     const branch = details.branch ?? fallbackBranch;
     if (!branch) {
       return yield* new GitCommandError({
@@ -4666,6 +4687,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
 
+    if (options?.expectedBranch !== undefined) {
+      // A plain push sends whatever is checked out now, which may no longer be the expected branch.
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pushCurrentBranch",
+          cwd,
+          args: ["push"],
+        }),
+        detail: `Could not resolve where to push ${options.expectedBranch}. Nothing was pushed.`,
+      });
+    }
     yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
       timeoutMs: null,
       pushes: true,

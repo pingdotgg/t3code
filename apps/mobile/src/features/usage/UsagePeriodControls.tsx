@@ -29,14 +29,8 @@ export function UsagePeriodControls(props: {
   const { window } = props;
   const label =
     window.resolution === "hour" && window.sinceTime && window.untilTime
-      ? gt("{start} to {end}", {
-          start: formatDateTimeShort(window.sinceTime, window.timeZone, false, locale),
-          end: formatDateTimeShort(window.untilTime, window.timeZone, false, locale),
-        })
-      : gt("{start} to {end}", {
-          start: formatDayShort(window.sinceDay, locale),
-          end: formatDayShort(window.untilDay, locale),
-        });
+      ? gt`${{ start: formatDateTimeShort(window.sinceTime, window.timeZone, false, locale) }} to ${{ end: formatDateTimeShort(window.untilTime, window.timeZone, false, locale) }}`
+      : gt`${{ start: formatDayShort(window.sinceDay, locale) }} to ${{ end: formatDayShort(window.untilDay, locale) }}`;
   return (
     <View className="gap-2 border-y border-border py-2">
       <SegmentedControl
@@ -52,14 +46,14 @@ export function UsagePeriodControls(props: {
       <View className="flex-row flex-wrap items-center gap-2">
         {(props.report || props.period === "year") && (
           <Action
-            label={gt("Last year")}
+            label={gt`Last year`}
             press={() => {
               setOpen(false);
               props.selectPreset("year");
             }}
           />
         )}
-        <Action label={gt("Custom")} press={() => setOpen(!open)} />
+        <Action label={gt`Custom`} press={() => setOpen(!open)} />
         <Text className="text-xs text-foreground-muted">{label}</Text>
       </View>
       {open && (
@@ -94,17 +88,14 @@ function UsageDateRange(props: {
     <View className="gap-3 rounded-xl bg-grouped-card p-3">
       <SegmentedControl
         options={[
-          { value: "from", label: gt("From") },
-          { value: "until", label: gt("Until") },
+          { value: "from", label: gt`From` },
+          { value: "until", label: gt`Until` },
         ]}
         selected={edge}
         onSelect={setEdge}
       />
       <Text accessibilityLiveRegion="polite">
-        {gt("From {start} · Until {end}", {
-          start: formatDayShort(dates.from, locale),
-          end: formatDayShort(dates.until, locale),
-        })}
+        {gt`From ${{ start: formatDayShort(dates.from, locale) }} · Until ${{ end: formatDayShort(dates.until, locale) }}`}
       </Text>
       <DateTimePicker
         key={edge}
@@ -123,10 +114,10 @@ function UsageDateRange(props: {
         }}
       />
       <View className="flex-row flex-wrap gap-2">
-        {all && <Action label={gt("All history")} press={() => props.apply(all)} />}
-        <Action label={gt("Cancel")} press={props.close} />
+        {all && <Action label={gt`All history`} press={() => props.apply(all)} />}
+        <Action label={gt`Cancel`} press={props.close} />
         <Action
-          label={gt("Apply")}
+          label={gt`Apply`}
           disabled={!range}
           press={() => {
             if (range) props.apply(range);

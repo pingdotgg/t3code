@@ -135,6 +135,10 @@ import Migration0121 from "./Migrations/121_UsageArchive.ts";
 import Migration0122 from "./Migrations/122_UsageSubscriptionPayments.ts";
 import Migration0123 from "./Migrations/123_UsageLimitHistory.ts";
 import Migration0124 from "./Migrations/124_AgentFeedbackErrorCode.ts";
+import Migration0125 from "./Migrations/125_WorkflowOpenedRunReceipts.ts";
+import Migration0126 from "./Migrations/126_WorkflowRunTagIndex.ts";
+import Migration0127 from "./Migrations/127_PullRequestThreadIndex.ts";
+import Migration0128 from "./Migrations/128_WorkflowRunReferenceLookup.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -262,6 +266,10 @@ const migrationEntries = [
   [122, "UsageSubscriptionPayments", Migration0122],
   [123, "UsageLimitHistory", Migration0123],
   [124, "AgentFeedbackErrorCode", Migration0124],
+  [125, "WorkflowOpenedRunReceipts", Migration0125],
+  [126, "WorkflowRunTagIndex", Migration0126],
+  [127, "PullRequestThreadIndex", Migration0127],
+  [128, "WorkflowRunReferenceLookup", Migration0128],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

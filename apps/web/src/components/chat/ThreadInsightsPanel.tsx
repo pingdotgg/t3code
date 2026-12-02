@@ -23,15 +23,15 @@ export function ThreadInsightsPanel({
   const gt = useGT();
   const messages = useMessages();
   const usageStatus = {
-    complete: gt("Complete"),
-    partial: gt("Partial"),
-    unavailable: gt("Unavailable"),
+    complete: gt`Complete`,
+    partial: gt`Partial`,
+    unavailable: gt`Unavailable`,
   };
   const number = (value: number | null | undefined) =>
-    value === null || value === undefined ? gt("Not reported") : value.toLocaleString();
+    value === null || value === undefined ? gt`Not reported` : value.toLocaleString();
   const dollars = (value: number | null) =>
     value === null
-      ? gt("Unpriced")
+      ? gt`Unpriced`
       : new Intl.NumberFormat(undefined, {
           style: "currency",
           currency: "USD",
@@ -49,11 +49,11 @@ export function ThreadInsightsPanel({
   return (
     <div className="h-full overflow-y-auto p-4 text-sm">
       <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="font-semibold">{gt("Tasks & usage")}</h2>
+        <h2 className="font-semibold">{gt`Tasks & usage`}</h2>
         <Button
           size="icon-sm"
           variant="ghost"
-          aria-label={gt("Refresh tasks and usage")}
+          aria-label={gt`Refresh tasks and usage`}
           onClick={refresh}
         >
           <RefreshCwIcon />
@@ -68,14 +68,14 @@ export function ThreadInsightsPanel({
         <p key={scopedThreadKey(ref)} className="mb-2 text-muted-foreground">
           {ref.title}:{" "}
           {configs.get(ref.environmentId)?.threadInsights === true
-            ? gt("Loading or unavailable")
-            : gt("Environment unavailable or server update required")}{" "}
+            ? gt`Loading or unavailable`
+            : gt`Environment unavailable or server update required`}{" "}
           <T>· not included</T>
         </p>
       ))}
       {merged.truncated ? (
         <p className="mb-2 text-muted-foreground">
-          {gt("Partial view: the family limit was reached.")}
+          {gt`Partial view: the family limit was reached.`}
         </p>
       ) : null}
       {merged.unavailable > 0 ? (
@@ -90,24 +90,19 @@ export function ThreadInsightsPanel({
           <ChevronDownIcon className="size-4" />
           <T>Tasks</T> ·{" "}
           {merged.tasks.lists === 0
-            ? gt("No task lists reported")
-            : gt("{done}/{total} reported steps", {
-                done: merged.tasks.done,
-                total: merged.tasks.total,
-              })}
+            ? gt`No task lists reported`
+            : gt`${{ done: merged.tasks.done }}/${{ total: merged.tasks.total }} reported steps`}
         </CollapsibleTrigger>
         <CollapsibleContent>
           {merged.tasks.total > 0 ? (
             <progress
-              aria-label={gt("Reported task steps completed")}
+              aria-label={gt`Reported task steps completed`}
               value={merged.tasks.done}
               max={merged.tasks.total}
             />
           ) : null}
           <p className="mb-3 text-xs text-muted-foreground">
-            {gt(
-              "Reported steps across this thread and its subagents. Lists may describe overlapping work.",
-            )}
+            {gt`Reported steps across this thread and its subagents. Lists may describe overlapping work.`}
           </p>
           {merged.rows.map((row) => (
             <Collapsible
@@ -123,23 +118,16 @@ export function ThreadInsightsPanel({
                   <span className="block text-xs text-muted-foreground">
                     {row.status} ·{" "}
                     {row.steps === null
-                      ? gt("No task list reported")
-                      : gt("{done}/{total} steps", {
-                          done: row.steps.filter((step) => step.status === "completed").length,
-                          total: row.steps.length,
-                        })}
+                      ? gt`No task list reported`
+                      : gt`${{ done: row.steps.filter((step) => step.status === "completed").length }}/${{ total: row.steps.length }} steps`}
                   </span>
                 </span>
               </CollapsibleTrigger>
               <CollapsibleContent>
                 {row.steps === null ? (
-                  <p className="pb-2 text-xs text-muted-foreground">
-                    {gt("No task list reported")}
-                  </p>
+                  <p className="pb-2 text-xs text-muted-foreground">{gt`No task list reported`}</p>
                 ) : row.steps.length === 0 ? (
-                  <p className="pb-2 text-xs text-muted-foreground">
-                    {gt("No steps in this list")}
-                  </p>
+                  <p className="pb-2 text-xs text-muted-foreground">{gt`No steps in this list`}</p>
                 ) : (
                   <ul className="space-y-2 pb-3 ps-5">
                     {row.steps.map((step) => (
@@ -165,19 +153,19 @@ export function ThreadInsightsPanel({
         <Collapsible key={`usage:${section}`} defaultOpen={section === "usage"}>
           <CollapsibleTrigger variant="section">
             <ChevronDownIcon className="size-4" />
-            <T>Usage</T> · {merged.partial ? gt("Partial recorded usage") : gt("Recorded usage")}
+            <T>Usage</T> · {merged.partial ? gt`Partial recorded usage` : gt`Recorded usage`}
           </CollapsibleTrigger>
           <CollapsibleContent>
             <dl className="my-3 grid grid-cols-[1fr_auto] gap-2 tabular-nums">
-              <dt>{gt("Input (includes cache)")}</dt>
+              <dt>{gt`Input (includes cache)`}</dt>
               <dd>{number(merged.inputTokens)}</dd>
-              <dt>{gt("Cache read")}</dt>
+              <dt>{gt`Cache read`}</dt>
               <dd>{number(merged.cachedInputTokens)}</dd>
-              <dt>{gt("Cache write")}</dt>
+              <dt>{gt`Cache write`}</dt>
               <dd>{number(merged.cacheCreationTokens)}</dd>
-              <dt>{gt("Output (includes reasoning)")}</dt>
+              <dt>{gt`Output (includes reasoning)`}</dt>
               <dd>{number(merged.outputTokens)}</dd>
-              <dt>{gt("API-equivalent estimate")}</dt>
+              <dt>{gt`API-equivalent estimate`}</dt>
               <dd>{dollars(merged.costUsd)}</dd>
             </dl>
             <p className="mb-3 text-xs text-muted-foreground">
@@ -186,9 +174,7 @@ export function ThreadInsightsPanel({
                 priced as uncached input.
               </T>{" "}
               {merged.unpricedTurns > 0
-                ? gt("{count} turns unpriced or missing a complete breakdown.", {
-                    count: merged.unpricedTurns,
-                  })
+                ? gt`${{ count: merged.unpricedTurns }} turns unpriced or missing a complete breakdown.`
                 : ""}
             </p>
             {merged.rows.map((row) => (
@@ -212,16 +198,14 @@ export function ThreadInsightsPanel({
                 </p>
                 {row.usage.hasOtherUsage ? (
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {gt("Provider extra usage is not added: it may overlap subagent usage.")}
+                    {gt`Provider extra usage is not added: it may overlap subagent usage.`}
                   </p>
                 ) : null}
               </div>
             ))}
-            <p className="mt-4 font-medium">{gt("Subscription limits")}</p>
+            <p className="mt-4 font-medium">{gt`Subscription limits`}</p>
             <p className="mb-3 text-xs text-muted-foreground">
-              {gt(
-                "Account-wide, across all threads and devices. Per-chat quota: not reported by providers.",
-              )}
+              {gt`Account-wide, across all threads and devices. Per-chat quota: not reported by providers.`}
             </p>
             {[
               ...new Map(

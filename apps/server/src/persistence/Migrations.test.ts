@@ -73,6 +73,10 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(yield* runMigrations(), [
         [120, "PeerLinkReachabilityErrors"],
         [124, "AgentFeedbackErrorCode"],
+        [125, "WorkflowOpenedRunReceipts"],
+        [126, "WorkflowRunTagIndex"],
+        [127, "PullRequestThreadIndex"],
+        [128, "WorkflowRunReferenceLookup"],
       ]);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [

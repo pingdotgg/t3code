@@ -28,9 +28,9 @@ export function ThreadInsightsMenu({
       <MenuTrigger
         render={
           placement === "overlay" ? (
-            <ThreadDetailsControl part="icon" aria-label={gt("Tasks and usage")} />
+            <ThreadDetailsControl part="icon" aria-label={gt`Tasks and usage`} />
           ) : (
-            <Button size="icon-xs" variant="ghost" aria-label={gt("Tasks and usage")} />
+            <Button size="icon-xs" variant="ghost" aria-label={gt`Tasks and usage`} />
           )
         }
       >

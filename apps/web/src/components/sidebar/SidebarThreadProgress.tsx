@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ListChecksIcon, TerminalIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import type { SidebarThreadSummary } from "../../types";
 import { CommandProgressMeter } from "../chat/CommandProgressMeter";
 import { useCommandProgress } from "../chat/useCommandProgress";
@@ -39,10 +39,13 @@ export function SidebarThreadProgress({
           )}
         >
           <ListChecksIcon aria-hidden className="size-3 shrink-0" />
-          {gt("{total, plural, one {{done}/{total} task} other {{done}/{total} tasks}}", {
-            done: tasks.completed,
-            total: tasks.total,
-          })}
+          {gt`${plural(
+            { total: tasks.total },
+            {
+              one: part`${{ done: tasks.completed }}/${{ total: tasks.total }} task`,
+              other: part`${{ done: tasks.completed }}/${{ total: tasks.total }} tasks`,
+            },
+          )}`}
         </span>
       ) : null}
     </span>

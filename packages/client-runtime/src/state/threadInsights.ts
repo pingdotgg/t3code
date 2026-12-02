@@ -1,10 +1,10 @@
 import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type {
   EnvironmentId,
   OrchestrationV2GetThreadInsightsResult,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import type { MFunctionType } from "gt-i18n/types";
 import { scopedThreadKey } from "../environment/scoped.ts";
 
 export interface ThreadInsightsAnswer {
@@ -16,7 +16,7 @@ export interface ThreadInsightsAnswer {
 export function mergeThreadInsights(
   root: ScopedThreadRef,
   answers: ReadonlyMap<string, ThreadInsightsAnswer>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   omitted: ReadonlySet<string> = new Set(),
 ) {
   const pending: (ScopedThreadRef & { title: string })[] = [];

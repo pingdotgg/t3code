@@ -77,8 +77,12 @@ interface DelimitedStyle {
   to: number;
 }
 
-function parseInlineMarkdownPieces(text: string, delimiters?: DelimitedStyle[]): SourcePiece[] {
-  const literalRuns = literalUnderscoreRuns(text);
+function parseInlineMarkdownPieces(
+  text: string,
+  underscores = true,
+  delimiters?: DelimitedStyle[],
+): SourcePiece[] {
+  const literalRuns = underscores ? literalUnderscoreRuns(text) : new Set<number>();
   const root: SourcePiece[] = [];
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
     [];
@@ -114,7 +118,7 @@ function parseInlineMarkdownPieces(text: string, delimiters?: DelimitedStyle[]):
       }
       continue;
     }
-    if (char !== "*" && char !== "_" && char !== "~") {
+    if (char !== "*" && (char !== "_" || !underscores) && char !== "~") {
       push(index, index + 1);
       index += 1;
       continue;
@@ -176,9 +180,10 @@ function parseInlineMarkdownPieces(text: string, delimiters?: DelimitedStyle[]):
   return root;
 }
 
-export function parseInlineMarkdown(text: string): RichTextSpan[] {
+/** With `underscores` off, `_` stays text, as in drafts the composer wrote with `*` emphasis. */
+export function parseInlineMarkdown(text: string, underscores = true): RichTextSpan[] {
   const spans: RichTextSpan[] = [];
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, underscores)) {
     const last = spans.at(-1);
     if (last && sameMarks(last.marks, marks)) {
       last.text += text.slice(start, end);
@@ -192,10 +197,13 @@ export function parseInlineMarkdown(text: string): RichTextSpan[] {
 /** Marks text the composer shows as editable Markdown source while the caret is in it. */
 export const MARKDOWN_SOURCE_MARK = "markdownSource";
 
-/** Marks for each UTF-16 unit of `text`, or null for a delimiter that parsing drops. */
+/**
+ * Marks for each UTF-16 unit of composer `text`, or null for a delimiter that parsing drops.
+ * The composer writes emphasis with `*`, so `_` stays text.
+ */
 export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, false)) {
     result.fill(marks, start, end);
   }
   return result;
@@ -203,6 +211,6 @@ export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | nu
 
 export function inlineMarkdownDelimiters(text: string): DelimitedStyle[] {
   const delimiters: DelimitedStyle[] = [];
-  parseInlineMarkdownPieces(text, delimiters);
+  parseInlineMarkdownPieces(text, true, delimiters);
   return delimiters;
 }

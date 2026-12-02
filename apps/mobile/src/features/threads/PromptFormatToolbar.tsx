@@ -26,10 +26,10 @@ export function PromptFormatToolbar(props: {
         {promptFormats.map((format) => {
           const label =
             typeof format === "number"
-              ? gt("Heading {level}", { level: format })
+              ? gt`Heading ${{ level: format }}`
               : format === "bold"
-                ? gt("Bold")
-                : gt("Italic");
+                ? gt`Bold`
+                : gt`Italic`;
           const selected = sourceFormatActive(props.value, props.selection, format);
           return (
             <Pressable

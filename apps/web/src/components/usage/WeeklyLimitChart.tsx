@@ -29,7 +29,7 @@ export function WeeklyLimitChart({
   const [account, setAccount] = useState<string | null>(null);
   const options = members.map((member, index) => ({
     ...member,
-    name: member.account.displayName ?? gt("Account {number}", { number: index + 1 }),
+    name: member.account.displayName ?? gt`Account ${{ number: index + 1 }}`,
   }));
   const selected = options.find((member) => member.account.key === account) ?? options[0];
   if (!selected) return null;
@@ -41,7 +41,7 @@ export function WeeklyLimitChart({
           onValueChange={setAccount}
           items={options.map((member) => ({ value: member.account.key, label: member.name }))}
         >
-          <SelectTrigger size="sm" aria-label={gt("Usage limit account")}>
+          <SelectTrigger size="sm" aria-label={gt`Usage limit account`}>
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
@@ -98,16 +98,13 @@ function WeeklyLimitPlot({
       : null;
   const stamp = (time: number) =>
     formatDateTimeShort(new Date(time).toISOString(), undefined, hour12, locale);
-  const summary = gt("{used}% used · {expected}% expected", {
-    used: plot.used,
-    expected: plot.expected,
-  });
+  const summary = gt`${{ used: plot.used }}% used · ${{ expected: plot.expected }}% expected`;
   return (
     <figure className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
         <span className="font-medium">{summary}</span>
         <span className="text-muted-foreground">
-          {gt("Last reading {time}", { time: stamp(cycle.at) })}
+          {gt`Last reading ${{ time: stamp(cycle.at) }}`}
         </span>
       </div>
       <div className="flex gap-2">
@@ -173,22 +170,22 @@ function WeeklyLimitPlot({
         </svg>
       </div>
       <div className="flex flex-wrap justify-between gap-1 text-2xs text-muted-foreground">
-        <span>{gt("Starts {time}", { time: stamp(cycle.start) })}</span>
-        <span>{gt("Resets {resetsAt}", { resetsAt: stamp(cycle.end) })}</span>
+        <span>{gt`Starts ${{ time: stamp(cycle.start) }}`}</span>
+        <span>{gt`Resets ${{ resetsAt: stamp(cycle.end) }}`}</span>
       </div>
       <figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-4 border-t-2" style={{ borderColor: color }} aria-hidden />
-          {gt("Observed usage")}
+          {gt`Observed usage`}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="w-4 border-t border-dashed border-muted-foreground" aria-hidden />
-          {gt("Expected pace")}
+          {gt`Expected pace`}
         </span>
       </figcaption>
       {reads.error && (
         <p className="text-xs text-muted-foreground">
-          {gt("Earlier limit readings are unavailable.")}
+          {gt`Earlier limit readings are unavailable.`}
         </p>
       )}
     </figure>
