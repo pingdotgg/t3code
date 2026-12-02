@@ -104,7 +104,6 @@ const setup = (
           list: () => Effect.succeed((options.providers ?? []).map(({ instanceId }) => instanceId)),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadShell: (id) => Effect.succeed(shell(id, "a", 1)),
           getShellSnapshot: () =>
             Effect.succeed({

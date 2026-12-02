@@ -1497,7 +1497,6 @@ it.effect("keeps an agent's brief on the thread and answers status from T3's own
 
     const status = yield* readThreadStatus(orchestrator, parentThreadId, {
       nowMs: yield* Clock.currentTimeMillis,
-      shellOnly: true,
     });
     assert.isNotNull(status);
     assert.include(status!.text, "Goal: Sync never stalls on a slow owner");

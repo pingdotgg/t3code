@@ -74,8 +74,6 @@ export const readThreadStatus = Effect.fn("ThreadStatusReader.read")(function* <
   options: {
     readonly nowMs: number;
     readonly link?: (threadId: ThreadId, title: string) => string;
-    /** Skip the message and command reads, as a turn note listing many threads does. */
-    readonly shellOnly?: boolean;
   },
 ) {
   const shell = yield* threads.getThreadShell(threadId);
@@ -96,7 +94,7 @@ export const readThreadStatus = Effect.fn("ThreadStatusReader.read")(function* <
           },
         ],
   );
-  const extras = options.shellOnly ? {} : yield* latestRunExtras(threads, shell);
+  const extras = yield* latestRunExtras(threads, shell);
   const digest = threadStatusDigest({ shell, children, extras, nowMs: options.nowMs });
   const omitted = childIds.length - childShells.length;
   const text = formatThreadStatus(

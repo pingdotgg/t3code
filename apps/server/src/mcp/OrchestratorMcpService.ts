@@ -74,6 +74,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { formatThreadStatus, threadStatusDigest } from "@t3tools/shared/threadStatus";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
@@ -116,7 +117,6 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { readThreadStatus } from "../orchestration-v2/ThreadStatusReader.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1574,25 +1574,16 @@ export const readThreadPage = Effect.fn("OrchestratorMcp.readThreadPage")(functi
     input.afterPosition === undefined &&
     input.itemId === undefined &&
     (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-  // The status digest answers "where is it" without the reader paging the transcript for it.
-  const status = firstPage
-    ? yield* readThreadStatus(threadManagement, input.threadId, {
-        nowMs,
-        link: (threadId, title) => threadLinkFor(scope, threadId, title),
-        // The page itself carries the newest messages.
-        shellOnly: true,
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("orchestrator-mcp.thread-status-failed", {
-            threadId: input.threadId,
-            error,
-          }).pipe(Effect.as(null)),
-        ),
-      )
-    : null;
   const thread = {
     ...threadDetail(scope, target, runCount, timeline.totalItems, shell, nowMs, firstPage),
-    ...(status === null ? {} : { statusDigest: status.text }),
+    // The shell's own status answers "where is it" without the reader paging the transcript.
+    ...(firstPage
+      ? {
+          statusDigest: formatThreadStatus(threadStatusDigest({ shell, nowMs }), {
+            link: threadLinkFor(scope, shell.id, shell.title),
+          }),
+        }
+      : {}),
   };
   const recentRuns = target.runs
     .toSorted((left, right) => right.ordinal - left.ordinal)

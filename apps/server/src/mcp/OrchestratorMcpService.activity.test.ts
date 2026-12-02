@@ -202,7 +202,6 @@ it("readThread preserves caller access errors and matches shell status and lates
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getThreadRecords: (threadId) =>
@@ -265,6 +264,8 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.thread.pendingBackgroundTasks).toEqual([
       { taskId: "task-subagent", kind: "subagent", childThreadId },
     ]);
+    // The first page answers "where is it" from the shell, with no transcript paging.
+    expect(result.thread.statusDigest).toContain("Background: subagent");
     // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
     // A thread with many open PRs previews a few, watched first, then newest.
     const listed = result.thread.pullRequests ?? [];
@@ -433,7 +434,6 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const remaining = rows.filter(
               (candidate) =>
@@ -611,7 +611,6 @@ it("readThread includes completed user input answers in activity text", async ()
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const filtered = rows.filter(
               (row) =>
@@ -784,7 +783,6 @@ it("readThread does not attribute the /compact T3 Code sends before a stale send
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: () =>
             Effect.succeed({
               items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
@@ -866,7 +864,6 @@ it("readThread returns the newest items that fit the response budget", async () 
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             pageOptions.push(options);
             return Effect.succeed({
@@ -995,7 +992,6 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const after =
               options.itemId === undefined
@@ -1171,7 +1167,6 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getThreadRecords: (threadId) => {
@@ -1276,7 +1271,6 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadRecords: (threadId) => {
             if (threadId === parentThreadId) return Effect.succeed(parentProjection);
             if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
@@ -1483,7 +1477,6 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadRecords: (threadId) =>
             threadId === parentThreadId
               ? Effect.succeed(projection)
@@ -1603,7 +1596,6 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            listAppOwnedChildThreadIds: () => Effect.succeed([]),
             getThreadRecords: () => Effect.sync(projection),
             getThreadShell: () =>
               Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
@@ -1699,7 +1691,6 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadRecords: () => Effect.sync(projection),
           getThreadShell: () =>
             Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
@@ -1773,7 +1764,6 @@ it("requestSecret closes its card when the call is aborted while the card is bei
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            listAppOwnedChildThreadIds: () => Effect.succeed([]),
             getThreadRecords: () => Effect.sync(projection),
             getThreadShell: () =>
               Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
@@ -1860,7 +1850,6 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
           getThreadRecords: () => Effect.sync(projection),
           getThreadShell: () =>
             Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
