@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -313,18 +312,6 @@ const NARROW_WINDOW: UsageSummaryInput = {
   sinceDay: UsageDay.make("2026-09-01"),
   untilDay: UsageDay.make("2026-09-02"),
 };
-
-// Each waiting gate holds a libuv thread; allow at most three.
-const makeGate = (path: string, lastWriteSeconds?: number) =>
-  Effect.promise(async () => {
-    NodeChildProcess.execFileSync("mkfifo", [path]);
-    if (lastWriteSeconds !== undefined) {
-      await NodeFSP.utimes(path, lastWriteSeconds, lastWriteSeconds);
-    }
-  });
-
-const openGate = (path: string) =>
-  Effect.promise(async () => (await NodeFSP.open(path, "w")).close());
 
 const replaceFile = (path: string, content: string) =>
   Effect.promise(async () => {
@@ -4245,34 +4232,42 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps a newer cached read when a slower scan of another window finishes later",
-    () =>
-      Effect.gen(function* () {
-        const { transcript, settings, home } = yield* setup;
-        const dir = NodePath.dirname(transcript);
-        const probe = NodePath.join(dir, "probe.jsonl");
-        const hold = NodePath.join(dir, "hold.jsonl");
-        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
-        yield* makeGate(probe, BEFORE_NARROW_WINDOW);
-        yield* makeGate(hold, BEFORE_NARROW_WINDOW);
-        yield* Effect.gen(function* () {
-          const service = yield* UsageService.make;
-          const wide = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
-          yield* openGate(probe);
-          yield* replaceFile(transcript, claudeLine(1, 5) + claudeLine(2, 7));
-          yield* service.readSummary(NARROW_WINDOW);
-          yield* openGate(hold);
-          yield* Fiber.join(wide);
+  it.effect("keeps a newer cached read when a slower scan of another window finishes later", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      // The wide scan opens the old file, then waits until the narrow scan has cached the new one.
+      const opened = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { open: realOpen } = yield* Effect.promise(() =>
+        vi.importActual<typeof NodeFSP>("node:fs/promises"),
+      );
+      let held = false;
+      const open = vi.spyOn(NodeFSP, "open").mockImplementation(async (path, flags, mode) => {
+        const handle = await realOpen(path, flags, mode);
+        if (path === transcript && !held) {
+          held = true;
+          opened.resolve();
+          await release.promise;
+        }
+        return handle;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const wide = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Effect.promise(() => opened.promise);
+        yield* replaceFile(transcript, claudeLine(1, 5) + claudeLine(2, 7));
+        yield* service.readSummary(NARROW_WINDOW);
+        release.resolve();
+        yield* Fiber.join(wide);
 
-          yield* Effect.promise(() =>
-            Promise.all([transcript, probe, hold].map((path) => NodeFSP.rm(path))),
-          );
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
-        }).pipe(
-          Effect.provide(layerService({ prefix: "usage-service-stale-read-test", home, settings })),
-        );
-      }),
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+      }).pipe(
+        Effect.provide(layerService({ prefix: "usage-service-stale-read-test", home, settings })),
+      );
+    }),
   );
 
   it.effect(

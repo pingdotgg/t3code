@@ -36,15 +36,17 @@ export const NO_TURN_DETAIL: TurnDetail = { activity: null, messages: [], tailId
 const ACTIVITY_MAX_LENGTH = 120;
 // Parsing is synchronous, and nobody listens to a longer message through a live region.
 const MESSAGE_MAX_LENGTH = 2_000;
+const announcementGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Up to `maxLength` code points of `text` without splitting combining marks, or null when it fits. */
+/** Up to `maxLength` code points of `text` without splitting a grapheme, or null when it fits. */
 function cutText(text: string, maxLength: number): string | null {
   if (text.length <= maxLength) return null;
-  const characters = Array.from(text);
-  if (characters.length <= maxLength) return null;
-  let end = maxLength;
-  while (end > 0 && /\p{M}/u.test(characters[end] ?? "")) end -= 1;
-  return characters.slice(0, end).join("");
+  let length = 0;
+  for (const { segment, index } of announcementGraphemes.segment(text)) {
+    length += [...segment].length;
+    if (length > maxLength) return text.slice(0, index);
+  }
+  return null;
 }
 
 // The app builds these labels as a whole "Searched ..." sentence: a web search from its search
@@ -99,7 +101,7 @@ function stepLabel(work: WorkLogEntry, workspaceRoot: string | undefined): strin
   if (label === "") return null;
   const spoken = withVerb(work, label);
   const cut = cutText(spoken, ACTIVITY_MAX_LENGTH);
-  return cut === null ? spoken : `${cut}…`;
+  return cut === null ? spoken : `${cut.trimEnd()}…`;
 }
 
 /**

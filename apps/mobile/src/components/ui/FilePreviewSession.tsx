@@ -1,4 +1,8 @@
-import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts";
+import {
+  AssetSourceControlMediaUrlValidationError,
+  AssetWorkspaceAssetNotFoundError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
@@ -45,6 +49,7 @@ class PreviewResolutionError extends Schema.TaggedError<PreviewResolutionError>(
 
 const isPreviewResolutionError = Schema.is(PreviewResolutionError);
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
+const isUnproxiedMediaError = Schema.is(AssetSourceControlMediaUrlValidationError);
 
 function remotePreviewFailureMessage(error: unknown): string {
   if (!isAssetNotFoundError(error)) {
@@ -81,6 +86,11 @@ async function resolvePreviewUri(
       return value;
     })
     .catch((error: unknown) => {
+      // The server cannot fetch this host (an older release, or the host turned off), so the
+      // inline image loaded it directly; the preview does the same.
+      if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
+        return item.resource.url;
+      }
       throw new PreviewResolutionError({
         cause: error,
         fallbackMessage: remotePreviewFailureMessage(error),
