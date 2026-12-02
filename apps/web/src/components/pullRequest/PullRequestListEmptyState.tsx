@@ -1,7 +1,6 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 /** Every variant wears the same small notice the design gives a list filtered to nothing:
  * one glyph, a title, a sentence and the buttons that change the answer. */
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, PlusIcon, SearchIcon } from "lucide-react";
 import type { ElementType, ReactNode } from "react";
@@ -11,6 +10,19 @@ import { Button } from "../ui/button";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+
+const queryGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function shortQuery(query: string): string {
+  if (query.length <= 48) return query;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let shown = "";
+  for (const { segment } of queryGraphemes.segment(query)) {
+    if (shown.length + segment.length > 48) break;
+    shown += segment;
+  }
+  return `${shown.trimEnd()}…`;
+}
 
 /** The list's one notice shape, shared with the page's unavailable and sign-in states. */
 export function PullRequestListNotice({
@@ -93,10 +105,7 @@ export function PullRequestListEmptyState({
   onRefresh: () => void;
 }) {
   const gt = useGT();
-  const shownQuery =
-    query.length > 48
-      ? `${query.slice(0, splitsSurrogatePair(query, 48) ? 47 : 48).trimEnd()}…`
-      : query;
+  const shownQuery = shortQuery(query);
   if (!hasProjects) {
     return (
       <PullRequestListNotice

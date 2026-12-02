@@ -282,6 +282,7 @@ function AddTrackedFolderDialog(props: {
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
+    platform: props.platform,
   });
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);

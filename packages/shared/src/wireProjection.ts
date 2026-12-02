@@ -38,7 +38,6 @@ const MAX_DETAIL_STRING_BYTES = 32_768;
 const MAX_DYNAMIC_VALUE_BYTES = 16_384;
 const MAX_ON_DEMAND_BYTES = 256 * 1024;
 const utf8 = new TextEncoder();
-const utf8Decoder = new TextDecoder();
 
 function utf8ByteLength(value: string): number {
   return utf8.encode(value).byteLength;
@@ -56,9 +55,11 @@ function truncateDetail(
   // The marker counts toward the cap, so projecting truncated text again leaves it unchanged.
   const budget = maxBytes - TRUNCATION_MARKER_BYTES;
   // UTF-8 needs at least one byte per UTF-16 unit; encode only a potentially fitting prefix.
-  const prefix = utf8Decoder
-    .decode(utf8.encode(value.slice(0, budget)).subarray(0, budget))
-    .replace(/\uFFFD$/u, "");
+  // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
+  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    utf8.encode(value.slice(0, budget)).subarray(0, budget),
+    { stream: true },
+  );
   return `${prefix}${TRUNCATION_MARKER}`;
 }
 

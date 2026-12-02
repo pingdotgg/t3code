@@ -11,6 +11,7 @@ import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../ui/button";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
@@ -130,6 +131,7 @@ export function PullRequestComposer({
         setPopover((current) => (!next ? "closed" : current === "closed" ? "open" : current));
       }}
     >
+      {open ? <OpenPopupRegistration /> : null}
       <PopoverTrigger
         render={<Button size="icon" variant="floating" />}
         aria-label={

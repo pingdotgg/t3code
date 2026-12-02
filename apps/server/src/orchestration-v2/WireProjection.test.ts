@@ -253,6 +253,10 @@ describe("orchestration V2 wire projection", () => {
       "a".repeat(prefixBytes - 1) + marker,
     );
     expect(item.progress).toBe(progress);
+
+    const literal = "a".repeat(prefixBytes - 3) + "\uFFFD";
+    const withLiteral = projectTurnItemForWire({ ...item, progress: literal + "x".repeat(100) });
+    expect(withLiteral.type === "subagent" ? withLiteral.progress : null).toBe(literal + marker);
   });
 
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
