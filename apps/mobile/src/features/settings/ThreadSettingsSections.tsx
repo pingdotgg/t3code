@@ -39,6 +39,8 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const quickAddEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -71,6 +73,20 @@ export function SettingsLabsRouteScreen() {
             <T>
               Show a quick-add field in the scheduled task editor that fills the draft from plain
               English or Romanian. It never saves by itself.
+            </T>
+          </Text>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt("In-flight panel")}
+            value={inFlightPanelEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ inFlightPanelEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a read-only panel of running, waiting, and needs-you bot runs and threads already
+              loaded on this device, without extra requests.
             </T>
           </Text>
         </SettingsSection>

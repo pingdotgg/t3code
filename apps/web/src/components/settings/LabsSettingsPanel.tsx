@@ -20,6 +20,7 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
+        <InFlightPanelRow />
         <BoringSidebarRow />
         <ScheduledTaskQuickAddRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -52,6 +53,28 @@ function ScheduledTaskQuickAddRow() {
             updateSettings({ scheduledTaskQuickAddEnabled: Boolean(checked) })
           }
           aria-label={gt("Scheduled task quick add")}
+        />
+      }
+    />
+  );
+}
+
+function InFlightPanelRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("in-flight-panel")}
+      description={gt(
+        "Show a read-only panel of running, waiting, and needs-you bot runs and threads already loaded in this client, on the Bots and Workflows pages. It makes no extra requests, and clearing rows is local and reversible.",
+      )}
+      control={
+        <Switch
+          checked={settings.inFlightPanelEnabled}
+          onCheckedChange={(checked) => updateSettings({ inFlightPanelEnabled: Boolean(checked) })}
+          aria-label={gt("In-flight panel")}
         />
       }
     />

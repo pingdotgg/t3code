@@ -335,6 +335,10 @@
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"
     },
+    "./state/in-flight": {
+      "types": "./src/state/inFlight.ts",
+      "default": "./src/state/inFlight.ts"
+    },
     "./state/issues": {
       "types": "./src/state/issues.ts",
       "default": "./src/state/issues.ts"
