@@ -498,6 +498,22 @@ import {
   TeamMutationResult,
   TeamUpsertInput,
 } from "./bot.ts";
+import {
+  DowntimeRecoveryCancelInput,
+  DowntimeRecoveryCancelResult,
+  DowntimeRecoveryError,
+  DowntimeRecoveryListInput,
+  DowntimeRecoveryListResult,
+  DowntimeRecoveryResumeInput,
+  DowntimeRecoveryResumeResult,
+} from "./downtimeRecovery.ts";
+import {
+  BotRunReportError,
+  BotRunReportListInput,
+  BotRunReportListResult,
+  BotRunReportResumeInput,
+  BotRunReportResumeResult,
+} from "./botRunReport.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -704,6 +720,9 @@ export const WS_METHODS = {
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
   botsSubscribe: "bots.subscribe",
+  botRunReportsList: "botRunReports.list",
+  botRunReportsSubscribe: "botRunReports.subscribe",
+  botRunReportsResume: "botRunReports.resume",
   botsGet: "bots.get",
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
@@ -721,6 +740,11 @@ export const WS_METHODS = {
   pipelinesUpsert: "pipelines.upsert",
   pipelinesDelete: "pipelines.delete",
   pipelinesRun: "pipelines.run",
+
+  downtimeRecoveryList: "downtimeRecovery.list",
+  downtimeRecoverySubscribe: "downtimeRecovery.subscribe",
+  downtimeRecoveryResume: "downtimeRecovery.resume",
+  downtimeRecoveryCancel: "downtimeRecovery.cancel",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2540,6 +2564,25 @@ const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
   stream: true,
 });
 
+const WsBotRunReportsListRpc = Rpc.make(WS_METHODS.botRunReportsList, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
+const WsBotRunReportsSubscribeRpc = Rpc.make(WS_METHODS.botRunReportsSubscribe, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotRunReportsResumeRpc = Rpc.make(WS_METHODS.botRunReportsResume, {
+  payload: BotRunReportResumeInput,
+  success: BotRunReportResumeResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
   payload: BotGetInput,
   success: BotGetResult,
@@ -2642,6 +2685,31 @@ const WsPipelinesRunRpc = Rpc.make(WS_METHODS.pipelinesRun, {
   payload: PipelineRunInput,
   success: PipelineRunResult,
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoveryListRpc = Rpc.make(WS_METHODS.downtimeRecoveryList, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoverySubscribeRpc = Rpc.make(WS_METHODS.downtimeRecoverySubscribe, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsDowntimeRecoveryResumeRpc = Rpc.make(WS_METHODS.downtimeRecoveryResume, {
+  payload: DowntimeRecoveryResumeInput,
+  success: DowntimeRecoveryResumeResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoveryCancelRpc = Rpc.make(WS_METHODS.downtimeRecoveryCancel, {
+  payload: DowntimeRecoveryCancelInput,
+  success: DowntimeRecoveryCancelResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
 });
 
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
@@ -2768,6 +2836,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotRunReportsListRpc,
+  WsBotRunReportsSubscribeRpc,
+  WsBotRunReportsResumeRpc,
   WsBotsGetRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
@@ -2782,6 +2853,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamsUpsertRpc,
   WsTeamsDeleteRpc,
   WsPipelinesSubscribeRpc,
+  WsDowntimeRecoveryListRpc,
+  WsDowntimeRecoverySubscribeRpc,
+  WsDowntimeRecoveryResumeRpc,
+  WsDowntimeRecoveryCancelRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,
   WsPipelinesRunRpc,

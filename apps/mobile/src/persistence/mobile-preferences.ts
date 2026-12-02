@@ -169,6 +169,10 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly decisionCardsEnabled?: boolean;
+  readonly botMemoryMarkdownEditorEnabled?: boolean;
+  readonly scheduledTaskQuickAddEnabled?: boolean;
+  readonly inFlightPanelEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -227,7 +231,7 @@ export class MobilePreferencesStore extends Context.Service<
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
-function sanitizePreferences(parsed: Preferences): Preferences {
+export function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -259,6 +263,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    decisionCardsEnabled?: boolean;
+    botMemoryMarkdownEditorEnabled?: boolean;
+    scheduledTaskQuickAddEnabled?: boolean;
+    inFlightPanelEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -393,6 +401,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.decisionCardsEnabled === "boolean") {
+    preferences.decisionCardsEnabled = parsed.decisionCardsEnabled;
+  }
+  if (typeof parsed.botMemoryMarkdownEditorEnabled === "boolean") {
+    preferences.botMemoryMarkdownEditorEnabled = parsed.botMemoryMarkdownEditorEnabled;
+  }
+  if (typeof parsed.scheduledTaskQuickAddEnabled === "boolean") {
+    preferences.scheduledTaskQuickAddEnabled = parsed.scheduledTaskQuickAddEnabled;
+  }
+  if (typeof parsed.inFlightPanelEnabled === "boolean") {
+    preferences.inFlightPanelEnabled = parsed.inFlightPanelEnabled;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

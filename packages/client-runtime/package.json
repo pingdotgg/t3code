@@ -335,6 +335,10 @@
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"
     },
+    "./state/in-flight": {
+      "types": "./src/state/inFlight.ts",
+      "default": "./src/state/inFlight.ts"
+    },
     "./state/issues": {
       "types": "./src/state/issues.ts",
       "default": "./src/state/issues.ts"
@@ -666,6 +670,18 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./decision-cards": {
+      "types": "./src/decisionCards.ts",
+      "default": "./src/decisionCards.ts"
+    },
+    "./markdown-memory-doc": {
+      "types": "./src/markdownMemoryDoc.ts",
+      "default": "./src/markdownMemoryDoc.ts"
+    },
+    "./scheduled-task-quick-add": {
+      "types": "./src/scheduledTaskQuickAdd.ts",
+      "default": "./src/scheduledTaskQuickAdd.ts"
     }
   },
   "scripts": {
