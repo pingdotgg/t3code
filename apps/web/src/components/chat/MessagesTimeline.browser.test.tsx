@@ -703,9 +703,9 @@ describe("MessagesTimeline work rows", () => {
       completedAt: now,
       updatedAt: now,
     };
-    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
-      Atom.make({ projection: { subagents: [task] } }) as never,
-    );
+    using _threadAtom = vi
+      .spyOn(environmentThreadDetails, "threadAtom")
+      .mockReturnValue(Atom.make({ projection: { subagents: [task] } }) as never);
 
     await using screen = await render(
       <div style={{ width: 350 }}>
