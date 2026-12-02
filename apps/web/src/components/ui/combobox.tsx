@@ -165,8 +165,9 @@ function ComboboxPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className="z-[130] select-none"
+        className="z-[130] select-none data-anchor-hidden:invisible"
         data-slot="combobox-positioner"
+        render={renderAnchorHiddenPositioner}
         side={side}
         sideOffset={sideOffset}
       >
@@ -188,6 +189,25 @@ function ComboboxPopup({
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>
   );
+}
+
+function AnchorHiddenPositioner({
+  anchorHidden,
+  ...props
+}: React.ComponentProps<"div"> & { anchorHidden: boolean }) {
+  const actionsRef = React.use(PopupActionsProvider);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Floating UI reports the anchor scrolled out of view after layout
+  React.useEffect(() => {
+    if (anchorHidden) actionsRef?.current?.close();
+  }, [anchorHidden, actionsRef]);
+  return <div {...props} />;
+}
+
+function renderAnchorHiddenPositioner(
+  props: React.ComponentProps<"div">,
+  state: ComboboxPrimitive.Positioner.State,
+) {
+  return <AnchorHiddenPositioner {...props} anchorHidden={state.anchorHidden} />;
 }
 
 function ComboboxItem({
