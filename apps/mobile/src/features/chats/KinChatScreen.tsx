@@ -2084,6 +2084,7 @@ function KinChatFeed(props: {
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       {workingOpen && workingLabel !== null ? (
         <KinWorkingSheet
+          environmentId={props.environmentId}
           items={workingItems}
           canInterrupt={props.canInterrupt}
           stop={workingStop}
