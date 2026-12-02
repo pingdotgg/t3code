@@ -56,10 +56,7 @@ export function useOpenInSystemBrowser(
     const unreachable = () =>
       new Error(
         m(
-          msg(
-            "localhost:{port} runs on another machine, and port forwarding isn't available for it right now.",
-            { port },
-          ),
+          msg`localhost:${{ port }} runs on another machine, and port forwarding isn't available for it right now.`,
         ),
       );
     if (!isElectron) {

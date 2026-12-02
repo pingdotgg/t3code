@@ -232,8 +232,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         render={<ComposerBanner.Row render={<button type="button" />} />}
         title={
           isCollapsed
-            ? gt("Show the question and its options")
-            : gt("Hide the question and its options")
+            ? gt`Show the question and its options`
+            : gt`Hide the question and its options`
         }
         data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
         className="px-4 py-1.5"
@@ -270,8 +270,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {prompt.dismissible ? (
             <ComposerBanner.Dismiss
               render={<span role="button" tabIndex={0} />}
-              aria-label={gt("Dismiss question without answering")}
-              title={gt("Dismiss question without answering")}
+              aria-label={gt`Dismiss question without answering`}
+              title={gt`Dismiss question without answering`}
               disabled={isResponding}
               data-pending-user-input-dismiss
               onClick={(event) => {
@@ -396,7 +396,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   disabled={isResponding}
                   onClick={onPrevious}
                 >
-                  {gt("Previous")}
+                  {gt`Previous`}
                 </Button>
               ) : null}
               <Button
@@ -409,12 +409,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 onClick={advance}
               >
                 {isResponding
-                  ? gt("Submitting...")
+                  ? gt`Submitting...`
                   : progress.isLastQuestion
                     ? questionIndex > 0
-                      ? gt("Submit answers")
-                      : gt("Submit answer")
-                    : gt("Next question")}
+                      ? gt`Submit answers`
+                      : gt`Submit answer`
+                    : gt`Next question`}
               </Button>
             </div>
           </ComposerBanner.Body>
@@ -477,8 +477,8 @@ function OtherAnswerField({
         value={value}
         disabled={disabled}
         rows={1}
-        placeholder={gt("Other")}
-        aria-label={gt("Other")}
+        placeholder={gt`Other`}
+        aria-label={gt`Other`}
         className="max-h-40 min-h-8 min-w-0 flex-1 resize-none rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-placeholder focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/30 disabled:cursor-not-allowed"
         onFocus={() => {
           if (!selected && value.trim().length > 0) onChange(value);

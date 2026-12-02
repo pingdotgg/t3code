@@ -25,7 +25,6 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
     isLiteralPendingAnswer: false,
-    pendingUserInputs: [],
     promptHistoryEntries: [],
     promptHistoryPositionRef: { current: null },
     composerDraftTarget: DraftId.make("draft"),
