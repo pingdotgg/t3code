@@ -237,16 +237,12 @@ describe("DesktopBackendConfiguration", () => {
         const first = yield* configuration.resolvePrimary;
         const second = yield* configuration.resolvePrimary;
 
-        assert.equal(first.executablePath, process.execPath);
-        assert.deepEqual(first.args.slice(0, 3), [
-          "--require",
-          environment.compileCachePath,
-          environment.backendEntryPath,
-        ]);
+        assert.equal(first.executablePath, "/missing/resources/runtime/node");
+        assert.deepEqual(first.args, [environment.backendEntryPath, "--bootstrap-fd", "3"]);
         assert.equal(first.entryPath, environment.backendEntryPath);
         assert.equal(first.cwd, environment.backendCwd);
         assert.equal(first.captureOutput, true);
-        assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
+        assert.isUndefined(first.env.ELECTRON_RUN_AS_NODE);
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
@@ -283,50 +279,70 @@ describe("DesktopBackendConfiguration", () => {
     ),
   );
 
-  it.effect("resolvePrimary starts from server.asar without materializing the WSL tree", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-config-test-",
-      });
-      const resourcesPath = path.join(baseDir, "resources");
+  it.effect.each(["win32", "darwin"] as const)(
+    "resolvePrimary starts from the packaged %s sidecar without materializing the WSL tree",
+    (platform) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-backend-config-test-",
+        });
+        const resourcesPath = path.join(baseDir, "resources");
 
-      const config = yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        return yield* configuration.resolvePrimary;
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-            Layer.provideMerge(
-              Layer.succeed(
-                DesktopWslServerTree.DesktopWslServerTree,
-                DesktopWslServerTree.DesktopWslServerTree.of({
-                  ensure: Effect.die("Windows primary must not extract the WSL server tree"),
-                  cleanupLegacy: Effect.die("Windows primary must not clean the WSL server tree"),
+        const config = yield* Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          return yield* configuration.resolvePrimary;
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration().pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(
+                Layer.succeed(
+                  DesktopWslServerTree.DesktopWslServerTree,
+                  DesktopWslServerTree.DesktopWslServerTree.of({
+                    ensure: Effect.die("Windows primary must not extract the WSL server tree"),
+                    cleanupLegacy: Effect.die("Windows primary must not clean the WSL server tree"),
+                  }),
+                ),
+              ),
+              Layer.provideMerge(
+                layerEnvironment(baseDir, {
+                  appPath: `${resourcesPath}/app.asar`,
+                  platform,
+                  resourcesPath,
                 }),
               ),
             ),
-            Layer.provideMerge(
-              layerEnvironment(baseDir, {
-                appPath: `${resourcesPath}/app.asar`,
-                platform: "win32",
-                resourcesPath,
-              }),
-            ),
           ),
-        ),
-      );
+        );
 
-      assert.equal(
-        config.entryPath,
-        path.join(resourcesPath, "server.asar/apps/server/dist/bin.mjs"),
-      );
-      assert.equal(config.env.ELECTRON_RUN_AS_NODE, "1");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        const mac = platform === "darwin";
+        assert.equal(
+          config.entryPath,
+          path.join(
+            resourcesPath,
+            mac ? "node-sidecar" : "server.asar",
+            "apps/server/dist/bin.mjs",
+          ),
+        );
+        assert.equal(
+          config.executablePath,
+          mac ? path.join(resourcesPath, "runtime/node") : process.execPath,
+        );
+        assert.equal(config.env.ELECTRON_RUN_AS_NODE, mac ? undefined : "1");
+        assert.deepEqual(
+          config.packagedMacBackend,
+          mac ? { appPath: `${resourcesPath}/app.asar`, resourcesPath } : undefined,
+        );
+        if (mac) {
+          assert.deepEqual(config.args, [config.entryPath, "--bootstrap-fd", "3"]);
+          assert.equal(config.bootstrap.desktopBrowserFd, 6);
+          assert.equal(config.bootstrap.desktopTelemetryFd, 4);
+        }
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
@@ -671,6 +687,7 @@ describe("DesktopBackendConfiguration", () => {
         );
 
         assert.equal(config.bootstrapDelivery, "stdin");
+        assert.equal(config.packagedMacBackend, undefined);
         assert.deepEqual(config.args, [
           "-d",
           "Ubuntu",

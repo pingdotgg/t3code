@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Packaged launch fixtures exercise real files and duplex channels.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeStream from "node:stream";
 import {
   SERVER_EXIT_CODE_MANAGED_POLICY,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
@@ -29,8 +32,15 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { vi } from "vite-plus/test";
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import {
+  backendEntryPath,
+  backendNodePath,
+  makeBackendIntegrityFixture,
+} from "./backendIntegrity.testkit.ts";
+import * as DesktopComputerUseManager from "../computerUse/DesktopComputerUseManager.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
@@ -136,6 +146,7 @@ function decodeBootstrap(raw: string) {
 }
 
 interface MakeInstanceInput {
+  readonly id?: DesktopBackendManager.BackendInstanceId;
   readonly spawnerLayer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
   readonly httpClientLayer?: Layer.Layer<HttpClient.HttpClient>;
   readonly backendOutputLog?: Partial<DesktopObservability.DesktopBackendOutputLogShape>;
@@ -200,7 +211,7 @@ function makeTestInstance(input: MakeInstanceInput) {
   );
 
   const instance = DesktopBackendManager.makeBackendInstance({
-    id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
+    id: input.id ?? DesktopBackendManager.PRIMARY_INSTANCE_ID,
     label: Effect.succeed("Windows"),
     configResolve: input.configResolve ?? Effect.succeed(input.config ?? baseConfig),
     ...(input.onReady ? { onReady: () => input.onReady! } : {}),
@@ -215,6 +226,96 @@ function makeTestInstance(input: MakeInstanceInput) {
 }
 
 describe("DesktopBackendManager", () => {
+  it.effect("hands off FD 8 only to the verified primary and refuses a tampered restart", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireRelease(
+        Effect.promise(makeBackendIntegrityFixture),
+        (fixture) => Effect.promise(() => fixture.tmp.remove()),
+      );
+      const config = {
+        ...baseConfig,
+        executablePath: fixture.resolve(backendNodePath),
+        entryPath: fixture.resolve(backendEntryPath),
+        args: [fixture.resolve(backendEntryPath), "--bootstrap-fd", "3"],
+        packagedMacBackend: { appPath: fixture.appPath, resourcesPath: fixture.resourcesPath },
+        env: { T3_COMPUTER_USE_DESKTOP_FD: "42" },
+      };
+      const openChannel = vi.fn(() => {
+        const transport = new NodeStream.PassThrough();
+        return {
+          transport,
+          ready: () => {},
+          close: async () => {
+            transport.destroy();
+          },
+        };
+      });
+      using _factory = vi
+        .spyOn(DesktopComputerUseManager, "getPrimaryChannelFactory")
+        .mockReturnValue(openChannel);
+      const commands = yield* Queue.unbounded<ChildProcess.StandardCommand>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const exited = yield* Deferred.make<void>();
+      const failures = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command))
+            return Effect.die("Expected a direct spawn");
+          return Queue.offer(commands, command).pipe(
+            Effect.as(makeProcess({ exitCode: Deferred.await(exit) })),
+          );
+        }),
+      );
+      const secondary = yield* makeTestInstance({
+        id: DesktopBackendManager.BackendInstanceId("secondary"),
+        config,
+        spawnerLayer,
+      });
+      yield* secondary.start;
+      const secondaryCommand = yield* Queue.take(commands);
+      assert.isUndefined(secondaryCommand.options.additionalFds?.fd8);
+      assert.isUndefined(secondaryCommand.options.env?.T3_COMPUTER_USE_DESKTOP_FD);
+      assert.equal(openChannel.mock.calls.length, 0);
+
+      const primary = yield* makeTestInstance({
+        config,
+        spawnerLayer,
+        backendOutputLog: {
+          persistFailure: () => Deferred.succeed(exited, undefined).pipe(Effect.asVoid),
+        },
+        onStartupFailure: (report) => Queue.offer(failures, report).pipe(Effect.asVoid),
+      });
+      yield* Effect.promise(() => NodeFSP.unlink(fixture.manifestPath));
+      yield* primary.start;
+      assert.include((yield* Queue.take(failures)).reason, "manifest is missing or unreadable");
+      assert.equal(yield* Queue.size(commands), 0);
+      assert.equal(openChannel.mock.calls.length, 0);
+
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(fixture.manifestPath, JSON.stringify(fixture.manifest)),
+      );
+      yield* primary.start;
+      const primaryCommand = yield* Queue.take(commands);
+      assert.equal(primaryCommand.command, config.executablePath);
+      assert.equal(primaryCommand.options.additionalFds?.fd8?.type, "duplex");
+      assert.equal(primaryCommand.options.env?.T3_COMPUTER_USE_DESKTOP_FD, "8");
+      assert.equal(openChannel.mock.calls.length, 1);
+
+      yield* Effect.promise(() => NodeFSP.writeFile(config.entryPath, "tampered"));
+      yield* Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1));
+      yield* Deferred.await(exited);
+      yield* TestClock.adjust(Duration.seconds(1));
+      assert.include((yield* Queue.take(failures)).reason, "Mac backend integrity check failed");
+      const snapshot = yield* primary.snapshot;
+      assert.isFalse(snapshot.desiredRunning);
+      assert.isFalse(snapshot.restartScheduled);
+      assert.isTrue(Option.isNone(snapshot.activePid));
+      assert.equal(yield* Queue.size(commands), 0);
+      assert.equal(openChannel.mock.calls.length, 1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("notifies readiness waiters on HTTP readiness and stop without clock advancement", () =>
     Effect.gen(function* () {
       const probe = yield* Deferred.make<void>();

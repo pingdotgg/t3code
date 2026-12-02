@@ -1,15 +1,24 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Fingerprint accepted UI messages without retaining their contents.
+import * as NodeCrypto from "node:crypto";
+import {
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ConversationMessage,
+  type RunId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ComputerUse from "../computerUse/ComputerUseService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -21,7 +30,25 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly computerUseEligible?: boolean;
 }
+
+type LocalMessage = Pick<
+  OrchestrationV2ConversationMessage,
+  "id" | "threadId" | "text" | "context" | "attachments"
+>;
+const messageFingerprint = (message: LocalMessage) =>
+  NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify([
+        message.threadId,
+        message.id,
+        message.text,
+        message.context,
+        message.attachments,
+      ]),
+    )
+    .digest("hex");
 
 export interface McpIssuedCredential {
   readonly config: McpProviderSession.McpProviderSessionConfig;
@@ -36,6 +63,13 @@ export interface McpSessionRegistryShape {
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
+  readonly computerUse?: {
+    readonly recordLocalTurn: (runId: RunId, message: LocalMessage) => Effect.Effect<void>;
+    readonly clearLocalTurns: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly hasLocalTurn: (runId: RunId) => boolean;
+    readonly isLocalTurn: (runId: RunId, message: LocalMessage) => boolean;
+    readonly isCurrent: (scope: McpInvocationContext.McpInvocationScope) => boolean;
+  };
 }
 
 export class McpSessionRegistry extends Context.Service<
@@ -97,6 +131,16 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
+  const computerUse = Option.getOrUndefined(
+    yield* Effect.serviceOption(ComputerUse.ComputerUseService),
+  );
+  const localTurns = new Map<RunId, { threadId: ThreadId; fingerprint: string }>();
+  const revokeComputerUse = (scope: McpInvocationContext.McpThreadInvocationScope) =>
+    computerUse && scope.thread.computerUseEligible === true
+      ? computerUse
+          .revokeSession(scope.thread.providerSessionId)
+          .pipe(Effect.ignore, Effect.withTracerEnabled(false))
+      : Effect.void;
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
     ? Effect.sync(() => {
@@ -134,6 +178,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
+          ...(request.computerUseEligible && !request.subagent
+            ? { computerUseEligible: true }
+            : {}),
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -171,18 +218,30 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     if (rawToken.length === 0) return undefined;
     const tokenHash = yield* hashToken(rawToken);
     const alive = yield* currentAliveMark;
-    return yield* SynchronizedRef.modify(state, ({ records }) => {
-      const record = records.get(tokenHash);
-      if (!record || record.expired) return [undefined, { records }] as const;
-      if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+    const result = yield* SynchronizedRef.modify(
+      state,
+      ({
+        records,
+      }): [
+        {
+          scope?: McpInvocationContext.McpThreadInvocationScope;
+          expired?: McpInvocationContext.McpThreadInvocationScope;
+        },
+        RegistryState,
+      ] => {
+        const record = records.get(tokenHash);
+        if (!record || record.expired) return [{}, { records }];
         const next = new Map(records);
-        next.set(tokenHash, { ...record, expired: true });
-        return [undefined, { records: next }] as const;
-      }
-      const next = new Map(records);
-      next.set(tokenHash, { ...record, lastAlive: alive });
-      return [record.scope, { records: next }] as const;
-    });
+        if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+          next.set(tokenHash, { ...record, expired: true });
+          return [{ expired: record.scope }, { records: next }];
+        }
+        next.set(tokenHash, { ...record, lastAlive: alive });
+        return [{ scope: record.scope }, { records: next }];
+      },
+    );
+    if (result.expired) yield* revokeComputerUse(result.expired);
+    return result.scope;
   });
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
@@ -201,9 +260,19 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   );
 
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
-    SynchronizedRef.update(state, ({ records }) => ({
-      records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    }));
+    SynchronizedRef.modify(state, ({ records }) => {
+      const removed = [];
+      const next = new Map(records);
+      for (const [key, record] of records) {
+        if (!predicate(record)) continue;
+        next.delete(key);
+        removed.push(record.scope);
+      }
+      return [removed, { records: next }];
+    }).pipe(
+      Effect.flatMap((removed) => Effect.forEach(removed, revokeComputerUse, { discard: true })),
+      Effect.uninterruptible,
+    );
 
   return McpSessionRegistry.of({
     issue,
@@ -217,7 +286,45 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    revokeAll: revokeWhere(() => true),
+    ...(computerUse
+      ? {
+          computerUse: {
+            recordLocalTurn: Effect.fn("McpSessionRegistry.recordLocalTurn")(
+              function* (runId, message) {
+                if (!(yield* computerUse.isObservationAvailable)) return;
+                localTurns.set(runId, {
+                  threadId: message.threadId,
+                  fingerprint: messageFingerprint(message),
+                });
+                if (localTurns.size > 2048) {
+                  const oldest = localTurns.keys().next().value;
+                  if (oldest !== undefined) localTurns.delete(oldest);
+                }
+              },
+            ),
+            clearLocalTurns: Effect.fn("McpSessionRegistry.clearLocalTurns")(function* (threadId) {
+              for (const [runId, proof] of localTurns) {
+                if (proof.threadId === threadId) localTurns.delete(runId);
+              }
+              const { records } = yield* SynchronizedRef.get(state);
+              yield* Effect.forEach(
+                records.values(),
+                ({ scope }) =>
+                  scope.thread.threadId === threadId ? revokeComputerUse(scope) : Effect.void,
+                { discard: true },
+              );
+            }, Effect.uninterruptible),
+            hasLocalTurn: (runId) => localTurns.has(runId),
+            isLocalTurn: (runId, message) =>
+              localTurns.get(runId)?.fingerprint === messageFingerprint(message),
+            isCurrent: (scope) =>
+              Array.from(SynchronizedRef.getUnsafe(state).records.values()).some(
+                (record) => record.scope === scope && !record.expired,
+              ),
+          },
+        }
+      : {}),
   });
 });
 

@@ -16,6 +16,8 @@ import {
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 
+export const LEGACY_ELECTRON_EXECUTABLE = "Y3CODE_RECOVERY_LEGACY_ELECTRON_EXECUTABLE";
+
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const directoryName = "t3code-backend-recovery";
 const maxRecordBytes = 512;
@@ -135,17 +137,24 @@ async function waitForExit(
   return status(native, token) === "gone";
 }
 
-async function recoverRecord(
+export async function recoverRecord(
   native: MacProcessAuditToken,
   record: RecoveryRecord,
-  options: { launcherPid: number; signal: AbortSignal; onRecovery: (pid: number) => void },
+  options: {
+    launcherPid: number;
+    expectedExecutable: string | undefined;
+    signal: AbortSignal;
+    onRecovery: (pid: number) => void;
+  },
 ): Promise<boolean> {
   const backendPid = auditTokenPid(record.backend);
   if (backendPid === options.launcherPid) return false;
-  // The launch record already binds the executable. Its vnode may be gone after
-  // a volume disconnect, but the kernel still knows the recorded audit token.
+  // AppImage mount paths are transient. For the bundled macOS runtime, additionally
+  // require the executable for this record's scope (Node or the exact legacy Electron path).
   const ownsOrphan = () =>
     status(native, record.launcher) === "gone" &&
+    (options.expectedExecutable === undefined ||
+      native.executable(backendPid) === options.expectedExecutable) &&
     status(native, record.backend) === "same" &&
     // macOS reparents orphans to launchd; Linux may pick a subreaper such as systemd --user.
     native.parent(backendPid) !== auditTokenPid(record.launcher);
@@ -187,6 +196,17 @@ async function canonicalHome(path: string): Promise<string> {
   }
 }
 
+const recoveryScope = (home: string, executable: string) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([home, executable]))
+    .digest("hex");
+
+export function recoveryExecutableScopes(home: string, executable: string, legacy?: string) {
+  const scopes = new Map([[recoveryScope(home, executable), executable]]);
+  if (legacy !== undefined) scopes.set(recoveryScope(home, legacy), legacy);
+  return scopes;
+}
+
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
@@ -205,10 +225,7 @@ export function make(input: {
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
       appImage ? NodeFSP.realpath(appImage) : undefined,
     ]);
-    const prefix = NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([home, installation ?? executable]))
-      .digest("hex");
-    return { prefix, executable };
+    return { home, prefix: recoveryScope(home, installation ?? executable), executable };
   };
   const privateDirectory = async () => {
     const info = await NodeFSP.lstat(directory);
@@ -268,9 +285,16 @@ export function make(input: {
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
         await privateDirectory();
-        const { prefix } = await scope();
+        const { home, prefix, executable } = await scope();
+        const legacy = isDarwin ? NodeProcess.env[LEGACY_ELECTRON_EXECUTABLE] : undefined;
+        const canonicalLegacy = legacy
+          ? await NodeFSP.realpath(legacy).catch(() => undefined)
+          : undefined;
+        const scopes = legacy
+          ? recoveryExecutableScopes(home, executable, canonicalLegacy)
+          : new Map([[prefix, undefined]]);
         const records = (await NodeFSP.readdir(directory)).filter(
-          (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
+          (name) => observedFileName.test(name) && scopes.has(name.slice(0, 64)),
         );
         if (records.length === 0) return;
 
@@ -278,15 +302,17 @@ export function make(input: {
         await Promise.all(
           records.map(async (name) => {
             const path = NodePath.join(directory, name);
+            const recordScope = name.slice(0, 64);
             try {
               const record = await readRecord(path);
               if (
                 record === "incomplete" ||
                 (record !== undefined &&
-                  record.scope === prefix &&
+                  record.scope === recordScope &&
                   (record.bootId !== bootId ||
                     (await recoverRecord(native, record, {
                       launcherPid: input.launcherPid,
+                      expectedExecutable: scopes.get(recordScope),
                       signal,
                       onRecovery: input.onRecovery,
                     }))))

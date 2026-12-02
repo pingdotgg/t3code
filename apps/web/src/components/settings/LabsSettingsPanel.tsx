@@ -4,12 +4,25 @@ import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
+  type ComputerUseSnapshot,
+  type DesktopComputerUseBridge,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
+import { useEffect, useState } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useClientSettings } from "~/hooks/useSettings";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import {
+  getComputerUseSnapshotStore,
+  getDesktopComputerUseBridge,
+  useDesktopComputerUseSnapshot,
+} from "~/lib/desktopComputerUse";
+import { formatDateTimeTimestamp } from "~/timestampFormat";
+import { ComputerUseSessionSummary } from "../desktop/ComputerUseCoordinator";
+import { Badge } from "../ui/badge";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -49,7 +62,337 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
+      <ComputerUseSettingsSection />
     </SettingsPageContainer>
+  );
+}
+
+function ComputerUseSettingsSection() {
+  const bridge = getDesktopComputerUseBridge();
+  const snapshot = useDesktopComputerUseSnapshot(bridge);
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const supported = bridge && snapshot?.supported;
+
+  async function run(command: () => Promise<void>) {
+    setBusy(true);
+    setFailed(false);
+    await command().catch(() => setFailed(true));
+    setBusy(false);
+  }
+
+  return (
+    <SettingsSection id="desktop-computer-use" title={gt("Desktop")}>
+      <SettingsRow
+        {...searchableSetting("mac-computer-use")}
+        description={
+          supported ? (
+            <T>
+              Screenshots, accessibility tree contents, and readbacks in tool results may be sent to
+              the selected model provider. External MCP clients may retain those results.
+            </T>
+          ) : (
+            <T>Available only on supported local macOS installations of Y3 Code.</T>
+          )
+        }
+        control={
+          supported ? (
+            <Switch
+              aria-label={gt("macOS Computer Use (Experimental)")}
+              checked={snapshot.enabled}
+              disabled={busy || snapshot.stopPending}
+              onCheckedChange={(enabled) =>
+                run(() =>
+                  getComputerUseSnapshotStore(bridge).update(() =>
+                    bridge.computerUseSetEnabled(enabled),
+                  ),
+                )
+              }
+            />
+          ) : undefined
+        }
+      >
+        {supported ? (
+          <p className="mt-2 max-w-2xl text-pretty text-xs text-muted-foreground">
+            <T>
+              Shell Full Access does not grant Computer Use. Terminals, System Settings, password
+              managers, Y3 Code, and general clipboard tools are blocked.
+            </T>
+          </p>
+        ) : null}
+        {snapshot?.unsupportedReason === "INSTALL_NOT_PROTECTED" ? (
+          <div role="alert" className="mt-2 space-y-1 text-xs">
+            <p>
+              <T>
+                Computer Use did not start. Quit Y3 Code, protect the trusted installation in
+                Terminal, then reopen it.
+              </T>
+            </p>
+            <code className="block break-all">
+              {
+                'sudo chown -Rh root:wheel "/Applications/Y3 Code.app" && sudo chmod -R go-w "/Applications/Y3 Code.app" && sudo chflags uchg "/Applications/Y3 Code.app"'
+              }
+            </code>
+          </div>
+        ) : snapshot?.unsupportedReason === "MANIFEST_INTEGRITY_FAILED" ? (
+          <p role="alert" className="mt-2 text-xs">
+            <T>Computer Use Host integrity check failed. Reinstall Y3 Code from a trusted build.</T>
+          </p>
+        ) : failed ? (
+          <p role="alert" className="mt-2 text-xs">
+            <T>Could not update Computer Use. Check the local desktop host and try again.</T>
+          </p>
+        ) : null}
+        {supported && snapshot.enabled ? (
+          <div className="my-3 flex flex-col gap-4 border-t border-border pt-3 text-xs">
+            {snapshot.hostConnected && !snapshot.supportsObserve ? (
+              <p role="status" className="text-muted-foreground">
+                <T>Permissions probe only (window observation disabled).</T>
+              </p>
+            ) : snapshot.supportsObserve && !snapshot.supportsControl ? (
+              <p role="status" className="text-muted-foreground">
+                <T>
+                  Computer Use is read-only until safe delivery of control actions in the background
+                  is verified.
+                </T>
+              </p>
+            ) : null}
+            {!snapshot.hostConnected ? (
+              <p role="status">
+                <T>The local Computer Use host is not connected.</T>
+              </p>
+            ) : null}
+            <div className="flex flex-col gap-2">
+              <h4 className="text-sm font-medium">
+                <T>macOS host permissions</T>
+              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <T>Accessibility</T>
+                <PermissionStatus granted={snapshot.permissions?.accessibility} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    run(() => bridge.computerUseOpenSystemPermissionSettings("accessibility"))
+                  }
+                >
+                  <T>Open Accessibility settings</T>
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <T>Screen Recording</T>
+                <PermissionStatus granted={snapshot.permissions?.screenRecording} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    run(() => bridge.computerUseOpenSystemPermissionSettings("screenRecording"))
+                  }
+                >
+                  <T>Open Screen Recording settings</T>
+                </Button>
+              </div>
+              <p className="text-muted-foreground wrap-anywhere">
+                {snapshot.permissions?.responsibleBundleId
+                  ? gt("Responsible bundle: {bundle}", {
+                      bundle: snapshot.permissions.responsibleBundleId,
+                    })
+                  : gt("Responsible bundle unknown")}
+              </p>
+              {snapshot.permissions &&
+              (!snapshot.permissions.accessibility || !snapshot.permissions.screenRecording) ? (
+                <p className="text-muted-foreground">
+                  <T>
+                    If macOS already shows both permissions granted, quit and reopen Y3 Code to
+                    relaunch the host, then refresh again.
+                  </T>
+                </p>
+              ) : null}
+              <div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || !snapshot.hostConnected}
+                  onClick={() =>
+                    run(() =>
+                      getComputerUseSnapshotStore(bridge).update(() =>
+                        bridge.computerUseRefreshPermissions(),
+                      ),
+                    )
+                  }
+                >
+                  <T>Refresh permissions</T>
+                </Button>
+              </div>
+            </div>
+            {snapshot.activeGrant || snapshot.stopPending ? (
+              <ComputerUseSessionSummary bridge={bridge} snapshot={snapshot} />
+            ) : null}
+            <div className="flex flex-col gap-2">
+              <h4 className="text-sm font-medium">
+                <T>Local external MCP clients</T>
+              </h4>
+              <p className="text-muted-foreground">
+                <T>
+                  On this Mac, run <code>t3 computer-use mcp</code> as a local stdio MCP server.
+                  Pass the short-lived, one-time code in the private{" "}
+                  <code>Y3_COMPUTER_USE_PAIRING_CODE</code> environment variable. Do not put it in
+                  command-line flags or save it in persistent configuration. This connection does
+                  not work over LAN or relay.
+                </T>
+              </p>
+              {snapshot.supportsObserve && snapshot.hostConnected && !snapshot.stopPending ? (
+                <ComputerUsePairing
+                  bridge={bridge}
+                  activeExpiry={snapshot.externalPairing.activeCodeExpiresAt}
+                  disabled={busy}
+                />
+              ) : null}
+              {snapshot.externalPairing.activeConnections.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {snapshot.externalPairing.activeConnections.map((session) => (
+                    <li
+                      key={session.sessionId}
+                      className="flex min-w-0 items-center justify-between gap-2"
+                    >
+                      <span className="wrap-anywhere">{session.clientName}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || snapshot.stopPending}
+                        aria-label={gt("Revoke {client}", { client: session.clientName })}
+                        onClick={() =>
+                          run(() =>
+                            getComputerUseSnapshotStore(bridge).update(() =>
+                              bridge.computerUseRevokeExternalSession(session.sessionId),
+                            ),
+                          )
+                        }
+                      >
+                        <T>Revoke</T>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">
+                  <T>No external clients are connected.</T>
+                </p>
+              )}
+            </div>
+            <p className="text-muted-foreground">
+              <T>
+                If a native Y3 Codey session was already running when you enabled Computer Use,
+                start a new session if its tool list does not update.
+              </T>
+            </p>
+          </div>
+        ) : null}
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
+function PermissionStatus({ granted }: { granted: boolean | undefined }) {
+  return (
+    <Badge variant="outline">
+      {granted === undefined ? <T>Not checked</T> : granted ? <T>Granted</T> : <T>Not granted</T>}
+    </Badge>
+  );
+}
+
+function ComputerUsePairing({
+  bridge,
+  activeExpiry,
+  disabled,
+}: {
+  bridge: DesktopComputerUseBridge;
+  activeExpiry: ComputerUseSnapshot["externalPairing"]["activeCodeExpiresAt"];
+  disabled: boolean;
+}) {
+  const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [pairing, setPairing] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<"mint-failed" | "copy-failed" | "copied" | null>(null);
+  const [previousExpiry, setPreviousExpiry] = useState(activeExpiry);
+  if (previousExpiry !== activeExpiry) {
+    setPreviousExpiry(activeExpiry);
+    if (pairing?.expiresAt === previousExpiry) setPairing(null);
+  }
+  const visiblePairing = pairing?.expiresAt === activeExpiry ? pairing : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the one-time code when its local expiry timer fires.
+  useEffect(() => {
+    if (!pairing) return;
+    const expiry = setTimeout(
+      () => setPairing(null),
+      Math.max(0, Date.parse(pairing.expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(expiry);
+  }, [pairing]);
+
+  async function mint() {
+    setPairing(null);
+    setFeedback(null);
+    setBusy(true);
+    await bridge.computerUseMintExternalPairing().then(
+      ({ code, expiresAt }) => setPairing({ code, expiresAt }),
+      () => setFeedback("mint-failed"),
+    );
+    setBusy(false);
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Button size="sm" variant="outline" disabled={disabled || busy} onClick={mint}>
+          <T>Generate one-time pairing code</T>
+        </Button>
+      </div>
+      {visiblePairing ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="select-all wrap-anywhere">{visiblePairing.code}</code>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() =>
+              writeTextToClipboard(visiblePairing.code).then(
+                () => setFeedback("copied"),
+                () => setFeedback("copy-failed"),
+              )
+            }
+          >
+            <T>Copy pairing code</T>
+          </Button>
+          <time className="text-muted-foreground" dateTime={visiblePairing.expiresAt}>
+            {gt("Expires at {time}", {
+              time: formatDateTimeTimestamp(visiblePairing.expiresAt, timestampFormat),
+            })}
+          </time>
+        </div>
+      ) : null}
+      {feedback === "mint-failed" ? (
+        <p role="alert">
+          <T>Could not generate a pairing code. Check the local desktop host and try again.</T>
+        </p>
+      ) : null}
+      {visiblePairing && feedback === "copy-failed" ? (
+        <p role="alert">
+          <T>Could not copy the pairing code.</T>
+        </p>
+      ) : null}
+      {visiblePairing && feedback === "copied" ? (
+        <p role="status">
+          <T>Pairing code copied.</T>
+        </p>
+      ) : null}
+    </div>
   );
 }
 

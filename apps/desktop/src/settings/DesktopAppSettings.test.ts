@@ -67,7 +67,10 @@ const withSettings = <A, E, R>(
   effect: Effect.Effect<
     A,
     E,
-    R | DesktopAppSettings.DesktopAppSettings | DesktopEnvironment.DesktopEnvironment
+    | R
+    | DesktopAppSettings.DesktopAppSettings
+    | DesktopAppSettings.DesktopComputerUsePreference
+    | DesktopEnvironment.DesktopEnvironment
   >,
   options?: { readonly appVersion?: string },
 ) =>
@@ -97,6 +100,28 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
+  it.effect("persists only the Computer Use opt-in and defaults to off", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const preference = yield* DesktopAppSettings.DesktopComputerUsePreference;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        assert.isFalse((yield* settings.load).computerUseEnabled);
+        yield* preference.setEnabled(true);
+        assert.deepEqual(
+          JSON.parse(yield* fileSystem.readFileString(environment.desktopSettingsPath)),
+          {
+            computerUseEnabled: true,
+          },
+        );
+        assert.isTrue((yield* settings.load).computerUseEnabled);
+        yield* preference.setEnabled(false);
+        assert.isFalse((yield* settings.load).computerUseEnabled);
+      }),
+    ),
+  );
+
   it.effect("records one bounds operation span with its input attributes", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.Span> = [];
@@ -225,6 +250,7 @@ describe("DesktopSettings", () => {
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
+          computerUseEnabled: false,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
           mainWindowMaximized: false,
           serverExposureMode: "network-accessible",
@@ -378,6 +404,7 @@ describe("DesktopSettings", () => {
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
+          computerUseEnabled: false,
           mainWindowBounds: null,
           mainWindowMaximized: false,
           serverExposureMode: "local-only",
@@ -407,6 +434,7 @@ describe("DesktopSettings", () => {
         assert.deepEqual(yield* settings.load, {
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
+          computerUseEnabled: false,
           mainWindowBounds: null,
           mainWindowMaximized: false,
           serverExposureMode: "local-only",

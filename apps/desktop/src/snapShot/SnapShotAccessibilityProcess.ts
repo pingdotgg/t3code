@@ -2,6 +2,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
 
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
+
+import * as Electron from "electron";
+import { resolveDesktopNodeWorker } from "../app/DesktopEnvironment.ts";
 
 import type {
   CapturedWindowAccessibilityContext,
@@ -48,13 +52,19 @@ const unavailableProcess = (): AccessibilityProcess => ({
 export function startSnapShotAccessibilityProcess(workerPath: string): AccessibilityProcess {
   let worker: NodeChildProcess.ChildProcess;
   try {
-    worker = NodeChildProcess.fork(workerPath, ["read"], {
-      // Electron's default macOS Helper executable lacks the main app's Accessibility grant.
-      execPath: process.execPath,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: "1",
-      },
+    const launch = resolveDesktopNodeWorker({
+      workerPath,
+      // oxlint-disable-next-line t3code/no-global-process-runtime -- Node worker launch runs outside Effect.
+      platform: process.platform,
+      isPackaged: Electron.app?.isPackaged === true,
+      resourcesPath: process.resourcesPath,
+      electronExecPath: process.execPath,
+      path: NodePath,
+      env: process.env,
+    });
+    worker = NodeChildProcess.fork(launch.workerPath, ["read"], {
+      execPath: launch.execPath,
+      env: launch.env,
       execArgv: [],
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });

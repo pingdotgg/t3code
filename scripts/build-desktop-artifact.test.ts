@@ -228,9 +228,14 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   const path = yield* Path.Path;
   const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
   const sourceDir = path.join(tempDir, "app-source");
-  const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
-  yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
-  yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
+  yield* fs.makeDirectory(sourceDir);
+  const linux = input.resourcesPath?.startsWith("linux") === true;
+  yield* fs.writeFileString(path.join(sourceDir, "package.json"), "{}");
+  if (linux) {
+    const entry = path.join(sourceDir, "apps/server/dist/bin.mjs");
+    yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+    yield* fs.writeFileString(entry, input.serverEntrySource ?? "");
+  }
 
   const stageDistDir = path.join(tempDir, "dist");
   const resourcesDir = path.join(
@@ -241,6 +246,27 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
+  if (linux) return { stageDistDir } as const;
+  const runtime = path.join(resourcesDir, "runtime");
+  yield* fs.makeDirectory(runtime);
+  const bundledNode = path.join(runtime, "node");
+  if (symlinksSupported) {
+    yield* fs.symlink(process.execPath, bundledNode);
+  } else {
+    yield* fs.copyFile(process.execPath, bundledNode);
+  }
+  if (process.execPath.endsWith(".exe")) {
+    yield* fs.copyFile(process.execPath, `${bundledNode}.exe`);
+  }
+  for (const [file, contents] of [
+    ["apps/server/dist/bin.mjs", input.serverEntrySource ?? "console.log('server');\n"],
+    ["apps/desktop/dist-electron/backend/DesktopBackendRecoveryWorker.cjs", ""],
+    ["apps/desktop/dist-electron/snapShot/SnapShotAccessibilityWorker.cjs", ""],
+  ] as const) {
+    const destination = path.join(resourcesDir, "node-sidecar", file);
+    yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+    yield* fs.writeFileString(destination, contents);
+  }
   return { stageDistDir } as const;
 });
 
@@ -578,14 +604,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
+  it.effect("hardens macOS fuses without changing Linux or Windows", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
         createBuildConfig(platform, target, "0.0.33", signed, false, undefined, undefined).pipe(
           Effect.map((config) => config.electronFuses),
         );
 
-      // The desktop app starts its server and the `t3` shim by running its own binary as Node.
       assert.deepEqual(yield* fuses("linux", "AppImage", false), {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
@@ -594,13 +619,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
-      // Nothing signs an unsigned macOS build after the flip, so the flip re-signs it ad hoc.
-      assert.deepEqual(yield* fuses("mac", "dmg", false), {
-        enableNodeCliInspectArguments: false,
-        resetAdHocDarwinSignature: true,
-      });
+      assert.isUndefined(yield* fuses("mac", "dmg", false));
       assert.deepEqual(yield* fuses("mac", "dmg", true), {
+        runAsNode: false,
         enableNodeCliInspectArguments: false,
+        enableNodeOptionsEnvironmentVariable: false,
+        onlyLoadAppFromAsar: true,
+        enableEmbeddedAsarIntegrityValidation: true,
         resetAdHocDarwinSignature: false,
       });
     }),
@@ -685,6 +710,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "@opencode-ai/sdk": "^1.3.15",
           "@pierre/diffs": "1.3.0",
           "node-pty": "1.1.0",
+          undici: "8.0.0",
         },
         desktopDependencies: {
           "@napi-rs/keyring": "1.3.0",
@@ -700,6 +726,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@napi-rs/keyring": "1.3.0",
         "playwright-core": "1.60.0",
         "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
+        undici: "8.0.0",
       },
     );
 
@@ -1627,6 +1654,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
+    assert.notInclude(entitlements, "com.apple.security.cs.disable-library-validation");
+    assert.notInclude(entitlements, "com.apple.security.cs.allow-unsigned-executable-memory");
     assert.match(
       entitlements,
       /<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\/>/u,

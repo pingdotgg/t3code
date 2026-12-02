@@ -4,6 +4,9 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { ComputerUseService } from "../computerUse/ComputerUseService.ts";
+import { layerFakeHost, target } from "../computerUse/transport.testkit.ts";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
@@ -61,6 +64,49 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
 
     timestamp += 2_000;
   }),
+);
+
+it.effect(
+  "revoking an eligible provider credential clears its grant and closes already-admitted callers",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ComputerUseService;
+      yield* service.onHostConnected({ supportsObserve: true, supportsControl: false });
+      yield* service.setEnabled(true);
+      const registry = yield* makeRegistry(() => 1_000);
+      const threadId = ThreadId.make("direct-codey-thread");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codey"),
+        computerUseEligible: true,
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      const scope = yield* registry.resolve(token);
+      expect(scope?.thread.computerUseEligible).toBe(true);
+      const caller = {
+        kind: "native-codey" as const,
+        sessionId: issued.config.providerSessionId,
+        threadId,
+        label: "Codey",
+        isAuthorized: () => !!scope && registry.computerUse?.isCurrent(scope) === true,
+      };
+      const grant = yield* service
+        .requestAccess(caller, { requestedAccessLevel: "view", reason: "Inspect." })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const pending = (yield* service.getState()).pendingRequest;
+      yield* service.approveRequest({
+        requestId: pending!.requestId,
+        target,
+        accessLevel: "view",
+        disclosureAcknowledged: true,
+      });
+      yield* Fiber.join(grant);
+      expect((yield* service.getState()).activeGrant?.caller.sessionId).toBe(caller.sessionId);
+      yield* registry.revokeProviderSession(caller.sessionId);
+      expect(yield* registry.resolve(token)).toBeUndefined();
+      expect((yield* service.getState()).activeGrant).toBeNull();
+      expect(yield* service.isAvailableForCaller(caller)).toBe(false);
+    }).pipe(Effect.provide(layerFakeHost())),
 );
 
 it.effect("always grants pull-requests and gates browser and device access independently", () =>

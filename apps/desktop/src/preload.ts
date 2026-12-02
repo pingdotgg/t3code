@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopComputerUseBridge,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -103,7 +104,40 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
+const computerUseBridge = {
+  computerUseGetState: () => ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.getState),
+  computerUseSetEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.setEnabled, enabled),
+  computerUseRefreshPermissions: () =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.refreshPermissions),
+  computerUseOpenSystemPermissionSettings: (kind) =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.openPermissionSettings, kind),
+  computerUseListEligibleWindows: () =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.listEligibleWindows),
+  computerUseApproveRequest: (input) =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.approveRequest, input),
+  computerUseDenyRequest: (input) =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.denyRequest, input),
+  computerUseStop: () => ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.stop),
+  computerUseMintExternalPairing: () =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.mintExternalPairing),
+  computerUseRevokeExternalSession: (sessionId) =>
+    ipcRenderer.invoke(IpcChannels.COMPUTER_USE_CHANNELS.revokeExternalSession, sessionId),
+  onComputerUseStateChanged: (listener) => {
+    const channel = IpcChannels.COMPUTER_USE_CHANNELS.stateChanged;
+    const onSnapshot = (
+      _event: Electron.IpcRendererEvent,
+      snapshot: Parameters<typeof listener>[0],
+    ) => listener(snapshot);
+    ipcRenderer.on(channel, onSnapshot);
+    return () => {
+      ipcRenderer.removeListener(channel, onSnapshot);
+    };
+  },
+} satisfies DesktopComputerUseBridge;
+
 contextBridge.exposeInMainWorld("desktopBridge", {
+  ...computerUseBridge,
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

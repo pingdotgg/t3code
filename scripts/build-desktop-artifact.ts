@@ -14,6 +14,7 @@ import {
   statFile,
   type DirectoryRecord,
 } from "@electron/asar";
+import { build } from "esbuild";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -30,6 +31,7 @@ import {
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
+import { backendManifestPath, macElectronFuses } from "./computerUseManifest.ts";
 import {
   BRAND_ASSET_PATHS,
   resolveWebAssetBrandForChannel,
@@ -985,6 +987,13 @@ interface StagePackageJson {
   };
 }
 
+const MAC_NODE_PAYLOAD = "node-sidecar";
+const MAC_NODE_PAYLOAD_SOURCE = "apps/desktop/prod-resources/mac-node-sidecar";
+const MAC_NODE_WORKERS = [
+  "backend/DesktopBackendRecoveryWorker.cjs",
+  "snapShot/SnapShotAccessibilityWorker.cjs",
+] as const;
+
 export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
@@ -1008,6 +1017,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
+  "!apps/desktop/computer-use-host",
+  "!apps/desktop/computer-use-host/**/*",
 ] as const;
 // Windows terminal helpers cannot run on macOS and slow signing and notarization.
 export const MAC_FILE_EXCLUSIONS = [
@@ -1394,10 +1405,6 @@ ${associatedDomains}
     </array>${keychainAccessGroups}${browserPasskeys}
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
-    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
     <key>com.apple.security.automation.apple-events</key>
     <true/>
     <!-- The hardened runtime denies camera and microphone to the app and every
@@ -1439,16 +1446,20 @@ export function resolveFffNativeDependencies(
   );
 }
 
-// macOS and Linux share one app.asar; stage the union of both bundles' external dependencies.
+// Desktop Main and server both consume the staged production install.
 export function resolveMergedStageDependencies(input: {
   readonly platform: "mac" | "linux";
   readonly serverDependencies: Record<string, string>;
   readonly desktopDependencies: Record<string, string>;
   readonly arch: typeof BuildArch.Type;
   readonly fffNodeVersion: string;
-}) {
+}): Record<string, string> {
   return {
     ...selectCliRuntimeExternalDependencies(input.serverDependencies),
+    // Bundled Node 26's HTTP/1 dispatcher loads undici dynamically.
+    ...(input.platform === "mac" && input.serverDependencies.undici
+      ? { undici: input.serverDependencies.undici }
+      : {}),
     ...input.desktopDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, input.fffNodeVersion),
   };
@@ -2001,7 +2012,7 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
       ),
       lipo:
         arch === "universal"
-          ? desktopBuildProbeSucceeds(ChildProcess.make("lipo", ["-version"]), "lipo")
+          ? desktopBuildProbeSucceeds(ChildProcess.make("xcrun", ["--find", "lipo"]), "lipo")
           : Effect.succeed(true),
     },
     { concurrency: "unbounded" },
@@ -2225,7 +2236,12 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
 );
 
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
-  function* (input: { readonly asarPath: string; readonly verbose: boolean }) {
+  function* (
+    input: { readonly verbose: boolean } & (
+      | { readonly asarPath: string }
+      | { readonly sidecarPath: string; readonly nodePath: string }
+    ),
+  ) {
     // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
     if (yield* Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
       yield* Effect.log(
@@ -2239,17 +2255,21 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
     const probeRoot = yield* fs.makeTempDirectoryScoped({
       prefix: "t3code-bundle-selfcheck-",
     });
-    const extractedApp = path.join(probeRoot, "extracted");
     const probeApp = path.join(probeRoot, "app");
-    yield* Effect.try({
-      try: () => extractAll(input.asarPath, extractedApp),
-      catch: (cause) =>
-        new BundleNotSelfContainedError({
-          exitCode: -1,
-          output: `Could not extract ${input.asarPath} for the bundle self-containment check: ${String(cause)}`,
-        }),
-    });
-    yield* copyDirectoryPreservingSymlinks(extractedApp, probeApp);
+    if ("asarPath" in input) {
+      const extractedApp = path.join(probeRoot, "extracted");
+      yield* Effect.try({
+        try: () => extractAll(input.asarPath, extractedApp),
+        catch: (cause) =>
+          new BundleNotSelfContainedError({
+            exitCode: -1,
+            output: `Could not extract ${input.asarPath} for the bundle self-containment check: ${String(cause)}`,
+          }),
+      });
+      yield* copyDirectoryPreservingSymlinks(extractedApp, probeApp);
+    } else {
+      yield* copyDirectoryPreservingSymlinks(input.sidecarPath, probeApp);
+    }
 
     // Ancestor node_modules could satisfy missing packaged dependencies and hide a broken stage.
     for (const candidate of ancestorNodeModulesPaths(probeApp, path.sep)) {
@@ -2271,14 +2291,28 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
 
     yield* runCommand(
       ChildProcess.make(
-        process.execPath,
+        "nodePath" in input ? input.nodePath : process.execPath,
         // Clearing NODE_PATH leaves CommonJS global fallbacks; disable them so host packages cannot satisfy missing dependencies.
-        ["--no-global-search-paths", entryPoint, "--version"],
+        [
+          "--no-global-search-paths",
+          ...("sidecarPath" in input
+            ? MAC_NODE_WORKERS.flatMap((file) => [
+                "--require",
+                path.join(probeApp, "apps/desktop/dist-electron", file),
+              ])
+            : []),
+          entryPoint,
+          "--version",
+        ],
         {
           cwd: probeApp,
           stdout: "pipe",
           stderr: "pipe",
-          env: { ...process.env, NODE_PATH: "" },
+          env: {
+            ...process.env,
+            NODE_PATH: "",
+            ...("nodePath" in input ? { NODE_OPTIONS: "" } : {}),
+          },
         },
       ),
       {
@@ -2832,17 +2866,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     productName: platform === "mac" ? "Y3 Code" : resolveDesktopProductName(version),
     artifactName: "Y3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
-    // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
-    // binary as Node, and that mode still accepts inspector flags.
-    electronFuses: {
-      enableNodeCliInspectArguments: false,
-      // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
-    },
+    ...(platform !== "mac" || signed
+      ? {
+          electronFuses: {
+            ...(platform === "mac" ? macElectronFuses : { enableNodeCliInspectArguments: false }),
+            resetAdHocDarwinSignature: false,
+          },
+        }
+      : {}), // mac-after-pack flips unsigned macOS fuses before the final seal and signature.
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
       ...(platform === "mac"
-        ? resolveMacFileExclusions(arch)
+        ? [
+            ...resolveMacFileExclusions(arch),
+            `!${MAC_NODE_PAYLOAD_SOURCE}{,/**/*}`,
+            "!apps/server/dist{,/**/*}",
+            ...MAC_NODE_WORKERS.map((file) => `!apps/desktop/dist-electron/${file}`),
+          ]
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
           : []),
@@ -2853,16 +2893,51 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // Disable smart unpack so native packages' JS/metadata stay archived and avoid slowing NSIS with loose files.
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
-      : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
+      : platform === "mac"
+        ? { asar: { smartUnpack: false }, asarUnpack: ["**/*.{node,dylib,so,so.*}"] }
+        : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
-      ...DESKTOP_EXTRA_RESOURCES,
+      ...DESKTOP_EXTRA_RESOURCES.filter(
+        ({ to }) => platform !== "mac" || to !== "node_modules/@cursor",
+      ),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac"
+        ? [
+            ...MAC_APPLE_SPEECH_EXTRA_RESOURCES,
+            {
+              from: MAC_NODE_PAYLOAD_SOURCE,
+              to: MAC_NODE_PAYLOAD,
+              filter: ["apps/**/*", "!**/*.map"],
+            },
+            // electron-builder filters out a directory named node_modules at a matcher's root.
+            {
+              from: `${MAC_NODE_PAYLOAD_SOURCE}/node_modules`,
+              to: `${MAC_NODE_PAYLOAD}/node_modules`,
+              filter: [
+                "**/*",
+                "!**/.bin{,/**/*}",
+                "!.pnpm{,/**/*}",
+                "!**/*.map",
+                "!**/*.d.cts",
+                "!**/@anthropic-ai/claude-agent-sdk-*/**/*",
+                ...resolveMacFileExclusions(arch).map((glob) => glob.replace("node_modules/", "")),
+              ],
+            },
+          ]
+        : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
+  const computerUseArchive = yield* Config.String("Y3_COMPUTER_USE_WORKER_ARCHIVE").pipe(
+    Config.withDefault(""),
+  );
+  if (computerUseArchive && (platform !== "mac" || arch !== "arm64")) {
+    yield* Effect.log(
+      "[desktop-artifact] Skipping Computer Use qualification helper (requires macOS arm64).",
+    );
+  }
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
@@ -3618,28 +3693,67 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
 }
 
 export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+  function* (input: {
+    readonly stageDistDir: string;
+    readonly verbose?: boolean;
+    readonly requireManifest?: boolean;
+  }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const asarPaths: string[] = [];
+    const resourcePaths: string[] = [];
     for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
       if (!entry.startsWith("mac")) continue;
       const outputDir = path.join(input.stageDistDir, entry);
       const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
       for (const app of apps) {
         if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
+          resourcePaths.push(path.join(outputDir, app, "Contents/Resources"));
         }
       }
     }
-    if (asarPaths.length === 0) {
+    if (resourcePaths.length === 0) {
       return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
     }
-    for (const asarPath of asarPaths) {
-      yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+    for (const resources of resourcePaths) {
+      const nodePath = path.join(resources, "runtime/node");
+      const sidecarPath = path.join(resources, MAC_NODE_PAYLOAD);
+      for (const required of [
+        path.join(resources, "app.asar"),
+        nodePath,
+        path.join(sidecarPath, "apps/server/dist/bin.mjs"),
+        ...MAC_NODE_WORKERS.map((file) =>
+          path.join(sidecarPath, "apps/desktop/dist-electron", file),
+        ),
+      ]) {
+        if (!(yield* fs.exists(required))) {
+          return yield* new BundleNotSelfContainedError({
+            exitCode: -1,
+            output: `Missing packaged file: ${required}`,
+          });
+        }
+      }
+      if (input.requireManifest) {
+        yield* Effect.try({
+          try: () => {
+            const manifest = statFile(path.join(resources, "app.asar"), backendManifestPath, false);
+            if (!("size" in manifest) || manifest.unpacked)
+              throw new Error("Backend manifest is not packed");
+          },
+          catch: (cause) =>
+            new BundleNotSelfContainedError({
+              exitCode: -1,
+              output: `Missing sealed backend manifest: ${String(cause)}`,
+            }),
+        });
+      }
+      yield* verifyPackagedBundleIsSelfContained({
+        nodePath,
+        sidecarPath,
+        verbose: input.verbose ?? false,
+      });
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Validated macOS payload (${String(resourcePaths.length)} app bundle(s)).`,
     );
   },
 );
@@ -4013,14 +4127,18 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
   yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
-  const stageWorkspaceConfig = createStageWorkspaceConfig({
-    platform: options.platform,
-    arch: options.arch,
-    allowBuilds: workspaceAllowBuilds,
-    ignoredOptionalDependencies: workspaceConfig.ignoredOptionalDependencies ?? [],
-    patchedDependencies: stagePatchedDependencies,
-    overrides: resolvedOverrides,
-  });
+  const stageWorkspaceConfig = {
+    ...createStageWorkspaceConfig({
+      platform: options.platform,
+      arch: options.arch,
+      allowBuilds: workspaceAllowBuilds,
+      ignoredOptionalDependencies: workspaceConfig.ignoredOptionalDependencies ?? [],
+      patchedDependencies: stagePatchedDependencies,
+      overrides: resolvedOverrides,
+    }),
+    // The standalone Node payload must not contain links into a pnpm virtual store.
+    ...(options.platform === "mac" ? { nodeLinker: "hoisted" as const } : {}),
+  };
   const stageWorkspaceConfigString = yield* encodeStageWorkspaceConfig(stageWorkspaceConfig);
   yield* fs.writeFileString(
     path.join(stageAppDir, "pnpm-workspace.yaml"),
@@ -4043,6 +4161,46 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
 
+  if (options.platform === "mac") {
+    const payload = path.join(stageAppDir, MAC_NODE_PAYLOAD_SOURCE);
+    const server = path.join(payload, "apps/server");
+    yield* fs.makeDirectory(server, { recursive: true });
+    yield* fs.rename(path.join(stageAppDir, "apps/server/dist"), path.join(server, "dist"));
+    // Keep relative links relative when electron-builder copies the payload into the app.
+    yield* runCommand(
+      ChildProcess.make("/bin/cp", [
+        "-RP",
+        path.join(stageAppDir, "node_modules"),
+        path.join(payload, "node_modules"),
+      ]),
+      { label: "stage macOS sidecar dependencies", verbose: options.verbose },
+    );
+    const { metafile } = yield* Effect.tryPromise({
+      try: () =>
+        build({
+          absWorkingDir: distDirs.desktopDist,
+          entryPoints: [...MAC_NODE_WORKERS],
+          outdir: "worker-graph",
+          platform: "node",
+          packages: "external",
+          bundle: true,
+          metafile: true,
+          write: false,
+        }),
+      catch: (cause) =>
+        new BundleNotSelfContainedError({
+          exitCode: -1,
+          output: `Could not resolve macOS desktop worker chunks: ${String(cause)}`,
+        }),
+    });
+    const workerChunks = Object.keys(metafile.inputs);
+    for (const file of workerChunks) {
+      const destination = path.join(payload, "apps/desktop/dist-electron", file);
+      yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+      yield* fs.copyFile(path.join(distDirs.desktopDist, file), destination);
+    }
+  }
+
   if (options.platform === "win" && windowsServerAsarPath) {
     yield* stageWindowsServerSidecar({
       stageRoot,
@@ -4060,13 +4218,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       verbose: options.verbose,
     });
   }
-  yield* stageCursorSdkPlatformPackages(
-    path.join(
-      options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
-      "node_modules",
-    ),
-    path.join(stageProdResourcesDir, "cursor-sdk"),
-  );
+  if (options.platform !== "mac") {
+    yield* stageCursorSdkPlatformPackages(
+      path.join(
+        options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
+        "node_modules",
+      ),
+      path.join(stageProdResourcesDir, "cursor-sdk"),
+    );
+  }
   if (
     options.wslRuntime !== undefined &&
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
@@ -4083,6 +4243,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ...process.env,
   };
   buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
+  if (options.platform === "mac") buildEnv.Y3CODE_MAC_ARTIFACT_SIGNED = String(options.signed);
   for (const [key, value] of Object.entries(buildEnv)) {
     if (value === "") {
       delete buildEnv[key];
@@ -4185,9 +4346,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   ) {
     yield* validateLinuxPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
-  // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
-  if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
-    yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+  // CI builds x64 on arm64 runners that may not have Rosetta installed.
+  if (
+    options.platform === "mac" &&
+    hostPlatform === "darwin" &&
+    (options.arch === "universal" || options.arch === (yield* HostProcess.Architecture))
+  ) {
+    yield* validateMacPackagedPayload({
+      stageDistDir,
+      verbose: options.verbose,
+      requireManifest: true,
+    });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(

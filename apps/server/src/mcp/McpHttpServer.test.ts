@@ -9,6 +9,11 @@ import {
   DeviceId,
   DeviceOperationError,
   EnvironmentId,
+  MessageId,
+  RunId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PreviewTabId,
@@ -19,16 +24,29 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import {
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -39,6 +57,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -72,6 +91,8 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { ComputerUseService } from "../computerUse/ComputerUseService.ts";
+import { layerFakeHost, label, png, target, typedText } from "../computerUse/transport.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
@@ -196,6 +217,393 @@ const callTool = (name: string, args: Record<string, unknown>) =>
   });
 
 const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
+
+it.effect(
+  "keeps native Computer Use inputs and outputs out of capture, traces, logs, and errors",
+  () => {
+    const captured: unknown[] = [];
+    const logs: unknown[] = [];
+    const exits: unknown[] = [];
+    const logger = Logger.make(({ message }) => {
+      logs.push(message);
+    });
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (time, exit) => {
+          exits.push(exit);
+          end(time, exit);
+        };
+        return span;
+      },
+    });
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const service = yield* ComputerUseService;
+      yield* service.onHostConnected({ supportsObserve: true, supportsControl: true });
+      yield* service.setEnabled(true);
+      const caller = {
+        kind: "native-codey",
+        sessionId: invocation.thread.providerSessionId,
+        threadId,
+        label: "Codey",
+      } as const;
+      const call = (name: string, args: Record<string, unknown>) =>
+        server.callTool({ name, arguments: args }).pipe(
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...invocation,
+            computerUse: {
+              caller,
+              available: true,
+              supportsControl: true,
+              recheck: Effect.succeed(true),
+            },
+          }),
+          Effect.withTracer(tracer),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        );
+      const approval = yield* service.stateChanges.pipe(
+        Stream.filter((state) => !!state.pendingRequest),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const pending = yield* call("computer_use_request_access", {
+        requestedAccessLevel: "control",
+        reason: typedText,
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      const snapshot = yield* Effect.raceFirst(
+        Fiber.join(approval).pipe(Effect.map(([state]) => state!)),
+        Fiber.join(pending).pipe(Effect.flatMap((result) => Effect.die(result))),
+      );
+      expect(snapshot.pendingRequest?.caller).toEqual(caller);
+      yield* service.approveRequest({
+        requestId: snapshot.pendingRequest!.requestId,
+        accessLevel: "control",
+        target,
+        disclosureAcknowledged: true,
+      });
+      expect((yield* Fiber.join(pending)).isError).toBe(false);
+      const pixels = yield* call("computer_use_get_window_state", {});
+      expect(pixels.isError).toBe(false);
+      expect(pixels.structuredContent).toBeUndefined();
+      expect(pixels.content[1]).toEqual({
+        type: "image",
+        data: new Uint8Array(Buffer.from(png, "base64")),
+        mimeType: "image/png",
+      });
+      const text = pixels.content[0];
+      if (text?.type !== "text") throw new Error("Expected an accessibility summary");
+      expect(text.text).toContain(label);
+      expect(text.text).not.toContain(png);
+      const window = JSON.parse(text.text) as {
+        snapshotId: string;
+        elements: Array<{ role: string; refId: string }>;
+      };
+      const result = yield* call("computer_use_enter_text", {
+        snapshotId: window.snapshotId,
+        refId: window.elements.find((element) => element.role === "AXTextField")!.refId,
+        text: typedText,
+      });
+      expect(result.content).toEqual([{ type: "text", text: "UNAVAILABLE_HOST" }]);
+      const malformed = yield* call("computer_use_enter_text", {
+        text: typedText,
+        snapshotId: undefined,
+      });
+      expect(malformed.content).toEqual([{ type: "text", text: "INVALID_INPUT" }]);
+      expect(captured).toEqual([]);
+      const diagnostics = JSON.stringify({ logs, exits, result, malformed });
+      for (const sentinel of [label, png, typedText]) expect(diagnostics).not.toContain(sentinel);
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerComputerUseToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(
+            layerFakeHost({
+              enterText: () => Effect.die(new Error(`${typedText}:${png}:${label}`)),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(McpProviderSessions.McpProviderSessions)({
+              toolResultEpoch: () => Effect.succeed(1),
+              recordToolResult: (...args) =>
+                Effect.sync(() => {
+                  captured.push(args);
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "lists, searches, and calls Computer Use only for a direct native Codey request with an approved local turn origin",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* ComputerUseService;
+        yield* service.onHostConnected({ supportsObserve: true, supportsControl: false });
+        yield* service.setEnabled(true);
+        const registry = yield* McpSessionRegistry.__testing.make().pipe(
+          Effect.provideService(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(environmentId),
+            getDescriptor: Effect.die("unused"),
+          }),
+        );
+        const configured = { threadId, providerInstanceId: ProviderInstanceId.make("codey") };
+        const eligible = yield* registry.issue({ ...configured, computerUseEligible: true });
+        const ordinary = yield* registry.issue(configured);
+        const child = yield* registry.issue({
+          ...configured,
+          computerUseEligible: true,
+          subagent: true,
+        });
+        const runId = RunId.make("local-ui-turn");
+        const messageId = MessageId.make("local-ui-message");
+        const time = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+        const message: OrchestrationV2ConversationMessage = {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          streaming: false,
+          text: "inspect the editor",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: time,
+          updatedAt: time,
+        };
+        let projectedMessage = message;
+        const run = {
+          id: runId,
+          providerInstanceId: configured.providerInstanceId,
+          status: "running",
+          userMessageId: messageId,
+        } as OrchestrationV2Run;
+        const shell = {
+          activeRunId: runId,
+          createdBy: "user",
+          lineage: { relationshipToParent: null },
+        } as OrchestrationV2ThreadShell;
+        const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(shell),
+          getThreadRecords: () => Effect.succeed({ runs: [run] }) as never,
+          getMessagesById: () => Effect.succeed(new Map([[messageId, projectedMessage]])),
+        });
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const desktop = yield* auth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-test",
+          undefined,
+          { deviceType: "desktop" },
+        );
+        const spoofed = yield* sessions.issue({
+          method: "bearer-access-token",
+          subject: "desktop-bootstrap",
+        });
+        const turnOrigin = HttpRouter.add(
+          "POST",
+          "/test/turn-origin",
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const session = yield* auth
+              .authenticateWebSocketUpgrade(request, "rpc")
+              .pipe(Effect.orDie);
+            const local = McpInvocationContext.isDesktopComputerUseSession(session, request);
+            if (local) yield* registry.computerUse!.recordLocalTurn(runId, message);
+            return HttpServerResponse.text(local ? "local" : "ordinary");
+          }),
+        );
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.merge(McpHttpServer.layerComputerUseToolkit, McpHttpServer.layerToolSearch),
+        ).pipe(
+          Layer.provide(projections),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(Layer.succeed(McpSessionRegistry.McpSessionRegistry, registry)),
+          Layer.provide(Layer.succeed(ComputerUseService, service)),
+        );
+        yield* Layer.build(
+          HttpRouter.serve(Layer.merge(serverLayer, turnOrigin), {
+            disableListenLog: true,
+            disableLogger: true,
+          }),
+        );
+        const http = yield* HttpClient.HttpClient;
+        const send = (
+          method: string,
+          authorization: string,
+          headers: Record<string, string> = {},
+          params: object = {},
+        ) =>
+          Effect.gen(function* () {
+            const authHeaders = {
+              accept: "application/json, text/event-stream",
+              authorization,
+              ...headers,
+            };
+            const init = yield* http.post("/mcp", {
+              headers: authHeaders,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "initialize",
+                  params: {
+                    protocolVersion: "2025-06-18",
+                    capabilities: {},
+                    clientInfo: { name: "Codey", version: "1" },
+                  },
+                }),
+                "application/json",
+              ),
+            });
+            const response = yield* http.post("/mcp", {
+              headers: {
+                ...authHeaders,
+                "mcp-session-id": init.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                "application/json",
+              ),
+            });
+            return (yield* response.text)
+              .split("\n")
+              .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+              .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
+              .find((message) => message.id === 2);
+          });
+        const list = (entry: typeof eligible, headers: Record<string, string> = {}) =>
+          send("tools/list", entry.config.authorizationHeader, headers);
+        const search = (headers: Record<string, string> = {}) =>
+          send(
+            "tools/call",
+            eligible.config.authorizationHeader,
+            { [MCP_TOOL_EXPOSURE_HEADER]: "deferred", ...headers },
+            { name: "tool_search", arguments: { query: "computer_use" } },
+          );
+        const readWindow = (headers: Record<string, string> = {}) =>
+          send("tools/call", eligible.config.authorizationHeader, headers, {
+            name: "computer_use_get_window_state",
+            arguments: {},
+          });
+        const detectOrigin = (token: string) =>
+          http
+            .post("/test/turn-origin", {
+              headers: { authorization: `Bearer ${token}` },
+            })
+            .pipe(Effect.flatMap((response) => response.text));
+        const detectTicketOrigin = (token: string) =>
+          Effect.gen(function* () {
+            const session = yield* sessions.verify(token);
+            const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "rpc" });
+            const response = yield* http.post(
+              `/test/turn-origin?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+            );
+            return yield* response.text;
+          });
+        expect(yield* detectOrigin(spoofed.token)).toBe("ordinary");
+        expect(yield* detectTicketOrigin(spoofed.token)).toBe("ordinary");
+        expect(yield* list(eligible)).toMatchObject({ result: { tools: [] } });
+        expect(JSON.stringify(yield* search())).not.toContain("computer_use_get_window_state");
+        expect(yield* readWindow()).toMatchObject({ error: { code: expect.any(Number) } });
+        expect(yield* detectOrigin(desktop.access_token)).toBe("local");
+        expect(yield* detectTicketOrigin(desktop.access_token)).toBe("local");
+        yield* service.onHostConnected();
+        expect(yield* list(eligible)).toMatchObject({ result: { tools: [] } });
+        expect(JSON.stringify(yield* search())).not.toContain("computer_use_get_window_state");
+        expect(yield* readWindow()).toMatchObject({ error: { code: expect.any(Number) } });
+        yield* service.onHostConnected({ supportsObserve: true, supportsControl: false });
+        expect(yield* list(eligible)).toMatchObject({
+          result: {
+            tools: [
+              { name: "computer_use_request_access" },
+              { name: "computer_use_get_window_state" },
+            ],
+          },
+        });
+        expect(JSON.stringify(yield* search())).not.toContain("computer_use_click_control");
+        yield* service.onHostConnected({ supportsObserve: true, supportsControl: true });
+        expect(yield* list(eligible)).toMatchObject({
+          result: {
+            tools: [
+              { name: "computer_use_request_access" },
+              { name: "computer_use_get_window_state" },
+              { name: "computer_use_click_control" },
+              { name: "computer_use_enter_text" },
+            ],
+          },
+        });
+        expect(yield* list(ordinary)).toMatchObject({ result: { tools: [] } });
+        expect(yield* list(child)).toMatchObject({ result: { tools: [] } });
+        for (const headers of [
+          { "x-forwarded-for": "127.0.0.1" },
+          { "x-y3-connect-proxy-sig": "present" },
+          { "x-forwarded-host": "relay.example.test" },
+        ]) {
+          expect(yield* list(eligible, headers), JSON.stringify(headers)).toMatchObject({
+            result: { tools: [] },
+          });
+          expect(JSON.stringify(yield* search(headers))).not.toContain(
+            "computer_use_get_window_state",
+          );
+          expect(JSON.stringify(yield* readWindow(headers))).not.toContain("UNAPPROVED_TARGET");
+        }
+        expect(JSON.stringify(yield* search())).toContain("computer_use_get_window_state");
+        expect(yield* readWindow()).toMatchObject({
+          result: { isError: true, content: [{ text: "UNAPPROVED_TARGET" }] },
+        });
+        projectedMessage = {
+          ...message,
+          scheduledTaskId: "scheduled" as NonNullable<typeof message.scheduledTaskId>,
+        };
+        expect(yield* list(eligible)).toMatchObject({ result: { tools: [] } });
+        projectedMessage = { ...message, text: "changed remotely" };
+        expect(yield* list(eligible)).toMatchObject({ result: { tools: [] } });
+        projectedMessage = message;
+        yield* service.setEnabled(false);
+        expect(yield* list(eligible)).toMatchObject({ result: { tools: [] } });
+        expect(JSON.stringify(yield* search())).not.toContain("computer_use_get_window_state");
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeHttpServer.layerTest,
+          layerFakeHost(),
+          EnvironmentAuth.layer.pipe(
+            Layer.provideMerge(Sqlite.layerMemory),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ManagedPolicy.layerTest()),
+            Layer.provide(ServerEnvironment.layerIdentity),
+            Layer.provide(
+              Layer.effect(
+                ServerConfig.ServerConfig,
+                Effect.map(ServerConfig.ServerConfig, (config) => ({
+                  ...config,
+                  desktopBootstrapToken: "desktop-bootstrap-test",
+                })),
+              ).pipe(
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), {
+                    prefix: "y3-computer-use-provenance-",
+                  }),
+                ),
+              ),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+);
 
 it.effect.each([
   { input: {}, open: false, message: "No device is open in this thread. Call device_open first." },

@@ -98,6 +98,10 @@
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
+        // The macOS pack hook builds the host; Electron and HTML load the acceptance fixtures by path.
+        "computer-use-host/host.ts",
+        "computer-use-fixtures/electron.cjs",
+        "computer-use-fixtures/fixture.js",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.

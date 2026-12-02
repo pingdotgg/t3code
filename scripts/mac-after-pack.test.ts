@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -9,9 +10,11 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
+  macNodeArchives,
   namespaceMachOUuids,
   namespacePackagedExecutable,
   readMachOUuids,
+  stageMacNode,
 } from "./mac-after-pack.ts";
 
 const original = readMachOUuids(
@@ -28,6 +31,45 @@ function fixture(slices: typeof original) {
 }
 
 describe("macOS packaged executable identity", () => {
+  it("selects pinned Node archives for each Electron target architecture", () => {
+    expect(macNodeArchives(3).map(({ name }) => name)).toEqual([
+      "node-v26.13.1-darwin-arm64.tar.gz",
+    ]);
+    expect(macNodeArchives(1).map(({ name }) => name)).toEqual(["node-v26.13.1-darwin-x64.tar.gz"]);
+    expect(macNodeArchives(4)).toEqual([...macNodeArchives(3), ...macNodeArchives(1)]);
+    expect(macNodeArchives(0)).toEqual([]);
+  });
+  it.effect("rejects a local Node archive before extracting it if its digest differs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const appOutDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(path.join(appOutDir, macNodeArchives(3)[0]!.name), "corrupt");
+      const error = yield* stageMacNode({
+        appOutDir,
+        arch: 3,
+        electronPlatformName: "darwin",
+        packager: {
+          appInfo: { id: appId, productFilename: "Y3 Code" },
+          info: { framework: { version: electron } },
+        },
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: { Y3CODE_MAC_NODE_ARCHIVE_DIR: appOutDir },
+            }),
+          ),
+        ),
+        Effect.flip,
+      );
+      expect(error.message).toContain("SHA-256 mismatch");
+      expect(
+        yield* fs.exists(path.join(appOutDir, "Y3 Code.app/Contents/Resources/runtime/node")),
+      ).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("writes distinct, repeatable UUIDs for both architectures without changing other bytes", () => {
     const executable = fixture(original);
     const namespaced = namespaceMachOUuids(executable, original, appId, electron);

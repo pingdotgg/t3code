@@ -30,6 +30,49 @@ export interface MakeDesktopEnvironmentInput {
   readonly runningUnderArm64Translation: boolean;
 }
 
+const MAC_NODE_PAYLOAD = "node-sidecar";
+
+export function resolveBundledMacNode(input: {
+  readonly platform: NodeJS.Platform;
+  readonly isPackaged: boolean;
+  readonly resourcesPath: string;
+  readonly path: Pick<Path.Path, "join">;
+}) {
+  return input.platform === "darwin" && input.isPackaged
+    ? input.path.join(input.resourcesPath, "runtime", "node")
+    : undefined;
+}
+
+export function resolveDesktopNodeWorker(
+  input: Parameters<typeof resolveBundledMacNode>[0] & {
+    readonly workerPath: string;
+    readonly path: Pick<Path.Path, "join" | "basename" | "dirname">;
+    readonly env: NodeJS.ProcessEnv;
+    readonly electronExecPath?: string;
+  },
+) {
+  const execPath = resolveBundledMacNode(input);
+  const env = { ...input.env };
+  if (execPath === undefined) {
+    env.ELECTRON_RUN_AS_NODE = "1";
+    return { workerPath: input.workerPath, execPath: input.electronExecPath, env };
+  }
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  return {
+    workerPath: input.path.join(
+      input.resourcesPath,
+      MAC_NODE_PAYLOAD,
+      "apps/desktop/dist-electron",
+      input.path.basename(input.path.dirname(input.workerPath)),
+      input.path.basename(input.workerPath),
+    ),
+    execPath,
+    env,
+  };
+}
+
 export class DesktopEnvironment extends Context.Service<
   DesktopEnvironment,
   {
@@ -169,8 +212,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
   });
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
-  const serverRoot =
-    input.isPackaged && input.platform === "win32"
+  const serverRoot = resolveBundledMacNode({ ...input, path })
+    ? path.join(input.resourcesPath, MAC_NODE_PAYLOAD)
+    : input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
   const branding =

@@ -1,6 +1,7 @@
 import {
   type AgentFeedbackMode,
   type AuthMcpClientAccess,
+  type OrchestrationV2AppThread,
   type EnvironmentId,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
@@ -11,11 +12,15 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
+import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import type { ComputerUseTransportCaller } from "../computerUse/ComputerUseService.ts";
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
@@ -34,6 +39,45 @@ export interface McpThreadCaller {
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  readonly computerUseEligible?: boolean;
+}
+
+export function isDirectLoopbackRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const ip = NodeHttpServerRequest.toIncomingMessage(request)?.socket?.remoteAddress;
+  const host = request.headers.host;
+  return (
+    ip !== undefined &&
+    /^(?:127\.0\.0\.1|::ffff:127\.0\.0\.1|::1)$/u.test(ip) &&
+    host !== undefined &&
+    /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/iu.test(host) &&
+    !Object.keys(request.headers).some((key) =>
+      /^(?:forwarded$|via$|x-forwarded(?:-|$)|x-real-ip$|x-y3-connect-|x-t3-connect-|tailscale-|cf-connecting-ip$)/iu.test(
+        key,
+      ),
+    )
+  );
+}
+
+export const isDesktopComputerUseSession = (
+  session: AuthenticatedSession,
+  request: HttpServerRequest.HttpServerRequest,
+) => session.desktopBootstrap === true && isDirectLoopbackRequest(request);
+
+export function isInteractiveComputerUseThread(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "createdBy" | "lineage" | "linkOrigin" | "delegatedFrom" | "workflowRun"
+  >,
+): boolean {
+  return (
+    thread.createdBy === "user" &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    !thread.lineage.sideChat &&
+    !thread.lineage.workflowStep &&
+    thread.linkOrigin === undefined &&
+    thread.delegatedFrom === undefined &&
+    thread.workflowRun === undefined
+  );
 }
 
 export interface McpClientCaller {
@@ -153,6 +197,12 @@ export interface McpInvocationScope {
   readonly requestNamespace: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
+  readonly computerUse?: {
+    readonly caller: ComputerUseTransportCaller;
+    readonly available: boolean;
+    readonly supportsControl?: boolean;
+    readonly recheck: Effect.Effect<boolean>;
+  };
   /** False while the Linked environments beta is off here; `/mcp` reads it per request. */
   readonly linkedEnvironments?: boolean;
   /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
@@ -191,6 +241,11 @@ export class McpInvocationContext extends Context.Service<
   McpInvocationContext,
   McpInvocationScope
 >()("t3/mcp/McpInvocationContext") {}
+
+export const computerUseAdmission = () => {
+  const fiber = Fiber.getCurrent();
+  return fiber && Context.getOrUndefined(fiber.context, McpInvocationContext)?.computerUse;
+};
 
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.

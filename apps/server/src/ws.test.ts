@@ -943,13 +943,29 @@ const layerConfigSources = Layer.mergeAll(
 );
 
 it.live.each([
-  { subject: "desktop-bootstrap", extensions: "", framed: false },
-  { subject: "desktop-bootstrap", extensions: "", framed: true },
-  { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
-  { subject: "cloud-connect", extensions: "permessage-deflate", framed: false },
+  { subject: "desktop-bootstrap", desktopBootstrap: true, extensions: "", framed: false },
+  { subject: "desktop-bootstrap", desktopBootstrap: true, extensions: "", framed: true },
+  {
+    subject: "desktop-bootstrap",
+    desktopBootstrap: false,
+    extensions: "permessage-deflate",
+    framed: false,
+  },
+  {
+    subject: "one-time-token",
+    desktopBootstrap: false,
+    extensions: "permessage-deflate",
+    framed: false,
+  },
+  {
+    subject: "cloud-connect",
+    desktopBootstrap: false,
+    extensions: "permessage-deflate",
+    framed: false,
+  },
 ])(
-  "negotiates compression for $subject sessions (framed=$framed)",
-  ({ subject, extensions, framed }) =>
+  "negotiates compression for $subject sessions (desktop=$desktopBootstrap, framed=$framed)",
+  ({ subject, desktopBootstrap, extensions, framed }) =>
     Effect.gen(function* () {
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
@@ -961,6 +977,7 @@ it.live.each([
             Effect.succeed({
               sessionId: AuthSessionId.make("compression-test"),
               subject,
+              ...(desktopBootstrap ? { desktopBootstrap: true as const } : {}),
               method: "bearer-access-token",
               scopes: [],
             }),

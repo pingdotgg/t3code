@@ -6,7 +6,12 @@ const os = require("node:os");
 
 // afterPack runs before signing and installer creation, against the final ASAR layout.
 module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => {
-  if (!["darwin", "win32", "linux"].includes(electronPlatformName)) {
+  // macOS uses standalone Node; its V8 cache is not interchangeable with Electron's.
+  if (electronPlatformName === "darwin") {
+    console.log("[server-compile-cache] Skipping standalone macOS Node runtime");
+    return;
+  }
+  if (!["win32", "linux"].includes(electronPlatformName)) {
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
@@ -16,32 +21,18 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     return;
   }
   const targetArch = ["ia32", "x64", "armv7l", "arm64", "universal"][arch];
-  const runsWithRosetta =
-    electronPlatformName === "darwin" &&
-    process.platform === "darwin" &&
-    process.arch === "arm64" &&
-    targetArch === "x64";
-  if (
-    electronPlatformName !== process.platform ||
-    (targetArch !== process.arch && !runsWithRosetta)
-  ) {
+  if (electronPlatformName !== process.platform || targetArch !== process.arch) {
     console.log(
       `[server-compile-cache] Skipping unexecutable target ${electronPlatformName}/${targetArch}`,
     );
     return;
   }
   const product = packager.appInfo.productFilename;
-  const resources =
-    electronPlatformName === "darwin"
-      ? path.join(appOutDir, `${product}.app`, "Contents", "Resources")
-      : path.join(appOutDir, "resources");
-  const executable =
-    electronPlatformName === "darwin"
-      ? path.join(appOutDir, `${product}.app`, "Contents", "MacOS", product)
-      : path.join(
-          appOutDir,
-          electronPlatformName === "win32" ? `${product}.exe` : packager.executableName,
-        );
+  const resources = path.join(appOutDir, "resources");
+  const executable = path.join(
+    appOutDir,
+    electronPlatformName === "win32" ? `${product}.exe` : packager.executableName,
+  );
   const helper = path.join(
     resources,
     "app.asar",

@@ -45,6 +45,7 @@ import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
+import * as DesktopComputerUse from "./computerUse/DesktopComputerUseManager.ts";
 import * as DesktopY3Connect from "./backend/DesktopY3Connect.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
@@ -194,6 +195,17 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
 );
 
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
+  Layer.provideMerge(
+    DesktopComputerUse.layer(
+      (listener) => {
+        Electron.app.on("before-quit", listener);
+        return () => {
+          Electron.app.removeListener("before-quit", listener);
+        };
+      },
+      (url) => Electron.shell.openExternal(url),
+    ),
+  ),
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
   Layer.provideMerge(DesktopWslEnvironment.layer),
