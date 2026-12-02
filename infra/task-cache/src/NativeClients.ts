@@ -42,6 +42,25 @@ const decodeComplete = Schema.decodeUnknownEffect(CompleteBody);
 const route =
   /^((?:ios|android)\/[a-z0-9_-]{1,32}\/[a-f0-9]{40,64})(?:\/uploads(?:\/([^/]{1,1024})(?:\/(complete|[1-9][0-9]?))?)?)?$/;
 const digestPattern = /^[a-f0-9]{64}$/;
+const maxPartSize = 64 * 1024 * 1024;
+const isNativeClientsError = Schema.is(NativeClientsError);
+
+const fixedLengthBody = (body: ReadableStream<Uint8Array>, length: number) => {
+  let received = 0;
+  const error = new NativeClientsError({ status: 413, reason: "parts_too_large" });
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        if (received > length) return controller.error(error);
+        controller.enqueue(chunk);
+      },
+      flush(controller) {
+        if (received !== length) controller.error(error);
+      },
+    }),
+  );
+};
 
 const make = Effect.gen(function* () {
   const bindings = yield* Bindings;
@@ -50,7 +69,9 @@ const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: run,
       catch: (cause) =>
-        new NativeClientsError({ status: 503, reason: "storage_unavailable", cause }),
+        isNativeClientsError(cause)
+          ? cause
+          : new NativeClientsError({ status: 503, reason: "storage_unavailable", cause }),
     });
 
   const limit = Effect.fn("NativeClients.limit")(function* (writing: boolean) {
@@ -159,10 +180,18 @@ const make = Effect.gen(function* () {
         return new Response(null, { status: 204 });
       }
       if (operation === "part") {
-        if (!request.body || !request.headers.has("content-length"))
+        const length = request.headers.get("content-length");
+        const body = request.body;
+        if (!body || length === null)
           return yield* new NativeClientsError({ status: 411, reason: "length_required" });
+        const size = Number(length);
+        if (!/^\d+$/.test(length) || !Number.isSafeInteger(size) || size > maxPartSize)
+          return yield* new NativeClientsError({ status: 413, reason: "parts_too_large" });
         const uploaded = yield* r2(() =>
-          upload.uploadPart(Number(part), request.body as unknown as Cloudflare.ReadableStream),
+          upload.uploadPart(
+            Number(part),
+            fixedLengthBody(body, size) as unknown as Cloudflare.ReadableStream,
+          ),
         );
         return Response.json({ etag: uploaded.etag });
       }
