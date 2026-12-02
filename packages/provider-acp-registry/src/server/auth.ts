@@ -5,7 +5,6 @@ import {
 } from "@t3tools/contracts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -44,26 +43,6 @@ const appendDetail = (detail: string, reason: string): string => {
 export const formatFailureDetail = (detail: string, cause?: unknown): string => {
   const unwrapped = Cause.isCause(cause) ? Cause.squash(cause) : cause;
   return isAcpRequestError(unwrapped) ? appendDetail(detail, unwrapped.errorMessage) : detail;
-};
-
-const MAX_LOGIN_OUTPUT_LINES = 5;
-
-const lastPrintedLines = (output: string): string => {
-  const lines = NodeUtil.stripVTControlCharacters(output)
-    .split("\n")
-    .map((line) => line.trimEnd())
-    // A carriage return inside a line redraws it, so only the text after the last one is visible.
-    .map((line) => line.slice(line.lastIndexOf("\r") + 1).trim())
-    .filter((line) => line.length > 0)
-    .slice(-MAX_LOGIN_OUTPUT_LINES)
-    .join(" ");
-  if (lines.length <= MAX_ERROR_MESSAGE_LENGTH) return lines;
-  let tail = lines.slice(-(MAX_ERROR_MESSAGE_LENGTH - 1));
-  const firstCodeUnit = tail.charCodeAt(0);
-  if (firstCodeUnit >= 0xdc00 && firstCodeUnit <= 0xdfff) {
-    tail = tail.slice(1);
-  }
-  return `…${tail.trimStart()}`;
 };
 
 type Runtime = Pick<
@@ -228,9 +207,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         ),
       );
     // Kept in the callback so output that arrives just before exit is not lost to the reader.
-    let printed = "";
     const detachData = process.onData((data) => {
-      printed = (printed + data).slice(-4_096);
       Queue.offerUnsafe(output, data.slice(-16_384));
     });
     const detachExit = process.onExit(({ exitCode }) => {
@@ -277,10 +254,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
         operation: "start",
-        detail: appendDetail(
-          "The provider login command did not finish successfully.",
-          lastPrintedLines(printed),
-        ),
+        detail: "The provider login command did not finish successfully.",
       });
   });
 
