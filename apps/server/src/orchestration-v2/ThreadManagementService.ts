@@ -2050,10 +2050,13 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
     return Effect.void;
   }),
-  takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function () {
+  markSetupPending: Effect.fn("ThreadWorktreeRestore.markSetupPending")(function () {
+    return Effect.void;
+  }),
+  pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(function () {
     return Effect.undefined;
   }),
-  keepRecreated: Effect.fn("ThreadWorktreeRestore.keepRecreated")(function () {
+  setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function () {
     return Effect.void;
   }),
 });

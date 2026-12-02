@@ -981,12 +981,11 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreatedBeforeDispatch = yield* worktreeRestore.takeRecreated(projection.thread.id);
+      if (recreateResult.success !== undefined)
+        yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
+      // Setup stays pending until it succeeds, so a failed, stopped or restarted one runs again.
       const recreated =
-        recreateResult.success ??
-        (recreatedBeforeDispatch?.worktreePath === projection.thread.worktreePath
-          ? recreatedBeforeDispatch
-          : undefined);
+        recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -1013,7 +1012,6 @@ export const layer: Layer.Layer<
               }),
             );
             if (setupResult._tag === "Failure") {
-              yield* worktreeRestore.keepRecreated(projection.thread.id, recreated);
               yield* settleStartFailure({
                 signal: "worktree-setup-failure",
                 title: "Couldn't set up restored workspace",
@@ -1022,6 +1020,7 @@ export const layer: Layer.Layer<
               });
               return;
             }
+            yield* worktreeRestore.setupDone(worktreePath);
             yield* startWithWorkspaceLease(input);
           }),
         };

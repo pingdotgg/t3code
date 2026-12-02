@@ -269,44 +269,78 @@ export class ThreadWorktreeRestore extends Context.Service<
       | WorktreeRecreateNoBaseError
       | TaskFolders.TaskFolderCheckoutBlockedError
     >;
-    /** A checkout this service recreated for the thread whose setup has not run yet. */
-    readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
-    /** Hands back a checkout whose setup failed, so the next turn start runs it again. */
-    readonly keepRecreated: (
-      threadId: ThreadId,
-      worktree: RecreatedWorktree,
-    ) => Effect.Effect<void>;
+    /** Records that a recreated checkout still needs its setup. */
+    readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
+    /** The thread's recreated checkout whose setup has not succeeded yet. */
+    readonly pendingSetup: (thread: WorktreeThread) => Effect.Effect<RecreatedWorktree | undefined>;
+    readonly setupDone: (worktreePath: string) => Effect.Effect<void>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
+
+const SETUP_PENDING_FILE = "t3code-setup-pending";
 
 // Turn start restores under the same lease, so concurrent restores see each other's worktree.
 export const layerThreadWorktreeRestore = Layer.effect(
   ThreadWorktreeRestore,
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const projects = yield* ProjectService.ProjectService;
     const restore = yield* makeRestoreMissingWorktree;
-    // Sends restore before dispatch, so turn start finds the checkout present and runs setup from here.
-    const recreated = new Map<ThreadId, RecreatedWorktree>();
+    // The marker lives in the checkout's Git admin folder, so it outlives a server restart
+    // and goes away with the checkout.
+    const setupPendingFile = (worktreePath: string) =>
+      fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+        Effect.map((contents) => contents.replace(/[\r\n]+$/u, "")),
+        Effect.map((contents) =>
+          contents.startsWith("gitdir: ") && contents.length > 8
+            ? path.join(path.resolve(worktreePath, contents.slice(8)), SETUP_PENDING_FILE)
+            : null,
+        ),
+      );
+    const markSetupPending = Effect.fn("ThreadWorktreeRestore.markSetupPending")(
+      function* (worktreePath: string) {
+        const file = yield* setupPendingFile(worktreePath);
+        if (file !== null) yield* fileSystem.writeFileString(file, "");
+      },
+      (effect, worktreePath) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("could not record pending worktree setup", { worktreePath, cause }),
+          ),
+        ),
+    );
     return {
       restore: Effect.fn("ThreadWorktreeRestore.restore")(function* (thread: WorktreeThread) {
         const result = yield* thread.worktreePath === null
           ? restore(thread)
           : withWorkspaceLease(path.resolve(thread.worktreePath), restore(thread));
-        if (result !== undefined) recreated.set(thread.id, result);
+        if (result !== undefined) yield* markSetupPending(result.worktreePath);
       }),
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (
-        threadId: ThreadId,
-      ) {
-        const result = recreated.get(threadId);
-        recreated.delete(threadId);
-        return result;
-      }),
-      keepRecreated: Effect.fn("ThreadWorktreeRestore.keepRecreated")(function* (
-        threadId: ThreadId,
-        worktree: RecreatedWorktree,
-      ) {
-        recreated.set(threadId, worktree);
-      }),
+      markSetupPending,
+      pendingSetup: Effect.fn("ThreadWorktreeRestore.pendingSetup")(
+        function* (thread: WorktreeThread) {
+          if (thread.worktreePath === null || thread.branch === null) return;
+          const file = yield* setupPendingFile(thread.worktreePath);
+          if (file === null || !(yield* fileSystem.exists(file))) return;
+          const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
+          if (project === undefined) return;
+          return { project, worktreePath: thread.worktreePath };
+        },
+        Effect.orElseSucceed(() => undefined),
+      ),
+      setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(
+        function* (worktreePath: string) {
+          const file = yield* setupPendingFile(worktreePath);
+          if (file !== null) yield* fileSystem.remove(file, { force: true });
+        },
+        (effect, worktreePath) =>
+          effect.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("could not clear pending worktree setup", { worktreePath, cause }),
+            ),
+          ),
+      ),
     };
   }),
 );
