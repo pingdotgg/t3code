@@ -397,6 +397,26 @@ it("preserves mark-unread when retrying a failed open on an already-read thread"
   ]);
 });
 
+it("does not resend a lost-ack open or overwrite mark-unread when openedAt advanced before the rewind", async () => {
+  using t = setup("thread-confirmed-open-rewound-unread", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    opens: { openedAt: 1_000 },
+    latestRun: { completedAt: at(8) },
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  // The first shell seen after the lost ack already carries both the newer open and a later mark-unread.
+  t.update({ lastVisitedAt: "2026-01-01T00:00:07.999Z", opens: { openedAt: 2_000 } });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
 it("retries only the watermark after reconnect when another device opens an older shell", async () => {
   using t = setup("thread-other-device-open-older-shell", {
     updatedAt: at(20),
