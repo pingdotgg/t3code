@@ -154,7 +154,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     return null;
   });
 
-  const recreateMissingWorktree = Effect.fn("restoreMissingWorktree.recreate")(function* (input: {
+  const createMissingWorktree = Effect.fn("restoreMissingWorktree.create")(function* (input: {
     readonly cwd: string;
     readonly worktreePath: string;
     readonly branch: string;
@@ -192,6 +192,26 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       path: worktreePath,
     });
   });
+
+  // Git keeps a checkout whose post-checkout hook failed. Setup has not run in it, so a retry
+  // that found it present would skip setup; remove it so the retry recreates it.
+  const recreateMissingWorktree = (input: Parameters<typeof createMissingWorktree>[0]) =>
+    createMissingWorktree(input).pipe(
+      Effect.onError(() =>
+        fileSystem.exists(path.join(input.worktreePath, ".git")).pipe(
+          Effect.flatMap((created) =>
+            created
+              ? gitWorkflow.removeWorktree({
+                  cwd: input.cwd,
+                  path: input.worktreePath,
+                  force: true,
+                })
+              : Effect.void,
+          ),
+          Effect.ignore({ log: "Warning" }),
+        ),
+      ),
+    );
 
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
