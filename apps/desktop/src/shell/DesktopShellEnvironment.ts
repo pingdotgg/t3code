@@ -177,6 +177,10 @@ const nonEmptyPath = (value: string | null | undefined): Option.Option<string> =
 const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
   nonEmptyPath(env.PATH ?? env.Path ?? env.path);
 
+// macOS hands GUI apps launchd's agent socket by default; it is never a user's explicit choice.
+const isAppleLaunchdAgentSocket = (value: string): boolean =>
+  /\/com\.apple\.launchd\.[^/]+\/Listeners$/u.test(value);
+
 const normalizeRuntimeDir = (value: string): string => value.replace(/\/+$/u, "");
 
 const linuxRuntimeDirCandidates = (
@@ -534,7 +538,10 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     if (Option.isSome(mergedPath)) {
       config.env.PATH = mergedPath.value;
     }
-    if (!config.env.SSH_AUTH_SOCK && shellEnvironment.SSH_AUTH_SOCK) {
+    if (
+      shellEnvironment.SSH_AUTH_SOCK &&
+      (!config.env.SSH_AUTH_SOCK || isAppleLaunchdAgentSocket(config.env.SSH_AUTH_SOCK))
+    ) {
       config.env.SSH_AUTH_SOCK = shellEnvironment.SSH_AUTH_SOCK;
     }
 
