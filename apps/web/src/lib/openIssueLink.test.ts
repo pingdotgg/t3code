@@ -14,6 +14,7 @@ vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));
 vi.mock("../state/entities", () => ({
+  readThreadShell: () => null,
   useProjects: () => [
     {
       id: ProjectId.make("project"),
