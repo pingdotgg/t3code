@@ -8,6 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EventId,
@@ -78,7 +79,10 @@ const layerDatabase = SqlitePersistence.layerMemory;
 const layerStores = Layer.mergeAll(
   layerDatabase,
   EventStore.layer.pipe(Layer.provideMerge(layerDatabase)),
-  ProjectionStore.layer.pipe(Layer.provideMerge(layerDatabase)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(layerDatabase),
+  ),
 );
 
 /** In-memory database + real EventSink/ProjectionStore. */

@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 import {
   EnvironmentId as EnvironmentIdSchema,
   ModelSelection as ModelSelectionSchema,
@@ -195,14 +197,54 @@ export function captureComposerDraftInsertion(
   };
 }
 
+function mapCapturedRange(
+  captured: ComposerDraftInsertion,
+  text: string,
+): { start: number; end: number } | null {
+  if (captured.text === text) return captured;
+  // A replaced selection is not safe to delete after edits; only a caret follows them.
+  if (captured.start !== captured.end) return null;
+  const previous = captured.text;
+  const shared = Math.min(previous.length, text.length);
+  let prefix = 0;
+  while (prefix < shared && previous[prefix] === text[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - prefix &&
+    previous[previous.length - 1 - suffix] === text[text.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // Text typed at the caret lands after it, so the insertion stays before that text.
+  if (captured.start <= prefix) return captured;
+  if (captured.start < previous.length - suffix) return null;
+  const caret = captured.start + text.length - previous.length;
+  return { start: caret, end: caret };
+}
+
+/** Keep a caret after the insertion where it was, or the next keystroke lands before typed text. */
+function caretAfterInsertion(
+  draftKey: string,
+  previousText: string,
+  range: { start: number; end: number },
+  inserted: number,
+): { start: number; end: number } {
+  const caret = readComposerDraftSelection(draftKey, previousText);
+  if (caret && caret.start > range.end) {
+    const delta = range.start + inserted - range.end;
+    return { start: caret.start + delta, end: caret.end + delta };
+  }
+  return { start: range.start + inserted, end: range.start + inserted };
+}
+
 function contextInsertionRange(
   draftKey: string,
   draft: ComposerDraft,
   target?: ComposerDraftInsertion,
 ) {
   const captured = target ?? appAtomRegistry.get(composerDraftSelectionAtom(draftKey));
-  // Append after text edits during writes; caret-only moves preserve the captured insertion range.
-  const selection = captured?.text === draft.text ? captured : null;
+  // Follow edits made during writes; append when an edit touched the captured range.
+  const selection = captured ? mapCapturedRange(captured, draft.text) : null;
   const start = Math.max(0, Math.min(selection?.start ?? draft.text.length, draft.text.length));
   return { start, end: Math.max(start, Math.min(selection?.end ?? start, draft.text.length)) };
 }
@@ -259,13 +301,18 @@ function withReferencedContextFiles(
   };
 }
 
+type ComposerDraftContextHistoryFiles = Map<
+  string,
+  { attachment: FileBackedComposerAttachment; release: () => void }
+>;
+// A native cut leaves its file only in undo history; a paste must still find it there.
+const contextHistoryFiles = new Set<ComposerDraftContextHistoryFiles>();
+
 /** Retains file bytes while native text undo can restore their references. */
 export function createComposerDraftContextHistory() {
   const restoreContext = createComposerContextHistory();
-  const files = new Map<
-    string,
-    { attachment: FileBackedComposerAttachment; release: () => void }
-  >();
+  const files: ComposerDraftContextHistoryFiles = new Map();
+  contextHistoryFiles.add(files);
   return {
     restore(text: string, draft: ComposerDraft) {
       for (const attachment of draft.attachments) {
@@ -309,6 +356,7 @@ export function createComposerDraftContextHistory() {
     dispose() {
       for (const file of files.values()) file.release();
       files.clear();
+      contextHistoryFiles.delete(files);
     },
   };
 }
@@ -363,6 +411,7 @@ function draftWithInsertedContext(
   draft: ComposerDraft,
   content: { text: string; context: OrchestrationMessageContext },
   target?: ComposerDraftInsertion,
+  maxContextRecords = COMPOSER_CONTEXT_MAX_RECORDS,
 ): ComposerDraft | null {
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
@@ -372,11 +421,12 @@ function draftWithInsertedContext(
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
   const context = referencedComposerContext(text, { version: 1, records: [...records.values()] });
-  if ((context?.records.length ?? 0) > COMPOSER_CONTEXT_MAX_RECORDS) return null;
-  rememberComposerDraftSelection(draftKey, text, {
-    start: start + insertion.length,
-    end: start + insertion.length,
-  });
+  if ((context?.records.length ?? 0) > maxContextRecords) return null;
+  rememberComposerDraftSelection(
+    draftKey,
+    text,
+    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length),
+  );
   return withReferencedContextFiles(draft, text, context);
 }
 
@@ -435,6 +485,11 @@ export interface ComposerDraftWorkspaceSelection {
    * included) until the user picks a branch, rather than pinning the first name refs reported.
    */
   readonly followsCurrentCheckout?: boolean;
+  /**
+   * Tracked repositories a new worktree takes, by path. Absent until the user chooses, so the
+   * server's default applies.
+   */
+  readonly repositories?: ReadonlyArray<string>;
 }
 
 export type ComposerDraftSettingsUpdate = Pick<
@@ -454,6 +509,7 @@ const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
   startFromOrigin: Schema.optional(Schema.Boolean),
   pullRequestReference: Schema.optional(Schema.String),
   followsCurrentCheckout: Schema.optional(Schema.Boolean),
+  repositories: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const ComposerDraftProjectSchema = Schema.Struct({
@@ -567,6 +623,10 @@ export function resetComposerDraftsLoadState(): void {
   persistRetryNeeded = false;
 }
 
+function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
+  return attachment.type === "image" || imageMimeType(attachment) !== null;
+}
+
 function attachmentContextRecord(
   attachment: DraftComposerAttachment,
   contextId = ComposerContextId.make(attachment.id),
@@ -581,7 +641,7 @@ function attachmentContextRecord(
     sizeBytes: attachment.sizeBytes,
   };
   // Document pickers label images as files; promote the record so every client can open them as images.
-  return attachment.type === "image" || imageMimeType(attachment) !== null
+  return isImageDraftAttachment(attachment)
     ? { ...common, kind: "image" as const }
     : { ...common, kind: "file" as const };
 }
@@ -890,10 +950,21 @@ export function findLocalComposerClipboardAttachment(
     const attachment = draft.attachments.find((entry) => entry.id === id);
     if (attachment) return attachment;
   }
-  return queuedMessages
+  const queued = queuedMessages
     .filter((message) => message.environmentId === environmentId)
     .flatMap((message) => message.attachments)
     .find((attachment) => attachment.id === id);
+  if (queued) return queued;
+  for (const files of contextHistoryFiles) {
+    for (const { attachment } of files.values()) {
+      if (
+        attachment.id === id ||
+        (attachment.uploadEnvironmentId === environmentId && attachment.uploadedAttachmentId === id)
+      )
+        return attachment;
+    }
+  }
+  return undefined;
 }
 
 function isComposerAttachmentFileReferenced(fileUri: string): boolean {
@@ -1138,7 +1209,8 @@ export async function archiveCloudComposerDrafts(
   knownEnvironmentIds: Iterable<EnvironmentId>,
 ): Promise<void> {
   await waitForComposerDraftsLoaded();
-  if (!(await threadOutboxManager.load())) throw new Error("Could not preserve queued messages.");
+  if (!(await threadOutboxManager.load()))
+    throw new Error(m(msg("Could not preserve queued messages.")));
   await flushThreadOutbox();
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const owner = accountId ?? cloud.accountId;
@@ -1240,7 +1312,9 @@ export async function removeDeliveredCloudQueuedMessage(
             editor.workspaceSelection.pullRequestReference !==
               message.creation?.pullRequestReference ||
             (editor.workspaceSelection.startFromOrigin ?? false) !==
-              (message.creation?.startFromOrigin ?? false))))
+              (message.creation?.startFromOrigin ?? false) ||
+            JSON.stringify(editor.workspaceSelection.repositories) !==
+              JSON.stringify(message.creation?.repositories))))
     )
       continue;
     const drafts = { ...saved.drafts };
@@ -1268,7 +1342,8 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const saved = cloud.signedOut[accountId];
   if (saved) {
-    if (!(await threadOutboxManager.load())) throw new Error("Could not restore queued messages.");
+    if (!(await threadOutboxManager.load()))
+      throw new Error(m(msg("Could not restore queued messages.")));
     for (const message of saved.queuedMessages) {
       const alreadyQueued = Object.values(
         appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
@@ -1353,11 +1428,9 @@ export function insertComposerDraftText(
   const draft = getComposerDraftSnapshot(draftKey);
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const text = draft.text.slice(0, start) + value + draft.text.slice(end);
+  const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
   setComposerDraftText(draftKey, text);
-  rememberComposerDraftSelection(draftKey, text, {
-    start: start + value.length,
-    end: start + value.length,
-  });
+  rememberComposerDraftSelection(draftKey, text, caret);
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {
@@ -1373,47 +1446,95 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
-/** Restore with allowOverflow to preserve every attachment after failed sends. */
+// Pasted images all share one name, so an image's bytes decide whether it is a repeat.
+function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
+  if (a.type !== "image" || b.type !== "image") return true;
+  if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
+    return a.contentDigest === b.contentDigest;
+  }
+  return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
+}
+
+/**
+ * Restore puts back attachments after failed sends, so it skips the duplicate check and the caps.
+ * Returns how many attachments the caps rejected.
+ */
 export function appendComposerDraftAttachments(
   draftKey: string,
-  attachments: ReadonlyArray<DraftComposerAttachment>,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
   options?: {
-    readonly allowOverflow?: boolean;
+    readonly restore?: boolean;
     readonly appendReference?: boolean;
+    readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number;
   },
 ): number {
-  if (attachments.length === 0) {
+  if (incoming.length === 0) {
     return 0;
   }
   let rejected: ReadonlyArray<DraftComposerAttachment> = [];
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
+  let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    const retained = options?.appendReference
-      ? draftWithoutInsertionSelection(draftKey, existing, options.insertion)
-      : existing;
-    const remaining = options?.allowOverflow
-      ? attachments.length
-      : Math.max(
-          0,
-          Math.min(
-            PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-            options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          ) - retained.attachments.length,
-        );
-    const contextCapacity = options?.appendReference
-      ? Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - (retained.context?.records.length ?? 0))
-      : attachments.length;
-    const accepted = attachments.slice(0, Math.min(remaining, contextCapacity));
-    rejected = attachments.slice(accepted.length);
+    const skipImageReferences =
+      options?.skipImageReferencesWithoutText === true &&
+      replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    const needsReference = (attachment: DraftComposerAttachment) =>
+      options?.appendReference === true &&
+      !(skipImageReferences && isImageDraftAttachment(attachment));
+    const plan = (retained: ComposerDraft, allowReferences: boolean) => {
+      const seen = [...retained.attachments];
+      const unique = options?.restore
+        ? incoming
+        : incoming.filter((attachment) => {
+            if (seen.some((other) => isSameAttachment(other, attachment))) return false;
+            seen.push(attachment);
+            return true;
+          });
+      if (options?.restore) {
+        return { unique, accepted: unique };
+      }
+      let slots = Math.max(
+        0,
+        Math.min(
+          PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        ) - retained.attachments.length,
+      );
+      let contextSlots = allowReferences
+        ? Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - (retained.context?.records.length ?? 0))
+        : 0;
+      const accepted: DraftComposerAttachment[] = [];
+      for (const attachment of unique) {
+        if (slots === 0) break;
+        if (needsReference(attachment)) {
+          if (contextSlots === 0) continue;
+          contextSlots -= 1;
+        }
+        slots -= 1;
+        accepted.push(attachment);
+      }
+      return { unique, accepted };
+    };
+    let planned = incoming.some(needsReference)
+      ? plan(draftWithoutInsertionSelection(draftKey, existing, options?.insertion), true)
+      : undefined;
+    if (!planned?.accepted.some(needsReference)) {
+      planned = plan(existing, false);
+    }
+    const { unique: attachments, accepted } = planned;
+    duplicates = incoming.filter((attachment) => !attachments.includes(attachment));
+    rejected = attachments.filter((attachment) => !accepted.includes(attachment));
     if (accepted.length === 0) {
       return current;
     }
     let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
-    if (options?.appendReference) {
-      const records = accepted.map((attachment) => attachmentContextRecord(attachment));
+    const referenced = accepted.filter(needsReference);
+    if (referenced.length > 0) {
+      const records = referenced.map((attachment) => attachmentContextRecord(attachment));
       const inserted = draftWithInsertedContext(
         draftKey,
         draft,
@@ -1422,6 +1543,7 @@ export function appendComposerDraftAttachments(
           context: { version: 1, records },
         },
         options?.insertion,
+        options?.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
       );
       if (!inserted) {
         rejected = attachments;
@@ -1437,7 +1559,7 @@ export function appendComposerDraftAttachments(
       [draftKey]: draft,
     };
   });
-  scheduleUnusedComposerAttachmentCleanup([...rejected, ...removed]);
+  scheduleUnusedComposerAttachmentCleanup([...rejected, ...removed, ...duplicates]);
   return rejected.length;
 }
 
@@ -1965,6 +2087,7 @@ export function createNewTaskDraft(project: {
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  options?: { readonly keepPullRequestWorkspace?: boolean },
 ): void {
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
@@ -1976,7 +2099,12 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection: _workspaceSelection, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, ...retained } = normalizeDraft(existing);
+    // The PR checkout is recreated on the target machine, so only the old local path is dropped.
+    const keptWorkspaceSelection =
+      options?.keepPullRequestWorkspace && workspaceSelection?.pullRequestReference !== undefined
+        ? { ...workspaceSelection, worktreePath: null }
+        : undefined;
     // Keep bytes across environment moves but drop server-specific upload stamps.
     const attachments = retained.attachments.map((attachment) =>
       attachment.uploadEnvironmentId !== undefined &&
@@ -1988,6 +2116,7 @@ export function retargetNewTaskDraft(
       ...current,
       [draftKey]: {
         ...retained,
+        ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
         attachments,
         project: {
           environmentId: project.environmentId,
@@ -1999,13 +2128,15 @@ export function retargetNewTaskDraft(
   });
 }
 
-/** Retargets a saved draft once drafts load; an absent one is not created. */
+/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  signal?: AbortSignal,
 ): Promise<boolean> {
   await waitForComposerDraftsLoaded();
-  if (appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined) return false;
+  if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
+    return false;
   retargetNewTaskDraft(draftKey, project);
   return true;
 }

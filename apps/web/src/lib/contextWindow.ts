@@ -50,7 +50,7 @@ export function sumProviderTurnCost(
 export function deriveLatestContextWindowSnapshot(
   entries: Parameters<typeof deriveBaseContextWindowSnapshot>[0],
   liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
-  providerThread?: Pick<OrchestrationV2ProviderThread, "contextUsage" | "updatedAt"> | null,
+  providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
   providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "status" | "turnTokenUsage">> = [],
 ): ContextWindowSnapshot | null {
   const base = deriveBaseContextWindowSnapshot(entries, liveUsage, providerThread);

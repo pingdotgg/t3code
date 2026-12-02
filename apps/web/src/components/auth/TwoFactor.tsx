@@ -8,7 +8,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { QRCodeSvg } from "../ui/qr-code";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
-import { searchableSetting } from "../settings/settingsSearch";
+import { useSearchableSetting } from "../settings/settingsSearch";
 import { SettingsSection } from "../settings/settingsLayout";
 
 function request(action: "status" | "begin" | "confirm" | "verify" | "disable", code?: string) {
@@ -146,6 +146,7 @@ export function TwoFactorGate({ children, enabled }: { children: ReactNode; enab
 }
 
 export function TwoFactorSettings() {
+  const searchableSetting = useSearchableSetting();
   const [result, setResult] = useState<Awaited<ReturnType<typeof request>> | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [error, setError] = useState("");

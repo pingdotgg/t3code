@@ -196,6 +196,7 @@ function TileWallTile({
   };
   // The tile has no diff panel or terminal drawer; the full thread does.
   const parentPanel = {
+    hostRef: threadRef,
     openToolDiff: openThread,
     runShellCommand: () =>
       toastManager.add({

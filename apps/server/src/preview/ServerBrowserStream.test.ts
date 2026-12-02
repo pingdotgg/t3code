@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
@@ -31,11 +32,10 @@ const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeService
 const makeAuth = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   error?: EnvironmentAuth.ServerAuthCredentialError,
-  invalidated: Effect.Effect<void> = Effect.never,
+  awaitInvalidation: SessionStore.SessionStore["Service"]["awaitInvalidation"] = () => Effect.never,
 ) => {
   const requests: string[] = [];
   const layer = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-    awaitSessionInvalidation: () => invalidated,
     authenticateWebSocketUpgrade: (request) => {
       requests.push(request.url);
       return error
@@ -48,7 +48,18 @@ const makeAuth = (
           });
     },
   });
-  return { layer, requests };
+  return {
+    layer: Layer.merge(
+      layer,
+      Layer.mock(SessionStore.SessionStore, {
+        cookieName: "test",
+        legacyCookieName: undefined,
+        twoFactor: {} as never,
+        awaitInvalidation,
+      }),
+    ),
+    requests,
+  };
 };
 
 const mutations = [
@@ -60,6 +71,7 @@ const mutations = [
   { type: "navigate", url: "https://example.com" },
   { type: "history", delta: -1 },
   { type: "reload" },
+  { type: "stopLoading" },
   { type: "probe", x: 10, y: 10 },
   { type: "takeControl" },
   { type: "releaseControl" },
@@ -78,7 +90,7 @@ it.effect.each([
       ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
       : [AuthOrchestrationReadScope];
     const invalidated = yield* Deferred.make<void>();
-    const auth = makeAuth(scopes, undefined, Deferred.await(invalidated));
+    const auth = makeAuth(scopes, undefined, () => Deferred.await(invalidated));
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
     const acked = Promise.withResolvers<void>();
@@ -158,13 +170,14 @@ it.effect.each([
     yield* Deferred.succeed(invalidated, undefined);
     yield* Effect.promise(() => closed.promise);
     expect(socket.readyState).toBe(WebSocket.CLOSED);
-  }).pipe(Effect.scoped),
+  }),
 );
 
 it.effect("sends replies ahead of stale frames and only the newest frame after an ack", () =>
   Effect.gen(function* () {
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     const released: number[] = [];
+    const invalidated = yield* Deferred.make<void>();
     const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
@@ -186,7 +199,10 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
         { disableListenLog: true },
       ).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
+        Layer.provide(
+          makeAuth([AuthOrchestrationReadScope], undefined, () => Deferred.await(invalidated))
+            .layer,
+        ),
       ),
     );
     const server = Context.get(services, HttpServer.HttpServer);
@@ -230,7 +246,13 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe", 4]);
     expect(released).toEqual([2, 3, 1]);
-  }).pipe(Effect.scoped),
+
+    const closed = new Promise<void>((resolve) =>
+      socket.addEventListener("close", () => resolve(), { once: true }),
+    );
+    yield* Deferred.succeed(invalidated, undefined);
+    yield* Effect.promise(() => closed);
+  }),
 );
 
 it.effect.each([
@@ -273,7 +295,7 @@ it.effect.each([
     );
     expect(response.status).toBe(testCase.status);
     expect(attachments).toBe(0);
-  }).pipe(Effect.scoped),
+  }),
 );
 
 it.effect("serves a tab's download only to an authorized session", () =>
@@ -378,7 +400,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       { chooserId: "chooser-1", files: [{ name: "notes.txt", text: "hello" }] },
     ]);
     expect((yield* upload([AuthPreviewOperateScope], "stale")).status).toBe(409);
-  }).pipe(Effect.scoped),
+  }),
 );
 
 const decodeHostSetup = Schema.decodeUnknownEffect(Schema.fromJsonString(PreviewStreamHostSetup));
@@ -397,7 +419,16 @@ it.effect.each([
     }),
     need: "libraries",
   },
-])("tells viewers the command that sets up the host ($need)", ({ error, need }) =>
+  {
+    error: new PreviewBrowserHost.PreviewBrowserLibrariesError({
+      setupCommand:
+        "sudo /home/a-long-username/.local/share/t3code/bin/t3 browser setup --base-dir /home/a-long-username/.t3",
+      libraries: ["libnss3.so"],
+    }),
+    need: "libraries",
+    command: "sudo npx t3 browser setup",
+  },
+])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
@@ -421,11 +452,13 @@ it.effect.each([
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const closed = Promise.withResolvers<{ code: number; reason: string }>();
+    const messages: string[] = [];
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new WebSocket(
           `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket`,
         );
+        socket.addEventListener("message", (event) => messages.push(String(event.data)));
         socket.addEventListener("close", (event) =>
           closed.resolve({ code: event.code, reason: event.reason }),
         );
@@ -437,7 +470,10 @@ it.effect.each([
     expect(code).toBe(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE);
     expect(yield* decodeHostSetup(reason)).toEqual({
       need,
-      command: "sudo t3 browser setup",
+      command: command ?? "sudo t3 browser setup",
     });
-  }).pipe(Effect.scoped),
+    expect(messages.map((message) => JSON.parse(message))).toEqual([
+      { type: "hostSetup", need, command: error.setupCommand },
+    ]);
+  }),
 );

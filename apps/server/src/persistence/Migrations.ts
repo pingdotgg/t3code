@@ -2,6 +2,9 @@ import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { reconcileMigrationLedger } from "./reconcileMigrationLedger.ts";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -107,6 +110,43 @@ import Migration0089 from "./Migrations/085_TurnItemCounts.ts";
 import Migration0090 from "./Migrations/086_QueuedTurnInputIndex.ts";
 import Migration0091 from "./Migrations/087_ProjectionProjectsCustomTitle.ts";
 import Migration0092 from "./Migrations/088_TurnItemTypeStatusIndex.ts";
+import Migration0093 from "./Migrations/089_ShellThreadReadIndexes.ts";
+import Migration0094 from "./Migrations/090_AuthConnectDevices.ts";
+import Migration0095 from "./Migrations/091_AuthConnectDeniedRequests.ts";
+import Migration0096 from "./Migrations/092_QueuedTurnInputIndexJsonValid.ts";
+import Migration0097 from "./Migrations/093_ProviderTurnAttemptIndex.ts";
+import Migration0098 from "./Migrations/094_TurnItemMessageOrdinalIndex.ts";
+import Migration0099 from "./Migrations/095_TurnItemInlineWorkOutput.ts";
+import Migration0100 from "./Migrations/096_RepairStaleTitleRegeneration.ts";
+import Migration0101 from "./Migrations/097_IssueTrackerBindings.ts";
+import Migration0102 from "./Migrations/098_ActiveShellIndexIndexes.ts";
+import Migration0103 from "./Migrations/099_BackgroundRecoveryIndexes.ts";
+import Migration0104 from "./Migrations/100_TurnStartReadIndexes.ts";
+import Migration0105 from "./Migrations/101_DelegatedTaskReadIndexes.ts";
+import Migration0106 from "./Migrations/102_ThreadItemCounts.ts";
+import Migration0107 from "./Migrations/103_IssueTrackerAdditionalScopes.ts";
+import Migration0108 from "./Migrations/104_ProjectionProjectsTrackedFolders.ts";
+import Migration0109 from "./Migrations/105_TaskFolders.ts";
+import Migration0110 from "./Migrations/106_WorktreePathKeyIndex.ts";
+import Migration0111 from "./Migrations/107_DeferredSlashCommandIndex.ts";
+import Migration0112 from "./Migrations/108_AgentFeedback.ts";
+import Migration0113 from "./Migrations/109_IssueTrackerAccounts.ts";
+import Migration0114 from "./Migrations/110_Workflows.ts";
+import Migration0115 from "./Migrations/111_SupersededRunAttemptIndex.ts";
+import Migration0116 from "./Migrations/112_LayoutCommandApprovals.ts";
+import Migration0117 from "./Migrations/113_WorkflowSkippedRuns.ts";
+import Migration0118 from "./Migrations/114_WorkflowRunIndexes.ts";
+import Migration0119 from "./Migrations/115_WorkflowRunTags.ts";
+import Migration0120 from "./Migrations/116_ForkHistoryMembership.ts";
+import Migration0121 from "./Migrations/117_WorkflowMailSender.ts";
+import Migration0122 from "./Migrations/118_WorkflowPools.ts";
+import Migration0123 from "./Migrations/119_WorkflowRunSubject.ts";
+import Migration0124 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration0125 from "./Migrations/121_AgentFeedbackErrorCode.ts";
+import Migration0126 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
+import Migration0127 from "./Migrations/123_WorkflowRunTagIndex.ts";
+import Migration0128 from "./Migrations/124_PullRequestThreadIndex.ts";
+import Migration0129 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 
 export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -208,6 +248,44 @@ export const migrationEntries = [
   [90, "QueuedTurnInputIndex", Migration0090],
   [91, "ProjectionProjectsCustomTitle", Migration0091],
   [92, "TurnItemTypeStatusIndex", Migration0092],
+  // Upstream 089+ at +4.
+  [93, "ShellThreadReadIndexes", Migration0093],
+  [94, "AuthConnectDevices", Migration0094],
+  [95, "AuthConnectDeniedRequests", Migration0095],
+  [96, "QueuedTurnInputIndexJsonValid", Migration0096],
+  [97, "ProviderTurnAttemptIndex", Migration0097],
+  [98, "TurnItemMessageOrdinalIndex", Migration0098],
+  [99, "TurnItemInlineWorkOutput", Migration0099],
+  [100, "RepairStaleTitleRegeneration", Migration0100],
+  [101, "IssueTrackerBindings", Migration0101],
+  [102, "ActiveShellIndexIndexes", Migration0102],
+  [103, "BackgroundRecoveryIndexes", Migration0103],
+  [104, "TurnStartReadIndexes", Migration0104],
+  [105, "DelegatedTaskReadIndexes", Migration0105],
+  [106, "ThreadItemCounts", Migration0106],
+  [107, "IssueTrackerAdditionalScopes", Migration0107],
+  [108, "ProjectionProjectsTrackedFolders", Migration0108],
+  [109, "TaskFolders", Migration0109],
+  [110, "WorktreePathKeyIndex", Migration0110],
+  [111, "DeferredSlashCommandIndex", Migration0111],
+  [112, "AgentFeedback", Migration0112],
+  [113, "IssueTrackerAccounts", Migration0113],
+  [114, "Workflows", Migration0114],
+  [115, "SupersededRunAttemptIndex", Migration0115],
+  [116, "LayoutCommandApprovals", Migration0116],
+  [117, "WorkflowSkippedRuns", Migration0117],
+  [118, "WorkflowRunIndexes", Migration0118],
+  [119, "WorkflowRunTags", Migration0119],
+  [120, "ForkHistoryMembership", Migration0120],
+  [121, "WorkflowMailSender", Migration0121],
+  [122, "WorkflowPools", Migration0122],
+  [123, "WorkflowRunSubject", Migration0123],
+  [124, "PeerLinkReachabilityErrors", Migration0124],
+  [125, "AgentFeedbackErrorCode", Migration0125],
+  [126, "WorkflowOpenedRunReceipts", Migration0126],
+  [127, "WorkflowRunTagIndex", Migration0127],
+  [128, "PullRequestThreadIndex", Migration0128],
+  [129, "WorkflowRunReferenceLookup", Migration0129],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -296,14 +374,18 @@ export interface RunMigrationsOptions {
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
+  const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (yield* hasPendingMigrations()) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  const hasPending = yield* hasPendingMigrations();
+  if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
-  const previewMigrations = includesV2 ? yield* reconcileV2PreviewMigration() : [];
+  // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
+  const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   // Order matters: preview reconcile -> name-aware reconcile onto fork ids (runs
   // skipped gaps) -> V2 clash check -> ordinal Migrator. Checking for clashes earlier
   // would reject a stock-numbered ledger (production's 36..54) before renumbering.
+  // The name-aware reconcile is read-only when the ledger already matches, so it runs always.
   const ledgerGapMigrations = yield* reconcileMigrationLedger(migrationEntries);
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
@@ -329,17 +411,26 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ...previewMigrations,
     ...ledgerGapMigrations,
   ];
-  for (const [index, [id, name]] of pending.entries()) {
-    if (latestRecordedId > 0) {
-      yield* Effect.log(DATABASE_MIGRATION_PROGRESS_MESSAGE).pipe(
-        Effect.annotateLogs({
-          migration: `${id}_${name}`,
-          progress: `${index + 1} of ${pending.length}`,
-        }),
-      );
+  yield* Effect.gen(function* () {
+    for (const [index, [id, name]] of pending.entries()) {
+      if (Option.isSome(progress)) {
+        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+      }
+      if (latestRecordedId > 0) {
+        yield* Effect.log(
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
+        ).pipe(
+          Effect.annotateLogs({
+            migration: `${id}_${name}`,
+            progress: `${index + 1} of ${pending.length}`,
+          }),
+        );
+      }
+      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
-    executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
-  }
+  }).pipe(
+    Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
+  );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")

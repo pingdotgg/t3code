@@ -96,6 +96,7 @@ function run(request: Request, calls: Array<unknown>) {
         return { ...event, sequence: 1 };
       }),
     snapshot: Effect.succeed({ sequence: 0, events: [] }),
+    awaitReady: Effect.void,
     stream: Stream.empty,
   });
   const threads = {

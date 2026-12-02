@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
 import { CACHE_KEEP_ALIVE_NUDGE_TEXT } from "@t3tools/shared/cacheKeepAlive";
 import {
@@ -64,7 +65,7 @@ const layerSettings = ServerSettings.layerTest({
 const layerTest = Layer.mergeAll(
   layerDatabase,
   layerSettings,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   EventStore.layer.pipe(Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "cache-keep-alive" },
@@ -964,7 +965,12 @@ it.effect("the toggle, count and pause rebuild from the event log", () =>
       for (const { event } of stored) yield* fresh.apply(event);
       return (yield* fresh.getThread(threadId)).cacheKeepAlive;
     }).pipe(
-      Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Effect.provide(
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(SqlitePersistence.layerMemory),
+        ),
+      ),
     );
     assert.deepEqual(rebuilt, live);
   }).pipe(Effect.provide(layerTest)),

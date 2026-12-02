@@ -55,6 +55,24 @@ describe("Niri capture config edits", () => {
     const removed = editCaptureConfig(result.after, "niri", app, "remove");
     expect(removed.after).toBe(`binds {\n    ${other}\n}\n`);
   });
+  it.each([
+    ["; ", ""],
+    [" /* first \\\nsecond */; ", "/* first \\\nsecond */"],
+  ])("removes or rebinds a compact binding with its semicolon: %j", (separator, kept) => {
+    const before = `binds { ${binding}${separator}Mod+Q { close-window; }; }\n`;
+    const rest = `binds { ${kept} Mod+Q { close-window; }; }\n`;
+    const rebound = captureConfigBinding("niri", app, "Ctrl+Alt+Y");
+    expect.soft(editCaptureConfig(before, "niri", app, "remove").after).toBe(rest);
+    expect
+      .soft(editCaptureConfig(before, "niri", app, "install", "Ctrl+Alt+Y").after)
+      .toBe(rest.replace(/}\n$/, `\n    ${rebound}\n}\n`));
+  });
+  it("removes a semicolon-terminated binding line", () => {
+    const before = `binds {\n    ${binding};\n    Mod+Q { quit; }\n}\n`;
+    expect(editCaptureConfig(before, "niri", app, "remove").after).toBe(
+      "binds {\n    Mod+Q { quit; }\n}\n",
+    );
+  });
   it("refuses occupied keys regardless of modifier order, without removing them", () => {
     const before = "binds { Shift+Control+2 { quit; } }";
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
@@ -104,9 +122,21 @@ describe("Hyprland capture config edits", () => {
   });
   it.each([
     "return {}",
+    "local M = {}\n  return M",
     '--[[\nhl.bind("CTRL + SHIFT + 2", hl.dsp.global("com.t3tools.T3Code:capture-window"))\n]]',
   ])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
+  });
+  it("edits Lua that returns early inside a function", () => {
+    const before =
+      'local function sync(window)\n  if window == nil then\n    return\n  end\n  hl.unbind("SUPER + Q")\nend\nhl.on("window.active", sync)\n';
+    const added = editCaptureConfig(before, "hyprland-lua", app, "install");
+    expect(added.after).toBe(
+      `${before}\n${captureConfigBinding("hyprland-lua", app, "Ctrl+Shift+2")}\n`,
+    );
+    expect(editCaptureConfig(added.after, "hyprland-lua", app, "remove").after.trim()).toBe(
+      before.trim(),
+    );
   });
   it.each(['Ctrl+"\nexec', "Ctrl+;", "2", "Mod+2"])(
     "rejects unsafe or ambiguous keys: %s",

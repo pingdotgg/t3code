@@ -1,4 +1,5 @@
 import type { RuntimeMode } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { ChevronUpIcon, EllipsisIcon, HandIcon, PaperclipIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
@@ -37,6 +38,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   attachDisabled?: boolean;
   onAttach?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const composerFloatingLayerProps = useComposerMenuProps();
   const size = props.size ?? "sm";
   const [open, setOpen] = useComposerMenuState(props.hidden);
@@ -67,7 +69,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
               ref={triggerRef}
               size={size}
               className="shrink-0"
-              aria-label="More composer controls"
+              aria-label={gt`More composer controls`}
               data-composer-shortcut={shortcut}
             />
           )
