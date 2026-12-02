@@ -654,8 +654,10 @@ export interface ProviderAdapterV2BackgroundWait {
     readonly taskId: string;
     readonly outcome: "completed" | "failed" | "cancelled";
   }>;
-  /** Marked in place of named IDs that ran nowhere: commands the current turn started. */
+  /** Marked in place of named IDs that ran nowhere: the one command started beside the wait. */
   readonly adopted?: ReadonlyArray<string>;
+  /** Commands started beside the wait when more than one did, so none was adopted. */
+  readonly candidates?: ReadonlyArray<string>;
   /** Background work running on this thread, whatever was named. */
   readonly running?: ReadonlyArray<{
     readonly taskId: string;

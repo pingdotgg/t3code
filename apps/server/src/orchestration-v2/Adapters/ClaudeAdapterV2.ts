@@ -5871,6 +5871,10 @@ interface ActiveClaudeTurnContext {
   } | null;
   compactionTokens: number | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
+  // The assistant message each of this turn's tool uses came in, and the latest one that called
+  // t3_background_wait: a wait adopts only a command started beside it.
+  readonly toolUseMessageIds: Map<string, string>;
+  backgroundWaitMessageId: string | undefined;
   // A successful status can precede the boundary that supplies its token counts.
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
   readonly ignoredTaskIds: Set<string>;
@@ -7991,6 +7995,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           scheduledWakeupsByNativeThread.delete(nativeThreadId);
           possibleEarlyWakeNativeThreads.delete(nativeThreadId);
           heldTurnNotificationsByNativeThread.delete(nativeThreadId);
+          finishedBackgroundTasksByNativeThread.delete(nativeThreadId);
           yield* clearPendingBackgroundTasksForNativeThread(nativeThreadId);
           yield* clearNativeThreadTaskIdSet(
             wakeEligibleBackgroundTasksByNativeThread,
@@ -12238,6 +12243,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
+          if (message.type === "assistant" && input.replayed !== true) {
+            for (const block of message.message.content) {
+              if (block.type !== "tool_use") continue;
+              context.toolUseMessageIds.set(block.id, message.message.id);
+              if (/(^|__)t3_background_wait$/.test(block.name)) {
+                context.backgroundWaitMessageId = message.message.id;
+              }
+            }
+          }
           // Snapshot text the stream did not deliver, once any of it streamed.
           const unstreamedSnapshotText: Array<string> = [];
           let streamedSnapshotReply: NonNullable<
@@ -15155,6 +15169,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               streamUsage: null,
               compactionTokens: undefined,
               toolCalls: new Map(),
+              toolUseMessageIds: new Map(),
+              backgroundWaitMessageId: undefined,
               compaction: null,
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
@@ -16287,23 +16303,48 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 yield* Ref.get(awaitedBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
-              // An ID the agent could not have seen yet, sent beside the command that starts the
-              // work, means that work: wait on this turn's own unmarked commands.
-              const adopted =
-                awaited && matched.length === 0 && finished.length === 0
-                  ? [...roster.values()]
+              // An ID the agent could not have seen yet, sent in the same message as the command
+              // that starts the work, means that work. With two such commands (tests beside a dev
+              // server) the agent picks; an ID that names other known work is never replaced.
+              const waitMessageId =
+                active?.nativeThreadId === nativeThreadId
+                  ? active.backgroundWaitMessageId
+                  : undefined;
+              const candidates =
+                waitMessageId === undefined
+                  ? []
+                  : [...roster.values()]
                       .filter(
                         (task) =>
                           task.kind === "command" &&
                           !alreadyAwaited.has(task.taskId) &&
                           task.nativeItemId !== undefined &&
-                          active?.nativeThreadId === nativeThreadId &&
-                          active.itemOrdinals.has(task.nativeItemId),
+                          active?.toolUseMessageIds.get(task.nativeItemId) === waitMessageId,
                       )
-                      .map((task) => task.taskId)
+                      .map((task) => task.taskId);
+              const knownTaskIds = yield* Ref.get(toolUseIdsByTaskId);
+              const subagentTaskIds = yield* Ref.get(sessionSubagentsByTaskId);
+              const namesKnownWork = named.some(
+                (taskId) => knownTaskIds.has(taskId) || subagentTaskIds.has(taskId),
+              );
+              const adopted =
+                awaited &&
+                matched.length === 0 &&
+                finished.length === 0 &&
+                !namesKnownWork &&
+                candidates.length === 1
+                  ? candidates
                   : [];
               const marked = [...matched, ...adopted];
-              if (marked.length === 0) return { matched, finished, adopted, running };
+              if (marked.length === 0) {
+                return {
+                  matched,
+                  finished,
+                  adopted,
+                  running,
+                  ...(candidates.length > 1 ? { candidates } : {}),
+                };
+              }
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
                   awaitedBackgroundTasksByNativeThread,

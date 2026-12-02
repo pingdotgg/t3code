@@ -92,7 +92,7 @@ const handlers = {
               ...(result.adopted === undefined
                 ? []
                 : [
-                    `No named ID ran here, so this waits on ${result.adopted.join(", ")}: the commands this turn started. Clear one you leave running with \`waiting: false\`.`,
+                    `No named ID ran here, so this waits on ${result.adopted.join(", ")}: the one command started beside this wait. If you meant other work, clear it with \`waiting: false\`.`,
                   ]),
               ...(result.finished === undefined
                 ? []
@@ -108,7 +108,7 @@ const handlers = {
                 code:
                   cause.reason === "unmatched"
                     ? "task_not_found"
-                    : cause.reason === "unsupported"
+                    : cause.reason === "unsupported" || cause.reason === "delegated"
                       ? "invalid_request"
                       : "orchestration_error",
                 message: cause.message,

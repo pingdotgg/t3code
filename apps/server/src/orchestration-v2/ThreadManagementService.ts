@@ -387,7 +387,11 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   "ThreadManagementBackgroundWaitError",
   {
     threadId: ThreadId,
-    reason: Schema.Literals(["unsupported", "unavailable", "failed", "unmatched"]),
+    reason: Schema.Literals(["unsupported", "unavailable", "failed", "unmatched", "delegated"]),
+    /** For `delegated`: named IDs of delegate_task or subagent runs, which wake the thread on their own. */
+    delegated: Schema.optional(Schema.Array(Schema.String)),
+    /** For `unmatched`: commands started beside the wait, when more than one did. */
+    candidates: Schema.optional(Schema.Array(Schema.String)),
     /** For `unmatched`: what does run here, so the agent can pass the right ID. */
     running: Schema.optional(
       Schema.Array(
@@ -405,15 +409,23 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
         return "This thread has no live provider session.";
       case "failed":
         return "Failed to update the awaited background work.";
+      case "delegated":
+        return `${(this.delegated ?? []).join(", ")}: a delegate_task or subagent run, whose end wakes this thread on its own, so it needs no wait. Pass only background command IDs.`;
       case "unmatched": {
-        const running = (this.running ?? []).map(
-          ({ taskId, description }) =>
-            `${taskId}${description === undefined ? "" : ` (${description.slice(0, 80)})`}`,
+        const described = (taskId: string, description: string | undefined) =>
+          `${taskId}${description === undefined ? "" : ` (${description.slice(0, 80)})`}`;
+        const running = (this.running ?? []).map(({ taskId, description }) =>
+          described(taskId, description),
+        );
+        const candidates = (this.candidates ?? []).map((taskId) =>
+          described(taskId, this.running?.find((task) => task.taskId === taskId)?.description),
         );
         return `None of these IDs is running background work on this thread, so this request registers no wait for them. ${
-          running.length === 0
-            ? "Nothing runs in the background here."
-            : `Running here: ${running.join(", ")}. Pass those IDs.`
+          candidates.length > 1
+            ? `These started beside this wait: ${candidates.join(", ")}. Pass the one you mean.`
+            : running.length === 0
+              ? "Nothing runs in the background here."
+              : `Running here: ${running.join(", ")}. Pass those IDs.`
         } Pass the ID a start's result prints, in a call after that result, not beside the start. Subagent, Agent tool, Workflow and delegate_task runs need no wait.`;
       }
     }
@@ -566,7 +578,7 @@ export interface ThreadManagementServiceShape {
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
   }) => Effect.Effect<
-    Omit<ProviderAdapter.ProviderAdapterV2BackgroundWait, "running"> & {
+    Omit<ProviderAdapter.ProviderAdapterV2BackgroundWait, "running" | "candidates"> & {
       readonly unmatched: ReadonlyArray<string>;
     },
     ThreadManagementBackgroundWaitError
@@ -1820,8 +1832,23 @@ const make = Effect.gen(function* () {
         ...(cause === undefined ? {} : { cause }),
       });
     const records = yield* orchestrator
-      .getThreadRecords(input.threadId, ["providerThreads"])
+      .getThreadRecords(input.threadId, ["providerThreads", "subagents"])
       .pipe(Effect.mapError(unavailable));
+    const subagentIds = new Set(
+      records.subagents.flatMap((subagent) => [
+        subagent.id,
+        ...(subagent.childThreadId === null ? [] : [subagent.childThreadId]),
+        ...(subagent.nativeTaskRef?.nativeId == null ? [] : [subagent.nativeTaskRef.nativeId]),
+      ]),
+    );
+    const delegated = input.taskIds.filter((taskId) => subagentIds.has(taskId));
+    if (input.awaited && delegated.length > 0) {
+      return yield* new ThreadManagementBackgroundWaitError({
+        threadId: input.threadId,
+        reason: "delegated",
+        delegated,
+      });
+    }
     const providerThread = records.providerThreads.find(
       (candidate) =>
         candidate.id === records.thread.activeProviderThreadId &&
@@ -1846,6 +1873,7 @@ const make = Effect.gen(function* () {
       matched,
       finished = [],
       adopted = [],
+      candidates,
       running,
     } = yield* runtime.value
       .awaitBackgroundTasks({ providerThread, taskIds: input.taskIds, awaited: input.awaited })
@@ -1864,6 +1892,7 @@ const make = Effect.gen(function* () {
       return yield* new ThreadManagementBackgroundWaitError({
         threadId: input.threadId,
         reason: "unmatched",
+        ...(candidates === undefined ? {} : { candidates }),
         ...(running === undefined
           ? {}
           : {
