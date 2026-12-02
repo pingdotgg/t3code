@@ -13,6 +13,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -243,20 +244,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const provider = OrchestrationMcp.withWorkspaceModels(
+          providers,
+          thread.worktreePath ?? undefined,
+        ).find((candidate) => candidate.instanceId === modelSelection.instanceId);
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
+          descriptors: providerOptionDescriptors(provider),
           held:
             thread.modelSelection.instanceId === modelSelection.instanceId
               ? thread.modelSelection.options
               : undefined,
         });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        const validatedOptions =
+          provider === undefined
+            ? modelSelection.options
+            : yield* OrchestrationMcp.validateModelOptions(
+                provider,
+                modelSelection.model,
+                modelSelection.options,
+              );
+        const validatedModelSelection =
+          validatedOptions === undefined || validatedOptions === modelSelection.options
+            ? modelSelection
+            : { ...modelSelection, options: validatedOptions };
+        const type = modelSelectionCommandType(thread.providerInstanceId, validatedModelSelection);
         const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .dispatch({
+            type,
+            threadId: thread.id,
+            commandId: yield* newCommandId(),
+            modelSelection: validatedModelSelection,
+          })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),
