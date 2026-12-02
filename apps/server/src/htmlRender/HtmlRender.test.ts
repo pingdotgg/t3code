@@ -499,7 +499,7 @@ describe("HtmlRender", () => {
           expect(error.message).toBe(
             "Headless Chrome could not render the page: the browser could not be started.",
           );
-          expect(error).toMatchObject({ cause: { code: "ENOTDIR" } });
+          expect(error).toMatchObject({ cause: { cause: { code: "ENOTDIR" } } });
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
     },

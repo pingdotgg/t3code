@@ -66,7 +66,11 @@ export function holdWorktreeSetupSnapshot(
   held: HeldWorktreeSetup | null,
   latest: WorktreeSetupSnapshot | null,
 ): HeldWorktreeSetup | null {
-  if (latest === null) return held && (held.released ? held : { ...held, released: true });
+  if (latest === null) {
+    // The server only drops a snapshot after setup ends, so a held running one is stale.
+    if (!held || held.snapshot.phase === "running") return null;
+    return held.released ? held : { ...held, released: true };
+  }
   if (held?.snapshot === latest && !held.released) return held;
   return held &&
     !held.released &&
