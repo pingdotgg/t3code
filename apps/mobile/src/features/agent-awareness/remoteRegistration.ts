@@ -149,6 +149,7 @@ let deviceRegistrationGeneration = 0;
 let activeDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   operation: Promise<void>;
+  readonly controller: AbortController;
 } | null = null;
 let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
@@ -211,6 +212,7 @@ export function setAgentAwarenessRelayTokenProvider(
     }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
+    activeDeviceRegistration?.controller.abort();
     activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
@@ -256,6 +258,7 @@ export function releaseAgentAwarenessRelayTokenProvider(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
+  activeDeviceRegistration?.controller.abort();
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
   androidDeviceReplayedAt = null;
@@ -441,6 +444,9 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   }
 
   const client = yield* ManagedRelay.ManagedRelayClient;
+  if (expectedGeneration !== deviceRegistrationGeneration) {
+    return;
+  }
   yield* client.registerDevice({
     clerkToken: token,
     payload,
@@ -655,11 +661,14 @@ function startPendingDeviceRegistration(): void {
   const registration = {
     input: next.input,
     operation: Promise.resolve(),
+    controller: new AbortController(),
   };
   activeDeviceRegistration = registration;
   registration.operation = (async () => {
     const result = await settleAsyncResult(() =>
-      runtime.runPromiseExit(registerDevice(next.input, generation)),
+      runtime.runPromiseExit(registerDevice(next.input, generation), {
+        signal: registration.controller.signal,
+      }),
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       // Refresh failures leave the relay's accepted registration intact; preserve registered status.
@@ -887,6 +896,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
+  activeDeviceRegistration?.controller.abort();
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
   registrationStatus = "unknown";
