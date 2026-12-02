@@ -1295,7 +1295,7 @@ export const make = Effect.gen(function* () {
         Effect.map((viewer) => ({
           host,
           kind,
-          viewer: viewer as string | null,
+          viewer,
           error: null as PullRequestProviderError | null,
         })),
         Effect.tap((result) =>
@@ -1467,7 +1467,7 @@ export const make = Effect.gen(function* () {
           actions: capabilities?.actions ?? [],
           projectCount: projectCounts.get(result.host) ?? 1,
           projectIds: refinedProjectIdsByHost.get(result.host),
-          configured: result.viewer !== null,
+          configured: result.error === null,
           detail: result.error === null ? null : providerDetail(requirementOf, result.error),
         };
       }),
@@ -1487,13 +1487,28 @@ export const make = Effect.gen(function* () {
       continuation === null
         ? projects
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
-    const readable = selected.filter(({ host }) => viewers[host] !== undefined);
+    const needsViewer =
+      involvement !== "all" ||
+      (input.filters?.author !== undefined && /^@?me$/i.test(input.filters.author.trim()));
+    const canRead = (host: string) => {
+      const result = viewerResults.find((candidate) => candidate.host === host);
+      return (
+        result !== undefined && result.error === null && (!needsViewer || result.viewer !== null)
+      );
+    };
+    const readable = selected.filter(({ host }) => canRead(host));
     const unreadable = selected
-      .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
+      .filter(({ host }) => !canRead(host))
+      .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message: `${repository} could not be read.`,
+        message:
+          needsViewer &&
+          viewerResults.some(
+            (result) => result.host === host && result.error === null && result.viewer === null,
+          )
+            ? `${repository} cannot be filtered by your account because this token has no user identity.`
+            : `${repository} could not be read.`,
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1529,7 +1544,8 @@ export const make = Effect.gen(function* () {
       cursor: ListCursor | undefined,
     ): Effect.Effect<RepositoryBatch> => {
       {
-        const viewer = viewers[project.host]!;
+        // Providers receive an empty viewer only for unfiltered reads with no account identity.
+        const viewer = viewers[project.host] ?? "";
         const key = project.cursorKey;
         return project.api
           .listChangeRequests({
