@@ -1,4 +1,4 @@
-import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
+import { markdownFlowLineLookup, splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -334,7 +334,9 @@ export function splitPullRequestBody(
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
-  const definitions = findDefinitions(body);
+  // Footnote definitions go last: a link definition after one would continue its paragraph.
+  const footnotes = body.includes("[^") ? splitMarkdown(body, 0).footnotes?.definitions : undefined;
+  const definitions = [...findDefinitions(body), ...(footnotes ? [footnotes] : [])];
   if (definitions.length === 0) return segments;
   const leading = `${definitions.join("\n")}\n\n`;
   // Past the budget the body renders as one document: its media stays links, its references resolve.
