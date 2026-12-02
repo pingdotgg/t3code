@@ -8776,6 +8776,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "rejects worktree prep from a nested project when the PR head branch is checked out in the main repo",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const nestedDir = NodePath.join(repoDir, "package");
+        NodeFS.mkdirSync(nestedDir);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-nested"]);
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 80,
+              title: "Nested root-only PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/80",
+              baseRefName: "main",
+              headRefName: "feature/pr-root-nested",
+              state: "open",
+            },
+          },
+        });
+
+        const errorMessage = yield* preparePullRequestThread(manager, {
+          cwd: nestedDir,
+          reference: "80",
+          mode: "worktree",
+        }).pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+
+        expect(errorMessage).toContain("already checked out in the main repo");
+      }),
+  );
+
   it.effect("create_pr preserves dirty work on an already pushed branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
