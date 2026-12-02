@@ -210,6 +210,36 @@ describe("mobile preferences state", () => {
     }),
   );
 
+  it.effect("round-trips scheduledTaskQuickAddEnabled as a boolean and defaults unset", () =>
+    Effect.gen(function* () {
+      const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>
+        Effect.succeed(patch),
+      );
+      const state = makePreferencesState({
+        load: Effect.succeed({ baseFontSize: 16 }),
+        savePatch,
+      });
+      const registry = AtomRegistry.make();
+      const unmountPreferences = registry.mount(state.preferencesAtom);
+
+      const initial = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(initial.scheduledTaskQuickAddEnabled ?? false).toBe(false);
+
+      yield* state.savePreferences.run(registry, { scheduledTaskQuickAddEnabled: true });
+
+      const saved = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(saved.scheduledTaskQuickAddEnabled).toBe(true);
+      expect(savePatch).toHaveBeenCalledWith({ scheduledTaskQuickAddEnabled: true });
+
+      unmountPreferences();
+      registry.dispose();
+    }),
+  );
+
   it.effect("round-trips inFlightPanelEnabled as a boolean and defaults unset", () =>
     Effect.gen(function* () {
       const savePatch = vi.fn((patch: Partial<MobilePreferences.Preferences>) =>

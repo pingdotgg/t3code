@@ -670,6 +670,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./scheduled-task-quick-add": {
+      "types": "./src/scheduledTaskQuickAdd.ts",
+      "default": "./src/scheduledTaskQuickAdd.ts"
     }
   },
   "scripts": {

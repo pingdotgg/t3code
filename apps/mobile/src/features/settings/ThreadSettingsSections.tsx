@@ -37,6 +37,8 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const quickAddEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
   const inFlightPanelEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
@@ -59,6 +61,20 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="calendar.badge.clock"
+            label={gt("Scheduled task quick add")}
+            value={quickAddEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ scheduledTaskQuickAddEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a quick-add field in the scheduled task editor that fills the draft from plain
+              English or Romanian. It never saves by itself.
+            </T>
+          </Text>
           <SettingsSwitchRow
             icon="arrow.clockwise"
             label={gt("In-flight panel")}

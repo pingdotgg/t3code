@@ -169,6 +169,7 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly scheduledTaskQuickAddEnabled?: boolean;
   readonly inFlightPanelEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
@@ -260,6 +261,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    scheduledTaskQuickAddEnabled?: boolean;
     inFlightPanelEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -395,6 +397,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.scheduledTaskQuickAddEnabled === "boolean") {
+    preferences.scheduledTaskQuickAddEnabled = parsed.scheduledTaskQuickAddEnabled;
   }
   if (typeof parsed.inFlightPanelEnabled === "boolean") {
     preferences.inFlightPanelEnabled = parsed.inFlightPanelEnabled;

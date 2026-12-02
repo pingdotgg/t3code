@@ -22,6 +22,7 @@ export function LabsSettingsPanel() {
       <SettingsSection id="beta" title={gt("Beta")}>
         <InFlightPanelRow />
         <BoringSidebarRow />
+        <ScheduledTaskQuickAddRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
@@ -31,6 +32,30 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ScheduledTaskQuickAddRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("scheduled-task-quick-add")}
+      description={gt(
+        'Show a quick-add field in the scheduled task editor that fills the draft from plain English or Romanian, such as "every Monday at 9" or "în fiecare luni la 9". It never saves by itself.',
+      )}
+      control={
+        <Switch
+          checked={settings.scheduledTaskQuickAddEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ scheduledTaskQuickAddEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Scheduled task quick add")}
+        />
+      }
+    />
   );
 }
 

@@ -1,3 +1,4 @@
+import type { QuickAddParseResult } from "@t3tools/client-runtime/scheduled-task-quick-add";
 import {
   botRuntimeMode,
   isWebhookDedupeTemplate,
@@ -369,5 +370,50 @@ export function applyBotToDraft(draft: ScheduledTaskDraft, bot: Bot): ScheduledT
       bot.workspaceStrategy.type === "worktree"
         ? (bot.workspaceStrategy.startFromOrigin ?? draft.startFromOrigin)
         : draft.startFromOrigin,
+  };
+}
+
+/**
+ * Fill the draft from a successfully parsed quick-add schedule. Purely additive: a non-empty
+ * title, prompt, destination, and run settings are never overwritten — the user still confirms
+ * with the existing Save button.
+ */
+export function applyQuickAddToMobileDraft(
+  draft: ScheduledTaskDraft,
+  parsed: Extract<QuickAddParseResult, { readonly ok: true }>,
+): ScheduledTaskDraft {
+  const schedule = parsed.schedule;
+  const base: ScheduledTaskDraft = {
+    ...draft,
+    title: draft.title.trim() ? draft.title : (parsed.suggestedTitle ?? draft.title),
+  };
+  if (schedule.type === "fixed_time") {
+    return {
+      ...base,
+      schedule: {
+        ...base.schedule,
+        mode: "fixed_time",
+        timeOfDay: schedule.timeOfDay,
+        weekdays: schedule.weekdays.length > 0 ? [...schedule.weekdays] : [0, 1, 2, 3, 4, 5, 6],
+      },
+    };
+  }
+  if (schedule.type === "interval") {
+    return {
+      ...base,
+      schedule: {
+        ...base.schedule,
+        mode: "interval",
+        intervalMinutes: String(schedule.everyMs / 60_000),
+      },
+    };
+  }
+  return {
+    ...base,
+    schedule: {
+      ...base.schedule,
+      mode: "once",
+      runAt: schedule.runAtIso,
+    },
   };
 }
