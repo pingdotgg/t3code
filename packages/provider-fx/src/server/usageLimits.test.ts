@@ -286,12 +286,20 @@ describe("parseFxUsageOutput", () => {
     ]);
   });
 
-  it("treats CLI usage exit code 2 and unavailable cleanly, and failed/invalid JSON as probeFailed", () => {
+  it("treats CLI usage errors (exit code 1/2) and unavailable cleanly, and failed/invalid JSON as probeFailed", () => {
     assert.isUndefined(
       parseFxUsageOutput({
         backend: "gateway",
         code: 2,
         stdout: "",
+      }).probeFailed,
+    );
+    assert.isUndefined(
+      parseFxUsageOutput({
+        backend: "gateway",
+        code: 1,
+        stdout: "",
+        stderr: "invalid period: today",
       }).probeFailed,
     );
     assert.isUndefined(
@@ -397,7 +405,7 @@ describe("combineFxUsageResults", () => {
         },
       ],
     });
-    assert.equal(tokenPassOnly.credentialFingerprint, "vercel-team:acme-team");
+    assert.equal(tokenPassOnly.usageLimits.credentialFingerprint, "vercel-team:acme-team");
 
     const memberBudget = combineFxUsageResults({
       checkedAt: CHECKED_AT,
@@ -418,10 +426,10 @@ describe("combineFxUsageResults", () => {
         },
       ],
     });
-    assert.isUndefined(memberBudget.credentialFingerprint);
+    assert.isUndefined(memberBudget.usageLimits.credentialFingerprint);
   });
 
-  it("keeps healthy windows visible on partial failures and returns unsupported when signed out", () => {
+  it("keeps healthy windows visible on partial failures with retry flag and returns unsupported when signed out", () => {
     const partialFailure = combineFxUsageResults({
       checkedAt: CHECKED_AT,
       signedInBackends: ["gateway", "codex"],
@@ -441,8 +449,9 @@ describe("combineFxUsageResults", () => {
         { backend: "codex", windows: [], probeFailed: true },
       ],
     });
-    assert.isUndefined(partialFailure.unavailable);
-    assert.equal(partialFailure.windows.length, 1);
+    assert.isUndefined(partialFailure.usageLimits.unavailable);
+    assert.equal(partialFailure.usageLimits.windows.length, 1);
+    assert.isTrue(partialFailure.hadPartialFailure);
 
     const allFailed = combineFxUsageResults({
       checkedAt: CHECKED_AT,
@@ -450,8 +459,8 @@ describe("combineFxUsageResults", () => {
       unknownStatusBackends: [],
       results: [{ backend: "gateway", windows: [], probeFailed: true }],
     });
-    assert.equal(allFailed.unavailable?.reason, "probeFailed");
-    assert.deepEqual(allFailed.windows, []);
+    assert.equal(allFailed.usageLimits.unavailable?.reason, "probeFailed");
+    assert.deepEqual(allFailed.usageLimits.windows, []);
 
     const signedOut = combineFxUsageResults({
       checkedAt: CHECKED_AT,
@@ -459,8 +468,8 @@ describe("combineFxUsageResults", () => {
       unknownStatusBackends: [],
       results: [],
     });
-    assert.deepEqual(signedOut.windows, []);
-    assert.equal(signedOut.unavailable?.reason, "unsupported");
+    assert.deepEqual(signedOut.usageLimits.windows, []);
+    assert.equal(signedOut.usageLimits.unavailable?.reason, "unsupported");
   });
 });
 

@@ -79,7 +79,11 @@ export function exhaustedUsageWindow(
         // Only the main Codex limit blocks Codex chat models; feature-specific limits (e.g. Code Review) do not.
         if (window.id.startsWith("codex_codex_")) return model.startsWith("codex:");
         if (window.id.startsWith("codex_")) return false;
-        if (window.id.startsWith("grok_")) return model.startsWith("grok:");
+        // Only the overall Grok allowance or Grok Build product window blocks Grok models.
+        if (window.id === "grok_allowance" || window.id === "grok_grok_build") {
+          return model.startsWith("grok:");
+        }
+        if (window.id.startsWith("grok_")) return false;
         return true;
       });
     default:

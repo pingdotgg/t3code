@@ -216,13 +216,18 @@ const parseExternalUsage = (
   return { label: nonEmptyTrimmed(label ?? undefined) ?? fallbackLabel, url: parsed.href };
 };
 
+const isUnsupportedUsageCliError = (code: number, stderr: string): boolean =>
+  code === 2 ||
+  (code !== 0 && /unknown (?:command|option|flag)|invalid .*period|usage:\s*fx/i.test(stderr));
+
 export function parseFxUsageOutput(input: {
   readonly backend: FxUsageBackendId;
   readonly code: number;
   readonly stdout: string;
+  readonly stderr?: string;
 }): FxBackendUsageResult {
-  // fx reserves exit code 2 for CLI usage/flag errors, such as older versions without `usage --period`.
-  if (input.code === 2) {
+  // Older fx releases reject `usage --period today` with exit code 1 (0.0.13) or 2 (0.0.14+).
+  if (isUnsupportedUsageCliError(input.code, input.stderr ?? "")) {
     return { backend: input.backend, windows: [] };
   }
   const decoded = Option.getOrUndefined(decodeFxUsageResponse(input.stdout));
@@ -380,11 +385,17 @@ export function combineFxUsageResults(input: {
   readonly unknownStatusBackends: ReadonlyArray<FxUsageBackendId>;
   readonly results: ReadonlyArray<FxBackendUsageResult>;
   readonly gatewayTeam?: string | undefined;
-}): ServerProviderUsageLimits {
+}): { readonly usageLimits: ServerProviderUsageLimits; readonly hadPartialFailure: boolean } {
   // All built-in backends explicitly signed out: return bare unsupported so
   // `applyUsageLimitsProbe` clears stale windows from an earlier sign-in.
   if (input.signedInBackends.length === 0 && input.unknownStatusBackends.length === 0) {
-    return makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "unsupported" });
+    return {
+      usageLimits: makeUnavailableUsageLimits({
+        checkedAt: input.checkedAt,
+        reason: "unsupported",
+      }),
+      hadPartialFailure: false,
+    };
   }
 
   const windows = input.results.flatMap((result) => result.windows);
@@ -408,23 +419,32 @@ export function combineFxUsageResults(input: {
   // even if an auxiliary probe (such as `fx credits` or another backend) failed.
   if (windows.length > 0) {
     return {
-      ...makeUsageLimits({ checkedAt: input.checkedAt, windows }),
-      ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
-      ...(externalUsage === undefined ? {} : { externalUsage }),
+      usageLimits: {
+        ...makeUsageLimits({ checkedAt: input.checkedAt, windows }),
+        ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
+        ...(externalUsage === undefined ? {} : { externalUsage }),
+      },
+      hadPartialFailure: hadProbeFailure,
     };
   }
 
   if (hadProbeFailure) {
-    return makeUnavailableUsageLimits({
-      checkedAt: input.checkedAt,
-      reason: "probeFailed",
-      message: PROBE_FAILED_MESSAGE,
-    });
+    return {
+      usageLimits: makeUnavailableUsageLimits({
+        checkedAt: input.checkedAt,
+        reason: "probeFailed",
+        message: PROBE_FAILED_MESSAGE,
+      }),
+      hadPartialFailure: false,
+    };
   }
 
   return {
-    ...makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "unsupported" }),
-    ...(externalUsage === undefined ? {} : { externalUsage }),
+    usageLimits: {
+      ...makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "unsupported" }),
+      ...(externalUsage === undefined ? {} : { externalUsage }),
+    },
+    hadPartialFailure: false,
   };
 }
 
@@ -452,7 +472,12 @@ export const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
         return { backend, windows: [], probeFailed: true };
       }
       const output = result.success.value;
-      return parseFxUsageOutput({ backend, code: output.code, stdout: output.stdout });
+      return parseFxUsageOutput({
+        backend,
+        code: output.code,
+        stdout: output.stdout,
+        stderr: output.stderr,
+      });
     }),
   );
 
@@ -483,6 +508,7 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
   {
     readonly usageLimits: ServerProviderUsageLimits | undefined;
     readonly auth?: { readonly workspaceId?: string | undefined };
+    readonly hadPartialFailure?: boolean;
   },
   never,
   ChildProcessSpawner.ChildProcessSpawner
@@ -518,14 +544,17 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
     .map((entry) => entry.backend);
   const gatewayTeam = backendChecks.find((entry) => entry.backend === "gateway")?.team;
 
+  const combined = combineFxUsageResults({
+    checkedAt,
+    signedInBackends,
+    unknownStatusBackends,
+    results: backendChecks.flatMap((entry) => entry.results),
+    gatewayTeam,
+  });
+
   return {
-    usageLimits: combineFxUsageResults({
-      checkedAt,
-      signedInBackends,
-      unknownStatusBackends,
-      results: backendChecks.flatMap((entry) => entry.results),
-      gatewayTeam,
-    }),
+    usageLimits: combined.usageLimits,
+    ...(combined.hadPartialFailure ? { hadPartialFailure: true } : {}),
     ...(gatewayTeam === undefined ? {} : { auth: { workspaceId: gatewayTeam } }),
   };
 });

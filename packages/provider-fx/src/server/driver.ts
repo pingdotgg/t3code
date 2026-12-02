@@ -1,7 +1,13 @@
-import { type ServerProviderUsageLimits, TextGenerationError } from "@t3tools/contracts";
+import {
+  type ServerProviderAuth,
+  type ServerProviderSubProvider,
+  type ServerProviderUsageLimits,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -44,6 +50,23 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { FX_DRIVER_KIND } from "./acpSupport.ts";
+
+const USAGE_CACHE_STALE_MS = 4 * 60_000;
+
+/**
+ * Tracks the Gateway team and signed-in sub-provider set so cached usage limits
+ * are invalidated when any individual backend signs in, signs out, or switches team.
+ */
+const fxUsageAuthKey = (
+  auth: ServerProviderAuth,
+  subProviders: ReadonlyArray<ServerProviderSubProvider> | undefined,
+): string => {
+  const signedInBackends = (subProviders ?? [])
+    .filter((subProvider) => subProvider.unavailableReason === undefined)
+    .map((subProvider) => subProvider.name)
+    .toSorted();
+  return `${auth.workspaceId ?? ""}|${signedInBackends.join(",")}`;
+};
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -135,28 +158,57 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    // Keep the last probed usage limits per instance so periodic `checkFxProviderStatus`
-    // health checks preserve existing bars without blocking on `fx usage`, while clearing
-    // immediately on sign-out or a Vercel team switch.
+    // Keep the last probed usage limits per instance keyed by auth state + generation so
+    // periodic health checks preserve existing bars without blocking on `fx usage`, stale
+    // in-flight probes cannot repopulate after sign-out/switch, and partial failures or
+    // aged snapshots schedule a background refresh.
     const cachedUsageRef = yield* Ref.make<{
-      readonly workspaceId: string | undefined;
+      readonly generation: number;
+      readonly authKey: string | undefined;
       readonly usageLimits: ServerProviderUsageLimits | undefined;
-    }>({ workspaceId: undefined, usageLimits: undefined });
+      readonly needsBackgroundRefresh: boolean;
+    }>({
+      generation: 0,
+      authKey: undefined,
+      usageLimits: undefined,
+      needsBackgroundRefresh: false,
+    });
+    const autoUsageRefreshInFlightRef = yield* Ref.make(false);
     const checkProvider = checkFxProviderStatus(effectiveConfig, processEnv).pipe(
       Effect.flatMap((draft) =>
         Effect.gen(function* () {
           if (!draft.enabled || !draft.installed || draft.auth.status === "unauthenticated") {
-            yield* Ref.set(cachedUsageRef, { workspaceId: undefined, usageLimits: undefined });
-            return draft;
-          }
-          const cached = yield* Ref.get(cachedUsageRef);
-          if (cached.workspaceId !== draft.auth.workspaceId) {
-            yield* Ref.set(cachedUsageRef, {
-              workspaceId: draft.auth.workspaceId,
+            yield* Ref.update(cachedUsageRef, (previous) => ({
+              generation: previous.generation + 1,
+              authKey: undefined,
               usageLimits: undefined,
-            });
+              needsBackgroundRefresh: false,
+            }));
             return draft;
           }
+          const nextAuthKey = fxUsageAuthKey(draft.auth, draft.subProviders);
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const cached = yield* Ref.modify(cachedUsageRef, (previous) => {
+            if (previous.authKey !== nextAuthKey) {
+              const next = {
+                generation: previous.generation + 1,
+                authKey: nextAuthKey,
+                usageLimits: undefined,
+                needsBackgroundRefresh: true,
+              };
+              return [next, next] as const;
+            }
+            const checkedAtMs =
+              previous.usageLimits === undefined
+                ? Number.NaN
+                : Date.parse(previous.usageLimits.checkedAt);
+            const stale =
+              previous.usageLimits === undefined ||
+              !Number.isFinite(checkedAtMs) ||
+              nowMs - checkedAtMs >= USAGE_CACHE_STALE_MS;
+            const next = stale ? { ...previous, needsBackgroundRefresh: true } : previous;
+            return [next, next] as const;
+          });
           return cached.usageLimits === undefined
             ? draft
             : { ...draft, usageLimits: cached.usageLimits };
@@ -167,27 +219,26 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const checkUsageLimits = readFxUsageLimits(effectiveConfig, processEnv).pipe(
-      Effect.tap((result) =>
-        Ref.update(cachedUsageRef, (previous) => {
-          const nextWorkspaceId = result.auth?.workspaceId;
-          const switched =
-            previous.workspaceId !== undefined &&
-            nextWorkspaceId !== undefined &&
-            previous.workspaceId !== nextWorkspaceId;
-          const retained =
-            !switched &&
-            result.usageLimits?.unavailable?.reason === "probeFailed" &&
-            previous.usageLimits !== undefined &&
-            previous.usageLimits.unavailable === undefined;
-          return {
-            workspaceId: nextWorkspaceId ?? (switched ? undefined : previous.workspaceId),
-            usageLimits: retained ? previous.usageLimits : result.usageLimits,
-          };
-        }),
-      ),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+    const checkUsageLimits = Effect.gen(function* () {
+      const startGeneration = (yield* Ref.get(cachedUsageRef)).generation;
+      const result = yield* readFxUsageLimits(effectiveConfig, processEnv).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      yield* Ref.update(cachedUsageRef, (previous) => {
+        // Ignore stale probes that started before a sign-out, team switch, or backend change.
+        if (previous.generation !== startGeneration) return previous;
+        const retained =
+          result.usageLimits?.unavailable?.reason === "probeFailed" &&
+          previous.usageLimits !== undefined &&
+          previous.usageLimits.unavailable === undefined;
+        return {
+          ...previous,
+          usageLimits: retained ? previous.usageLimits : result.usageLimits,
+          needsBackgroundRefresh: result.hadPartialFailure === true,
+        };
+      });
+      return result;
+    });
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
@@ -222,33 +273,47 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    // Subscribe immediately so no post-startup or team-switch snapshot is missed, and fork
-    // `refreshUsage` so the stream stays responsive while a slow `fx usage` probe runs.
-    // Waiting on `checkProvider` (which itself waits on `host.awaitServerReady`) ensures no
-    // usage CLI processes spawn before server readiness.
-    const triggerUsageRefreshIfMissing = snapshot.getSnapshot.pipe(
-      Effect.flatMap((current) =>
-        current.enabled &&
-        current.installed &&
-        current.auth.status === "authenticated" &&
-        current.usageLimits === undefined
-          ? (snapshot.refreshUsage ?? Effect.void)
-          : Effect.void,
-      ),
-      Effect.ignoreCause({ log: true }),
-    );
+    const scheduleAutoUsageRefresh = Effect.gen(function* () {
+      const acquired = yield* Ref.modify(autoUsageRefreshInFlightRef, (running) =>
+        running ? ([false, true] as const) : ([true, true] as const),
+      );
+      if (!acquired) return;
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          yield* host.awaitServerReady ?? Effect.void;
+          const current = yield* snapshot.getSnapshot;
+          const cached = yield* Ref.get(cachedUsageRef);
+          if (
+            current.enabled &&
+            current.installed &&
+            current.auth.status === "authenticated" &&
+            (current.usageLimits === undefined || cached.needsBackgroundRefresh)
+          ) {
+            yield* snapshot.refreshUsage ?? Effect.void;
+          }
+        }),
+        Ref.set(autoUsageRefreshInFlightRef, false),
+      );
+    }).pipe(Effect.ignoreCause({ log: true }));
+
+    // Subscribe before checking `getSnapshot` so neither an early initial check nor a later
+    // team/backend switch is missed, and fork each refresh so the stream stays responsive.
     yield* snapshot.streamChanges.pipe(
       Stream.runForEach((next) =>
-        next.enabled &&
-        next.installed &&
-        next.auth.status === "authenticated" &&
-        next.usageLimits === undefined
-          ? Effect.forkScoped(triggerUsageRefreshIfMissing).pipe(Effect.asVoid)
+        next.enabled && next.installed && next.auth.status === "authenticated"
+          ? Ref.get(cachedUsageRef).pipe(
+              Effect.flatMap((cached) =>
+                next.usageLimits === undefined || cached.needsBackgroundRefresh
+                  ? Effect.forkScoped(scheduleAutoUsageRefresh).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            )
           : Effect.void,
       ),
       Effect.ignoreCause({ log: true }),
       Effect.forkScoped,
     );
+    yield* Effect.forkScoped(scheduleAutoUsageRefresh);
 
     const orchestrationAdapter = yield* makeFxAdapterV2Driver((cwd) =>
       readFxDefaultChoice(effectiveConfig, processEnv, cwd).pipe(

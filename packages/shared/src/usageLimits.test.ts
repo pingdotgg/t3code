@@ -158,6 +158,8 @@ describe("new thread model fallback", () => {
       undefined,
     ],
     ["fx", ["grok_allowance"], "grok:grok-4.7", true, undefined, undefined],
+    ["fx", ["grok_grok_build"], "grok:grok-4.7", true, undefined, undefined],
+    ["fx", ["grok_chat"], "grok:grok-4.7", false, undefined, undefined],
     ["fx", ["grok_allowance"], "default", false, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
