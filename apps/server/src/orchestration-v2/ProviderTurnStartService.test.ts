@@ -1297,6 +1297,7 @@ function makeLocalCommandHarness(input: {
         runtimeMode: thread.runtimeMode,
       } as never),
   );
+  const removeWorktree = vi.fn(() => Effect.void);
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
@@ -1399,6 +1400,7 @@ function makeLocalCommandHarness(input: {
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
+              removeWorktree,
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
         Layer.mock(ProjectService.ProjectService)({
@@ -1466,6 +1468,7 @@ function makeLocalCommandHarness(input: {
     },
     resolveRuntimePolicy,
     createWorktree,
+    removeWorktree,
     open,
     fallbackEnsureThread,
     writeIfRunCurrent,
@@ -2275,6 +2278,48 @@ effectIt.effect(
       ]);
       expect(JSON.stringify(harness.events)).not.toContain("private git diagnostic");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect("starts over a recreation a stopped turn left unfinished", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-recreate-stop-" });
+    const worktreePath = path.join(worktreesDir, "project", "restore");
+    const runSetup = vi.fn(() => Effect.succeed({ status: "no-script" as const }));
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      worktreesDir,
+      worktreePath,
+      fileSystem,
+      failReadsAfterRunning: true,
+      runSetup,
+    });
+    // Stopped after the checkout exists, while Git still initializes its submodules.
+    harness.createWorktree.mockImplementationOnce(() =>
+      fileSystem
+        .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
+        .pipe(Effect.orDie, Effect.andThen(Effect.interrupt)),
+    );
+
+    const stopped = yield* Effect.exit(harness.start);
+    expect(stopped._tag === "Failure" && Cause.hasInterruptsOnly(stopped.cause)).toBe(true);
+    expect(runSetup).not.toHaveBeenCalled();
+
+    yield* harness.start;
+    expect(harness.removeWorktree).toHaveBeenCalledExactlyOnceWith({
+      cwd: "/tmp/native-account-project",
+      path: worktreePath,
+      force: true,
+    });
+    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
+    expect(runSetup).toHaveBeenCalledWith(expect.objectContaining({ worktreePath }));
+    expect(harness.open).toHaveBeenCalledTimes(1);
+
+    yield* harness.start;
+    expect(harness.removeWorktree).toHaveBeenCalledOnce();
+    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>
