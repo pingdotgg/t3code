@@ -534,6 +534,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it("forwards ^V for Ctrl+V when the clipboard holds no text", async () => {
+    const harness = createHarness();
+    const read = Promise.resolve("");
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText: () => read },
+    });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    key(surface, "v", "KeyV", { ctrlKey: true });
+    await read;
+    key(surface, "V", "KeyV", { ctrlKey: true, shiftKey: true });
+    await read;
+
+    expect(harness.onData.mock.calls).toEqual([["\x16"]]);
+  });
+
   it("keeps raw Ctrl+V on macOS and Ctrl+Alt+V on Linux", async () => {
     const harness = createHarness();
     const readText = vi.fn(() => Promise.resolve("hi"));

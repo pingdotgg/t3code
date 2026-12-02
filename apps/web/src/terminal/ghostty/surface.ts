@@ -1246,6 +1246,11 @@ export class GhosttyTerminalSurface {
     if (isTerminalPasteShortcut(event)) {
       const gesture = { code: event.code, readText: "" };
       this.pasteShortcutGesture = gesture;
+      // Ctrl+V with no clipboard text stays ^V; agent CLIs read pasted images from the host clipboard.
+      const emptyClipboardKey =
+        event.ctrlKey && !event.shiftKey && !isMacPlatform(navigator.platform)
+          ? this.core.encodeKey(event)
+          : "";
       const clipboard = navigator.clipboard;
       if (typeof clipboard?.readText === "function") {
         // Keep native paste available if the read is denied. The token drops
@@ -1255,7 +1260,10 @@ export class GhosttyTerminalSurface {
           (text) => {
             if (this.disposed || this.pasteShortcutToken !== token) return;
             this.pasteShortcutToken += 1;
-            if (text.length === 0) return;
+            if (text.length === 0) {
+              if (emptyClipboardKey.length > 0) this.options.onData(emptyClipboardKey);
+              return;
+            }
             if (this.pasteShortcutGesture === gesture) gesture.readText = text;
             this.options.onData(this.core.encodePaste(text));
           },
