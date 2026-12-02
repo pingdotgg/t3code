@@ -526,7 +526,8 @@ async function copyWithoutOpening(source: string, destination: string): Promise<
 async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
-  probe: Partial<BackupSpaceProbe> = {},
+  probe: Partial<BackupSpaceProbe> | undefined,
+  log: (line: string) => void,
 ): Promise<(() => Promise<void>) | undefined> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return undefined;
@@ -541,7 +542,7 @@ async function startOnlineDatabaseBackup(
     NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   const fallBack = async (cause: unknown) => {
     await discardStaging();
-    process.stderr.write(
+    log(
       `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
     );
     return undefined;
@@ -565,8 +566,15 @@ async function startOnlineDatabaseBackup(
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
     const mainCopy = databaseBackupFile(stagingDir, "");
+    const startedAt = performance.now();
+    log(
+      "[service-launcher] Backing up the database before the update; the server keeps running until the copy finishes.\n",
+    );
     await copyWithoutOpening(dbPath, mainCopy);
     await syncFile(mainCopy);
+    log(
+      `[service-launcher] Backed up the database in ${((performance.now() - startedAt) / 1000).toFixed(1)}s. Stopping the server to finish the update.\n`,
+    );
   } catch (cause) {
     release();
     return fallBack(cause);
@@ -1429,6 +1437,7 @@ export class Launcher {
       this.#baseDir,
       pending,
       this.#backupSpaceProbe,
+      (line) => this.#log(line),
     ).catch(() => undefined);
     this.#child = null;
     await this.#terminate(child.process);

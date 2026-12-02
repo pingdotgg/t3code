@@ -1728,11 +1728,15 @@ if (context.update?.status === "pending") {
           }),
         );
 
+        const logPath = path.join(root, "service.log");
+        const output = NodeFS.openSync(logPath, "a");
+        yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.closeSync(output)));
         const launcher = new Launcher(
           root,
           yield* Effect.promise(() => readServiceState(statePath)),
           {
             backupSpaceProbe: { canClone: async () => false },
+            output,
           },
         );
         yield* Effect.promise(() =>
@@ -1741,6 +1745,13 @@ if (context.update?.status === "pending") {
             () => Promise.resolve(),
           ),
         );
+        // The server keeps running through the online copy, so the log has to say why it has not stopped.
+        const log = yield* fs.readFileString(logPath);
+        assert.equal(
+          log.includes("Backing up the database before the update"),
+          journalMode === "wal",
+        );
+        assert.equal(log.includes("Backed up the database in"), journalMode === "wal");
 
         const state = yield* Effect.promise(() => readServiceState(statePath));
         assert.equal(state.update?.status, "rolled-back");
