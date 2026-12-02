@@ -6619,7 +6619,7 @@
   "081ef489cff49db9": "Wähle zuerst ein Projekt aus.",
   "2abe1c018c246eb2": "Diese Notiz konnte nicht geladen werden",
   "33e9ac421d328b12": "Notiz wird geladen",
-  "d0dea0e3a74a72be": "Kein Thread in dieser Umgebung, an den angehängt werden kann",
+  "d0dea0e3a74a72be": "In dieser Umgebung gibt es keinen Thread, an den du die Notiz anhängen kannst",
   "5b5e047bf62cb446": "Zum Eingabefeld in „{thread}“ hinzugefügt",
   "79e96b9deacbf022": "Nicht gespeichert",
   "c6fa2905d56a750c": "Gespeichert",
@@ -6675,9 +6675,9 @@
     "“"
   ],
   "3e2e4940c7332c07": "Suche leeren",
-  "a5c8e10a14efc12a": "Der Notizenordner kann nicht gelesen werden",
+  "a5c8e10a14efc12a": "Der Notizordner kann nicht gelesen werden",
   "73c2164f4b86b556": "Notizen nicht verfügbar",
-  "ba244bf1762e84fa": "Notizen brauchen eine verbundene Umgebung. Verbinde eine oder aktualisiere ihren RuCode-Server.",
+  "ba244bf1762e84fa": "Für Notizen brauchst du eine verbundene Umgebung. Verbinde eine Umgebung oder aktualisiere deren RuCode-Server.",
   "89c93ab4e9473cb0": [
     {
       "i": 1,
