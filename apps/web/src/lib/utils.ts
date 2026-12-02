@@ -35,9 +35,9 @@ export function getLocalFileManagerName(platform: string, resolve: MessageResolv
     return "Finder";
   }
   if (isWindowsPlatform(platform)) {
-    return resolve(msg("File Explorer", { $context: "the Windows file manager app" }));
+    return resolve(msg({ context: "the Windows file manager app" })`File Explorer`);
   }
-  return resolve(msg("Files", { $context: "the Linux file manager app" }));
+  return resolve(msg({ context: "the Linux file manager app" })`Files`);
 }
 
 export function randomUUID(): string {

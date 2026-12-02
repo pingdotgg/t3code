@@ -96,7 +96,9 @@ function textFromBlocks(
     if (typeof resource.text === "string") return resource.text;
     if (typeof resource.uri === "string") return resource.uri;
   }
-  const keys = Object.keys(value).filter((key) => key !== "isError" && key !== "is_error");
+  const keys = Object.keys(value).filter(
+    (key) => key !== "isError" && key !== "is_error" && key !== "_meta",
+  );
   if (keys.length === 1 && keys[0] === "content")
     return textFromBlocks(value.content, depth + 1, imageBlocks);
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
@@ -162,17 +164,37 @@ export function toolArgumentLanguage(
 }
 
 // Strings match whole so numbers inside them are skipped. Scan only parsed JSON: every string closes.
-const JSON_STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
 
-/** Keep raw JSON when numbers are unsafe integers, overflow, or underflow to zero. */
-function hasLossyJsonNumber(json: string): boolean {
-  for (const [token, mantissa] of json.matchAll(JSON_STRING_OR_NUMBER)) {
+/** Normalizes a decimal to `<sign><digits>e<exponent>` so `1.50` and `15e-1` compare equal. */
+function decimalKey(number: string): string {
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(number) ?? [];
+  const digits = (whole + fraction).replace(/^0+/, "");
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  if (end === 0) return "0";
+  return `${sign}${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}`;
+}
+
+/** Keep raw JSON when parsing would drop a repeated key or change a number's value. */
+function hasLossyJson(json: string): boolean {
+  const objectKeys: Array<Set<unknown> | null> = [];
+  for (const [token, string, colon, mantissa] of json.matchAll(JSON_TOKEN)) {
+    if (token === "{" || token === "[") objectKeys.push(token === "{" ? new Set() : null);
+    else if (token === "}" || token === "]") objectKeys.pop();
+    else if (string !== undefined && colon !== undefined) {
+      const keys = objectKeys.at(-1);
+      const key = parseJson(string);
+      if (keys?.has(key)) return true;
+      keys?.add(key);
+    }
     if (mantissa === undefined) continue;
     const value = Number(token);
     if (
       !Number.isFinite(value) ||
       (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
-      (value === 0 && /[1-9]/.test(mantissa))
+      decimalKey(token) !== decimalKey(String(value))
     ) {
       return true;
     }
@@ -185,11 +207,11 @@ function prettyJsonText(text: string): string {
   if (!/^[[{]/.test(trimmed)) return text;
   const whole = parseJson(trimmed);
   if (whole !== undefined) {
-    return hasLossyJsonNumber(trimmed) ? text : JSON.stringify(whole, null, 2);
+    return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
   const lines = trimmed.split("\n").filter((line) => line.trim());
   const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJsonNumber(trimmed)) {
+  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
     return text;
   }
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
