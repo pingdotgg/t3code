@@ -4,6 +4,10 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
+  isBareLink,
+  remarkEndAutolinksAtScriptPunctuation,
+} from "@t3tools/shared/markdownScriptPunctuationAutolinks";
+import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
@@ -89,7 +93,9 @@ function attribute(tag: string, name: string): string | null {
 }
 
 function markdownDestination(url: string): string {
-  return `<${url.replace(/&/g, "\\&").replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C").replace(/\n/g, "")}>`;
+  const normalized = url.replace(/\n/g, "");
+  const escaped = normalized.replace(/&/g, isWindowsAbsolutePath(normalized) ? "&amp;" : "\\&");
+  return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
@@ -369,7 +375,7 @@ function transformNativeMarkdown(
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&]/g, "\\$&");
+      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
       if (
         start !== undefined &&
         end !== undefined &&
@@ -473,7 +479,7 @@ interface DestinationToken {
 /**
  * Markdown reads `C:\work\.t3` as `C:\work.t3`. Web keeps authored Windows destinations
  * literally (see `remarkKeepWindowsPaths` in shared), so escape their backslashes to give
- * both parsers here the same path. `\&` stays an escape, as `markdownWithHtml` emits it.
+ * both parsers here the same path.
  * Expects authored Markdown: already escaped output would be escaped twice.
  */
 function markdownWithWindowsPathDestinations(markdown: string): string {
@@ -491,7 +497,7 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
       return;
     const start = token.start.offset;
     const end = token.end.offset;
-    const escaped = authored.replace(/\\(?!&)/g, "\\\\");
+    const escaped = authored.replaceAll("\\", "\\\\");
     // A bare destination ends at an unescaped `)`, so wrap it to keep `\)` inside.
     const angled = source[start - 1] === "<";
     edits.push({ start, end, content: angled ? escaped : `<${escaped}>` });
@@ -562,8 +568,58 @@ function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
 }
 
+const autolinkParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkKeepWindowsProsePaths)
+  .use(remarkEndAutolinksAtScriptPunctuation);
+
+// md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
+const blocksNativeAutolink = (character: string | undefined) =>
+  character !== undefined && /[^\0-\x7f\s]/u.test(character);
+
+/**
+ * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
+ * ending each where web does.
+ */
+export function markdownWithNativeAutolinks(markdown: string): string {
+  if (!/[^\0-\x7f]/u.test(markdown) || !/https?:\/\//i.test(markdown)) return markdown;
+  const [, source] = splitLeadingBom(markdown);
+  const edits: MarkdownEdit[] = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "link") {
+      const label = node.children.length === 1 ? node.children[0] : undefined;
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (
+        label?.type === "text" &&
+        label.value === node.url &&
+        /^https?:\/\/[^\s<>\\]+$/i.test(node.url) &&
+        start !== undefined &&
+        end !== undefined &&
+        isBareLink(node, source) &&
+        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
+      ) {
+        edits.push({ start, end, content: `<${node.url}>` });
+      }
+      return;
+    }
+    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
+    const inlineBlock =
+      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
+    if (
+      inlineBlock &&
+      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
+    )
+      return;
+    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
+  };
+  visit(autolinkParser.runSync(autolinkParser.parse(source), source));
+  return applyMarkdownEdits(markdown, edits);
+}
+
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
+  return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
