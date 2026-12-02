@@ -256,6 +256,47 @@ it.effect.each([
   }),
 );
 
+it.effect("notes a clean thread folder at a first turn's start instead of snapshotting it", () =>
+  Effect.gen(function* () {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:clean-first-turn"),
+      threadId: ThreadId.make("thread:clean-first-turn"),
+      runId: RunId.make("run:clean-first-turn:1"),
+      nodeId: NodeId.make("node:clean-first-turn:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:clean-first-turn"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/clean-first-turn",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            resolveCleanHead: () => record("status").pipe(Effect.as("a".repeat(40))),
+            captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+      assert.deepEqual(yield* Ref.get(calls), ["status"]);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>
