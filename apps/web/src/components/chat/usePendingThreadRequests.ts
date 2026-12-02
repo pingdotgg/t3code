@@ -303,6 +303,7 @@ export function usePendingThreadRequests(input: {
   const dismissThreadUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
+  const approvalResponsesInFlight = useRef(new Set<string>());
   const userInputResponsesInFlight = useRef(new Set<string>());
   // In the order the text went into the thread draft, which is how a copy is found again.
   const displacedAnswers = useRef<
@@ -364,6 +365,9 @@ export function usePendingThreadRequests(input: {
     )
       return;
 
+    const responseKey = JSON.stringify([environmentId, activeThreadId, requestId]);
+    if (approvalResponsesInFlight.current.has(responseKey)) return;
+    approvalResponsesInFlight.current.add(responseKey);
     setRespondingRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
@@ -376,6 +380,7 @@ export function usePendingThreadRequests(input: {
         ...(feedback === undefined ? {} : { feedback }),
       },
     });
+    approvalResponsesInFlight.current.delete(responseKey);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setThreadError(

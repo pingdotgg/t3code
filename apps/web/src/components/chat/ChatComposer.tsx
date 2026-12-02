@@ -232,6 +232,7 @@ import {
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { ComposerCommandApproval } from "./ComposerCommandApproval";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -437,6 +438,7 @@ export interface ChatComposerProps {
   pendingUserInputs: PendingUserInput[];
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
+  onRespondToApproval: React.ComponentProps<typeof ComposerCommandApproval>["onRespondToApproval"];
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
@@ -574,6 +576,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs: incomingPendingUserInputs,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
+    onRespondToApproval,
     runtimeMode,
     lockedProvider,
     providerStatuses,
@@ -3733,6 +3736,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {pendingApprovals.length > 0 ? (
+            <ComposerCommandApproval
+              approvals={pendingApprovals}
+              heldRequestIds={heldRequestIds}
+              respondingRequestIds={respondingRequestIds}
+              canOperateThread={canOperateThread}
+              onRespondToApproval={onRespondToApproval}
+            />
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info" interactive>

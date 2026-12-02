@@ -48,7 +48,10 @@ test(
       await browser.keyboard.press("Enter");
       await browser.keyboard.press("Escape");
       await screen.getByRole("button", "Update queued message", { exact: false }).tap();
-      await screen.getByRole("button", "Approve", { exact: true }).tap();
+      await browser
+        .locator('[data-v2-item-type="approval_request"]')
+        .getByRole("button", "Approve", { exact: true })
+        .tap();
       await expect
         .poll(async () => {
           const shown = await runPromise(cli(["thread", "show", thread.threadId, "--json"]));

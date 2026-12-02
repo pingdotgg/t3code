@@ -28,7 +28,7 @@ const threadRuntimeSettings = Effect.gen(function* () {
 test(
   "A recurring task reports when its queued occurrence is held",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, screen, browser }) => {
     const settings = await runPromise(threadRuntimeSettings);
     try {
       // Supervised mode makes the approval recording wait for an answer, which holds its turn open.
@@ -55,7 +55,10 @@ test(
       await screen.getByRole("button", "Create task").tap();
 
       await t3.open(thread);
-      await screen.getByRole("button", "Approve", { exact: true }).waitFor();
+      await browser
+        .locator('[data-v2-item-type="approval_request"]')
+        .getByRole("button", "Approve", { exact: true })
+        .waitFor();
       await screen
         .getByRole("button", "Automation Held recurring task")
         .waitFor({ timeout: 100_000 });
