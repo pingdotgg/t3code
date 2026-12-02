@@ -576,6 +576,7 @@ it.effect(
       const ask = (extra: object) =>
         toolkit
           .handle("question_card", {
+            terms: [],
             verdict: "Not saved yet: a dead failure lands in 0.01 to 0.25, about 0.248 here.",
             reply: "x".repeat(250),
             source: "",
