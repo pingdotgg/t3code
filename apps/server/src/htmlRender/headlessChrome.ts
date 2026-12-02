@@ -594,7 +594,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const capturedHeight = Math.max(
       1,
-      Math.min(contentHeight, input.frameHeight ?? MAX_CAPTURE_HEIGHT),
+      input.frameHeight ?? Math.min(contentHeight, MAX_CAPTURE_HEIGHT),
     );
     const png = yield* page.screenshot(capturedHeight);
     return {
