@@ -29,6 +29,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import * as PullRequestReviewGuideService from "./PullRequestReviewGuideService.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 
@@ -364,6 +365,39 @@ const startSingleBranchRun = (input: {
     };
   });
 
+it.each([
+  { prefixLength: 198, ending: "🚀…" },
+  { prefixLength: 199, ending: "…" },
+])(
+  "truncates a resolved remark with an emoji after $prefixLength characters",
+  ({ prefixLength, ending }) => {
+    const prefix = "a".repeat(prefixLength);
+    const thread: PullRequestActivity["reviewThreads"][number] = {
+      id: "thread-1",
+      path: "file.ts",
+      line: 1,
+      side: "right",
+      isResolved: true,
+      isOutdated: false,
+      comments: [
+        {
+          id: "comment-1",
+          author: null,
+          body: `${prefix}🚀 more`,
+          createdAt: "2026-01-01T00:00:00Z",
+          url: null,
+        },
+      ],
+    };
+    const input = reviewGuideInputFromPullRequest(
+      detail("/work/app", "abc123"),
+      { ...activity, reviewThreads: [thread] },
+      "abc123",
+    );
+    assert.strictEqual(input.settledReview, `- file.ts (resolved, ghost): ${prefix}${ending}`);
+  },
+);
+
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
   it.effect.each([
     {
@@ -514,6 +548,55 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       assert.deepStrictEqual(result.guide?.stops[0]?.excerpts, [
         { path: "feature.txt", side: "new", start: 1, end: 3, caption: "" },
       ]);
+    }),
+  );
+
+  it.effect("removes the temporary base ref when shutdown interrupts the fetch", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fetched = yield* Deferred.make<void>();
+      const stored = yield* Deferred.make<void>();
+
+      yield* Effect.gen(function* () {
+        const context = yield* Layer.build(
+          makeLayer({
+            ...repositories,
+            stored,
+            generate: () => Effect.die("The base fetch has not returned yet."),
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(GitVcsDriver.GitVcsDriver, {
+                ...driver,
+                execute: (call) => {
+                  const execute = driver.execute(call);
+                  if (call.operation !== "PullRequestReviewGuideService.fetch") return execute;
+                  // Git has written the ref while the server is still awaiting the fetch.
+                  return execute.pipe(
+                    Effect.andThen(Deferred.succeed(fetched, undefined)),
+                    Effect.andThen(Effect.never),
+                  );
+                },
+              }),
+            ),
+          ),
+        );
+        const service = Context.get(
+          context,
+          PullRequestReviewGuideService.PullRequestReviewGuideService,
+        );
+        yield* service.generate(reference);
+        yield* Deferred.await(fetched);
+      }).pipe(Effect.scoped);
+
+      assert.strictEqual(
+        yield* git(repositories.workspace, [
+          "for-each-ref",
+          "refs/t3/review-guide/",
+          "--format=%(refname)",
+        ]),
+        "",
+      );
     }),
   );
 

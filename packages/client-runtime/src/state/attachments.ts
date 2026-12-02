@@ -9,8 +9,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -204,31 +204,33 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-export function formatAttachmentSize(
-  sizeBytes: number,
-  resolve: MFunctionType = mFallback,
-): string {
+export function formatAttachmentSize(sizeBytes: number, resolve: M = mFallback): string {
+  if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   return kilobytes >= 1024
-    ? resolve(msg("{size} MB", { size: (sizeBytes / (1024 * 1024)).toFixed(1) }))
-    : resolve(msg("{size} KB", { size: kilobytes }));
+    ? resolve(msg`${{ size: (sizeBytes / (1024 * 1024)).toFixed(1) }} MB`)
+    : resolve(msg`${{ size: kilobytes }} KB`);
 }
 
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
-      ? resolve(msg("{count} MB", { count: maxUploadBytes / (1024 * 1024) }))
+      ? resolve(msg`${{ count: maxUploadBytes / (1024 * 1024) }} MB`)
       : maxUploadBytes >= 1024 && maxUploadBytes % 1024 === 0
-        ? resolve(msg("{count} KB", { count: maxUploadBytes / 1024 }))
+        ? resolve(msg`${{ count: maxUploadBytes / 1024 }} KB`)
         : resolve(
-            msg("{count, plural, one {{count} byte} other {{count} bytes}}", {
-              count: maxUploadBytes,
-            }),
+            msg`${plural(
+              { count: maxUploadBytes },
+              {
+                one: part`${{ count: maxUploadBytes }} byte`,
+                other: part`${{ count: maxUploadBytes }} bytes`,
+              },
+            )}`,
           );
-  return resolve(msg("''{name}'' exceeds the {size} attachment limit.", { name, size }));
+  return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
 }

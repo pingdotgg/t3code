@@ -34,11 +34,26 @@ import {
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
   resolveAssistantMessageCopyState,
+  resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
+
+describe("resolveTimelineMinimapHitStrip", () => {
+  it.each([
+    { gutter: 256, left: 32, width: 40 },
+    { gutter: 48, left: 32, width: 16 },
+    { gutter: 32, left: 0, width: 8 },
+    { gutter: 24, left: 0, width: 8 },
+    { gutter: 6, left: 0, width: 6 },
+    { gutter: 0, left: 0, width: 0 },
+    { gutter: -4, left: 0, width: 0 },
+  ])("keeps the minimap inside a $gutter px gutter", ({ gutter, left, width }) => {
+    expect(resolveTimelineMinimapHitStrip(gutter)).toEqual({ left, width });
+  });
+});
 
 describe("resolveAssistantMessageCopyState", () => {
   it("copies the rendered representation of Codex directives", () => {
@@ -1084,8 +1099,8 @@ describe("deriveMessagesTimelineRows", () => {
     expect(assistantRows[1]?.showAssistantCopyButton).toBe(true);
   });
 
-  it("projects assistant diffs and rewinds the first visible run to thread start after a rewind", () => {
-    const assistantTurnDiffSummary = {
+  it("rewinds the first visible run to thread start after a rewind", () => {
+    const checkpoint = {
       runId: "turn-1" as never,
       completedAt: "2026-01-01T00:00:30Z",
       assistantMessageId: "assistant-1" as never,
@@ -1129,7 +1144,7 @@ describe("deriveMessagesTimelineRows", () => {
       ],
       isWorking: false,
       activeTurnStartedAt: null,
-      turnDiffSummaries: [assistantTurnDiffSummary],
+      turnDiffSummaries: [checkpoint],
       supportsConversationRollback: true,
       threadStartCheckpointAvailable: true,
     });
@@ -1138,13 +1153,7 @@ describe("deriveMessagesTimelineRows", () => {
       (row): row is Extract<(typeof rows)[number], { kind: "message" }> =>
         row.kind === "message" && row.message.role === "user",
     );
-    const assistantRow = rows.find(
-      (row): row is Extract<(typeof rows)[number], { kind: "message" }> =>
-        row.kind === "message" && row.message.role === "assistant",
-    );
-
     expect(userRow?.revertTurnCount).toBe(0);
-    expect(assistantRow?.assistantTurnDiffSummary).toBe(assistantTurnDiffSummary);
   });
 
   it("folds the first assistant message and settled work before the terminal response", () => {
@@ -2373,13 +2382,20 @@ describe("deriveMessagesTimelineRows", () => {
       completedAt: at(ordinal),
       updatedAt: at(ordinal),
     });
-    const read = (id: string, ordinal: number, filePath: string) => ({
+    const read = (
+      id: string,
+      ordinal: number,
+      filePath: string,
+      status: "completed" | "failed" = "completed",
+    ) => ({
       ...base(id, ordinal),
+      status,
       type: "dynamic_tool" as const,
       toolName: "Read",
-      // The Claude adapter tags reads of image files.
+      // Claude and ACP adapters tag reads of image files even when the read fails.
       ...(filePath.endsWith(".png") ? { viewedImagePath: filePath } : {}),
       input: { file_path: filePath },
+      ...(status === "failed" ? { output: "Error: File does not exist." } : {}),
     });
     const items = (settled: boolean) =>
       [
@@ -2395,18 +2411,19 @@ describe("deriveMessagesTimelineRows", () => {
         },
         read("read-sidebar", 1, "/repo/docs/sidebar.png"),
         read("read-notes", 2, "/repo/docs/notes.md"),
-        read("read-sidebar-again", 3, "/repo/docs/sidebar.png"),
-        read("read-topbar", 4, "/repo/docs/topbar.png"),
+        read("read-missing", 3, "/repo/docs/missing.png", "failed"),
+        read("read-sidebar-again", 4, "/repo/docs/sidebar.png"),
+        read("read-topbar", 5, "/repo/docs/topbar.png"),
         settled
           ? {
-              ...base("answer", 5),
+              ...base("answer", 6),
               type: "assistant_message" as const,
               messageId: MessageId.make("answer"),
               text: "Here are both layouts",
               streaming: false,
             }
           : {
-              ...base("ask-again", 5),
+              ...base("ask-again", 6),
               status: "waiting" as const,
               completedAt: null,
               type: "user_input_request" as const,
@@ -2440,7 +2457,9 @@ describe("deriveMessagesTimelineRows", () => {
         supportsConversationRollback: false,
       });
       return rows.flatMap((row, index) =>
-        row.kind === "viewed-images" ? [{ after: rows[index - 1]?.kind, paths: row.paths }] : [],
+        row.kind === "viewed-images"
+          ? [{ after: rows[index - 1]?.kind, paths: row.images.map(({ path }) => path) }]
+          : [],
       );
     };
     const paths = ["/repo/docs/sidebar.png", "/repo/docs/topbar.png"];
@@ -3653,11 +3672,142 @@ describe("v2 run and attempt history", () => {
       supportsConversationRollback: false,
     });
     expect(stoppedRows.map((row) => row.id)).toEqual(["stopped-command-entry", "interrupt-result"]);
-    expect(stoppedRows[0]).toMatchObject({
-      kind: "work",
-      displayLabel: "sleep 90 && echo slept",
-    });
+    const stoppedRow = stoppedRows[0];
+    expect(
+      stoppedRow?.kind === "work" &&
+        (stoppedRow.displayLabel ??
+          workEntryDisplayLabel(stoppedRow.groupedEntries[0]!, undefined)),
+    ).toBe("sleep 90 && echo slept");
   });
+
+  it.each([false, true])(
+    "folds a stopped turn once a newer turn has run after it (stop requested first: %s)",
+    (requestedFirst) => {
+      const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+      const work = (id: string, runId: string, second: number) => ({
+        id,
+        kind: "work" as const,
+        createdAt: time(second),
+        entry: {
+          id,
+          createdAt: time(second),
+          runId: runId as never,
+          label: "Ran command",
+          tone: "tool" as const,
+        },
+      });
+      const message = (
+        id: string,
+        role: "user" | "assistant",
+        runId: string | null,
+        second: number,
+      ) => ({
+        id,
+        kind: "message" as const,
+        createdAt: time(second),
+        message: {
+          id: id as never,
+          role,
+          text: id,
+          runId: runId as never,
+          createdAt: time(second),
+          updatedAt: time(second),
+          streaming: false,
+        },
+      });
+      const interrupt = (
+        type: "run_interrupt_request" | "run_interrupt_result",
+        second: number,
+      ) => ({
+        id: type,
+        kind: "event" as const,
+        createdAt: time(second),
+        projectedItem: {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: "thread-1" as never,
+          sourceItemId: `item-${type}` as never,
+          item: {
+            id: `item-${type}`,
+            threadId: "thread-1",
+            runId: "turn-1",
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: null,
+            completedAt: null,
+            updatedAt: {},
+            type,
+            message: "Stopped",
+          },
+        } as never,
+      });
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [
+          message("prompt-1", "user", null, 0),
+          ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
+          work("stopped-work-1", "turn-1", 2),
+          work("stopped-work-2", "turn-1", 4),
+          interrupt("run_interrupt_result", 5),
+          message("prompt-2", "user", null, 10),
+          work("next-work", "turn-2", 12),
+          message("next-reply", "assistant", "turn-2", 14),
+        ],
+        latestRun: {
+          runId: "turn-2" as never,
+          status: "completed",
+          startedAt: time(10),
+          completedAt: time(14),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+      const foldedRunIds = rows.flatMap((row) => (row.kind === "turn-fold" ? [row.runId] : []));
+      expect(foldedRunIds).toContain("turn-2");
+      expect(foldedRunIds).toContain("turn-1");
+      expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
+      expect(rows.find((row) => row.id === "turn-fold:turn-1")).toMatchObject({
+        label: "You stopped after 4s",
+      });
+    },
+  );
+});
+
+it("shows a lone read relative to the workspace", () => {
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      {
+        id: "read-entry",
+        kind: "work",
+        createdAt: "2026-01-01T00:00:01Z",
+        entry: {
+          id: "read",
+          createdAt: "2026-01-01T00:00:01Z",
+          label: "Read /repo/package.json",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolTitle: "Read",
+          toolData: { toolName: "Read", input: { path: "/repo/package.json" } },
+          toolLifecycleStatus: "completed",
+        },
+      },
+    ],
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const row = rows.find((candidate) => candidate.kind === "work");
+  expect(
+    row?.kind === "work" &&
+      (row.displayLabel ?? workEntryDisplayLabel(row.groupedEntries[0]!, "/repo")),
+  ).toBe("Read repo/package.json");
 });
 
 it.each([
@@ -4604,6 +4754,33 @@ it("keeps the working header in place across worktree setup handoff", () => {
   });
   expect(asyncRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
 
+  const endedTurnRows = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:00:20Z" },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(endedTurnRows.map((row) => row.kind)).toEqual(["message", "worktree-setup"]);
+  expect(endedTurnRows[1]).toMatchObject({ snapshot: asyncSnapshot, embedded: true });
+
+  const zenAnsweredRows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      userEntry,
+      { ...assistantEntry, message: { ...assistantEntry.message, streaming: false } },
+    ],
+    latestRun: { ...liveTurn, turnEnded: true },
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    toolCallVisibility: "zen",
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(zenAnsweredRows.map((row) => row.kind)).toEqual(["message", "worktree-setup", "message"]);
+
   const handoffRows = deriveMessagesTimelineRows({
     timelineEntries: [userEntry],
     isWorking: true,
@@ -4642,6 +4819,60 @@ it("keeps the working header in place across worktree setup handoff", () => {
     },
   });
   expect(finishedRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
+
+  const followUpEntry = {
+    ...userEntry,
+    id: "follow-up-entry",
+    createdAt: "2026-01-01T00:01:00Z",
+    message: { ...userEntry.message, id: "user-2" as never, createdAt: "2026-01-01T00:01:00Z" },
+  } as const;
+  const followUpReply = {
+    ...assistantEntry,
+    id: "reply-2",
+    createdAt: "2026-01-01T00:01:20Z",
+    message: {
+      ...assistantEntry.message,
+      id: "assistant-2" as never,
+      runId: "turn-2" as never,
+      createdAt: "2026-01-01T00:01:20Z",
+      streaming: false,
+    },
+  } as const;
+  const settledSetupRows = (endedAt: string) =>
+    deriveMessagesTimelineRows({
+      timelineEntries: [userEntry, assistantEntry, followUpEntry, followUpReply],
+      latestRun: {
+        runId: "turn-2" as never,
+        status: "completed",
+        startedAt: "2026-01-01T00:01:10Z",
+        completedAt: "2026-01-01T00:01:30Z",
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      worktreeSetup: {
+        ...snapshot,
+        phase: "done",
+        endedAt,
+        stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
+      },
+    }).flatMap((row): string[] =>
+      row.kind === "message" ? [row.message.id] : row.kind === "worktree-setup" ? [row.kind] : [],
+    );
+  expect(settledSetupRows("2026-01-01T00:02:00Z")).toEqual([
+    "user-1",
+    "assistant-1",
+    "user-2",
+    "assistant-2",
+    "worktree-setup",
+  ]);
+  expect(settledSetupRows("2026-01-01T00:00:40Z")).toEqual([
+    "user-1",
+    "worktree-setup",
+    "assistant-1",
+    "user-2",
+    "assistant-2",
+  ]);
 });
 
 describe("failed turn transcript", () => {
@@ -5087,6 +5318,20 @@ describe("parent run waiting on foreground subagents", () => {
     expect(liveRow([], "hideAll")).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
   });
 
+  // regression: #40551 a finished status after the children is the parent parking, not new work
+  it("names the running children when the parent's finished status message follows them", () => {
+    const status: OrchestrationV2TurnItem = {
+      ...base("status", 5),
+      status: "completed",
+      type: "assistant_message",
+      messageId: MessageId.make("status"),
+      text: "Subagents launched; waiting for them to report back.",
+      streaming: false,
+    };
+    expect(liveRow([status])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });
+    expect(liveRow([{ ...status, runId: RunId.make("other-run") }])).toEqual(thinking);
+  });
+
   it("keeps Thinking when a hidden newer parent command follows the children", () => {
     const command: OrchestrationV2TurnItem = {
       ...base("command", 5),
@@ -5227,4 +5472,43 @@ describe("workEntryReadOutput", () => {
       ),
     ).toBe("/workspace/t3code/src/app.ts\n~/.claude/CLAUDE.md\n~/.gitconfig");
   });
+});
+
+it("updates cached rows whose spacing or setup handoff changed without new content", () => {
+  const working: MessagesTimelineRow = {
+    kind: "working",
+    id: "working",
+    createdAt: "2026-01-01T00:00:00Z",
+    continuesWorkLog: true,
+  };
+  const snapshot: WorktreeSetupSnapshot = {
+    threadId: ThreadId.make("thread-setup"),
+    phase: "failed",
+    startedAt: "2026-01-01T00:00:00Z",
+    endedAt: "2026-01-01T00:01:00Z",
+    branch: "feature",
+    baseRef: "main",
+    worktreePath: null,
+    setupScript: null,
+    stages: [],
+    error: null,
+    sequence: 3,
+  };
+  const setup: MessagesTimelineRow = {
+    kind: "worktree-setup",
+    id: "setup",
+    createdAt: snapshot.startedAt,
+    snapshot,
+    embedded: false,
+  };
+  const cached = computeStableMessagesTimelineRows([setup, working], {
+    result: [],
+    byId: new Map(),
+  });
+  const { continuesWorkLog: _continued, ...settledWorking } = working;
+  const next = computeStableMessagesTimelineRows(
+    [{ ...setup, embedded: true }, settledWorking],
+    cached,
+  );
+  expect(next.result).toEqual([{ ...setup, embedded: true }, settledWorking]);
 });

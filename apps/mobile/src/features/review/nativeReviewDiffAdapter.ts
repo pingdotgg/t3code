@@ -28,6 +28,9 @@ const TRUNCATED_FILE_NOTICE = msg("This diff is too large to show in full.");
 const NATIVE_HEX_COLOR = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})([\da-f]{2})?$/i;
 const NATIVE_RGBA_COLOR =
   /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/;
+// Git's a/, b/ (maybe quoted) or /dev/null paths, or a `diff -u` timestamp after a tab.
+const LONE_FILE_HEADER =
+  /^(--- "?a\/|\+\+\+ "?b\/|(---|\+\+\+) (\/dev\/null(\t|$)|[^\t]+\t\d{4}-\d\d-\d\d \d\d:\d\d:\d\d))/;
 
 export const NATIVE_REVIEW_DIFF_CONTENT_WIDTH = 2_800;
 
@@ -36,7 +39,12 @@ export function buildNativeReviewSnippetRows(
 ): NativeReviewDiffRow[] {
   if ((comment.fenceLanguage ?? "diff") !== "diff" || !comment.diff.trim()) return [];
   const lines = comment.diff.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-  if (lines.some((line) => !/^[ +-]/.test(line) || /^(---|\+\+\+) /.test(line))) return [];
+  // A file header is a `--- ` line followed by `+++ `, or one shaped like a header on its own.
+  // Any other `--- ` or `+++ ` line is a changed `-- ` or `++ ` line.
+  const isFileHeader = (line: string, index: number) =>
+    LONE_FILE_HEADER.test(line) ||
+    (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ "));
+  if (lines.some((line, index) => !/^[ +-]/.test(line) || isFileHeader(line, index))) return [];
   return lines.map((line, index) => ({
     kind: "line",
     id: `${comment.id}:snippet:${index}`,
@@ -97,9 +105,13 @@ function opaqueNativeHexColor(color: string, background: string): string {
 export function createNativeReviewDiffStyle(
   codeSurface: ResolvedMobileCodeSurface,
   wordWrap: boolean,
+  fonts: { readonly code: string; readonly ui: string; readonly uiBold: string },
 ) {
   return {
     wordWrap,
+    codeFontFamily: fonts.code,
+    uiFontFamily: fonts.ui,
+    uiBoldFontFamily: fonts.uiBold,
     rowHeight: codeSurface.rowHeight,
     contentWidth: NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
     changeBarWidth: 4,
@@ -128,8 +140,6 @@ export function createNativeReviewDiffStyle(
     fileHeaderSubtextFontWeight: "medium",
     fileHeaderStatusFontSize: 9,
     fileHeaderStatusFontWeight: "bold",
-    emptyStateFontSize: 12,
-    emptyStateFontWeight: "medium",
   } as const;
 }
 
@@ -163,7 +173,6 @@ interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
   readonly lineCount: number;
-  readonly truncated: boolean;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -484,7 +493,6 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
     fileId: file.id,
     filePath: file.path,
     lineCount: lineRows.length,
-    truncated: sourceRows !== file.rows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -510,7 +518,7 @@ function insertFileComments(
 
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (file.truncated && comment.startIndex >= file.lineCount) continue;
+    if (comment.startIndex >= file.lineCount) continue;
     const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
     if (endIndex < 0) continue;
     const existing = commentsByEndIndex.get(endIndex);
