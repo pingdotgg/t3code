@@ -13,6 +13,7 @@ on:
         default: "v0.1.13-stage.1"
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -22,9 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      version: ${{ inputs.version || '0.1.13' }}
-      tag: ${{ inputs.tag || 'v0.1.13-stage.1' }}
-      ref: ${{ github.sha }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      ref: ${{ steps.meta.outputs.ref }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
@@ -34,6 +35,13 @@ jobs:
       VITE_RIPARIAN_INSTALL_BASE_URL: ${{ vars.STAGE_INSTALL_BASE_URL }}
       VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL: "${{ vars.STAGE_INSTALL_BASE_URL }}/"
     steps:
+      - id: meta
+        name: Resolve release metadata
+        shell: bash
+        run: |
+          echo "version=${{ inputs.version || '0.1.13' }}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ inputs.tag || 'v0.1.13-stage.1' }}" >> "$GITHUB_OUTPUT"
+          echo "ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
