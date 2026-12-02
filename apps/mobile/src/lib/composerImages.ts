@@ -239,7 +239,7 @@ async function ownedComposerImageAttachment(input: {
     const { File } = await import("expo-file-system");
     const sizeBytes = new File(input.fileUri).size;
     if (sizeBytes === null || sizeBytes <= 0) {
-      throw new Error(m(msg("''{name}'' is empty or could not be read.", { name: input.name })));
+      throw new Error(m(msg`'${{ name: input.name }}' is empty or could not be read.`));
     }
     if (sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       throw new Error(
@@ -290,7 +290,7 @@ export async function createComposerFileAttachment(input: {
   try {
     const sizeBytes = new File(fileUri).size ?? input.sizeBytes ?? 0;
     if (sizeBytes <= 0) {
-      throw new Error(m(msg("''{name}'' is empty or could not be read.", { name: input.name })));
+      throw new Error(m(msg`'${{ name: input.name }}' is empty or could not be read.`));
     }
     if (sizeBytes > input.maxBytes) {
       throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
@@ -322,9 +322,7 @@ export async function pickComposerFiles(input: {
     return {
       files: [],
       error: m(
-        msg("You can attach up to {max} files per message.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
       ),
     };
   }
@@ -398,14 +396,12 @@ export async function pickComposerFiles(input: {
       }
       attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
     } catch (cause) {
-      error = errorDisplayMessage(cause, m) ?? m(msg("Could not read ''{name}''.", { name }));
+      error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
     }
   }
   if (exceededAttachmentLimit) {
     error = m(
-      msg("You can attach up to {max} files per message.", {
-        max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-      }),
+      msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
     );
   }
   return { files: attachments, error };
@@ -443,9 +439,7 @@ export async function pickComposerMedia(input: {
     return {
       attachments: [],
       error: m(
-        msg("You can attach up to {max} attachments per message.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
       ),
     };
   }
@@ -495,9 +489,7 @@ export async function pickComposerMedia(input: {
   for (const asset of result.assets) {
     if (attachments.length >= remainingSlots) {
       error = m(
-        msg("You can attach up to {max} attachments per message.", {
-          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-        }),
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
       );
       break;
     }
@@ -522,12 +514,12 @@ export async function pickComposerMedia(input: {
       } catch (cause) {
         error =
           errorDisplayMessage(cause, m) ??
-          m(msg("Could not read ''{name}''.", { name: asset.fileName ?? "video" }));
+          m(msg`Could not read '${{ name: asset.fileName ?? "video" }}'.`);
       }
       continue;
     }
     if (asset.type !== "image" && !mimeType?.startsWith("image/")) {
-      error = m(msg("Unsupported file type for ''{name}''.", { name: asset.fileName ?? "image" }));
+      error = m(msg`Unsupported file type for '${{ name: asset.fileName ?? "image" }}'.`);
       continue;
     }
 
@@ -576,13 +568,13 @@ export async function pickComposerMedia(input: {
         };
       }
     } catch {
-      error = m(msg("Failed to read ''{name}''.", { name }));
+      error = m(msg`Failed to read '${{ name }}'.`);
       continue;
     }
 
     const sizeBytes = estimateBase64ByteSize(image.base64);
     if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name }));
+      error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
       continue;
     }
 
@@ -596,7 +588,7 @@ export async function pickComposerMedia(input: {
         await ownedComposerImageAttachment({ fileUri, name: image.name, mimeType: image.mimeType }),
       );
     } catch (cause) {
-      error = errorDisplayMessage(cause, m) ?? m(msg("Failed to read ''{name}''.", { name }));
+      error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
     }
   }
 
