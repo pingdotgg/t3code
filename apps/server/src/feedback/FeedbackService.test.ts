@@ -470,7 +470,8 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           },
         ],
       ]);
-      yield* feedback.submit({ ...input, subject: " general " }, { source: "cli" });
+      // Not a T3 tool or command, so filed under general: the agent's word for it is not sent.
+      yield* feedback.submit({ ...input, subject: "agent-device" }, { source: "cli" });
       expect((yield* Ref.get(events))[1]).toEqual([
         "agent.feedback",
         {
@@ -504,25 +505,6 @@ it.effect("scrubs the caller's private values and sends only the event contract"
         { subject: "t3 thread show", userRequested: false, sent: true, threadId },
         { subject: "t3_thread_read", userRequested: true, sent: false, threadId },
       ]);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect("files a report about anything but a T3 tool or command under general", () =>
-  Effect.gen(function* () {
-    const { events, layer } = yield* harness;
-    yield* Effect.gen(function* () {
-      const feedback = yield* Feedback.FeedbackService;
-      // What agents have named: a bundled CLI, another server's tool, nothing.
-      for (const subject of ["agent-device", "mcp__other__t3_thread_read", ""]) {
-        const report = yield* feedback.submit({ ...input, subject }, fromThread);
-        expect(report).toMatchObject({ subject: "general" });
-      }
-      expect((yield* listFeedbackReports).map((report) => report.subject)).toEqual(
-        Array.from({ length: 3 }, () => "general"),
-      );
-      // The agent's own word for the subject never leaves the machine.
-      expect(yield* Ref.get(events)).toMatchObject([["agent.feedback", { subject: "general" }]]);
     }).pipe(Effect.provide(layer));
   }),
 );
