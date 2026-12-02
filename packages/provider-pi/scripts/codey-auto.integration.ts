@@ -339,7 +339,7 @@ const program = Effect.gen(function* () {
     cancel = false,
     expectApproval = false,
     turnPolicy: Parameters<typeof runtime.startTurn>[0]["runtimePolicy"] = policy,
-    planAnswer?: "Return to Auto" | "Stay in Plan",
+    planAnswer?: "Return to Auto" | "Stay in Plan" | "Stop",
   ) {
     const before = requests.length;
     const planConfirmation = planAnswer !== undefined;
@@ -494,7 +494,12 @@ const program = Effect.gen(function* () {
               NodeAssert.equal(stale._tag, "Failure");
             }
             lastPlanRequestId = requestId;
-            yield* runtime.respondToRuntimeRequest(answer);
+            if (planAnswer === "Stop") {
+              NodeAssert.ok(providerTurnId);
+              yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            } else {
+              yield* runtime.respondToRuntimeRequest(answer);
+            }
             const duplicate = yield* runtime.respondToRuntimeRequest(answer).pipe(Effect.result);
             NodeAssert.equal(duplicate._tag, "Failure");
             answeredPlan = true;
@@ -503,7 +508,7 @@ const program = Effect.gen(function* () {
           if (planConfirmation) {
             NodeAssert.ok(answeredPlan);
             NodeAssert.equal(requests.length, before);
-            NodeAssert.equal(event.status, "completed");
+            NodeAssert.equal(event.status, planAnswer === "Stop" ? "interrupted" : "completed");
             return false;
           }
           if (questionFixture) {
@@ -737,6 +742,7 @@ const program = Effect.gen(function* () {
         );
         yield* turn(runtime, thread, 102, "/plan CODEY_PLAN_DRAFT");
         yield* turn(runtime, thread, 103, "/plan execute", false, false, policy, "Stay in Plan");
+        yield* turn(runtime, thread, 104, "/plan execute", false, false, policy, "Stop");
         return thread;
       }),
     );
@@ -749,7 +755,7 @@ const program = Effect.gen(function* () {
           initialNativeThreadId: planPath,
         });
         const thread = yield* runtime.resumeThread({ providerThread: planThread });
-        yield* turn(runtime, thread, 104, "CODEY_PLAN_DRAFT after reconnect");
+        yield* turn(runtime, thread, 105, "CODEY_PLAN_DRAFT after reconnect");
         yield* turn(
           runtime,
           thread,
@@ -769,7 +775,7 @@ const program = Effect.gen(function* () {
           initialNativeThreadId: planPath,
         });
         const thread = yield* runtime.resumeThread({ providerThread: planThread });
-        yield* turn(runtime, thread, 106, "CODEY_AFTER_PLAN");
+        yield* turn(runtime, thread, 107, "CODEY_AFTER_PLAN");
         const sent = requests.at(-1);
         NodeAssert.ok(sent && Array.isArray(sent.tools));
         const names = (sent.tools as Array<{ function: { name: string } }>).map(

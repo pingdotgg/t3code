@@ -4556,6 +4556,26 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            if (planEnabled) {
+              const stoppedConfirmation = yield* sessionEventPermit.withPermits(1)(
+                Effect.gen(function* () {
+                  const state = threadState;
+                  if (state?.activeTurn !== turn) return true;
+                  if (
+                    !Array.from(pendingPrompts.values()).some(
+                      (pending) =>
+                        pending.planConfirmationToken !== undefined &&
+                        pending.runtimeRequest.providerTurnId === turn.providerTurn.id,
+                    )
+                  )
+                    return false;
+                  // A confirmation is idle on the native side, so abort alone emits no settlement.
+                  yield* finalizeTurn(state);
+                  return true;
+                }),
+              );
+              if (stoppedConfirmation) return;
+            }
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
