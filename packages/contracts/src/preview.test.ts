@@ -9,6 +9,7 @@ import {
   PreviewAutomationPressInput,
   PreviewAutomationStatus,
   PreviewAutomationUploadInput,
+  PreviewAutomationWaitForInput,
 } from "./previewAutomation.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -16,6 +17,8 @@ const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
 const decodeAutomationStatus = Schema.decodeUnknownSync(PreviewAutomationStatus);
 const decodePressInput = Schema.decodeUnknownSync(PreviewAutomationPressInput);
 const decodeUploadInput = Schema.decodeUnknownSync(PreviewAutomationUploadInput);
+const decodeWaitForInput = Schema.decodeUnknownSync(PreviewAutomationWaitForInput);
+const encodeWaitForInput = Schema.encodeSync(PreviewAutomationWaitForInput);
 
 describe("PreviewAutomationHost", () => {
   it("accepts legacy hosts and current operation advertisements", () => {
@@ -73,6 +76,17 @@ describe("PreviewAutomationPressInput", () => {
     expect(decodePressInput({ key: "Enter" })).toEqual({ key: "Enter" });
     for (const key of ["", "  ", "\t", " Enter ", " a", "a "]) {
       expect(() => decodePressInput({ key })).toThrow();
+    }
+  });
+});
+
+describe("PreviewAutomationWaitForInput", () => {
+  it("keeps edge whitespace in wait text while rejecting blank text", () => {
+    const input = { text: "READY ", timeoutMs: 60 };
+    expect(decodeWaitForInput(input)).toEqual(input);
+    expect(encodeWaitForInput(input)).toEqual(input);
+    for (const text of ["", "   "]) {
+      expect(() => decodeWaitForInput({ text })).toThrow();
     }
   });
 });
