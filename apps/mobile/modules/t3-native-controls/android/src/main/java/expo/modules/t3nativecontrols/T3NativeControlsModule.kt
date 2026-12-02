@@ -144,7 +144,9 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
   } else {
     MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
   }
-  val target = resolver.insert(collection, values) ?: error("Could not create the $kind in the gallery.")
+  val target =
+    resolver.insert(collection, values)
+      ?: error("Could not create the $kind in the gallery.")
   runCatching {
     val input = resolver.openInputStream(source) ?: error("The $kind is no longer available.")
     input.use { from ->
