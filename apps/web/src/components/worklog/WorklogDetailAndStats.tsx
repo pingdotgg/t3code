@@ -19,6 +19,7 @@ import {
   ExternalLinkIcon,
   RefreshCwIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -34,7 +35,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   Select,
   SelectItem,
@@ -43,13 +43,6 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Separator } from "~/components/ui/separator";
-import {
-  Sheet,
-  SheetDescription,
-  SheetHeader,
-  SheetPopup,
-  SheetTitle,
-} from "~/components/ui/sheet";
 import {
   buildIcalSubscriptionUrl,
   type EnvironmentWorklogStatus,
@@ -91,16 +84,15 @@ function triggerIcsDownload(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-export interface WorklogBlockDetailSheetProps {
-  readonly open: boolean;
+export interface WorklogBlockDetailProps {
   readonly slice: WorklogDaySlice | null;
   readonly block: MergedWorklogCoreBlock | null;
   readonly timeZone: string;
   readonly environmentLabels: ReadonlyMap<string, string>;
-  readonly onOpenChange: (open: boolean) => void;
+  readonly onClose: () => void;
 }
 
-export function WorklogBlockDetailSheet(props: WorklogBlockDetailSheetProps) {
+export function WorklogBlockDetail(props: WorklogBlockDetailProps) {
   const gt = useGT();
   const locale = useLocale() || "en-US";
   const navigate = useNavigate();
@@ -121,143 +113,140 @@ export function WorklogBlockDetailSheet(props: WorklogBlockDetailSheetProps) {
           ? "info"
           : "warning";
 
+  if (!target) return null;
+
   return (
-    <Sheet open={props.open} onOpenChange={props.onOpenChange}>
-      <SheetPopup side="right">
-        {target ? (
-          <>
-            <SheetHeader>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
-                <Badge variant={statusBadgeVariant}>{target.status}</Badge>
-                <Badge variant="secondary">{target.threadRole}</Badge>
-              </div>
-              <SheetTitle>{target.title}</SheetTitle>
-              <SheetDescription>
-                {target.projectTitle ?? target.projectId ?? gt("Unassigned project")}
-              </SheetDescription>
-            </SheetHeader>
+    <section
+      className="min-h-0 flex-1 overflow-y-auto border-t border-border"
+      aria-label={target.title}
+    >
+      <header className="space-y-2 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{`[${shortCode}] ${target.provider}`}</Badge>
+            <Badge variant={statusBadgeVariant}>{target.status}</Badge>
+            <Badge variant="secondary">{target.threadRole}</Badge>
+          </div>
+          <Button aria-label={gt("Close")} size="icon-xs" variant="ghost" onClick={props.onClose}>
+            <XIcon className="size-4" />
+          </Button>
+        </div>
+        <h2 className="text-sm font-semibold break-words">{target.title}</h2>
+        <p className="text-xs break-words text-muted-foreground">
+          {target.projectTitle ?? target.projectId ?? gt("Unassigned project")}
+        </p>
+      </header>
+      <div className="space-y-4 px-4 pb-4">
+        <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Duration")}</div>
+            <div className="font-semibold tabular-nums">
+              {formatWorklogDurationLabel(durationMs)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Turns")}</div>
+            <div className="font-semibold tabular-nums">{target.turnCount}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Started")}</div>
+            <div className="font-medium tabular-nums">
+              {formatLocalTimestamp(
+                props.block ? props.block.startedAtMs : props.slice!.sliceStartMs,
+                props.timeZone,
+                locale,
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Ended")}</div>
+            <div className="font-medium tabular-nums">
+              {formatLocalTimestamp(
+                props.block ? props.block.endedAtMs : props.slice!.sliceEndMs,
+                props.timeZone,
+                locale,
+              )}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Environment")}</div>
+            <div className="truncate font-medium">{environmentLabel}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{gt("Source")}</div>
+            <div className="font-medium">
+              {target.source === "t3_run" ? gt("T3 Code Run") : gt("Imported CLI")}
+            </div>
+          </div>
+        </div>
 
-            <ScrollArea>
-              <div className="space-y-4 px-6 pb-6">
-                <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Duration")}</div>
-                    <div className="font-semibold tabular-nums">
-                      {formatWorklogDurationLabel(durationMs)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Turns")}</div>
-                    <div className="font-semibold tabular-nums">{target.turnCount}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Started")}</div>
-                    <div className="font-medium tabular-nums">
-                      {formatLocalTimestamp(
-                        props.block ? props.block.startedAtMs : props.slice!.sliceStartMs,
-                        props.timeZone,
-                        locale,
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Ended")}</div>
-                    <div className="font-medium tabular-nums">
-                      {formatLocalTimestamp(
-                        props.block ? props.block.endedAtMs : props.slice!.sliceEndMs,
-                        props.timeZone,
-                        locale,
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Environment")}</div>
-                    <div className="truncate font-medium">{environmentLabel}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{gt("Source")}</div>
-                    <div className="font-medium">
-                      {target.source === "t3_run" ? gt("T3 Code Run") : gt("Imported CLI")}
-                    </div>
-                  </div>
-                </div>
-
-                {target.model ? (
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">{gt("Model")}</span>
-                    <span className="font-mono text-xs">{target.model}</span>
-                  </div>
-                ) : null}
-
-                <Separator />
-
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-muted-foreground">
-                    {gt("Execution Metrics")}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div className="rounded-md border border-border px-3 py-2">
-                      <div className="text-xs text-muted-foreground">{gt("Changed Files")}</div>
-                      <div className="font-semibold tabular-nums">
-                        {target.stats.changedFilesCount}
-                      </div>
-                    </div>
-                    <div className="rounded-md border border-border px-3 py-2">
-                      <div className="text-xs text-muted-foreground">{gt("Commands")}</div>
-                      <div className="font-semibold tabular-nums">{target.stats.commandsCount}</div>
-                    </div>
-                    <div className="rounded-md border border-border px-3 py-2">
-                      <div className="text-xs text-muted-foreground">{gt("Tokens (In / Out)")}</div>
-                      <div className="font-semibold tabular-nums">
-                        {`${target.stats.inputTokens.toLocaleString(locale)} / ${target.stats.outputTokens.toLocaleString(locale)}`}
-                      </div>
-                    </div>
-                    <div className="rounded-md border border-border px-3 py-2">
-                      <div className="text-xs text-muted-foreground">{gt("Estimated Cost")}</div>
-                      <div className="font-semibold tabular-nums">
-                        {formatUsd(target.stats.estimatedCostUsd)}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {target.summary ? (
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-muted-foreground">{gt("Summary")}</div>
-                    <p className="rounded-md border border-border bg-muted/20 p-3 text-sm whitespace-pre-wrap">
-                      {target.summary}
-                    </p>
-                  </div>
-                ) : null}
-
-                {threadId !== null && environmentId.length > 0 ? (
-                  <div className="pt-2">
-                    <Button
-                      className="w-full"
-                      variant="default"
-                      onClick={() => {
-                        props.onOpenChange(false);
-                        void navigate({
-                          to: "/$environmentId/$threadId",
-                          params: {
-                            environmentId: environmentId as EnvironmentId,
-                            threadId,
-                          },
-                        });
-                      }}
-                    >
-                      <ExternalLinkIcon className="size-4" />
-                      {gt("Open Thread")}
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </ScrollArea>
-          </>
+        {target.model ? (
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-muted-foreground">{gt("Model")}</span>
+            <span className="font-mono text-xs">{target.model}</span>
+          </div>
         ) : null}
-      </SheetPopup>
-    </Sheet>
+
+        <Separator />
+
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-muted-foreground">{gt("Execution Metrics")}</div>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            <div className="rounded-md border border-border px-3 py-2">
+              <div className="text-xs text-muted-foreground">{gt("Changed Files")}</div>
+              <div className="font-semibold tabular-nums">{target.stats.changedFilesCount}</div>
+            </div>
+            <div className="rounded-md border border-border px-3 py-2">
+              <div className="text-xs text-muted-foreground">{gt("Commands")}</div>
+              <div className="font-semibold tabular-nums">{target.stats.commandsCount}</div>
+            </div>
+            <div className="rounded-md border border-border px-3 py-2">
+              <div className="text-xs text-muted-foreground">{gt("Tokens (In / Out)")}</div>
+              <div className="font-semibold tabular-nums">
+                {`${target.stats.inputTokens.toLocaleString(locale)} / ${target.stats.outputTokens.toLocaleString(locale)}`}
+              </div>
+            </div>
+            <div className="rounded-md border border-border px-3 py-2">
+              <div className="text-xs text-muted-foreground">{gt("Estimated Cost")}</div>
+              <div className="font-semibold tabular-nums">
+                {formatUsd(target.stats.estimatedCostUsd)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {target.summary ? (
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-muted-foreground">{gt("Summary")}</div>
+            <p className="rounded-md border border-border bg-muted/20 p-3 text-sm whitespace-pre-wrap">
+              {target.summary}
+            </p>
+          </div>
+        ) : null}
+
+        {threadId !== null && environmentId.length > 0 ? (
+          <div className="pt-2">
+            <Button
+              className="w-full"
+              variant="default"
+              onClick={() => {
+                props.onClose();
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: {
+                    environmentId: environmentId as EnvironmentId,
+                    threadId,
+                  },
+                });
+              }}
+            >
+              <ExternalLinkIcon className="size-4" />
+              {gt("Open Thread")}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </section>
   );
 }
 

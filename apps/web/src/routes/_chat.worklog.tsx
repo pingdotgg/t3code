@@ -31,11 +31,12 @@ import { Separator } from "~/components/ui/separator";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { WorklogCalendarGrid } from "~/components/worklog/WorklogCalendarGrid";
 import {
-  WorklogBlockDetailSheet,
+  WorklogBlockDetail,
   WorklogIcalDialog,
   WorklogStatsDialog,
 } from "~/components/worklog/WorklogDetailAndStats";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { cn } from "~/lib/utils";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useMultiEnvironmentWorklog, useWorklogIcalFeeds } from "~/state/worklog";
@@ -80,6 +81,15 @@ function formatRangeHeader(
   return `${formatter.format(firstDate)} - ${formatter.format(lastDate)}`;
 }
 
+function formatWorklogListTime(ms: number, timeZone: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(ms));
+}
+
 function resolveClientTimeZone(): string {
   return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
@@ -105,9 +115,11 @@ function WorklogCalendarPage() {
   const [selectedRoles, setSelectedRoles] = useState<ReadonlyArray<WorklogThreadRole>>([]);
   const [selectedEnvIds, setSelectedEnvIds] = useState<ReadonlyArray<EnvironmentId>>([]);
 
-  const [selectedSlice, setSelectedSlice] = useState<{
-    readonly slice: WorklogDaySlice;
-    readonly block: MergedWorklogCoreBlock | null;
+  const [selection, setSelection] = useState<{
+    readonly range: string;
+    readonly dayKey: string;
+    readonly sliceId: string | null;
+    readonly detailOpen: boolean;
   } | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [icalOpen, setIcalOpen] = useState(false);
@@ -155,6 +167,35 @@ function WorklogCalendarPage() {
     environmentLabels.set(env.environmentId, env.label);
   }
 
+  const rangeKey = `${windowRange.sinceIso}/${windowRange.untilIso}`;
+  const anchorDay = buildWorklogWindowRange({
+    anchorMs,
+    viewMode: "day",
+    timeZone,
+    weekStartsOn: 1,
+  }).days[0];
+  const selectedDay =
+    windowRange.days.find(
+      (day) => selection?.range === rangeKey && day.dayKey === selection.dayKey,
+    ) ??
+    windowRange.days.find((day) => day.dayKey === anchorDay?.dayKey) ??
+    windowRange.days[0];
+  const dayItems = selectedDay ? (worklog.merged.dayLayouts[selectedDay.dayKey] ?? []) : [];
+  const selectedItem =
+    selection?.range === rangeKey
+      ? dayItems.find((item) => item.slice.sliceId === selection.sliceId)
+      : undefined;
+  const selectedSlice = selectedItem?.slice ?? null;
+  const selectedBlock = selectedSlice ? (blocksById.get(selectedSlice.blockId) ?? null) : null;
+  const selectSlice = (slice: WorklogDaySlice) => {
+    setSelection({
+      range: rangeKey,
+      dayKey: slice.dayKey,
+      sliceId: slice.sliceId,
+      detailOpen: true,
+    });
+  };
+
   const activeFilterCount =
     selectedProviders.length +
     selectedSources.length +
@@ -171,7 +212,7 @@ function WorklogCalendarPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-3 sm:p-4">
+    <div className="@container/worklog flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 max-md:pb-20 sm:p-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
@@ -393,30 +434,78 @@ function WorklogCalendarPage() {
         </div>
       </header>
 
-      <WorklogCalendarGrid
-        blocksById={blocksById}
-        dailySummaries={worklog.merged.dailySummaries}
-        dayLayouts={worklog.merged.dayLayouts}
-        days={windowRange.days}
-        nowMs={nowMs}
-        selectedBlockId={selectedSlice?.slice.blockId ?? null}
-        timeZone={timeZone}
-        onSelectSlice={(slice, block) => setSelectedSlice({ slice, block })}
-        onShiftRange={(direction) =>
-          setAnchorMs(shiftWorklogAnchorMs(anchorMs, direction, viewMode))
-        }
-      />
-
-      <WorklogBlockDetailSheet
-        block={selectedSlice?.block ?? null}
-        environmentLabels={environmentLabels}
-        open={selectedSlice !== null}
-        slice={selectedSlice?.slice ?? null}
-        timeZone={timeZone}
-        onOpenChange={(open) => {
-          if (!open) setSelectedSlice(null);
-        }}
-      />
+      <div className="flex min-h-0 flex-none flex-col gap-3 @min-[67rem]/worklog:flex-1 @min-[67rem]/worklog:flex-row">
+        <div className="flex h-[28rem] min-w-0 flex-col @min-[67rem]/worklog:h-auto @min-[67rem]/worklog:flex-1">
+          <WorklogCalendarGrid
+            blocksById={blocksById}
+            dailySummaries={worklog.merged.dailySummaries}
+            dayLayouts={worklog.merged.dayLayouts}
+            days={windowRange.days}
+            nowMs={nowMs}
+            selectedBlockId={selectedSlice?.blockId ?? null}
+            selectedDayKey={selectedDay?.dayKey ?? null}
+            timeZone={timeZone}
+            onSelectDay={(dayKey) => {
+              if (dayKey !== selectedDay?.dayKey) {
+                setSelection({ range: rangeKey, dayKey, sliceId: null, detailOpen: false });
+              }
+            }}
+            onSelectSlice={selectSlice}
+            onShiftRange={(direction) =>
+              setAnchorMs(shiftWorklogAnchorMs(anchorMs, direction, viewMode))
+            }
+          />
+        </div>
+        <aside className="flex h-[36rem] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card @min-[67rem]/worklog:h-auto @min-[67rem]/worklog:w-96 @min-[67rem]/worklog:shrink-0">
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border p-3">
+            <h2 className="text-sm font-semibold">
+              {selectedDay ? formatRangeHeader([selectedDay], locale) : gt("Day")}
+            </h2>
+            <span className="text-xs text-muted-foreground tabular-nums">{dayItems.length}</span>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            {dayItems.length === 0 ? (
+              <p className="p-2 text-sm text-muted-foreground">{gt("No daily records.")}</p>
+            ) : (
+              <ul className="space-y-1">
+                {dayItems.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      aria-pressed={selectedSlice?.sliceId === item.slice.sliceId}
+                      onClick={() => selectSlice(item.slice)}
+                      className={cn(
+                        "flex w-full cursor-pointer flex-col gap-1 rounded-md border border-transparent p-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
+                        selectedSlice?.sliceId === item.slice.sliceId && "border-ring bg-accent",
+                      )}
+                    >
+                      <span className="text-xs font-medium break-words text-muted-foreground">
+                        {item.slice.projectTitle ??
+                          item.slice.projectId ??
+                          gt("Unassigned project")}
+                      </span>
+                      <span className="break-words">{item.slice.title}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {`[${item.shortCode}] ${formatWorklogListTime(item.slice.sliceStartMs, timeZone, locale)} – ${formatWorklogListTime(item.slice.sliceEndMs, timeZone, locale)}`}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {selectedSlice && selection?.detailOpen ? (
+            <WorklogBlockDetail
+              key={selectedSlice.sliceId}
+              block={selectedBlock}
+              environmentLabels={environmentLabels}
+              slice={selectedSlice}
+              timeZone={timeZone}
+              onClose={() => setSelection(selection ? { ...selection, detailOpen: false } : null)}
+            />
+          ) : null}
+        </aside>
+      </div>
 
       <WorklogStatsDialog
         open={statsOpen}
