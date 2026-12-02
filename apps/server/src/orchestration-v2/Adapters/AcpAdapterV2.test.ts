@@ -2100,6 +2100,126 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "does not let a late usage_update finalize the turn while replacement startup is pending",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-restart-late-usage");
+        const threadId = ThreadId.make("thread-acp-prompt-restart-late-usage");
+        const unauthenticated = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        const replacementStarting = yield* Deferred.make<void>();
+        const releaseReplacement = yield* Deferred.make<void>();
+        let sendFirstRuntimeUpdate:
+          | ((
+              notification: EffectAcpSchema.SessionNotification,
+            ) => Effect.Effect<void, EffectAcpErrors.AcpError>)
+          | undefined;
+        let checks = 0;
+        let activeNativeSessionId: string | undefined;
+        const promptCalls: Array<number> = [];
+        const innerMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => ({
+            ...runtime,
+            handleSessionUpdate: (handler) => {
+              if (runtimeOrdinal === 1) sendFirstRuntimeUpdate = handler;
+              return runtime.handleSessionUpdate(handler);
+            },
+            start: () =>
+              runtimeOrdinal === 2
+                ? Deferred.succeed(replacementStarting, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseReplacement)),
+                    Effect.andThen(runtime.start()),
+                  )
+                : runtime.start(),
+            prompt: () =>
+              Effect.sync(() => {
+                promptCalls.push(runtimeOrdinal);
+                return { stopReason: "end_turn" as const };
+              }),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            deferFinalizeForBackgroundWork: true,
+            replyEndsWithUsageUpdate: true,
+            watchPromptOutcome: (sessionId) =>
+              Effect.sync(() => {
+                activeNativeSessionId ??= sessionId;
+                checks += 1;
+                const outcome =
+                  checks === 1
+                    ? {
+                        failure: unauthenticated,
+                        threadDisposition: "reusable" as const,
+                        resumeWith: "continue",
+                        restartRuntimeBeforeResume: true,
+                      }
+                    : undefined;
+                return () => Effect.succeed(outcome);
+              }),
+            makeRuntime: innerMakeRuntime,
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-restart-late-usage"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const eventsFiber = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(replacementStarting);
+        assert.isDefined(sendFirstRuntimeUpdate);
+        assert.isString(activeNativeSessionId);
+        // Simulate a late usage_update from the old process while replacement startup is pending.
+        yield* sendFirstRuntimeUpdate!({
+          sessionId: activeNativeSessionId!,
+          update: { sessionUpdate: "usage_update", used: 100, size: 1000 },
+        });
+        yield* Deferred.succeed(releaseReplacement, undefined);
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+        assert.deepEqual(promptCalls, [1, 2]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("pairs responses to concurrent same-method requests in request order", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

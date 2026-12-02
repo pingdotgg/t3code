@@ -5853,7 +5853,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (status === "pending" || status === "running") return true;
           }
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
-          if ((yield* Ref.get(detachedBackgroundCommands)).size > 0) return true;
+          for (const [taskId, owner] of yield* Ref.get(detachedBackgroundCommands)) {
+            const toolCallId = owner.toolCallIdsByBackgroundTaskId.get(taskId);
+            const tool = toolCallId === undefined ? undefined : owner.tools.get(toolCallId);
+            const status = tool === undefined ? "completed" : toolStatus(tool.status);
+            if (status === "pending" || status === "running") return true;
+          }
           for (const [toolCallId, owner] of yield* Ref.get(detachedUnawaitedTools)) {
             const tool = owner.tools.get(toolCallId);
             const status = tool === undefined ? undefined : toolStatus(tool.status);
@@ -10992,10 +10997,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     canRestartBeforeResume
                   ) {
                     context.outcomeResumed = true;
-                    // The original prompt already settled; mark it so Stop can finalize immediately
-                    // even if it wins the transition permit before recovery runs.
-                    context.promptSettled = true;
-                    context.promptSettledStatus = "failed";
                     if (restartBeforeResume) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }
@@ -11790,6 +11791,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.foregroundIdle = yield* Deferred.make<void>();
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.outcomeRecoveryFiber = undefined;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -12566,8 +12568,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
-                      if (context.outcomeRecoveryFiber !== undefined) {
-                        const recoveryFiber = context.outcomeRecoveryFiber;
+                      const recoveryFiber = context.outcomeRecoveryFiber;
+                      if (recoveryFiber !== undefined) {
                         context.outcomeRecoveryFiber = undefined;
                         yield* Fiber.interrupt(recoveryFiber).pipe(
                           Effect.forkDetach,
@@ -12581,7 +12583,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       yield* cancelPendingRuntimeRequests({ stopMcpCalls: !settledSoftInterrupt });
                       // Finalize before killing so projection catches up and concurrent interrupts see activeTurn cleared.
                       if (
-                        (hardRestart || context.promptSettled || settledSoftInterrupt) &&
+                        (hardRestart ||
+                          context.promptSettled ||
+                          settledSoftInterrupt ||
+                          recoveryFiber !== undefined) &&
                         !context.finalized
                       ) {
                         yield* finalizeTurn(context, "interrupted");
@@ -12606,7 +12611,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         yield* Deferred.succeed(teardownBarrier!, undefined).pipe(Effect.ignore);
                       } else {
                         // Settled soft interrupts have no prompt to cancel; cancel could kill background subagents.
-                        if (!settledSoftInterrupt && (yield* promptStillRunsAfterHold(context))) {
+                        if (
+                          !settledSoftInterrupt &&
+                          recoveryFiber === undefined &&
+                          (yield* promptStillRunsAfterHold(context))
+                        ) {
                           yield* runtime.cancel;
                         }
                         if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
