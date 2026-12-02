@@ -342,7 +342,8 @@ export function createWorkspaceFocusController(doc: Document) {
       else if (neighbour) neighbour.focus({ preventScroll: true });
       else if (!recoveryArea || !focus(recoveryArea, true, undefined, true)) {
         if (dialog && isWorkspaceElementVisible(dialog)) dialog.focus({ preventScroll: true });
-        else focus("content");
+        // A dialog without a tabindex cannot take focus.
+        if (doc.activeElement !== dialog) focus("content");
       }
     });
   };
