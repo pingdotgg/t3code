@@ -341,6 +341,40 @@ it("opens a plain TAR whose first member name starts with 0x1F", async () => {
   }
 });
 
+it("lists and opens a contiguous-file TAR member (typeflag 7) as a file", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048);
+  bytes.set(encode("hello.txt"), 0);
+  bytes.set(encode("0000644\0"), 100);
+  bytes.set(encode("0000000\0"), 108);
+  bytes.set(encode("0000000\0"), 116);
+  bytes.set(encode("00000000005\0"), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("7"), 156);
+  bytes.set(encode("ustar\x0000"), 257);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+  bytes.set(encode("hello"), 512);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "proof.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [
+        { path: "hello.txt", size: 5, directory: false, modified: "1970-01-01T00:00:00.000Z" },
+      ],
+    });
+    const entry = await request({ type: "entry", path: "hello.txt" });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens a gzip file made of several members, as `cat a.gz b.gz > c.gz` writes it", async () => {
   const bytes = Buffer.concat([NodeZlib.gzipSync("first\n"), NodeZlib.gzipSync("second\n")]);
   try {
@@ -458,6 +492,42 @@ it("lists v7 TAR folders, marked only by a trailing slash, as folders", async ()
       { path: "d/sub/", directory: true },
       { path: "d/sub/f.txt", directory: false },
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens TAR members whose header uses a signed-byte checksum", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  // Old SunOS/BSD tar summed header bytes as signed chars; "é" makes that sum differ.
+  const signedTar = (checksumOffset: number) => {
+    const bytes = new Uint8Array(2048);
+    bytes.set(encode("café.txt"), 0);
+    bytes.set(encode("00000000005\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    const sum = bytes
+      .subarray(0, 512)
+      .reduce((acc, byte) => acc + (byte < 128 ? byte : byte - 256), 0);
+    bytes.set(encode((sum + checksumOffset).toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hello"), 512);
+    return bytes;
+  };
+  // A blank checksum reads as 0, and these high-bit bytes bring the signed sum to 0 as well.
+  const blankChecksum = new Uint8Array(1536);
+  blankChecksum.set([0x80, 0x80]);
+
+  try {
+    const request = await startWorker();
+    const open = (bytes: Uint8Array<ArrayBuffer>) =>
+      request({ type: "open", kind: "archive", name: "signed.tar", bytes: bytes.buffer });
+    expect(await open(signedTar(0))).toMatchObject({
+      type: "archive",
+      entries: [{ path: "café.txt", size: 5, directory: false }],
+    });
+    expect(await open(signedTar(1))).toMatchObject({ type: "error", code: "tar-header-damaged" });
+    expect(await open(blankChecksum)).toMatchObject({ type: "error", code: "tar-header-damaged" });
   } finally {
     vi.unstubAllGlobals();
   }

@@ -315,11 +315,9 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
   return range === null
     ? rangeLabel
     : resolve(
-        msg("{start} to {end}", {
-          $context: "a range of lines in a file or diff",
-          start: range[1]!,
-          end: range[2]!,
-        }),
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
       );
 }
 
@@ -355,13 +353,13 @@ function parseReviewInlineComment(
     sectionId,
     sectionTitle:
       attributes.sectionTitle?.trim() ||
-      resolve(msg("Review", { $context: "review comment section" })),
+      resolve(msg({ context: "review comment section" })`Review`),
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),
     rangeLabel: attributes.rangeLabel?.trim()
       ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
-      : resolve(msg("line", { $context: "review comment range" })),
+      : resolve(msg({ context: "review comment range" })`line`),
     text: body.text,
     diff: body.contents,
     fenceLanguage: body.language,
