@@ -941,6 +941,46 @@ it.effect("keeps the earlier exclusions when a slice ends on the instant it bega
   }),
 );
 
+it.effect("keeps a repository's cursor when its older slice fails, so the next load retries it", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "docs", workspaceRoot: "/b", repository: "acme/docs" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            repository === "acme/docs"
+              ? Effect.fail(requestFailed)
+              : Effect.succeed({
+                  items: [changeRequest(5, "2026-07-01T00:00:00Z")],
+                  truncated: true,
+                  continues: true,
+                }),
+        }),
+      ],
+    });
+
+    const continued = yield* service.list({
+      state: "open",
+      cursors: {
+        "github.com acme/web": "2026-07-02T00:00:00Z|1|6",
+        "github.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+      },
+    });
+    const first = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(continued.nextCursors, {
+      "github.com acme/web": "2026-07-01T00:00:00Z|2|5",
+      "github.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+    });
+    assert.deepStrictEqual(first.nextCursors, {
+      "github.com acme/web": "2026-07-01T00:00:00Z|1|5",
+    });
+  }),
+);
+
 it.effect("calls a transient viewer failure a failed operation, not a signed-out CLI", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
