@@ -85,6 +85,7 @@ const STOP_RETRY_EVERY = Duration.seconds(30);
 const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
+const RECHECK_PULL_REQUESTS_EVERY = Duration.toMillis(Duration.minutes(5));
 const LOOK_AT_MOST = 100;
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
@@ -466,6 +467,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
   const lookedAt = new Map<string, number>();
+  const pullRequestScans = new Map<string, { startedAt: number; fullScanAt: number }>();
   // Said once per engine: the same item is in every look until newer ones push it out.
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
@@ -481,6 +483,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
+    let complete = true;
     let cursors: PullRequestListCursors | undefined;
     do {
       const page: PullRequestPage = yield* forge.pullRequests.listPage({
@@ -491,12 +494,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      complete &&= page.complete;
       const oldest = Math.min(
         ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
       );
       cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
     } while (cursors !== undefined);
-    return read;
+    return { entries: read, complete };
   });
 
   /**
@@ -519,21 +523,37 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
         const sinceMillis = millisOf(since) ?? at;
+        const previousScan = pullRequestScans.get(id);
+        const fullScan =
+          previousScan === undefined || at - previousScan.fullScanAt >= RECHECK_PULL_REQUESTS_EVERY;
+        // Overlap polls for rows that appear while a scan is in flight. Revisit the durable mark
+        // periodically for rows the host took longer to list.
+        const scanSince = fullScan
+          ? sinceMillis
+          : Math.max(sinceMillis, previousScan.startedAt - Duration.toMillis(LOOK_EVERY));
         const found =
           trigger.kind === "issues"
-            ? forge.issues.list({
-                project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              })
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
+            ? forge.issues
+                .list({
+                  project: trigger.project,
+                  // Closed ones too: an item can open and close between two looks.
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                })
+                .pipe(Effect.map((entries) => ({ entries, complete: true })))
+            : pullRequestsUpdatedSince(trigger, scanSince);
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              complete,
+            }: {
+              entries: ReadonlyArray<Issue | PullRequest>;
+              complete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -582,7 +602,25 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                if (trigger.kind === "issues") {
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                }
+              }
+              if (trigger.kind === "pullRequests" && complete) {
+                if (fullScan) {
+                  // A short scan cannot move past openings that only a full scan would see.
+                  const through = Math.min(
+                    fresh.at(-1)?.created ?? sinceMillis,
+                    at - Duration.toMillis(LOOK_EVERY),
+                  );
+                  if (through > sinceMillis) {
+                    yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(through)));
+                  }
+                }
+                pullRequestScans.set(id, {
+                  startedAt: at,
+                  fullScanAt: fullScan ? at : previousScan.fullScanAt,
+                });
               }
             }),
           ),

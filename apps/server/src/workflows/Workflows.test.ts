@@ -942,7 +942,7 @@ const issueAt = (key: string, createdAt: string) =>
     commentCount: 0,
   });
 const decodePullRequest = Schema.decodeSync(PullRequest);
-const pullRequestAt = (number: number, createdAt: string, updatedAt: string) =>
+const pullRequestAt = (number: number, createdAt: string, updatedAt = createdAt) =>
   decodePullRequest({
     provider: "github",
     host: "github.com",
@@ -977,6 +977,10 @@ const asTheServerReads = <A>(answer: () => A) =>
 const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
+  const pullRequestReads = {
+    offsets: new Array<number>(),
+    afterPage: (_offset: number): Effect.Effect<void, WorkflowForgeError> => Effect.void,
+  };
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -988,6 +992,7 @@ const fakeForge = () => {
   return {
     open,
     openPullRequests,
+    pullRequestReads,
     asked,
     comments,
     pullRequest,
@@ -996,9 +1001,10 @@ const fakeForge = () => {
       pullRequests: {
         ...unavailable.pullRequests,
         // As the hosts list them: most recently updated first, a page at a time.
-        listPage: (query) =>
-          asTheServerReads(() => {
-            const from = Number(query.cursors?.["me/app"] ?? 0);
+        listPage: (query) => {
+          const from = Number(query.cursors?.["me/app"] ?? 0);
+          return asTheServerReads(() => {
+            pullRequestReads.offsets.push(from);
             const to = from + (query.limit ?? 30);
             const sorted = openPullRequests.toSorted(
               (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
@@ -1006,8 +1012,10 @@ const fakeForge = () => {
             return {
               entries: sorted.slice(from, to),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+              complete: true,
             };
-          }),
+          }).pipe(Effect.tap(() => pullRequestReads.afterPage(from)));
+        },
         // Only what a wait looks at; the rest of a pull request is the host's business.
         read: () =>
           asTheServerReads(() => structuredClone(pullRequest)).pipe(
@@ -2546,6 +2554,123 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         );
         assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
       }),
+      [review],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pull request polls stop paging through an old burst of updates", () =>
+  Effect.gen(function* () {
+    const { boot, forge, clock } = yield* harness();
+    const review = workflow(
+      "review",
+      { version: 1, payload: PullRequest, triggers: [pullRequests.opened({ project: PROJECT })] },
+      () => Effect.void,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        yield* clock.close;
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const now = yield* DateTime.now;
+        const old = "1969-12-01T00:00:00Z";
+        const updated = DateTime.formatIso(DateTime.addDuration(now, "10 seconds"));
+        for (let number = 1; number <= 1_000; number++) {
+          forge.openPullRequests.push(pullRequestAt(number, old, updated));
+        }
+        forge.openPullRequests.push(pullRequestAt(1001, old));
+        forge.pullRequestReads.offsets.length = 0;
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.lengthOf(forge.pullRequestReads.offsets, 11);
+
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        forge.pullRequestReads.offsets.length = 0;
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(forge.pullRequestReads.offsets, [0]);
+        assert.deepStrictEqual(yield* workflows.list(), []);
+
+        const late = DateTime.formatIso(DateTime.addDuration(now, "5 seconds"));
+        forge.openPullRequests.push(pullRequestAt(1002, late));
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* workflows.list(), []);
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.lengthOf(yield* workflows.list(), 1);
+      }).pipe(Effect.ensuring(clock.open)),
+      [review],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a failed pull request page leaves openings eligible for the next scan", () =>
+  Effect.gen(function* () {
+    const { boot, forge, clock } = yield* harness();
+    const opened = pullRequests.opened({ project: PROJECT });
+    assert(opened.kind === "pullRequests");
+    const review = workflow(
+      "review",
+      { version: 1, payload: PullRequest, triggers: [opened] },
+      () => Effect.void,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        yield* clock.close;
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const now = yield* DateTime.now;
+        const at = (seconds: number) => DateTime.formatIso(DateTime.add(now, { seconds }));
+        const item = pullRequestAt(1001, at(10));
+        const concurrent = pullRequestAt(1002, at(11));
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        const updated = at(20);
+        for (let number = 1; number <= 100; number++) {
+          forge.openPullRequests.push(pullRequestAt(number, "1969-12-01T00:00:00Z", updated));
+        }
+        forge.openPullRequests.push(item, concurrent);
+        forge.pullRequestReads.offsets.length = 0;
+        forge.pullRequestReads.afterPage = (offset) =>
+          offset === 100 ? new WorkflowForgeError({ reason: "Page read failed" }) : Effect.void;
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(forge.pullRequestReads.offsets, [0, 100]);
+        assert.deepStrictEqual(yield* workflows.list(), []);
+
+        const reading = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        forge.pullRequestReads.afterPage = (offset) =>
+          offset === 100
+            ? Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume))
+            : Effect.void;
+        const scan = yield* Effect.forkChild(
+          Effect.andThen(TestClock.adjust("1 minute"), workflows.sweep),
+        );
+        yield* Deferred.await(reading);
+        const { runId } = yield* workflows.start("review", concurrent, {
+          idempotencyKey: `trigger:review/${opened.id}:${concurrent.url}`,
+        });
+        forge.openPullRequests.push(pullRequestAt(1003, at(150)));
+        forge.pullRequestReads.afterPage = () => Effect.void;
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(scan);
+        const afterRetry = yield* workflows.list();
+        assert.lengthOf(afterRetry, 2);
+        assert.include(
+          afterRetry.map((run) => run.runId),
+          runId,
+        );
+
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.lengthOf(yield* workflows.list(), 3);
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.lengthOf(yield* workflows.list(), 3);
+      }).pipe(Effect.ensuring(clock.open)),
       [review],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
