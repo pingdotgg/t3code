@@ -41,6 +41,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { useChatShortcuts } from "./useChatShortcuts";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
@@ -353,48 +354,54 @@ it.each(["thread.settle", "thread.pin"] as const)(
   },
 );
 
-it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is open", async () => {
-  setup();
-  const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  const atomCommand = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  state.switchRef = atomCommand;
-  state.threadActions = { settleThread, pinThread };
-  const thread = threadInput("thread:a", "main");
-  const keybindings = compileResolvedKeybindingsConfig([
-    { key: "ctrl+shift+s", command: "thread.settle" },
-    { key: "ctrl+shift+p", command: "thread.pin" },
-    { key: "ctrl+shift+y", command: "thread.regenerateTitle" },
-  ]);
-  await using screen = await render(
-    <>
-      <RestoreBranchHarness
-        thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
-        refreshGitStatus={() => undefined}
-        focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
-        keybindings={keybindings}
-      />
-      <Menu>
-        <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
-        <MenuPopup>
-          <MenuItem>Item</MenuItem>
-        </MenuPopup>
-      </Menu>
-    </>,
-  );
+it.each([
+  ["a menu", {}],
+  ["the composer's own popup", composerFloatingLayerProps],
+])(
+  "leaves settle, pin, and regenerate-title shortcuts alone while %s is open",
+  async (_, popupProps) => {
+    setup();
+    const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+    const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+    const atomCommand = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+    state.switchRef = atomCommand;
+    state.threadActions = { settleThread, pinThread };
+    const thread = threadInput("thread:a", "main");
+    const keybindings = compileResolvedKeybindingsConfig([
+      { key: "ctrl+shift+s", command: "thread.settle" },
+      { key: "ctrl+shift+p", command: "thread.pin" },
+      { key: "ctrl+shift+y", command: "thread.regenerateTitle" },
+    ]);
+    await using screen = await render(
+      <>
+        <RestoreBranchHarness
+          thread={thread}
+          currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+          refreshGitStatus={() => undefined}
+          focusComposer={() => undefined}
+          shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
+          keybindings={keybindings}
+        />
+        <Menu>
+          <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
+          <MenuPopup {...popupProps}>
+            <MenuItem>Item</MenuItem>
+          </MenuPopup>
+        </Menu>
+      </>,
+    );
 
-  await userEvent.click(screen.getByRole("button", { name: "Actions" }));
-  await expect.element(page.getByRole("menu")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+    await expect.element(page.getByRole("menu")).toBeVisible();
 
-  await userEvent.keyboard("{Control>}{Shift>}SPY{/Shift}{/Control}");
-  expect(settleThread).not.toHaveBeenCalled();
-  expect(pinThread).not.toHaveBeenCalled();
-  expect(atomCommand).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Control>}{Shift>}SPY{/Shift}{/Control}");
+    expect(settleThread).not.toHaveBeenCalled();
+    expect(pinThread).not.toHaveBeenCalled();
+    expect(atomCommand).not.toHaveBeenCalled();
 
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-  await userEvent.keyboard("{Control>}{Shift>}S{/Shift}{/Control}");
-  expect(settleThread).toHaveBeenCalledOnce();
-});
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Control>}{Shift>}S{/Shift}{/Control}");
+    expect(settleThread).toHaveBeenCalledOnce();
+  },
+);

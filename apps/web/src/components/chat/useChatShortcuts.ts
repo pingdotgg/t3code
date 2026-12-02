@@ -40,14 +40,19 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.regenerateTitle",
 ]);
 
+// The chat's own composer popups don't hold these back; Escape and thread changes wait for any popup.
+const COMPOSER_POPUP_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "chat.find",
+  "terminal.toggle",
+]);
+
 function isBlockedByLayer(command: KeybindingCommand, event: KeyboardEvent, embedded: boolean) {
   const rightPanel = isRightPanelShortcut(command);
   const escapeStop = command === "thread.stop" && event.key === "Escape";
   if (!rightPanel && !escapeStop && !LAYER_BLOCKED_COMMANDS.has(command)) return false;
   return hasOpenShortcutLayer({
     allowRightPanel: embedded || rightPanel || command === "terminal.toggle",
-    // Escape belongs to whichever popup is open, the chat's own composer popups included.
-    composerTarget: escapeStop ? undefined : event.target,
+    composerTarget: COMPOSER_POPUP_COMMANDS.has(command) || rightPanel ? event.target : undefined,
   });
 }
 
