@@ -123,6 +123,8 @@ describe("parseMarkdownFileLink", () => {
     ["src/routes/+page.svelte", "src/routes/+page.svelte"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
+    ["<docs/Report%20%252F.txt#L2>", "docs/Report %2F.txt"],
+    ["Report%20%252F.txt#L2", "Report %2F.txt"],
     ["+page.svelte", "+page.svelte"],
     ["[id].tsx", "[id].tsx"],
     ["/\\server\\share\\x.ts", "/\\server\\share\\x.ts"],
