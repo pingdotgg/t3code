@@ -499,6 +499,12 @@ it("releases thread.undo on intake and records snapshotted draft indices for emp
   });
 
   vi.mocked(releaseThreadUndoShortcut).mockClear();
+  compression.prepare.mockResolvedValueOnce({ ok: false, reason: "unreadable" });
+  await act(async () => {
+    await intake.addComposerAttachments([pastedImage(5)]);
+  });
+  expect(releaseThreadUndoShortcut).not.toHaveBeenCalled();
+
   intake.removeComposerImage("existing");
   expect(releaseThreadUndoShortcut).toHaveBeenCalledOnce();
 });

@@ -251,9 +251,6 @@ export function useComposerAttachmentIntake(input: {
       }
     }
     setThreadError(threadId, error);
-    if (acceptedFiles.length > 0 || acceptedImages.length > 0) {
-      releaseThreadUndoShortcut();
-    }
     let insertedAny = false;
     let stagedCount = 0;
     if (acceptedFiles.length > 0) {
@@ -266,6 +263,7 @@ export function useComposerAttachmentIntake(input: {
           storedFiles.map(fileContextReference),
           options?.selection,
         );
+        releaseThreadUndoShortcut();
       }
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
@@ -395,21 +393,27 @@ export function useComposerAttachmentIntake(input: {
         ),
       };
       if (imageAttachmentsGetChips && !questionAttachmentTarget) {
-        insertedAny =
-          joinPreparedImagesToDraft(() =>
-            insertAttachmentReferences(
-              storedImages.map(imageContextReference),
-              undefined,
-              pendingInsertion,
-              imageHistory,
-            ),
-          ) || insertedAny;
-      } else if (isAttachmentTargetActive ? isAttachmentTargetActive() : true) {
+        const inserted = joinPreparedImagesToDraft(() =>
+          insertAttachmentReferences(
+            storedImages.map(imageContextReference),
+            undefined,
+            pendingInsertion,
+            imageHistory,
+          ),
+        );
+        if (inserted) {
+          insertedAny = true;
+          releaseThreadUndoShortcut();
+        }
+      } else if (
+        (isAttachmentTargetActive ? isAttachmentTargetActive() : true) &&
         composerEditorRef.current?.recordImageHistory({
           kind: "add",
           targetKey: attachmentTargetKey,
           images: imageHistory.images,
-        });
+        })
+      ) {
+        releaseThreadUndoShortcut();
       }
     }
     // Only failures are reported here. Success must not pass `null`: by
