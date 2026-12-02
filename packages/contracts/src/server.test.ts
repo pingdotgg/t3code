@@ -121,6 +121,9 @@ describe("model capability tables", () => {
     const [same] = serverProviderDeltas([shared], [{ ...shared, message: "Checked" }]);
     expect(same).not.toHaveProperty("models");
     expect(same).not.toHaveProperty("capabilityTable");
+    const [rebuiltSame] = applyServerProviderDeltas([shared], [same!]);
+    expect(rebuiltSame?.capabilityTable).toEqual(shared.capabilityTable);
+    expect(expandModelCapabilities(rebuiltSame!)).toEqual({ ...provider, message: "Checked" });
 
     const changed = shareModelCapabilities({
       ...provider,
