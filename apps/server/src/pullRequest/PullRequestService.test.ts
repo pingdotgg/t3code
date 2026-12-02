@@ -594,6 +594,7 @@ it.effect("keeps Azure repository paths in multi-repository list entries", () =>
               seen.push(`${cwd} ${repository}`);
               return changeRequest(2, "2026-07-02T00:00:00Z");
             }),
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
         }),
       ],
       resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
@@ -608,6 +609,8 @@ it.effect("keeps Azure repository paths in multi-repository list entries", () =>
     const target = result.entries.find((entry) => entry.repository.startsWith("org-b/"))!;
     yield* service.summary(target, { recoverTransientFailure: false });
     assert.deepStrictEqual(seen, ["/ws/b web"]);
+    const detail = yield* service.detail(target);
+    assert.strictEqual(detail.workspaceRoot, "/ws/b");
   }),
 );
 
