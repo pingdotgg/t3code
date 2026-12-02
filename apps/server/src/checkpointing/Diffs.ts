@@ -1,3 +1,5 @@
+import type { CheckpointChangedFile } from "@t3tools/contracts";
+
 export interface TurnDiffFileSummary {
   readonly path: string;
   readonly previousPath?: string;
@@ -35,7 +37,7 @@ export function parseTurnDiffFilesFromNumstat(numstat: string): ReadonlyArray<Tu
 }
 
 export function isGitImport(
-  file: TurnDiffFileSummary,
+  file: Pick<TurnDiffFileSummary, "path" | "previousPath">,
   authoredPaths: ReadonlySet<string> | null,
 ): boolean {
   return (
@@ -43,4 +45,37 @@ export function isGitImport(
     !authoredPaths.has(file.path) &&
     (file.previousPath === undefined || !authoredPaths.has(file.previousPath))
   );
+}
+
+const nameStatusCodes: ReadonlyMap<string, CheckpointChangedFile["status"]> = new Map([
+  ["A", "added"],
+  ["M", "modified"],
+  ["D", "deleted"],
+  ["R", "renamed"],
+  ["T", "type_changed"],
+]);
+
+/** Git's -z format preserves tabs, newlines, backslashes, and spaces in paths. */
+export function parseCheckpointChangedFiles(
+  output: string,
+): ReadonlyArray<CheckpointChangedFile> | undefined {
+  if (output === "") return [];
+  if (!output.endsWith("\0")) return undefined;
+  const fields = output.slice(0, -1).split("\0");
+  const files: CheckpointChangedFile[] = [];
+
+  for (let index = 0; index < fields.length;) {
+    const code = fields[index++];
+    const status = nameStatusCodes.get(code?.charAt(0) ?? "");
+    const firstPath = fields[index++];
+    if (status === undefined || !firstPath) return undefined;
+    if (status === "renamed") {
+      const path = fields[index++];
+      if (!path) return undefined;
+      files.push({ path, status, previousPath: firstPath });
+    } else {
+      files.push({ path: firstPath, status });
+    }
+  }
+  return files;
 }

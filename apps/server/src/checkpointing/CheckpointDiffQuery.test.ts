@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
-import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointRef, CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -13,6 +13,7 @@ import type { ProjectionCheckpointContext } from "../orchestration-v2/Projection
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { CheckpointRefUnavailableError, CheckpointTurnRangeUnavailableError } from "./Errors.ts";
@@ -51,12 +52,17 @@ function layerFor(input: {
   readonly projection: Effect.Effect<ProjectionCheckpointContext, OrchestratorProjectionError>;
   readonly diffCheckpoints?: CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"];
   readonly authoredPaths?: ReadonlySet<string>;
+  readonly workspace?: WorkspaceFolders.ThreadWorkspace;
 }) {
   return CheckpointDiffQuery.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getCheckpointContext: () => input.projection,
+        }),
+        Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+          forThread: () => Effect.succeed(input.workspace ?? { folders: [], extraRoots: [] }),
+          submodules: () => Effect.succeed([]),
         }),
         Layer.mock(CheckpointStore.CheckpointStore)({
           diffCheckpoints: input.diffCheckpoints ?? (() => Effect.succeed("diff")),
@@ -253,23 +259,26 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     const patchSizes: number[] = [];
     const query = yield* CheckpointDiffQuery.make.pipe(
       Effect.provide(
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getCheckpointContext: () =>
-            Effect.succeed({
-              runs: [{ id: runId, ordinal: 1, status: "completed" }],
-              checkpointScopes: [{ id: scopeId, runId, kind: "root_run", cwd }],
-              checkpoints: [
-                {
-                  scopeId,
-                  runId,
-                  ordinalWithinScope: 1,
-                  appRunOrdinal: 1,
-                  status: "ready",
-                  ref: toCheckpointRef,
-                },
-              ],
-            }),
-        }),
+        Layer.merge(
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getCheckpointContext: () =>
+              Effect.succeed({
+                runs: [{ id: runId, ordinal: 1, status: "completed" }],
+                checkpointScopes: [{ id: scopeId, runId, kind: "root_run", cwd }],
+                checkpoints: [
+                  {
+                    scopeId,
+                    runId,
+                    ordinalWithinScope: 1,
+                    appRunOrdinal: 1,
+                    status: "ready",
+                    ref: toCheckpointRef,
+                  },
+                ],
+              }),
+          }),
+        ),
       ),
       Effect.provideService(CheckpointStore.CheckpointStore, {
         ...store,
@@ -432,4 +441,119 @@ it.effect("answers a turn in a folder that is not a repository with an empty pat
     assert.strictEqual(result.diff, "");
     assert.isUndefined(result.repositories);
   }).pipe(Effect.provide(layer));
+});
+
+const changedFilesTarget = {
+  threadId,
+  runId: secondRunId,
+  projectId: ProjectId.make("project:checkpoint-diff"),
+  worktreePath: null,
+};
+
+function changedFilesProjection(): ProjectionCheckpointContext {
+  const projection = makeProjection();
+  const after = projection.checkpoints[0]!;
+  const before = CheckpointRef.make("refs/t3/test/before-second");
+  return {
+    ...projection,
+    checkpoints: [
+      { ...after, runId: firstRunId, ordinalWithinScope: 0, appRunOrdinal: 1, ref: before },
+      after,
+    ],
+  };
+}
+
+it.effect("pages only authored files for the requested run's checkpoint pair", () => {
+  const layer = layerFor({
+    projection: Effect.succeed(changedFilesProjection()),
+    authoredPaths: new Set(["old.txt", "z.txt", "y.txt"]),
+    diffCheckpoints: (input) => {
+      assert.deepEqual(input, {
+        cwd: "/repo",
+        fromCheckpointRef: CheckpointRef.make("refs/t3/test/before-second"),
+        toCheckpointRef: secondRef,
+        ignoreWhitespace: false,
+        format: "name-status",
+      });
+      return Effect.succeed(
+        [
+          "A",
+          "0-upstream.txt",
+          "R100",
+          "upstream-old.txt",
+          "b-upstream.txt",
+          "M",
+          "z.txt",
+          "R100",
+          "old.txt",
+          "a.txt",
+          "R100",
+          "different-old.txt",
+          "y.txt",
+          "",
+        ].join("\0"),
+      );
+    },
+  });
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    const first = yield* query.getRunChangedFiles({ ...changedFilesTarget, limit: 1 });
+    assert.deepInclude(first, {
+      status: "ready",
+      files: [{ path: "a.txt", status: "renamed", previousPath: "old.txt" }],
+      nextCursor: 1,
+    });
+    const second = yield* query.getRunChangedFiles({ ...changedFilesTarget, cursor: 1, limit: 2 });
+    assert.deepInclude(second, {
+      status: "ready",
+      files: [
+        { path: "y.txt", status: "renamed", previousPath: "different-old.txt" },
+        { path: "z.txt", status: "modified" },
+      ],
+      nextCursor: null,
+    });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("distinguishes pending, unavailable, unsupported, and no changes", () => {
+  const projection = changedFilesProjection();
+  const cases = [
+    {
+      expected: "pending",
+      projection: {
+        ...projection,
+        runs: projection.runs.map((run) =>
+          run.id === secondRunId ? { ...run, status: "waiting" as const } : run,
+        ),
+      },
+    },
+    {
+      expected: "unavailable",
+      projection: { ...projection, checkpoints: projection.checkpoints.slice(1) },
+    },
+    { expected: "unsupported_workspace", projection, otherRepository: true },
+    { expected: "ready", projection },
+  ];
+  return Effect.forEach(cases, (testCase) =>
+    Effect.gen(function* () {
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      const result = yield* query.getRunChangedFiles(changedFilesTarget);
+      assert.equal(result.status, testCase.expected);
+      if (result.status === "ready") assert.deepInclude(result, { files: [], nextCursor: null });
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          projection: Effect.succeed(testCase.projection),
+          workspace: {
+            folders: testCase.otherRepository
+              ? [{ name: "another", path: "/another", isGitRepository: true }]
+              : [],
+            extraRoots: [],
+          },
+          diffCheckpoints: () =>
+            testCase.expected === "ready" ? Effect.succeed("") : Effect.die("Unexpected Git diff"),
+        }),
+      ),
+    ),
+  );
 });

@@ -1,6 +1,7 @@
 import {
   isUnfinishedRunStatus,
   CommandId,
+  type CheckpointRunChangedFilesResult,
   type RunId,
   isProviderAvailable,
   MessageId,
@@ -37,6 +38,7 @@ import {
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
+  type OrchestratorMcpThreadChangedFilesInput,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -97,6 +99,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -227,6 +230,14 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
+  readonly listThreadChangedFiles: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadChangedFilesInput,
+  ) => Effect.Effect<
+    CheckpointRunChangedFilesResult,
+    OrchestratorMcpFailure,
+    CheckpointDiffQuery.CheckpointDiffQuery
+  >;
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
@@ -3529,6 +3540,26 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
+    listThreadChangedFiles: Effect.fn("OrchestratorMcpService.listThreadChangedFiles")(
+      function* (scope, input) {
+        const { target } = yield* loadScopedThread(scope, input.threadId, []);
+        const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+        return yield* query
+          .getRunChangedFiles({
+            threadId: input.threadId,
+            runId: input.runId,
+            projectId: target.thread.projectId,
+            worktreePath: target.thread.worktreePath,
+            cursor: input.cursor,
+            limit: input.limit,
+          })
+          .pipe(
+            Effect.mapError(() =>
+              failure("run_not_found", "The run was not found in the requested thread."),
+            ),
+          );
+      },
+    ),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
       const { parent, target, shell, runCount } = yield* loadReadableThread(

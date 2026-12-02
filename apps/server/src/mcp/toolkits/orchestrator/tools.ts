@@ -1,4 +1,5 @@
 import {
+  CheckpointRunChangedFilesResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -24,6 +25,7 @@ import {
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
+  OrchestratorMcpThreadChangedFilesInput,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListInput,
@@ -42,6 +44,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as CheckpointDiffQuery from "../../../checkpointing/CheckpointDiffQuery.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -280,6 +283,25 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
   .annotate(Tool.Title, "Update T3 thread metadata")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false);
+
+const ThreadChangedFilesTool = Tool.make("t3_thread_changed_files", {
+  description:
+    "List changed file paths and statuses for one run in a single Git repository. Retry if pending; page with nextCursor.",
+  parameters: OrchestratorMcpThreadChangedFilesInput,
+  success: CheckpointRunChangedFilesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    OrchestratorMcpService.OrchestratorMcpService,
+    CheckpointDiffQuery.CheckpointDiffQuery,
+  ],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+export const ThreadChangedFilesToolkit = Toolkit.make(ThreadChangedFilesTool);
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:

@@ -1,11 +1,15 @@
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
   type CheckpointRef,
+  type CheckpointRunChangedFilesResult,
+  isUnfinishedRunStatus,
   OrchestrationGetTurnDiffResult,
   type OrchestrationGetFullThreadDiffInput,
   type OrchestrationGetFullThreadDiffResult,
   type OrchestrationGetTurnDiffInput,
   type OrchestrationGetTurnDiffResult as OrchestrationGetTurnDiffResultType,
+  type ProjectId,
+  type RunId,
   type ThreadId,
   type ThreadTurnRepositoryDiff,
 } from "@t3tools/contracts";
@@ -15,8 +19,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
@@ -27,13 +33,19 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import {
   CheckpointDiffResultInvalidError,
   CheckpointRefUnavailableError,
+  CheckpointRunNotFoundError,
   CheckpointThreadNotFoundError,
   CheckpointTurnRangeUnavailableError,
   CheckpointWorkspacePathMissingError,
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
-import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
+import {
+  isGitImport,
+  parseCheckpointChangedFiles,
+  parseTurnDiffFilesFromNumstat,
+  type TurnDiffFileSummary,
+} from "./Diffs.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
@@ -58,9 +70,21 @@ function batchFilePaths(files: ReadonlyArray<TurnDiffFileSummary>) {
   return batches;
 }
 
+interface RunChangedFilesInput {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
+  readonly cursor?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
 export class CheckpointDiffQuery extends Context.Service<
   CheckpointDiffQuery,
   {
+    readonly getRunChangedFiles: (
+      input: RunChangedFilesInput,
+    ) => Effect.Effect<CheckpointRunChangedFilesResult, CheckpointRunNotFoundError>;
     readonly getTurnDiff: (
       input: OrchestrationGetTurnDiffInput,
     ) => Effect.Effect<OrchestrationGetTurnDiffResultType, CheckpointServiceError>;
@@ -119,6 +143,7 @@ function repositoryDiffRange(
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const checkpointStore = yield* CheckpointStore.CheckpointStore;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -480,7 +505,89 @@ export const make = Effect.gen(function* () {
     return turnDiff satisfies OrchestrationGetFullThreadDiffResult;
   });
 
+  const getRunChangedFiles: CheckpointDiffQuery["Service"]["getRunChangedFiles"] = Effect.fn(
+    "CheckpointDiffQuery.getRunChangedFiles",
+  )(function* (input) {
+    const target = { threadId: input.threadId, runId: input.runId };
+    const unavailable = { ...target, status: "unavailable" as const };
+    const unsupported = { ...target, status: "unsupported_workspace" as const };
+    const projection = yield* threads.getCheckpointContext(input.threadId).pipe(Effect.option);
+    if (Option.isNone(projection)) return unavailable;
+
+    const { runs, checkpoints, checkpointScopes } = projection.value;
+    const run = runs.find((entry) => entry.id === input.runId);
+    if (run === undefined) return yield* new CheckpointRunNotFoundError(target);
+    if (isUnfinishedRunStatus(run.status)) return { ...target, status: "pending" };
+    if (run.status !== "completed") return unavailable;
+
+    if (checkpointScopes.some((scope) => typeof scope.repositoryPath === "string")) {
+      return unsupported;
+    }
+    const rootScopeIds = new Set(
+      checkpointScopes.filter((scope) => scope.kind === "root_run").map((scope) => scope.id),
+    );
+    const after = checkpoints.find(
+      (checkpoint) =>
+        checkpoint.runId === run.id &&
+        checkpoint.appRunOrdinal === run.ordinal &&
+        rootScopeIds.has(checkpoint.scopeId),
+    );
+    const scope = checkpointScopes.find((entry) => entry.id === after?.scopeId);
+    if (after === undefined || scope === undefined) return unavailable;
+    if (after.status === "missing") return unsupported;
+    if (after.status !== "ready") return unavailable;
+    const before = checkpoints.find(
+      (checkpoint) =>
+        checkpoint.scopeId === scope.id &&
+        checkpoint.ordinalWithinScope === after.ordinalWithinScope - 1,
+    );
+    if (before?.status !== "ready") return unavailable;
+
+    const hasOtherRepositories = yield* Effect.gen(function* () {
+      const { folders } = yield* workspaceFolders.forThread(input);
+      if (folders.some((folder) => folder.isGitRepository)) return true;
+      const submodules = yield* workspaceFolders.submodules({ ...input, folders });
+      return submodules.length > 0;
+    }).pipe(Effect.option);
+    if (Option.isNone(hasOtherRepositories)) return unavailable;
+    if (hasOtherRepositories.value) return unsupported;
+
+    const comparison = {
+      cwd: scope.cwd,
+      fromCheckpointRef: before.ref,
+      toCheckpointRef: after.ref,
+    };
+    const files = yield* checkpointStore
+      .diffCheckpoints({
+        ...comparison,
+        ignoreWhitespace: false,
+        format: "name-status",
+      })
+      .pipe(
+        Effect.map(parseCheckpointChangedFiles),
+        Effect.orElseSucceed(() => undefined),
+      );
+    if (files === undefined) return unavailable;
+
+    const authoredPaths = yield* checkpointStore.listAuthoredPaths(comparison).pipe(Effect.option);
+    if (Option.isNone(authoredPaths)) return unavailable;
+    // Code-unit order keeps the cursor stable across host locales and distinguishes letter case.
+    const authoredFiles = files
+      .filter((file) => !isGitImport(file, authoredPaths.value))
+      .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+    const offset = input.cursor ?? 0;
+    const page = authoredFiles.slice(offset, offset + (input.limit ?? 50));
+    const end = offset + page.length;
+    return {
+      ...target,
+      status: "ready",
+      files: page,
+      nextCursor: end < authoredFiles.length ? end : null,
+    };
+  });
+
   return CheckpointDiffQuery.of({
+    getRunChangedFiles,
     getTurnDiff,
     getFullThreadDiff,
   });

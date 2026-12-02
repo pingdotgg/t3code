@@ -15,6 +15,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -220,6 +221,7 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getCheckpointContext: () => Effect.succeed(context),
           }),
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
           Layer.mock(CheckpointStore.CheckpointStore)({
             listAuthoredPaths: () => Effect.succeed(null),
             diffCheckpoints: (input) => {

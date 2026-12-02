@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as Struct from "effect/Struct";
 
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, RunId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Ends a checkpoint diff the server cut off at its output size limit. */
 export const CHECKPOINT_DIFF_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -43,6 +43,29 @@ export const ThreadTurnDiff = TurnCountRange.mapFields(
   }),
   { unsafePreserveChecks: true },
 );
+
+export const CheckpointChangedFile = Schema.Struct({
+  path: Schema.String,
+  status: Schema.Literals(["added", "modified", "deleted", "renamed", "type_changed"]),
+  previousPath: Schema.optionalKey(Schema.String),
+});
+export type CheckpointChangedFile = typeof CheckpointChangedFile.Type;
+
+export const CheckpointRunChangedFilesResult = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    runId: RunId,
+    status: Schema.Literal("ready"),
+    files: Schema.Array(CheckpointChangedFile),
+    nextCursor: Schema.NullOr(NonNegativeInt),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    runId: RunId,
+    status: Schema.Literals(["pending", "unavailable", "unsupported_workspace"]),
+  }),
+]);
+export type CheckpointRunChangedFilesResult = typeof CheckpointRunChangedFilesResult.Type;
 
 export const OrchestrationGetTurnDiffInput = TurnCountRange.mapFields(
   Struct.assign({
