@@ -1477,7 +1477,6 @@ it.layer(
       const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
       NodeFS.mkdirSync(packageDir, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
-      NodeFS.writeFileSync(NodePath.join(prefix, "package-tool.cmd"), "@echo off\r\n");
       const nativeBinary = NodePath.join(
         packageDir,
         "node_modules",
@@ -1490,16 +1489,22 @@ it.layer(
       );
       NodeFS.mkdirSync(NodePath.dirname(nativeBinary), { recursive: true });
       NodeFS.writeFileSync(nativeBinary, "");
+      const resolveNative = () =>
+        resolveInstall({
+          definition: {
+            provider: driver("packageTool"),
+            npmPackageName: "@example/package-tool",
+            nativeUpdate: null,
+          },
+          resolved: nativeBinary,
+          real: nativeBinary,
+        });
 
-      const capabilities = yield* resolveInstall({
-        definition: {
-          provider: driver("packageTool"),
-          npmPackageName: "@example/package-tool",
-          nativeUpdate: null,
-        },
-        resolved: nativeBinary,
-        real: nativeBinary,
-      });
+      // Without npm's root shim this is a project dependency, not a global install.
+      expect((yield* resolveNative()).update).toBeNull();
+
+      NodeFS.writeFileSync(NodePath.join(prefix, "package-tool.cmd"), "@echo off\r\n");
+      const capabilities = yield* resolveNative();
 
       expect(capabilities.update).toMatchObject({
         executable: "npm",

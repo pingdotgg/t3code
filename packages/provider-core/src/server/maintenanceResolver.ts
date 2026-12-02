@@ -1266,29 +1266,27 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const exists = (file: string) => fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const hasManifest = (prefix: string) =>
+    exists(path.join(prefix, "node_modules", ...packageName.split("/"), "package.json"));
   // Windows npm shims sit beside node_modules; POSIX project checkouts can mimic this layout.
-  // A native binary instead sits below `<prefix>\node_modules\<pkg>\`, often in a nested platform package.
-  const packageSegment = `/node_modules/${packageName.toLowerCase()}/`;
+  const shimDir = path.dirname(context.resolvedCommandPath);
+  if (yield* hasManifest(shimDir)) {
+    return shimDir;
+  }
+  // A native binary sits below `<prefix>\node_modules\<pkg>\`. Only a global install also has
+  // npm's root shim; a project dependency keeps its shims in node_modules\.bin.
   const packageIndex = context.realCommandPath
     .replaceAll("\\", "/")
     .toLowerCase()
-    .indexOf(packageSegment);
-  const candidates = [
-    path.dirname(context.resolvedCommandPath),
-    ...(packageIndex > 0 ? [context.realCommandPath.slice(0, packageIndex)] : []),
-  ];
-  for (const prefix of candidates) {
-    const manifestPath = path.join(
-      prefix,
-      "node_modules",
-      ...packageName.split("/"),
-      "package.json",
-    );
-    if (yield* fileSystem.exists(manifestPath).pipe(Effect.orElseSucceed(() => false))) {
-      return prefix;
-    }
+    .indexOf(`/node_modules/${packageName.toLowerCase()}/`);
+  if (packageIndex <= 0) {
+    return null;
   }
-  return null;
+  const prefix = context.realCommandPath.slice(0, packageIndex);
+  const commandName = path.parse(context.realCommandPath).name;
+  const hasRootShim = yield* exists(path.join(prefix, `${commandName}.cmd`));
+  return hasRootShim && (yield* hasManifest(prefix)) ? prefix : null;
 });
 
 export function makePackageManagedProviderMaintenanceResolver(
