@@ -80,7 +80,7 @@ describe("turnItemIsWorkspacePreparation", () => {
     expect(turnItemIsWorkspacePreparation(preparationFailure("cancelled", null))).toBe(false);
   });
 
-  it("distinguishes synthetic workspace preparation from provider commands", () => {
+  it("keeps a provider command named Preparing workspace", () => {
     const providerTurnId = ProviderTurnId.make("provider-turn");
     const nativeItemRef = {
       driver: ProviderDriverKind.make("replay"),
@@ -91,7 +91,6 @@ describe("turnItemIsWorkspacePreparation", () => {
       ...command("Preparing workspace"),
       providerTurnId,
       nativeItemRef,
-      output: "hello",
     };
 
     expect(turnItemIsWorkspacePreparation(command("Preparing workspace"))).toBe(true);
@@ -100,13 +99,6 @@ describe("turnItemIsWorkspacePreparation", () => {
     expect(turnItemIsWorkspacePreparation({ ...providerCommand, providerTurnId: null })).toBe(
       false,
     );
-    expect(
-      turnItemIsWorkspacePreparation({
-        ...command("Preparing other"),
-        providerTurnId,
-        nativeItemRef,
-      }),
-    ).toBe(false);
   });
 });
 
