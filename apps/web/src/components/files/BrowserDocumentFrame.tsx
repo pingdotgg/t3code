@@ -162,6 +162,8 @@ export function BrowserDocumentFrame(props: {
   readonly documentId?: string | undefined;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
+  /** Called when a file page's frame finishes loading. */
+  readonly onLoad?: (() => void) | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
@@ -187,6 +189,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      onLoad={props.onLoad}
     />
   );
 }
@@ -217,6 +220,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly onLoad?: (() => void) | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -277,20 +281,18 @@ function FileDocument(props: {
             sandbox="allow-scripts allow-forms allow-popups allow-downloads"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
-            onLoad={
-              revision === next
-                ? (event) => {
-                    if (scroll.current === null) {
-                      reveal(revision);
-                      return;
-                    }
-                    event.currentTarget.contentWindow?.postMessage(
-                      filePreviewRestoreScrollMessage(scroll.current),
-                      "*",
-                    );
-                  }
-                : undefined
-            }
+            onLoad={(event) => {
+              props.onLoad?.();
+              if (revision !== next) return;
+              if (scroll.current === null) {
+                reveal(revision);
+                return;
+              }
+              event.currentTarget.contentWindow?.postMessage(
+                filePreviewRestoreScrollMessage(scroll.current),
+                "*",
+              );
+            }}
           />
         ),
       )}

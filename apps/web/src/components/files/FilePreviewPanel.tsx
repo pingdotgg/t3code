@@ -72,7 +72,12 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
+import {
+  getLocalStorageItem,
+  removeLocalStorageItem,
+  setLocalStorageItem,
+  useLocalStorage,
+} from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
@@ -183,6 +188,28 @@ const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
+// A page can stall the GPU process the whole window draws with (a WebGL link that takes
+// minutes), and a quit during that leaves this set, so reopening shows the source instead.
+const UNFINISHED_HTML_PREVIEW_STORAGE_KEY = "t3code.unfinishedHtmlPreview";
+
+const readUnfinishedHtmlPreview = (): string | null => {
+  try {
+    return getLocalStorageItem(UNFINISHED_HTML_PREVIEW_STORAGE_KEY, Schema.String);
+  } catch {
+    return null;
+  }
+};
+
+const unfinishedHtmlPreviewKey = (threadRef: ScopedThreadRef, absolutePath: string) =>
+  `${threadRef.environmentId}:${threadRef.threadId}:${absolutePath}`;
+
+const clearUnfinishedHtmlPreview = (key: string) => {
+  try {
+    if (readUnfinishedHtmlPreview() === key) {
+      removeLocalStorageItem(UNFINISHED_HTML_PREVIEW_STORAGE_KEY);
+    }
+  } catch {}
+};
 type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
@@ -340,6 +367,23 @@ export function WorkspaceBrowserPreview(props: {
   const revision = pdf ? latestRevision : (frame?.revision ?? latestRevision);
   const url =
     assetUrl._tag !== "Success" ? null : pdf ? assetUrl.url : (frame?.url ?? assetUrl.url);
+  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+  const documentKey = `${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`;
+  const loadingPage = !pdf && assetUrl._tag === "Success";
+  const unfinishedKey = unfinishedHtmlPreviewKey(props.threadRef, props.absolutePath);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records in local storage that this page revision has not finished loading
+  useEffect(() => {
+    if (!loadingPage) return;
+    try {
+      setLocalStorageItem(UNFINISHED_HTML_PREVIEW_STORAGE_KEY, unfinishedKey, Schema.String);
+    } catch {}
+    return () => clearUnfinishedHtmlPreview(unfinishedKey);
+  }, [
+    loadingPage,
+    unfinishedKey,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new revision loads the page again, so it is unfinished again.
+    documentKey,
+  ]);
   const revisionSuffix =
     revision === null
       ? ""
@@ -362,15 +406,20 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`}
+      documentKey={documentKey}
       documentId={documentId}
       title={props.title}
       pdf={pdf}
       threadRef={props.threadRef}
+      onLoad={() =>
+        // The window draws no frames while the GPU process is stalled, so wait for two of them.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => clearUnfinishedHtmlPreview(unfinishedKey)),
+        )
+      }
       pdfActions={
         <WorkspacePdfSaveAction
           environmentId={props.environmentId}
@@ -1416,7 +1465,15 @@ function FilePreviewPanelContent({
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
-  const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
+  const [unfinishedHtmlPreview, setUnfinishedHtmlPreview] = useState(readUnfinishedHtmlPreview);
+  const htmlPreviewLeftUnfinished =
+    isHtml &&
+    attachment === undefined &&
+    relativePath !== null &&
+    unfinishedHtmlPreview ===
+      unfinishedHtmlPreviewKey(threadRef, resolvePathLinkTarget(relativePath, cwd));
+  const renderBrowserFile =
+    isPdf || (isHtml && renderBrowserFilePreferred && revealHandled && !htmlPreviewLeftUnfinished);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
   const renderedMode = isMermaid
     ? ("mermaid" as const)
@@ -1692,6 +1749,7 @@ function FilePreviewPanelContent({
               onPress={() => {
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
+                if (pressed) setUnfinishedHtmlPreview(null);
                 setHandledReveal(
                   pressed && relativePath !== null
                     ? { path: relativePath, requestId: revealRequestId }

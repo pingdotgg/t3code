@@ -1037,6 +1037,40 @@ describe("workspace browser preview refresh", () => {
   });
 });
 
+describe("HTML preview left unfinished", () => {
+  const unfinishedKey = "t3code.unfinishedHtmlPreview";
+
+  it("opens as source after a session that never saw the page finish, until the reader renders it", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem(
+      unfinishedKey,
+      JSON.stringify(`${environmentId}:thread:/workspace/page.html`),
+    );
+    state.file = {
+      relativePath: "page.html",
+      contents: "<h1>page</h1>",
+      byteLength: 13,
+      truncated: false,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "data:text/html,page",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+
+    await using screen = await render(filePreview("page.html"));
+
+    await expect.element(screen.getByRole("button", { name: "Show rendered page" })).toBeVisible();
+    expect(screen.container.querySelector("iframe")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered page" }));
+
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+    await vi.waitFor(() => expect(localStorage.getItem(unfinishedKey)).toBeNull());
+  });
+});
+
 describe("workspace large file preview refresh", () => {
   it.each([
     {
