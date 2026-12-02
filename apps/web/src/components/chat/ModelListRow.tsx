@@ -1,6 +1,6 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useRef, type PointerEvent } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -47,6 +47,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
     contentKey: modelName,
     className: "pointer-events-none",
   });
+  // Filtering replaces the row under a still pointer, which fires no pointerenter.
+  const nameTooltipShown = useRef(false);
+  const showNameTooltip = (event: PointerEvent<HTMLDivElement>) => {
+    const name = event.currentTarget;
+    if (nameTooltipShown.current || name.scrollWidth <= name.clientWidth) return;
+    nameTooltipShown.current = true;
+    nameTooltip?.onPointerEnter(event);
+  };
 
   const row = (
     <ComboboxItem
@@ -79,10 +87,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
           className="min-w-0 truncate text-sm font-normal leading-snug"
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            if (name.scrollWidth > name.clientWidth) nameTooltip?.onPointerEnter(event);
+            nameTooltipShown.current = false;
+            showNameTooltip(event);
           }}
-          onPointerLeave={nameTooltip?.onPointerLeave}
+          onPointerMove={showNameTooltip}
+          onPointerLeave={(event) => {
+            nameTooltipShown.current = false;
+            nameTooltip?.onPointerLeave(event);
+          }}
           onPointerDown={nameTooltip?.onPointerDown}
         >
           {modelName}
