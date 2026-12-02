@@ -1001,7 +1001,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           script: null,
           font: defaultFont,
         };
-      else if (word === "uc") state.uc = Math.max(0, Math.min(10, arg));
+      else if (word === "uc") state.uc = Math.max(0, arg);
       else if (word === "u") {
         fallback = 0;
         // TextEdit writes a soft line break as U+2028, where Chromium does not break the line.
