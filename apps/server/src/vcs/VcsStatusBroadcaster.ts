@@ -1171,8 +1171,7 @@ export const make = Effect.gen(function* () {
       Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
       Stream.map(() => GIT_INIT_PROBE_RETRY),
       // A repository created before the watch registered sent it no event.
-      (events) =>
-        Stream.merge(Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(0))), events),
+      (events) => Stream.merge(Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(0))), events),
       Stream.mapEffect((times) =>
         workflow.headPath(cwd).pipe(
           Effect.repeat({
