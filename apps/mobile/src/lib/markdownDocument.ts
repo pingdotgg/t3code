@@ -93,8 +93,9 @@ function attribute(tag: string, name: string): string | null {
 }
 
 function markdownDestination(url: string): string {
-  const escaped = url.replace(/&/g, isWindowsAbsolutePath(url) ? "&amp;" : "\\&");
-  return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C").replace(/\n/g, "")}>`;
+  const normalized = url.replace(/\n/g, "");
+  const escaped = normalized.replace(/&/g, isWindowsAbsolutePath(normalized) ? "&amp;" : "\\&");
+  return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;

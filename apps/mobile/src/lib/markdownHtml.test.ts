@@ -430,6 +430,7 @@ describe("Windows paths in native Markdown", () => {
     const link = String.raw`\\server\share\.t3\notes.md`;
     const ampLeaf = String.raw`C:\work\&report.pdf`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
+    const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
     const htmlQuery = String.raw`https://example.com/search?q=\&page=2`;
     const posixImage = String.raw`/tmp/a\&b.png`;
     const markdown = [
@@ -443,6 +444,7 @@ describe("Windows paths in native Markdown", () => {
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
       String.raw`<img src="C:\work\&amp;report.png">`,
+      `<img src="\n${String.raw`C:\work\a&amp;b.png`}">`,
       "> ![quoted](\n> " + image + ")",
     ].join("\n\n");
 
@@ -469,6 +471,7 @@ describe("Windows paths in native Markdown", () => {
       amp,
       htmlAmp,
       htmlAmpLeaf,
+      htmlLeadingNewlineAmp,
       image,
     ]);
     expect(resolveMarkdownLinkPresentation(urls[3]!)).toMatchObject({
@@ -482,6 +485,7 @@ describe("Windows paths in native Markdown", () => {
       amp,
       htmlAmp,
       htmlAmpLeaf,
+      htmlLeadingNewlineAmp,
     ]);
   });
 });
