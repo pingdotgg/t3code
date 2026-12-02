@@ -514,6 +514,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "in-flight-panel",
+    title: msg("In-flight panel"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta in-flight active running waiting needs you bots workflows monitor")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
