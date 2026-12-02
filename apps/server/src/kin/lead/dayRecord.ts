@@ -80,7 +80,7 @@ export const dayRecordEmpty = (day: DayRecord) =>
 
 /** What the evening facts say of a day with nothing in Kin's records. */
 export const QUIET_DAY =
-  "Nothing was finished, changed, noted, made, paid or mailed in Kin's records today.";
+  "Nothing was finished, changed, noted, made, paid or mailed in Avalon Flow's records today.";
 
 /** The day as the evening facts carry it: its lists that have lines, or `QUIET_DAY`. */
 export const shownDay = (day: DayRecord) =>
@@ -103,7 +103,9 @@ export const dayRecord = Effect.fn("KinDayRecord.read")(function* (input: {
   const principalName = (shown: string | null) =>
     shown === null ? "nobody" : toolNameOfText(shown, name);
   const nameOf = (kind: string, id: string | null) =>
-    id === null || (kind !== "person" && kind !== "agent") ? "Kin" : principalName(`${kind}:${id}`);
+    id === null || (kind !== "person" && kind !== "agent")
+      ? "Avalon Flow"
+      : principalName(`${kind}:${id}`);
 
   const changes = yield* sql<{
     recordId: string;

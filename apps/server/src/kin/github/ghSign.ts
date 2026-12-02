@@ -78,7 +78,7 @@ const ghSignScript = (paths: AgentShellPaths) => `#!/bin/sh
 NODE=${shellQuote(paths.node)}
 APP=${shellQuote(paths.app)}
 ${REPO_OF}
-[ -x "$NODE" ] || { echo "kin: Kin's GitHub guard can't run here (no Node.js), so gh didn't run." >&2; exit 1; }
+[ -x "$NODE" ] || { echo "kin: Avalon Flow's GitHub guard can't run here (no Node.js), so gh didn't run." >&2; exit 1; }
 if [ -z "$KIN_AS_OWNER" ] && [ -s "$APP/${APP_IDENTITY_FILE}" ]; then
   full=$(kin_repo "$@" | tr 'A-Z' 'a-z'); acct="\${full%%/*}"
   case "$acct" in *[!a-z0-9-]*) acct="" ;; esac
@@ -184,10 +184,10 @@ verdict=$(printf '%s\\n' "$input" | refs)
 [ -z "$verdict" ] || [ -z "$KIN_REFUSED" ] || echo "$verdict" >> "$KIN_REFUSED"
 case "$verdict" in
   default)
-    echo "kin: Kin agents don't push to a repository's default branch (\${def:-main}): push a branch and open a pull request; the owner merges it." >&2
+    echo "kin: Avalon Flow agents don't push to a repository's default branch (\${def:-main}): push a branch and open a pull request; the owner merges it." >&2
     exit 1 ;;
   other)
-    echo "kin: Kin agents push branches only, never tags or other refs: ask the owner." >&2
+    echo "kin: Avalon Flow agents push branches only, never tags or other refs: ask the owner." >&2
     exit 1 ;;
 esac
 [ -z "$KIN_SKIP_REPO_HOOKS" ] || exit 0
@@ -238,7 +238,7 @@ T=$(printf '\\t')
 line="$(date +%s)$T$$$T$(flat "$KIN_AGENT_NAME")$T$(flat "$repo")$T$(flat "$*")"
 # A failed redirection on the special builtin ':' exits dash before the refusal handler.
 { mkdir -p "$APP" && true >> "$LOG" && KIN_REFUSED=$(mktemp "$APP/.refused.XXXXXX"); } 2>/dev/null || {
-  echo "kin: Kin couldn't record this use of the owner's login, so it didn't run." >&2
+  echo "kin: Avalon Flow couldn't record this use of the owner's login, so it didn't run." >&2
   exit 1
 }
 settle() {

@@ -79,7 +79,7 @@ export const visualPage = Effect.fn("KinVisualCard.page")(function* (input: Visu
     );
   if (hasLookalike(input.html))
     return yield* invalid(
-      "A page can't draw Confirm, Approve, Send or Pay: Kin shows those itself under your reply. Take the button out.",
+      "A page can't draw Confirm, Approve, Send or Pay: Avalon Flow shows those itself under your reply. Take the button out.",
     );
   return {
     title,

@@ -67,7 +67,7 @@ export const WORKER_REFUSAL = "That tool isn't part of this work.";
 
 /** What a lead, or a task it delegated, reads when a call names another machine. */
 export const REMOTE_REFUSAL =
-  "Kin's work stays on this server, so this call can't go to another machine; leave out environmentId to delegate or do it here.";
+  "Avalon Flow's work stays on this server, so this call can't go to another machine; leave out environmentId to delegate or do it here.";
 
 /** Whether a call names another machine: its `environmentId`, or `delegate_task`'s `target.environmentId`. */
 const namesOtherMachine = Effect.fnUntraced(function* (args: unknown) {
@@ -83,7 +83,7 @@ const namesOtherMachine = Effect.fnUntraced(function* (args: unknown) {
 
 /** What a Kin agent reads when the check itself failed. */
 const HELPER_MODEL_UNCHECKED =
-  "Kin can't check this task's model right now, so it didn't start it. Leave target.model and target.providerInstanceId out to run it on your own model.";
+  "Avalon Flow can't check this task's model right now, so it didn't start it. Leave target.model and target.providerInstanceId out to run it on your own model.";
 
 const decodeTarget = Schema.decodeUnknownOption(
   Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
@@ -382,7 +382,7 @@ const sectionAdmitted = McpToolPolicy.toolCallRefusal(
     if (tool !== null) sections.add(tool);
     if (template !== null) sections.add(template);
     if (sections.size === 0 && references.size === 0) return Effect.undefined;
-    const unavailable = "Kin couldn't check this company's sections. Nothing was done.";
+    const unavailable = "Avalon Flow couldn't check this company's sections. Nothing was done.";
     return inRunningTurn(
       "KinToolGate.section",
       (turn) =>
@@ -440,7 +440,8 @@ const privateGate = Effect.fn("KinToolGate.private")(
     ),
   ),
 );
-const PRIVATE_FAILED = "Kin couldn't check this turn's mailbox privacy, so nothing was done.";
+const PRIVATE_FAILED =
+  "Avalon Flow couldn't check this turn's mailbox privacy, so nothing was done.";
 const privateAdmitted: Check = (turn, tool, args) =>
   privateRefusal(turn, tool, args).pipe(
     Effect.map((refused) => refused === undefined),

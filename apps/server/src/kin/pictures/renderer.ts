@@ -104,18 +104,18 @@ type Shot =
 
 const MB = 1024 * 1024;
 export const PICTURE_SENTENCES = {
-  busy: "Kin is drawing other pictures, so nothing was made. Try again in a minute.",
+  busy: "Avalon Flow is drawing other pictures, so nothing was made. Try again in a minute.",
   slow: (seconds: number) =>
-    `The picture took more than ${seconds} seconds to draw, so Kin stopped it and nothing was made. Draw everything as the page loads, with no loop or timer that keeps going.`,
+    `The picture took more than ${seconds} seconds to draw, so Avalon Flow stopped it and nothing was made. Draw everything as the page loads, with no loop or timer that keeps going.`,
   large: (bytes: number) =>
     `This picture would be over ${Math.round(bytes / MB)} MB, so nothing was made. Use fewer or smaller photos.`,
   outside: (host: string) =>
-    `The page tried to load ${host}, and a picture can't load anything from outside Kin, so nothing was made. Put images in as data: URLs or kin-file ids, and use Kin's fonts or the system's.`,
+    `The page tried to load ${host}, and a picture can't load anything from outside Avalon Flow, so nothing was made. Put images in as data: URLs or kin-file ids, and use Avalon Flow's fonts or the system's.`,
   crashed:
-    "The page stopped while Kin drew it, most likely out of memory, so nothing was made. Draw it with less: fewer or smaller photos and shapes.",
+    "The page stopped while Avalon Flow drew it, most likely out of memory, so nothing was made. Draw it with less: fewer or smaller photos and shapes.",
   fetching:
-    "Kin is still fetching the browser it draws pictures with, so nothing was made. Try again in a minute.",
-  cannotDraw: "Kin can't draw pictures on this server right now, so nothing was made.",
+    "Avalon Flow is still fetching the browser it draws pictures with, so nothing was made. Try again in a minute.",
+  cannotDraw: "Avalon Flow can't draw pictures on this server right now, so nothing was made.",
 } as const;
 
 /** Playwright's own failure: a launch that didn't start, or a page that stopped under it. */

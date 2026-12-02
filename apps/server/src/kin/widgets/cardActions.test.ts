@@ -941,7 +941,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         value: {
           _tag: "KinChatError",
           reason: "invalid_state",
-          message: `detail is ${(room + 1).toLocaleString("en-US")} characters, and with the lines Kin adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`,
+          message: `detail is ${(room + 1).toLocaleString("en-US")} characters, and with the lines Avalon Flow adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`,
         },
       });
       assert.deepStrictEqual(
@@ -4008,7 +4008,7 @@ it.effect("an agent's same-currency split card leaves the rest as the client's c
       assert.isFalse(unnamed.ok);
       assert.include(
         JSON.stringify(unnamed.value),
-        `Kin can't tell which invoice ${bank.key} pays: name one or more after it, such as ${bank.key} `,
+        `Avalon Flow can't tell which invoice ${bank.key} pays: name one or more after it, such as ${bank.key} `,
       );
       const { row: stranger } = yield* records.create(orgId, ownerWrites, {
         list: "clients",
@@ -4154,7 +4154,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       for (const target of [typed.key, touched.key])
         assert.match(
           yield* refusal(target),
-          /was written or changed by an agent, so Kin can't take it/,
+          /was written or changed by an agent, so Avalon Flow can't take it/,
         );
       assert.match(
         yield* refusal(`${bank.key} ${invoice.key} extra extra extra extra extra`),
@@ -4163,13 +4163,13 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       // Ranked below the invoice the credit cites: refused, naming the one ranked first.
       assert.strictEqual(
         yield* refusal(`${bank.key} ${second.key}`),
-        `Kin ranks AM/26-27/001 (${invoice.key}) first for ${bank.key}, not ${second.key}. Offer "${bank.key} ${invoice.key}" instead.`,
+        `Avalon Flow ranks AM/26-27/001 (${invoice.key}) first for ${bank.key}, not ${second.key}. Offer "${bank.key} ${invoice.key}" instead.`,
       );
       // Two invoices level for one credit: the credit alone is refused, each pair is drawable.
       const level = yield* credit("NEFT CR-HARBOURLINE LOGISTICS", 95_000, "INVTN0000000045");
       assert.strictEqual(
         yield* refusal(level.key),
-        `${level.key} fits AM/26-27/001 (${invoice.key}) and AM/26-27/002 (${second.key}) equally, so Kin can't pick one. Offer one option per invoice, with targets "${level.key} ${invoice.key}" and "${level.key} ${second.key}".`,
+        `${level.key} fits AM/26-27/001 (${invoice.key}) and AM/26-27/002 (${second.key}) equally, so Avalon Flow can't pick one. Offer one option per invoice, with targets "${level.key} ${invoice.key}" and "${level.key} ${second.key}".`,
       );
       const levelCard = yield* ask(`${level.key} ${second.key}`, "Which invoice is it?");
       assert.isTrue(levelCard.ok, JSON.stringify(levelCard.value));
@@ -4305,7 +4305,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       assert.strictEqual(reopened?.subject.key, second.key);
       assert.match(
         String((yield* ask(`${bank.key} ${invoice.key}`, "October after all?")).value.message),
-        /^Kin ranks AM\/26-27\/002/,
+        /^Avalon Flow ranks AM\/26-27\/002/,
       );
 
       // A part payment says what stays owed.
@@ -4830,7 +4830,7 @@ it.effect(
         assert.match(yield* refusal(typed.key), /was written or changed by an agent/);
         assert.strictEqual(
           yield* refusal(short.key),
-          `${short.key} names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Kin marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
+          `${short.key} names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Avalon Flow marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
         );
 
         const label = "Mark Zoya Rao's 3 expenses repaid";
@@ -4992,7 +4992,7 @@ it.effect(
         assert.notInclude(yield* told, factKey);
         assert.strictEqual(
           yield* refusal(bank.key),
-          `A person set ${bank.key} back to Unexplained after a card marked it repaid, so Kin offers no card for it.`,
+          `A person set ${bank.key} back to Unexplained after a card marked it repaid, so Avalon Flow offers no card for it.`,
         );
       }).pipe(Effect.provide(layer)),
     ),

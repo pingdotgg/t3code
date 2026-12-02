@@ -54,7 +54,7 @@ export const NumbersWatchInput = Schema.Struct({
       above: Schema.optional(KinNumberDecimal),
       below: Schema.optional(KinNumberDecimal),
       compute: Schema.optional(NumberSpec).annotate({
-        description: "Kin works it out from its own records instead of a feed.",
+        description: "Avalon Flow works it out from its own records instead of a feed.",
       }),
     }),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
@@ -223,7 +223,9 @@ const runWatch = Effect.fnUntraced(function* (lead: Lead, asked: typeof NumbersW
   const names = input.numbers.map((number) => nameKey(number.name));
   if (new Set(names).size !== names.length) return yield* invalid("Name each number once.");
   if (input.feed !== undefined && input.numbers.every((number) => number.compute !== undefined))
-    return yield* invalid("Kin works these out from its own records, so they need no feed.");
+    return yield* invalid(
+      "Avalon Flow works these out from its own records, so they need no feed.",
+    );
   const now = yield* Clock.currentTimeMillis;
   const { matched, lines, base } = yield* drawCard(lead.orgId, lead.agentId, input, now);
   if (
@@ -234,7 +236,9 @@ const runWatch = Effect.fnUntraced(function* (lead: Lead, asked: typeof NumbersW
         input.feed !== undefined,
     )
   )
-    return yield* invalid("Kin works that number out from its own records, so it needs no feed.");
+    return yield* invalid(
+      "Avalon Flow works that number out from its own records, so it needs no feed.",
+    );
   const change: NumbersChange = {
     numbers: input.numbers.map((number, index) => ({
       ...number,
@@ -347,7 +351,7 @@ export const numbersWatchTool = Tool.make("numbers_watch", {
     SqlClient.SqlClient,
   ],
   description:
-    "Proposes numbers for this company to watch (daily users, refund rate, stock on hand), each with an optional limit that makes Kin speak up when it is crossed, and an optional feed: where the value comes from and how often you fetch it. Kin shows the owner or a co-owner one card; nothing is watched until they tap Confirm. When someone else asks, pass it to the owner with kin_relay.",
+    "Proposes numbers for this company to watch (daily users, refund rate, stock on hand), each with an optional limit that makes Avalon Flow speak up when it is crossed, and an optional feed: where the value comes from and how often you fetch it. Avalon Flow shows the owner or a co-owner one card; nothing is watched until they tap Confirm. When someone else asks, pass it to the owner with kin_relay.",
   parameters: NumbersWatchInput,
   success: NumbersWatchResult,
 }).annotate(McpSchema.EnabledWhen, enabled);

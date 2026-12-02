@@ -243,11 +243,11 @@ export const helperModelRefusal = (input: {
           .join(", ")} on ${instanceId}`,
     );
     return [
-      `Kin didn't start this task on ${named}: ${why}. Nothing started, and no one was told.`,
+      `Avalon Flow didn't start this task on ${named}: ${why}. Nothing started, and no one was told.`,
       providers === null
         ? ""
         : list.length === 0
-          ? "No other model is offered to Kin's agents here."
+          ? "No other model is offered to Avalon Flow's agents here."
           : `Models you may use, as target.model with its target.providerInstanceId: ${list.join("; ")}.`,
       "Or leave target.model and target.providerInstanceId out, and it runs on your own model.",
     ]

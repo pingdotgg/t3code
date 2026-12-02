@@ -249,7 +249,7 @@ const placeOf = (wakeupId: string, one: string) => `kin-picture:${wakeupId}:${on
 const isKinChatError = Schema.is(KinChatError);
 /** A generated batch Kin made and counted but couldn't place: it stays, for the same call. */
 export const KEPT =
-  "The pictures are made and counted, and Kin keeps them: call again with the same input in this turn to put them on your reply, with nothing new made or counted.";
+  "The pictures are made and counted, and Avalon Flow keeps them: call again with the same input in this turn to put them on your reply, with nothing new made or counted.";
 
 const SENTENCE_REASONS = {
   no_key: "unavailable",
@@ -511,7 +511,7 @@ export const makePicture = leadTool("KinPictures.make", (lead: Lead, input: Pict
             ? error
             : new KinChatError({
                 reason: "unavailable",
-                message: `${isKinChatError(error) && error.reason !== "unavailable" ? error.message : "Kin couldn't put the pictures on your reply."} ${KEPT}`,
+                message: `${isKinChatError(error) && error.reason !== "unavailable" ? error.message : "Avalon Flow couldn't put the pictures on your reply."} ${KEPT}`,
               }),
         ),
       );

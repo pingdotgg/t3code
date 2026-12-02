@@ -1044,7 +1044,7 @@ inputs:
   subtitle: { type: text, required: false }
   organisation: { type: text, required: false }
   date: { type: text, required: false, description: "As it should read, such as 12 Nov 2026" }
-  body: { type: text, required: true, description: "Markdown: headings, paragraphs, lists, tables, and a line [chart: name] where a chart goes. Only figures the owner gave or Kin showed you; never work one out." }
+  body: { type: text, required: true, description: "Markdown: headings, paragraphs, lists, tables, and a line [chart: name] where a chart goes. Only figures the owner gave or Avalon Flow showed you; never work one out." }
   logo: { type: text, from: company.logo, required: false }
   brandPrimary: { type: text, from: company.brand.primaryColor, required: false }
   brandFont: { type: text, from: company.brand.font, required: false }

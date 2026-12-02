@@ -2369,8 +2369,8 @@ export const recutForChat = Effect.fn("KinBills.recutForChat")(function* (
       const withdrawn = counted(withdraw.filter((row) => row.cut === 0).length, "piece");
       return {
         result: input.whole
-          ? `${name} goes back to be read as one bill. Kin withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
-          : `${name} goes back to be cut again with those words. Kin withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
+          ? `${name} goes back to be read as one bill. Avalon Flow withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
+          : `${name} goes back to be cut again with those words. Avalon Flow withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
       };
     }),
   );
@@ -2805,7 +2805,7 @@ const cutTarget = Effect.fn("KinBills.cutTarget")(function* (
   const bills = yield* turnBills(turn.orgId, turn.agentId, turn.wakeupId);
   if (bills.size === 0 || !(yield* billsOnly(turn)))
     return yield* cutRefusal(
-      "bill_cut answers only the bills Kin handed this turn.",
+      "bill_cut answers only the bills Avalon Flow handed this turn.",
       "not_allowed",
     );
   const file = bills.get(id);

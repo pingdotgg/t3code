@@ -355,7 +355,8 @@ it.effect.each([
       const admitted = [undefined, { model: "quill" }, { providerInstanceId: "claudeAgent" }];
       for (const target of refused) {
         const answer = yield* call("delegate_task", { task: "Invented: review", target });
-        if (kin) assert.include(answer, "Kin didn't start this task", JSON.stringify(target));
+        if (kin)
+          assert.include(answer, "Avalon Flow didn't start this task", JSON.stringify(target));
         else assert.include(answer, "started");
       }
       // Nothing started for a refused call: no thread, card or run follows a handler never run.

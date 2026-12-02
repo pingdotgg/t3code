@@ -48,7 +48,7 @@ export const SearchResult = Docs.SearchResult.mapFields((fields) => ({
   sensitiveRows: PageMarks.sensitiveRows,
 }));
 const shows =
-  "It can show an image sent in this chat or shown in another doc, ![what it shows](kin-file:<id>), a ```kin_chart block of kin_chart's JSON, and a ```kin_visual <title> block of sealed HTML; Kin checks them.";
+  "It can show an image sent in this chat or shown in another doc, ![what it shows](kin-file:<id>), a ```kin_chart block of kin_chart's JSON, and a ```kin_visual <title> block of sealed HTML; Avalon Flow checks them.";
 const writes = "The same call again in this turn returns what it made.";
 
 /** Docs: what agents write for a reader and keep current. People read them; only agents write. */
@@ -73,7 +73,7 @@ export const KinDocsToolkit = turnEventToolkit(
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("doc_rewrite", {
     ...shared,
-    description: `Replace a doc's whole body, only when most of it changes, with baseVersion the version you read and summary saying why. Kin refuses a rewrite that changes under a third of the lines and names the sections that differ: change those with doc_edit instead. ${writes}`,
+    description: `Replace a doc's whole body, only when most of it changes, with baseVersion the version you read and summary saying why. Avalon Flow refuses a rewrite that changes under a third of the lines and names the sections that differ: change those with doc_edit instead. ${writes}`,
     parameters: Docs.RewriteInput,
     success: Docs.WriteResult,
   }).annotate(McpSchema.EnabledWhen, enabled),

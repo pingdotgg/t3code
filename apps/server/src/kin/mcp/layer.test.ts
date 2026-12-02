@@ -1460,7 +1460,7 @@ it.effect.each([true, false])(
         };
         assert.include(
           yield* leadCall("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         assert.notInclude(
           yield* leadCall("t3_thread_read", { environmentId: "environment", threadId }),
@@ -1921,11 +1921,11 @@ it.effect.each([true, false])(
         );
         assert.include(
           yield* worker.call("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         assert.notInclude(
           yield* plain.call("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         // Nor does anything a worker asks for.
         const workerBefore = forwarded.length;

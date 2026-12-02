@@ -628,7 +628,7 @@ it.effect(
         assert.isTrue(wakesAgent(stuckTap));
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, stuckTap),
-          `Kin's own card asked Zoya where ${site} is, and Zoya chose Stuck. Ask Zoya what is in the way in one short question in your reply, and nothing else: no card, no list of guesses, nothing retold, and no tool that changes ${site}.`,
+          `Avalon Flow's own card asked Zoya where ${site} is, and Zoya chose Stuck. Ask Zoya what is in the way in one short question in your reply, and nothing else: no card, no list of guesses, nothing retold, and no tool that changes ${site}.`,
         );
         // Any other tap reads as itself.
         assert.isUndefined(yield* cardTapText(ctx.orgId, { ...stuckTap, kind: "text" }));
@@ -1318,7 +1318,7 @@ it.effect(
         assert.isTrue(wakesAgent(tapped));
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, tapped),
-          `Kin's own card asked Zoya about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Zoya chose Give notice. That is Zoya's answer to Kin's question: ask nobody first. Draft the notice mail now to Sam (sam@tidewater.example) from Zoya's own mailbox (zoya@ambermill.example) with kin_connection_call mail_send: ${project} will not renew after its current term. Promise nothing else. It waits on Zoya's Confirm card and nothing is sent before it: never say it was sent. Record nothing on the project and file no task. Tell Rhea in one line with kin_relay that Zoya chose to give notice on Tidewater Freight's contract ${project} and the mail waits on Zoya's Confirm; ask Rhea nothing. Then tell Zoya in one short line that the notice mail waits on the Confirm. The card shows the whole mail, so say nothing more about it.`,
+          `Avalon Flow's own card asked Zoya about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Zoya chose Give notice. That is Zoya's answer to Avalon Flow's question: ask nobody first. Draft the notice mail now to Sam (sam@tidewater.example) from Zoya's own mailbox (zoya@ambermill.example) with kin_connection_call mail_send: ${project} will not renew after its current term. Promise nothing else. It waits on Zoya's Confirm card and nothing is sent before it: never say it was sent. Record nothing on the project and file no task. Tell Rhea in one line with kin_relay that Zoya chose to give notice on Tidewater Freight's contract ${project} and the mail waits on Zoya's Confirm; ask Rhea nothing. Then tell Zoya in one short line that the notice mail waits on the Confirm. The card shows the whole mail, so say nothing more about it.`,
         );
         assert.isTrue(yield* noticeOpen(ctx, zoyaView, NOW + HOUR));
         assert.isTrue(yield* noticeOpen(ctx, { _tag: "owner" }, NOW + HOUR));
@@ -1846,7 +1846,7 @@ it.effect(
         const tapped = yield* tap(ctx, ctx.owner.personId, shown[0]!, "Give notice");
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, tapped),
-          `Kin's own card asked Rhea about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Rhea chose Give notice. That is Rhea's answer to Kin's question: ask nobody first. No mailbox of Rhea's is connected, so draft no mail. Record nothing on the project and file no task. Then tell Rhea in one short line what is missing.`,
+          `Avalon Flow's own card asked Rhea about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Rhea chose Give notice. That is Rhea's answer to Avalon Flow's question: ask nobody first. No mailbox of Rhea's is connected, so draft no mail. Record nothing on the project and file no task. Then tell Rhea in one short line what is missing.`,
         );
       }),
     ),

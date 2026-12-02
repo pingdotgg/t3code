@@ -713,7 +713,7 @@ export const diffGoesOn = (rest: number, from: number) =>
   `…[the diff goes on for ${rest} more characters: read them with kin_github_diff, from ${from}]`;
 /** Where Kin's read of a diff stopped short of its end. */
 const DIFF_CUT_SHORT =
-  "…[GitHub's answer stopped here, so Kin couldn't read the rest of this diff: your review is partial]";
+  "…[GitHub's answer stopped here, so Avalon Flow couldn't read the rest of this diff: your review is partial]";
 
 /** A PR's diff as the server reads it for a turn with no shell, its first `DIFF_CAP` characters. */
 export const readDiff = (
@@ -2202,7 +2202,7 @@ export const postedResult = (
   review?: "asked" | "kins" | "outside",
   checks?: string,
 ) => {
-  const asOwner = sent.asOwner ? " as the owner: Kin's GitHub App can't write there" : "";
+  const asOwner = sent.asOwner ? " as the owner: Avalon Flow's GitHub App can't write there" : "";
   return {
     status: "posted" as const,
     url: sent.url,
@@ -2212,13 +2212,13 @@ export const postedResult = (
         : review === "kins"
           ? `Posted on the PR${asOwner}. If nothing in it blocks, end with kin_skip; if it blocks, send the owner the one sentence your instructions shape, with the link.`
           : review === "outside"
-            ? "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more."
+            ? "Posted on the PR as a comment. Avalon Flow tells the owner itself if it blocks; write nothing more."
             : sent.asOwner
-              ? "Posted on the PR as the owner: Kin's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
+              ? "Posted on the PR as the owner: Avalon Flow's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
               : "Posted on the PR. Tell the owner in one line with the link.") +
       (checks === undefined || review === "outside" || review === "kins"
         ? ""
-        : ` Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`),
+        : ` Avalon Flow added this line to the review: "${checks}" Say it as written; you ran no tests.`),
   };
 };
 

@@ -824,7 +824,7 @@ const make = Effect.gen(function* () {
           ORDER BY created_at LIMIT 1`;
         if (mine !== undefined)
           return yield* refuse(
-            `Kin already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
+            `Avalon Flow already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
           );
         const room = yield* ensureRoom(ctx.orgId);
         const all = yield* agents(ctx.orgId);
@@ -1019,11 +1019,13 @@ const make = Effect.gen(function* () {
           return yield* refuse(
             open === undefined
               ? "No Team-room discussion is open. team_open starts one: the question, whose call it is and who joins."
-              : "It isn't your turn in any Team-room discussion. Kin wakes you when it is.",
+              : "It isn't your turn in any Team-room discussion. Avalon Flow wakes you when it is.",
           );
         }
         if (mine.length === 0)
-          return yield* refuse("It isn't your turn in that discussion. Kin wakes you when it is.");
+          return yield* refuse(
+            "It isn't your turn in that discussion. Avalon Flow wakes you when it is.",
+          );
         if (mine.length > 1)
           return yield* refuse(
             `You hold a turn in ${mine.map((m) => m.discussionId).join(" and ")}: say which in discussion.`,

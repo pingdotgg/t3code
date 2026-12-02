@@ -203,7 +203,7 @@ describe("Kin's scheduled tasks behind T3's MCP tools", () => {
       yield* Effect.gen(function* () {
         for (const [tool, args] of attempts(kinId)) {
           expect(declaredFailure(yield* call(tool, args)), tool).toMatchObject({
-            message: expect.stringContaining("is managed by Kin"),
+            message: expect.stringContaining("is managed by Avalon Flow"),
           });
         }
         // A create can't land on a Kin id: the agent's key is scoped under its own session.

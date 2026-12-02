@@ -115,18 +115,18 @@ const layer = (prefix: string) =>
   ServerConfig.layerTest(process.cwd(), { prefix }).pipe(Layer.provideMerge(NodeServices.layer));
 
 it.each([
-  ["codex", "8438bb24e739222c5e43f426b74a96cbc2bf2e78fe640d48768d28037ead0b39"],
-  ["acpRegistry", "f8131a21128491077381c16253fa4d3403c56ebc9c59c0ec5f3ea51dbd171749"],
-  ["antigravity", "f8131a21128491077381c16253fa4d3403c56ebc9c59c0ec5f3ea51dbd171749"],
+  ["codex", "d08ba713709e001ddecb78b7115e91e2200cc3043ee179af9e457d14e9b14008"],
+  ["acpRegistry", "fffbc9339e41357537e730ca9e02139d8f08a5bf49a26c68884e5b665f9427c1"],
+  ["antigravity", "fffbc9339e41357537e730ca9e02139d8f08a5bf49a26c68884e5b665f9427c1"],
 ])("renders both %s seats byte-for-byte apart from the version line", (driver, expected) => {
   const pair = [kinInstructions("owner", driver), kinInstructions("confined", driver)];
   assert.deepStrictEqual(
     pair.map(({ placement }) => placement),
     ["system", "system"],
   );
-  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 124\n")));
+  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 125\n")));
   const wire = JSON.stringify(
-    pair.map(({ text }) => text.replace(/^instructions-version: 124/, "instructions-version: 121")),
+    pair.map(({ text }) => text.replace(/^instructions-version: 125/, "instructions-version: 121")),
   );
   assert.strictEqual(NodeCrypto.createHash("sha256").update(wire).digest("hex"), expected);
 });

@@ -235,14 +235,14 @@ const GRAPHQL_WRITES = [
 
 /** The program's logic: plain JavaScript, no template interpolation, so regexes read as written. */
 const POLICY_BODY = String.raw`
-const NO_MERGE = "Kin agents don't merge pull requests: tell the owner it is ready and the owner merges it.";
-const NO_APPROVE = "Kin agents don't approve pull requests: review with --comment or --request-changes instead.";
-const NO_DISMISS = "Kin agents don't dismiss reviews: ask the owner.";
-const NO_SETTINGS = "Kin agents don't change a repository's settings, access, secrets, keys, hooks or Apps: ask the owner to.";
-const NO_DELETE = "Kin agents don't delete repositories, releases, issues or labels: ask the owner to.";
-const NO_LOGIN = "Kin agents don't change the owner's gh login or setup: ask the owner to.";
-const unknown = (what) => "Kin agents' gh makes only the GitHub writes Kin knows, and " + what + " isn't one: comment, review (--comment or --request-changes), open or edit PRs and issues, labels, reactions and re-runs, with gh pr, issue, label and run, or gh api fields. Ask the owner for anything else.";
-const unreadable = (what) => "Kin can't read this GitHub write in full (" + what + "), so it didn't run. Use gh pr, issue, label or run, or gh api with -f fields or --input JSON.";
+const NO_MERGE = "Avalon Flow agents don't merge pull requests: tell the owner it is ready and the owner merges it.";
+const NO_APPROVE = "Avalon Flow agents don't approve pull requests: review with --comment or --request-changes instead.";
+const NO_DISMISS = "Avalon Flow agents don't dismiss reviews: ask the owner.";
+const NO_SETTINGS = "Avalon Flow agents don't change a repository's settings, access, secrets, keys, hooks or Apps: ask the owner to.";
+const NO_DELETE = "Avalon Flow agents don't delete repositories, releases, issues or labels: ask the owner to.";
+const NO_LOGIN = "Avalon Flow agents don't change the owner's gh login or setup: ask the owner to.";
+const unknown = (what) => "Avalon Flow agents' gh makes only the GitHub writes it knows, and " + what + " isn't one: comment, review (--comment or --request-changes), open or edit PRs and issues, labels, reactions and re-runs, with gh pr, issue, label and run, or gh api fields. Ask the owner for anything else.";
+const unreadable = (what) => "Avalon Flow can't read this GitHub write in full (" + what + "), so it didn't run. Use gh pr, issue, label or run, or gh api with -f fields or --input JSON.";
 
 const refuse = (message) => {
   process.stderr.write("kin: " + message + "\n");
@@ -261,7 +261,7 @@ const sign = (text) => {
   posted.push(text, out);
   return out;
 };
-// Kin's watch ignores a comment whose text an agent sent, signed or not (agentMark.ts postKey).
+// Avalon Flow's watch ignores a comment whose text an agent sent, signed or not (agentMark.ts postKey).
 const record = () => {
   const keys = new Set(
     posted
@@ -275,7 +275,7 @@ const record = () => {
     mkdirSync(APP, { recursive: true });
     appendFileSync(POSTS, [...keys].map((key) => at + "\t" + key + "\n").join(""));
   } catch {
-    refuse("Kin couldn't record what this posts, so it didn't run.");
+    refuse("Avalon Flow couldn't record what this posts, so it didn't run.");
   }
 };
 
@@ -389,7 +389,7 @@ const subcommand = (command, tokens) => {
   if (isOn(parsed.flags, "help")) return run([...command.split(" "), ...tokens]);
   for (const name of ["editor", "web", "recover", "template"])
     if (valuesOf(parsed.flags, name).length > 0)
-      refuse(unreadable("--" + name + " writes text Kin can't sign; pass it with --body or --body-file"));
+      refuse(unreadable("--" + name + " writes text Avalon Flow can't sign; pass it with --body or --body-file"));
   if (command === "pr review") {
     if (valuesOf(parsed.flags, "approve").length > 0) refuse(NO_APPROVE);
     const modes = ["comment", "request-changes"].filter((name) => isOn(parsed.flags, name));
@@ -405,7 +405,7 @@ const subcommand = (command, tokens) => {
   }
   const needsText =
     ["pr comment", "issue comment", "pr review"].includes(command) && !isOn(parsed.flags, "delete-last");
-  if (text === undefined && needsText) refuse(unreadable("no --body or --body-file; Kin signs only text it is given"));
+  if (text === undefined && needsText) refuse(unreadable("no --body or --body-file; Avalon Flow signs only text it is given"));
   if (text === undefined && (command === "pr create" || command === "issue create")) {
     const fill = ["fill", "fill-first", "fill-verbose"].some((name) => isOn(parsed.flags, name));
     text = "";
@@ -690,7 +690,7 @@ main(process.argv.slice(2));
 
 /** The policy program, an ES module for `node`. */
 export const ghPolicyScript = (paths: GhPolicyPaths) =>
-  `// Written by Kin. What a Kin agent's gh lets through; see ghPolicy.ts in Kin's source.
+  `// Written by Avalon Flow. What an Avalon Flow agent's gh lets through; see ghPolicy.ts in Avalon Flow's source.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";

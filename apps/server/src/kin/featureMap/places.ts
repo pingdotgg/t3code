@@ -21,7 +21,7 @@ export const KIN_PLACES = [
   },
   {
     "id": "chat-desktop-notifications",
-    "name": "Desktop notices for messages and cards while Kin is not in front",
+    "name": "Desktop notices for messages and cards while Avalon Flow is not in front",
     "web": [
       "home"
     ],
@@ -161,7 +161,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "In a teammate's own chat too: the provider's own web search where it runs at the model's vendor (Claude), and Kin's page reader, which reads only public https addresses. Either marks the turn as having read outside text.",
+    "note": "In a teammate's own chat too: the provider's own web search where it runs at the model's vendor (Claude), and Avalon Flow's page reader, which reads only public https addresses. Either marks the turn as having read outside text.",
     "form": false
   },
   {
@@ -286,7 +286,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Stored only for a direct chat with one person. A repeat (same intent about a shared record) is refused; at its day Kin takes the default once, or raises a question with no safe default once on the next working morning. Text questions close on the person's next message. Only the asker records an answer in words, in a turn woken by the person's message in that chat; its note's Undo reopens the question. kin_ask_person puts a card with no default in someone else's chat with the agent, saying who asks; their answer comes back to the asking chat as Kin's line and one turn there, and at its day the asker is told once that it is still open.",
+    "note": "Stored only for a direct chat with one person. A repeat (same intent about a shared record) is refused; at its day Avalon Flow takes the default once, or raises a question with no safe default once on the next working morning. Text questions close on the person's next message. Only the asker records an answer in words, in a turn woken by the person's message in that chat; its note's Undo reopens the question. kin_ask_person puts a card with no default in someone else's chat with the agent, saying who asks; their answer comes back to the asking chat as Avalon Flow's line and one turn there, and at its day the asker is told once that it is still open.",
     "form": false
   },
   {
@@ -365,7 +365,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Through the agent, which reads repos, PRs and runs with gh and posts as Kin's GitHub App where it is installed, else as the owner's login (Settings, Connections).",
+    "note": "Through the agent, which reads repos, PRs and runs with gh and posts as Avalon Flow's GitHub App where it is installed, else as the owner's login (Settings, Connections).",
     "form": false
   },
   {
@@ -447,7 +447,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "For what Kin can't post itself, connected or not.",
+    "note": "For what Avalon Flow can't post itself, connected or not.",
     "form": false
   },
   {
@@ -608,7 +608,7 @@ export const KIN_PLACES = [
   },
   {
     "id": "memory",
-    "name": "What Kin remembers",
+    "name": "What Avalon Flow remembers",
     "web": [
       "settings",
       "section:Memory"
@@ -1055,7 +1055,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box; the phone opens its photo picker, and the web says to attach the bills with the paperclip; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
+    "note": "Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with \"Bills to add\" in its box; the phone opens its photo picker, and the web says to attach the bills with the paperclip; nothing goes until the person sends it. A photo or PDF shared into Avalon Flow from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Avalon Flow reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.",
     "form": false
   },
   {
@@ -1086,7 +1086,7 @@ export const KIN_PLACES = [
   },
   {
     "id": "bills-fix",
-    "name": "Fix and keep a bill Kin couldn't read cleanly",
+    "name": "Fix and keep a bill Avalon Flow couldn't read cleanly",
     "web": [
       "money",
       "?bills",
@@ -1505,7 +1505,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A CSV from a spreadsheet or another CRM: Kin proposes where each column goes, matches clients by contact email, web domain, then name, and asks about close names and unknown stages before anything is written. Earlier imports are listed with Undo. Also in the command palette, and on the host as `kin import`.",
+    "note": "A CSV from a spreadsheet or another CRM: Avalon Flow proposes where each column goes, matches clients by contact email, web domain, then name, and asks about close names and unknown stages before anything is written. Earlier imports are listed with Undo. Also in the command palette, and on the host as `kin import`.",
     "form": false
   },
   {
@@ -1595,7 +1595,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "One row per section with its switch; a section another holds off says why and cannot be switched there. Clients takes the company's own name and singular, and Use Kin's name puts it back. Every place, picker, fold, search box and palette row follows the same shell for everyone; a record of an off section still opens, with one line. Money, Clients and Docs each have a phone-dock switch; a place out of the dock is a row on the phone's Chats.",
+    "note": "One row per section with its switch; a section another holds off says why and cannot be switched there. Clients takes the company's own name and singular, and Use Avalon Flow's name puts it back. Every place, picker, fold, search box and palette row follows the same shell for everyone; a record of an off section still opens, with one line. Money, Clients and Docs each have a phone-dock switch; a place out of the dock is a row on the phone's Chats.",
     "form": false
   },
   {
@@ -1892,12 +1892,12 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Kin's own money lists (invoices, expenses, receipts, quotes) are set up on the web only.",
+    "note": "Avalon Flow's own money lists (invoices, expenses, receipts, quotes) are set up on the web only.",
     "form": true
   },
   {
     "id": "kin-settings",
-    "name": "Kin settings",
+    "name": "Avalon Flow settings",
     "web": [
       "settings"
     ],
@@ -1910,7 +1910,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "On web Settings is a modal over the open page (`?settings=<section>`), from the gear at the bottom left of the sidebar, or on Chats in a narrow window. Everyone has You; the owner level adds Company; the owner on Kin's computer adds This computer. A section someone can't open shows their profile. The phone keeps the day's rows (you, notifications, appearance, briefs, and for the owner level Team, Agents, Company details and Stop all agents) and one line naming what is set up on the computer.",
+    "note": "On web Settings is a modal over the open page (`?settings=<section>`), from the gear at the bottom left of the sidebar, or on Chats in a narrow window. Everyone has You; the owner level adds Company; the owner on Avalon Flow's computer adds This computer. A section someone can't open shows their profile. The phone keeps the day's rows (you, notifications, appearance, briefs, and for the owner level Team, Agents, Company details and Stop all agents) and one line naming what is set up on the computer.",
     "form": false
   },
   {
@@ -1981,7 +1981,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Lists, with the count in the heading, every bank alert address Kin counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
+    "note": "Lists, with the count in the heading, every bank alert address Avalon Flow counts, is waiting on the owner for in chat, or declined, with its bank, approved account endings, recorded and held counts, and who decided and when. The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are answered only on the owner's card in chat. Teammates do not see the section.",
     "form": true
   },
   {
@@ -2004,15 +2004,15 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Every address whose mailed bills Kin may read, its count in the heading, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), newest mail first, each with mails seen and who decided when. Past eight senders on the web (five on the phone) the rest open in place behind \"Show N more senders\"; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
+    "note": "Every address whose mailed bills Avalon Flow may read, its count in the heading, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), newest mail first, each with mails seen and who decided when. Past eight senders on the web (five on the phone) the rest open in place behind \"Show N more senders\"; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
     "form": true
   },
   {
     "id": "kins-computer",
-    "name": "Kin's computer, its space and backups, what stops agents now, and the fixes",
+    "name": "Avalon Flow's computer, its space and backups, what stops agents now, and the fixes",
     "web": [
       "settings",
-      "section:Kin's computer"
+      "section:Avalon Flow's computer"
     ],
     "phone": [
       "SettingsKin",
@@ -2024,7 +2024,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Space with what uses it, the last good backup, turns running and what fails with its cause, the version and the last restart, with Free up space now, Back up now and Try again. The same taps sit on the one notice per cause in the owner's chat with Chief of staff, which closes itself when the cause clears. A server that is not a Kin host hides Free up space now and Backups.",
+    "note": "Space with what uses it, the last good backup, turns running and what fails with its cause, the version and the last restart, with Free up space now, Back up now and Try again. The same taps sit on the one notice per cause in the owner's chat with Chief of staff, which closes itself when the cause clears. A server that is not an Avalon Flow host hides Free up space now and Backups.",
     "form": false
   },
   {
@@ -2085,7 +2085,7 @@ export const KIN_PLACES = [
   },
   {
     "id": "recommendations",
-    "name": "Recommendations, a setting Kin suggests changing",
+    "name": "Recommendations, a setting Avalon Flow suggests changing",
     "web": [
       "settings",
       "section:Recommendations"
@@ -2097,7 +2097,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "When the same hold-up keeps happening and a setting would end it, Kin puts one silent card in the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change the setting's own control makes: a teammate's access to an agent, the daily limit one step up, resuming a paused connection or agent, or counting a bank alert address's mail. On web, the owner and co-owners can see each suggestion and its outcome in Settings. A done one opens its setting. A put-off one can be asked again, except a bank alert address, which must be added again. The cards still come to the owner's Needs you on web and phone.",
+    "note": "When the same hold-up keeps happening and a setting would end it, Avalon Flow puts one silent card in the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change the setting's own control makes: a teammate's access to an agent, the daily limit one step up, resuming a paused connection or agent, or counting a bank alert address's mail. On web, the owner and co-owners can see each suggestion and its outcome in Settings. A done one opens its setting. A put-off one can be asked again, except a bank alert address, which must be added again. The cards still come to the owner's Needs you on web and phone.",
     "form": false
   },
   {
@@ -2147,15 +2147,15 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Under You, for the person the briefs are sent to (today the owner): the morning brief's days and time, and the afternoon check-in's and evening summary's time and on or off. These are the seeded check-ins, the same rows the chat moves and web's Check-ins lists. The morning brief comes on a quiet day too, always as a page; the evening summary only on a day with something to sum up. On Monday one page carries Kin's own figures, the first of the morning and weekly briefs.",
+    "note": "Under You, for the person the briefs are sent to (today the owner): the morning brief's days and time, and the afternoon check-in's and evening summary's time and on or off. These are the seeded check-ins, the same rows the chat moves and web's Check-ins lists. The morning brief comes on a quiet day too, always as a page; the evening summary only on a day with something to sum up. On Monday one page carries Avalon Flow's own figures, the first of the morning and weekly briefs.",
     "form": true
   },
   {
     "id": "watches",
-    "name": "Kin keeps watch, the line on a watched record and What Kin checked",
+    "name": "Avalon Flow keeps watch, the line on a watched record and What Avalon Flow checked",
     "web": [
       "settings",
-      "section:What Kin checked"
+      "section:What Avalon Flow checked"
     ],
     "phone": [
       "SettingsKin",
@@ -2167,7 +2167,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none. The log shows today in full; Earlier adds each day before as one counted row that opens in place. When Kin's computer doesn't answer, the last list this device had stays, with when it is from and Try again.",
+    "note": "The line sits under a watched record's header (invoices and other entries, tasks, clients, deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate sees only watches on their own things, never money; their log says when there are none. The log shows today in full; Earlier adds each day before as one counted row that opens in place. When Avalon Flow's computer doesn't answer, the last list this device had stays, with when it is from and Try again.",
     "form": false
   },
   {
@@ -2394,7 +2394,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A mail account's dialog reads Name in Kin; its page says when its sign-in stopped, and Sign in again asks first, naming what it keeps. Connections shows a stopped sign-in first.",
+    "note": "A mail account's dialog reads Name in Avalon Flow; its page says when its sign-in stopped, and Sign in again asks first, naming what it keeps. Connections shows a stopped sign-in first.",
     "form": true
   },
   {
@@ -2430,7 +2430,7 @@ export const KIN_PLACES = [
       "settings",
       "section:Connections",
       "section:GitHub",
-      "section:Repos Kin watches"
+      "section:Repos Avalon Flow watches"
     ],
     "phone": [],
     "roles": {
@@ -2439,12 +2439,12 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Choose which connected repositories Kin watches for pull requests.",
+    "note": "Choose which connected repositories Avalon Flow watches for pull requests.",
     "form": false
   },
   {
     "id": "github-work",
-    "name": "The agent works on GitHub as Kin's GitHub App, or as the owner, through delegated tasks",
+    "name": "The agent works on GitHub as Avalon Flow's GitHub App, or as the owner, through delegated tasks",
     "web": [
       "chat"
     ],
@@ -2622,7 +2622,7 @@ export const KIN_PLACES = [
       "lead": "phone",
       "member": "phone"
     },
-    "note": "One Sign out of each team, naming the team and its computer. A computer a newer pairing of the same Kin replaced (same computer name, company and person, the other one answering) is forgotten by itself; any other row without its own Sign out offers Forget. A browser signs out of its one Kin from Settings.",
+    "note": "One Sign out of each team, naming the team and its computer. A computer a newer pairing of the same Avalon Flow replaced (same computer name, company and person, the other one answering) is forgotten by itself; any other row without its own Sign out offers Forget. A browser signs out of its one Avalon Flow from Settings.",
     "form": false
   },
   {
@@ -2686,7 +2686,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Only the person sets how they like to be spoken to, their quiet hours, and whether Kin holds non-urgent messages outside their working hours; others see these read-only. Their own away date they also set by saying so in their own chat with an agent.",
+    "note": "Only the person sets how they like to be spoken to, their quiet hours, and whether Avalon Flow holds non-urgent messages outside their working hours; others see these read-only. Their own away date they also set by saying so in their own chat with an agent.",
     "form": false
   },
   {
@@ -2746,7 +2746,7 @@ export const KIN_PLACES = [
       "lead": "web",
       "member": "web"
     },
-    "note": "A person makes a key for their own coding agent (Claude Code, Codex, Cursor), which acts as them through `/kin/you/mcp`: it reads what their own screens show them and does what those screens let them do, through the same service methods, and every write is marked as from their coding agent. It can tick and hand back tasks, nudge holders, hand over open tasks, add entry links, pin a project note, restore document versions, undo a shareable memory change, read budgets, restart watches and save goals using the app's permissions. It sends the person's words to their agents in their own direct chats (marked as from their coding agent, never counted as their own word, answering nothing), and no agent's reply comes back through the key. Anything a person marked private, and everything under a private client or project, stays in Kin for every key. A tool whose section is off or whose switch the person lacks is not listed. Answering cards, money or mail leaving the company, people and access, connections and keys, the host and settings, and deleting or archiving have no tool, and the repository refuses any key-marked write that drops anything or touches a money list but making an invoice draft: the server's MCP instructions say so. The key shows once; the address and the setup lines, with the key left to fill, stay on their own section. At most three live keys, 30 days each. Settings → Profile on the web shows the same section.",
+    "note": "A person makes a key for their own coding agent (Claude Code, Codex, Cursor), which acts as them through `/kin/you/mcp`: it reads what their own screens show them and does what those screens let them do, through the same service methods, and every write is marked as from their coding agent. It can tick and hand back tasks, nudge holders, hand over open tasks, add entry links, pin a project note, restore document versions, undo a shareable memory change, read budgets, restart watches and save goals using the app's permissions. It sends the person's words to their agents in their own direct chats (marked as from their coding agent, never counted as their own word, answering nothing), and no agent's reply comes back through the key. Anything a person marked private, and everything under a private client or project, stays in Avalon Flow for every key. A tool whose section is off or whose switch the person lacks is not listed. Answering cards, money or mail leaving the company, people and access, connections and keys, the host and settings, and deleting or archiving have no tool, and the repository refuses any key-marked write that drops anything or touches a money list but making an invoice draft: the server's MCP instructions say so. The key shows once; the address and the setup lines, with the key left to fill, stay on their own section. At most three live keys, 30 days each. Settings → Profile on the web shows the same section.",
     "form": false
   },
   {
@@ -2800,7 +2800,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "No screen on web or phone: a number's keeper tells its person in chat when it goes outside a limit, and Needs you never lists it. Old Numbers addresses open Kin's home on web and Chats on the phone.",
+    "note": "No screen on web or phone: a number's keeper tells its person in chat when it goes outside a limit, and Needs you never lists it. Old Numbers addresses open Avalon Flow's home on web and Chats on the phone.",
     "form": false
   }
 ] as const;

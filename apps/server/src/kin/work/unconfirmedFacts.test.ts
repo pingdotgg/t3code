@@ -525,7 +525,7 @@ it.effect(
       });
       assert.strictEqual(
         first.unconfirmed,
-        `On the card Kin showed Rhea: C-1. Not saved: GSTIN "${NEW}". Until Rhea taps Use it, invoices and quotes print what they had; never say it is added or on the record, or give it as Invented Harbourline's.`,
+        `On the card Avalon Flow showed Rhea: C-1. Not saved: GSTIN "${NEW}". Until Rhea taps Use it, invoices and quotes print what they had; never say it is added or on the record, or give it as Invented Harbourline's.`,
       );
       // The same value again, in a later turn, asks nothing more.
       yield* LeadWork.update(scope, {
@@ -598,7 +598,7 @@ it.effect(
       const kept = yield* LeadWork.get(scope, { key: "C-2" });
       assert.strictEqual(kept.address, "Invented 1 Quay Road");
       assert.deepStrictEqual(kept.unconfirmed, [
-        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Kin's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
+        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Avalon Flow's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
       ]);
       // Once Rhea sets the address by hand, that no is over, even after it changes again; only a
       // new Not this brings the line back.
@@ -619,7 +619,7 @@ it.effect(
       const [anotherNo] = yield* cards;
       yield* answer(anotherNo!.widgetId, ownerId, false);
       assert.deepStrictEqual((yield* LeadWork.get(scope, { key: "C-2" })).unconfirmed, [
-        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Kin's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
+        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Avalon Flow's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
       ]);
 
       // A field changed since it was proposed no longer waits: Rhea typed the same number, so
@@ -723,7 +723,7 @@ it.effect(
       });
       assert.include(
         later.unconfirmed,
-        `Rhea said no to GSTIN "29ccccc 2222 c1z5" on Kin's card today,`,
+        `Rhea said no to GSTIN "29ccccc 2222 c1z5" on Avalon Flow's card today,`,
       );
       assert.notInclude(later.unconfirmed, "2026-11-24");
       assert.lengthOf(yield* forSaltmarsh, 0);
@@ -737,7 +737,7 @@ it.effect(
         declinedAsked(turned, to, ["C-4"], [question]);
       assert.strictEqual(
         yield* named(`Use ${refusedValue.toLowerCase()} for Saltmarsh?`),
-        `Rhea said no to GSTIN "${refusedValue}" for Invented Saltmarsh on Kin's card today, so Kin doesn't put it on a card again. If Invented Saltmarsh asked for it again, tell Rhea so in plain words, with no card: it goes on the record only when the owner or a co-owner types it to you in their own chat. A question that doesn't name "${refusedValue}" is fine to ask.`,
+        `Rhea said no to GSTIN "${refusedValue}" for Invented Saltmarsh on Avalon Flow's card today, so it doesn't put it on a card again. If Invented Saltmarsh asked for it again, tell Rhea so in plain words, with no card: it goes on the record only when the owner or a co-owner types it to you in their own chat. A question that doesn't name "${refusedValue}" is fine to ask.`,
       );
       assert.isUndefined(yield* named("Use their new address for Saltmarsh?"));
       // The no is about asking the owner level again: a question to a teammate, or one in a turn
@@ -750,7 +750,7 @@ it.effect(
       yield* TestClock.adjust("3 days");
       assert.include(
         yield* named(`Use ${refusedValue} for Saltmarsh?`),
-        "for Invented Saltmarsh on Kin's card on Tuesday, so",
+        "for Invented Saltmarsh on Avalon Flow's card on Tuesday, so",
       );
       yield* TestClock.setTime(NOW);
       // Another value is asked. Only an owner-level person's own word in their chat lifts the no;

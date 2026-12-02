@@ -398,7 +398,9 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   const card = { question: input.question!, detail, options, actions: plans };
   const state = choiceCardState(card);
   if (new Set(state.options.map((option) => readAs(option.label))).size !== state.options.length)
-    return yield* refuseAsk("Give each button a different label after Kin names what it runs.");
+    return yield* refuseAsk(
+      "Give each button a different label after Avalon Flow names what it runs.",
+    );
   const room = detailRoom(state.options);
   if (detail.length > room) return yield* refuseAsk(detailTooLong(detail.length, room));
 

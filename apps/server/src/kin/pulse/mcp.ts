@@ -241,7 +241,7 @@ const saidOf = (aside: KinPulseAside | null, recordKey: string, zone: string) =>
   if (aside === null)
     return `${recordKey} is not set aside now: what is open about it comes back once at the next check-in.`;
   const day = aside.until === null ? null : dayIn(DateTime.toEpochMillis(aside.until), zone);
-  return `Set aside: ${subjectText(aside)}, ${day === null ? "until someone lifts it" : `until ${day}`}${aside.mine ? ", for that person only" : ""}. Before then Kin tells nothing about it and no question card can be raised about it; ${day === null ? "once lifted" : `on ${day}`} it comes back once at the check-in.`;
+  return `Set aside: ${subjectText(aside)}, ${day === null ? "until someone lifts it" : `until ${day}`}${aside.mine ? ", for that person only" : ""}. Before then Avalon Flow tells nothing about it and no question card can be raised about it; ${day === null ? "once lifted" : `on ${day}`} it comes back once at the check-in.`;
 };
 
 export const runHandle = Effect.fnUntraced(function* (
@@ -348,7 +348,10 @@ const runNudge = Effect.fnUntraced(function* (lead: Lead, input: typeof PulseNud
     return yield* new KinChatError({ reason: "not_allowed", message: SHARED_REFUSAL });
   const kin = yield* KinServer;
   if (Option.isNone(kin.services))
-    return yield* new KinChatError({ reason: "disabled", message: "Kin is not running here." });
+    return yield* new KinChatError({
+      reason: "disabled",
+      message: "Avalon Flow is not running here.",
+    });
   const chat = Context.get(kin.services.value, KinChatService);
   const { agent, postTo } = yield* agentServices;
   const sent = yield* nudge({
@@ -392,7 +395,7 @@ const runNudge = Effect.fnUntraced(function* (lead: Lead, input: typeof PulseNud
   return {
     person: sent.person,
     day: sent.day,
-    note: `${sent.held === undefined ? "Sent" : `Held until they start: Kin delivers it at ${theirTime(sent.held.at, sent.held.zone, KIN_TEXT_LOCALE)},`} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
+    note: `${sent.held === undefined ? "Sent" : `Held until they start: Avalon Flow delivers it at ${theirTime(sent.held.at, sent.held.zone, KIN_TEXT_LOCALE)},`} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
   };
 });
 
@@ -428,21 +431,21 @@ export const KinPulseToolkit = Toolkit.make(
   Tool.make("pulse_read", {
     ...shared,
     description:
-      "What needs attention now, computed from Kin's records: late or stalled tasks, overdue invoices, unanswered quotes, renewals, budgets, stuck tasks; each fact with a key, its consequence and who should act. Use it, not memory, for what is late, overdue or due today. Read-only.",
+      "What needs attention now, computed from Avalon Flow's records: late or stalled tasks, overdue invoices, unanswered quotes, renewals, budgets, stuck tasks; each fact with a key, its consequence and who should act. Use it, not memory, for what is late, overdue or due today. Read-only.",
     parameters: PulseReadInput,
     success: PulseReadResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("pulse_handle", {
     ...shared,
     description:
-      "Once a pulse fact is dealt with, or a person said to leave it: got_it (optionally until a day) or not_a_problem stops it coming back; undo takes either back. When a person's own message or tap this turn says to leave something until a day or until they say (\"leave INV-9 for a month\", \"they'll pay in two weeks, don't remind me\"), set_aside its fact or record, with until for a day and without for until lifted. Do it yourself, in that turn, also for a record another agent looks after: never hand it off, as a hand-off can't carry their word. A client or project covers everything under it, and Kin raises nothing about it before then: make no reminder for the same day, and tell them only what the result says. If it is refused, tell them plainly it is not set aside and that they can do it from Needs attention. In any other turn it is refused.",
+      "Once a pulse fact is dealt with, or a person said to leave it: got_it (optionally until a day) or not_a_problem stops it coming back; undo takes either back. When a person's own message or tap this turn says to leave something until a day or until they say (\"leave INV-9 for a month\", \"they'll pay in two weeks, don't remind me\"), set_aside its fact or record, with until for a day and without for until lifted. Do it yourself, in that turn, also for a record another agent looks after: never hand it off, as a hand-off can't carry their word. A client or project covers everything under it, and Avalon Flow raises nothing about it before then: make no reminder for the same day, and tell them only what the result says. If it is refused, tell them plainly it is not set aside and that they can do it from Needs attention. In any other turn it is refused.",
     parameters: PulseHandleInput,
     success: Schema.Union([KinPulseFact, PulseAsideResult]),
   }).annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("pulse_nudge", {
     ...shared,
     description:
-      "Nudge a teammate about one of their open Work facts: Kin posts your one line in their chat with you. Only with a concrete consequence (a date missed, someone blocked, a client waiting). Refused while your last nudge to them is unanswered: then replan, take it over or tell the owner.",
+      "Nudge a teammate about one of their open Work facts: Avalon Flow posts your one line in their chat with you. Only with a concrete consequence (a date missed, someone blocked, a client waiting). Refused while your last nudge to them is unanswered: then replan, take it over or tell the owner.",
     parameters: PulseNudgeInput,
     success: PulseNudgeResult,
   }).annotate(McpSchema.EnabledWhen, enabled),

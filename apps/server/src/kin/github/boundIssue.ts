@@ -55,15 +55,15 @@ export const COMMENT_REFUSAL = {
   off: "Issue triage is off for this repository. Nothing was posted. End the turn.",
   again: (ref: string) => `The comment on ${ref} is already posted. Nothing more was posted.`,
   unsure: (ref: string) =>
-    `A comment on ${ref} was sent and GitHub never said whether it took it, so Kin sends no other. Nothing was posted.`,
+    `A comment on ${ref} was sent and GitHub never said whether it took it, so Avalon Flow sends no other. Nothing was posted.`,
   unknown: (ref: string) =>
-    `GitHub didn't say whether it took the comment on ${ref}, so Kin won't send it again. It may be on the issue.`,
+    `GitHub didn't say whether it took the comment on ${ref}, so Avalon Flow won't send it again. It may be on the issue.`,
 };
 // The outside seat is a quiet lane with no kin_skip: its text already goes nowhere.
 const commentNext = (outside: boolean) =>
   outside
     ? "Posted on the issue. Nothing you write now goes anywhere."
-    : "Posted on the issue. Kin tells the owner itself when you set owner: end with kin_skip.";
+    : "Posted on the issue. Avalon Flow tells the owner itself when you set owner: end with kin_skip.";
 
 export const CommentInput = Schema.Struct({
   body: Schema.String.annotate({ description: "Body in plain words, at most 2,000 characters." }),

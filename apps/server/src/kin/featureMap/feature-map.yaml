@@ -30,7 +30,7 @@ features:
       - apps/server/src/kin/chat/KinChatService.test.ts
 
   - id: chat-desktop-notifications
-    name: Desktop notices for messages and cards while Kin is not in front
+    name: Desktop notices for messages and cards while Avalon Flow is not in front
     tab: chats
     web: [home]
     roles: { owner: web, co_owner: web, lead: web, member: web }
@@ -107,7 +107,7 @@ features:
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
       In a teammate's own chat too: the provider's own web search where it runs at the model's
-      vendor (Claude), and Kin's page reader, which reads only public https addresses. Either
+      vendor (Claude), and Avalon Flow's page reader, which reads only public https addresses. Either
       marks the turn as having read outside text.
     tools: [web_page]
     proof:
@@ -199,12 +199,12 @@ features:
     rpcs: [kin.asks.get]
     note: >-
       Stored only for a direct chat with one person. A repeat (same intent about a shared record)
-      is refused; at its day Kin takes the default once, or raises a question with no safe default
+      is refused; at its day Avalon Flow takes the default once, or raises a question with no safe default
       once on the next working morning. Text questions close on the person's next message. Only the
       asker records an answer in words, in a turn woken by the person's message in that chat; its
       note's Undo reopens the question. kin_ask_person puts a card with no default in someone
       else's chat with the agent, saying who asks; their answer comes back to the asking chat as
-      Kin's line and one turn there, and at its day the asker is told once that it is still open.
+      Avalon Flow's line and one turn there, and at its day the asker is told once that it is still open.
     proof:
       - apps/server/src/kin/questions/openQuestions.test.ts
       - apps/server/src/kin/questions/rules.test.ts
@@ -265,7 +265,7 @@ features:
     phone: [tab:chats, KinChat]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
-      Through the agent, which reads repos, PRs and runs with gh and posts as Kin's GitHub App
+      Through the agent, which reads repos, PRs and runs with gh and posts as Avalon Flow's GitHub App
       where it is installed, else as the owner's login (Settings, Connections).
     tools:
       [
@@ -336,7 +336,7 @@ features:
     web: [chat, card:Social pack]
     phone: [tab:chats, KinChat, card:Social pack]
     roles: { owner: both, co_owner: both, lead: none, member: none }
-    note: For what Kin can't post itself, connected or not.
+    note: For what Avalon Flow can't post itself, connected or not.
     tools: [social_pack]
     proof:
       - apps/server/src/kin/social/Social.test.ts
@@ -445,7 +445,7 @@ features:
       - .agents/skills/verify-kin/scripts/checkin-new-agent.sh
 
   - id: memory
-    name: What Kin remembers
+    name: What Avalon Flow remembers
     tab: chats
     web: [settings, section:Memory]
     phone: [tab:chats, KinMemory]
@@ -754,7 +754,7 @@ features:
     web: [money, menu:Add, button:Scan bills]
     phone: [tab:money, menu:Add, KinChat]
     roles: { owner: both, co_owner: both, lead: none, member: none }
-    note: Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with "Bills to add" in its box; the phone opens its photo picker, and the web says to attach the bills with the paperclip; nothing goes until the person sends it. A photo or PDF shared into Kin from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Kin reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.
+    note: Add › Scan bills (and Scan bills on an empty Scanned bills page) opens the chat with the agent that reads bills (Finance, else the Chief of staff) with "Bills to add" in its box; the phone opens its photo picker, and the web says to attach the bills with the paperclip; nothing goes until the person sends it. A photo or PDF shared into Avalon Flow from another app lands in the same box. Photos that together pass a message's image cap are re-encoded before they upload. Each bill Avalon Flow reads becomes a suggested expense with its file, and the batch's card keeps every bill that read cleanly in one tap.
     proof:
       - packages/client-runtime/src/kin/kinBills.test.ts
       - packages/client-runtime/src/kin/kinPhotoFit.test.ts
@@ -775,7 +775,7 @@ features:
       - apps/mobile/src/features/chats/state/kinBillsPick.test.ts
 
   - id: bills-fix
-    name: Fix and keep a bill Kin couldn't read cleanly
+    name: Fix and keep a bill Avalon Flow couldn't read cleanly
     tab: money
     web: [money, "?bills", dialog:Fix and keep]
     phone: [tab:money, KinList, KinBills, KinBillFix]
@@ -1024,7 +1024,7 @@ features:
     phone: [tab:clients, button:Import a file, KinImport]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      A CSV from a spreadsheet or another CRM: Kin proposes where each column goes, matches clients
+      A CSV from a spreadsheet or another CRM: Avalon Flow proposes where each column goes, matches clients
       by contact email, web domain, then name, and asks about close names and unknown stages before
       anything is written. Earlier imports are listed with Undo. Also in the command palette, and
       on the host as `kin import`.
@@ -1096,7 +1096,7 @@ features:
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
       One row per section with its switch; a section another holds off says why and cannot be
-      switched there. Clients takes the company's own name and singular, and Use Kin's name puts it
+      switched there. Clients takes the company's own name and singular, and Use Avalon Flow's name puts it
       back. Every place, picker, fold, search box and palette row follows the same shell for
       everyone; a record of an off section still opens, with one line. Money, Clients and Docs each
       have a phone-dock switch; a place out of the dock is a row on the phone's Chats.
@@ -1278,14 +1278,14 @@ features:
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      Kin's own money lists (invoices, expenses, receipts, quotes) are set up on the web only.
+      Avalon Flow's own money lists (invoices, expenses, receipts, quotes) are set up on the web only.
     proof:
       - packages/client-runtime/src/kin/kinLists.test.ts
       - packages/client-runtime/src/kin/kinMoney.test.ts
 
   # ── Settings (the gear at the bottom left on web, on Chats on the phone) ──────────────────
   - id: kin-settings
-    name: Kin settings
+    name: Avalon Flow settings
     tab: settings
     web: [settings]
     phone: [SettingsKin]
@@ -1293,7 +1293,7 @@ features:
     note: >-
       On web Settings is a modal over the open page (`?settings=<section>`), from the gear at the
       bottom left of the sidebar, or on Chats in a narrow window. Everyone has You; the owner
-      level adds Company; the owner on Kin's computer adds This computer. A section someone can't
+      level adds Company; the owner on Avalon Flow's computer adds This computer. A section someone can't
       open shows their profile. The phone keeps the day's rows (you, notifications, appearance,
       briefs, and for the owner level Team, Agents, Company details and Stop all agents) and one
       line naming what is set up on the computer.
@@ -1342,7 +1342,7 @@ features:
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      Lists, with the count in the heading, every bank alert address Kin counts, is waiting on the owner for in chat, or declined,
+      Lists, with the count in the heading, every bank alert address Avalon Flow counts, is waiting on the owner for in chat, or declined,
       with its bank, approved account endings, recorded and held counts, and who decided and when.
       The owner or a co-owner can add an address by hand or remove a counted one; waiting rows are
       answered only on the owner's card in chat. Teammates do not see the section.
@@ -1365,7 +1365,7 @@ features:
     form: true
     roles: { owner: both, co_owner: both, lead: none, member: none }
     note: >-
-      Every address whose mailed bills Kin may read, its count in the heading, in three groups:
+      Every address whose mailed bills Avalon Flow may read, its count in the heading, in three groups:
       Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded
       at the end), newest mail first, each with mails seen and who decided when. Past eight
       senders on the web (five on the phone) the rest open in place behind "Show N more senders";
@@ -1381,9 +1381,9 @@ features:
       - apps/web/src/kin/settings/KinBillSendersSection.browser.test.tsx
 
   - id: kins-computer
-    name: Kin's computer, its space and backups, what stops agents now, and the fixes
+    name: Avalon Flow's computer, its space and backups, what stops agents now, and the fixes
     tab: settings
-    web: [settings, section:Kin's computer]
+    web: [settings, section:Avalon Flow's computer]
     phone: [SettingsKin, KinHost]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [kin_computer]
@@ -1391,7 +1391,7 @@ features:
       Space with what uses it, the last good backup, turns running and what fails with its cause,
       the version and the last restart, with Free up space now, Back up now and Try again. The same
       taps sit on the one notice per cause in the owner's chat with Chief of staff, which closes
-      itself when the cause clears. A server that is not a Kin host hides Free up space now and
+      itself when the cause clears. A server that is not an Avalon Flow host hides Free up space now and
       Backups.
     proof:
       - packages/client-runtime/src/kin/kinHostCare.test.ts
@@ -1440,12 +1440,12 @@ features:
       - apps/server/src/kin/lead/KinStop.test.ts
 
   - id: recommendations
-    name: Recommendations, a setting Kin suggests changing
+    name: Recommendations, a setting Avalon Flow suggests changing
     tab: settings
     web: [settings, section:Recommendations]
     roles: { owner: web, co_owner: web, lead: none, member: none }
     note: >-
-      When the same hold-up keeps happening and a setting would end it, Kin puts one silent card in
+      When the same hold-up keeps happening and a setting would end it, Avalon Flow puts one silent card in
       the owner's chat with Chief of staff (so it waits in Needs you); Do it makes the same change
       the setting's own control makes: a teammate's access to an agent, the daily limit one step up,
       resuming a paused connection or agent, or counting a bank alert address's mail. On web, the
@@ -1491,7 +1491,7 @@ features:
       and time, and the afternoon check-in's and evening summary's time and on or off. These are the
       seeded check-ins, the same rows the chat moves and web's Check-ins lists. The morning brief comes on a
       quiet day too, always as a page; the evening summary only on a day with something to sum up.
-      On Monday one page carries Kin's own figures, the first of the morning and weekly briefs.
+      On Monday one page carries Avalon Flow's own figures, the first of the morning and weekly briefs.
     proof:
       - apps/server/src/kin/triggers/scheduledTasks.test.ts
       - apps/server/src/kin/pulse/checkIn.test.ts
@@ -1499,9 +1499,9 @@ features:
       - packages/client-runtime/src/kin/kinCheckIns.test.ts
 
   - id: watches
-    name: Kin keeps watch, the line on a watched record and What Kin checked
+    name: Avalon Flow keeps watch, the line on a watched record and What Avalon Flow checked
     tab: settings
-    web: [settings, section:What Kin checked]
+    web: [settings, section:What Avalon Flow checked]
     phone: [SettingsKin, KinWatchLog]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
@@ -1509,7 +1509,7 @@ features:
       deals, docs) with Look now, Stop watching or Watch again, and opens the log too. A teammate
       sees only watches on their own things, never money; their log says when there are none. The
       log shows today in full; Earlier adds each day before as one counted row that opens in place.
-      When Kin's computer doesn't answer, the last list this device had stays, with when it is
+      When Avalon Flow's computer doesn't answer, the last list this device had stays, with when it is
       from and Try again.
     proof:
       - apps/server/src/kin/watches/KinWatches.test.ts
@@ -1638,7 +1638,7 @@ features:
     form: true
     roles: { owner: web, co_owner: web, lead: none, member: none }
     note: >-
-      A mail account's dialog reads Name in Kin; its page says when its sign-in stopped, and Sign
+      A mail account's dialog reads Name in Avalon Flow; its page says when its sign-in stopped, and Sign
       in again asks first, naming what it keeps. Connections shows a stopped sign-in first.
     proof: [apps/server/src/kin/connections/ConnectionsService.test.ts]
 
@@ -1661,13 +1661,13 @@ features:
     name: Turn on GitHub reviews for a repo
     synonyms: [Turn on GitHub reviews, Enable GitHub reviews]
     tab: settings
-    web: [settings, section:Connections, section:GitHub, section:Repos Kin watches]
+    web: [settings, section:Connections, section:GitHub, section:Repos Avalon Flow watches]
     roles: { owner: web, co_owner: web, lead: none, member: none }
-    note: Choose which connected repositories Kin watches for pull requests.
+    note: Choose which connected repositories Avalon Flow watches for pull requests.
     proof: [apps/web/src/kin/KinGitHubConnect.browser.test.tsx]
 
   - id: github-work
-    name: The agent works on GitHub as Kin's GitHub App, or as the owner, through delegated tasks
+    name: The agent works on GitHub as Avalon Flow's GitHub App, or as the owner, through delegated tasks
     tab: chats
     web: [chat]
     phone: [tab:chats, KinChat]
@@ -1849,9 +1849,9 @@ features:
     roles: { owner: phone, co_owner: phone, lead: phone, member: phone }
     note: >-
       One Sign out of each team, naming the team and its computer. A computer a newer pairing of
-      the same Kin replaced (same computer name, company and person, the other one answering) is
+      the same Avalon Flow replaced (same computer name, company and person, the other one answering) is
       forgotten by itself; any other row without its own Sign out offers Forget. A browser signs
-      out of its one Kin from Settings.
+      out of its one Avalon Flow from Settings.
     proof: [packages/client-runtime/src/kin/kinDevice.test.ts]
 
   - id: appearance
@@ -1885,7 +1885,7 @@ features:
     roles: { owner: both, co_owner: both, lead: both, member: both }
     tools: [away_set]
     note: >-
-      Only the person sets how they like to be spoken to, their quiet hours, and whether Kin holds
+      Only the person sets how they like to be spoken to, their quiet hours, and whether Avalon Flow holds
       non-urgent messages outside their working hours; others see these read-only. Their own away
       date they also set by saying so in their own chat with an agent.
     proof:
@@ -1988,7 +1988,7 @@ features:
       budgets, restart watches and save goals using the app's permissions. It sends the person's words to their agents in their own direct chats (marked as
       from their coding agent, never counted as their own word, answering nothing), and no agent's
       reply comes back through the key. Anything a person marked private, and everything under a
-      private client or project, stays in Kin for every key. A tool whose section is off or whose
+      private client or project, stays in Avalon Flow for every key. A tool whose section is off or whose
       switch the person lacks is not listed. Answering cards, money or mail leaving the company,
       people and access, connections and keys, the host and settings, and deleting or archiving have
       no tool, and the repository refuses any key-marked write that drops anything or touches a
@@ -2036,7 +2036,7 @@ features:
     tools: [number_record, numbers_read, numbers_watch]
     note: >-
       No screen on web or phone: a number's keeper tells its person in chat when it goes outside a
-      limit, and Needs you never lists it. Old Numbers addresses open Kin's home on web and Chats
+      limit, and Needs you never lists it. Old Numbers addresses open Avalon Flow's home on web and Chats
       on the phone.
     proof:
       - apps/server/src/kin/numbers/KinNumbers.test.ts
@@ -2044,22 +2044,22 @@ features:
 unlisted:
   "tool:kin_place": Reads paths across this whole map, not one feature in it.
   "phone:KinCompanyChats": Landing for a retired approval notification; opens Chats for that company.
-  "web:numbers": Old address; Numbers left the app, and it opens Kin's home.
+  "web:numbers": Old address; Numbers left the app, and it opens Avalon Flow's home.
   "rpc:kin.numbers.list": Served; Numbers has no screen, and agents read numbers through their tools.
   "rpc:kin.numbers.values": Served; Numbers has no screen, and agents read values through their tools.
   "rpc:kin.numbers.definitions": Served; Numbers has no screen, and agents set numbers up through their tools.
   "rpc:kin.numbers.record": Served; Numbers has no screen, and agents record values through their tools.
   "rpc:kin.numbers.save": Served; Numbers has no screen, and agents watch numbers through their tools.
-  "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
+  "phone:KinBillsAdd": Where a photo or PDF shared into Avalon Flow lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
   "web:memory": Old address; opens the Settings modal on Memory.
   # /settings/approvals is only a compatibility redirect to Kin Settings.
-  "web:settings/company": The app's old address; opens Kin's Settings → Company details.
-  "web:settings/check-ins": The app's old address; opens Kin's Settings → Check-ins.
-  "web:settings/kin-connections": The app's old address; opens Kin's Settings → Connections.
-  "web:settings/deals": The app's settings address for Deals; opens Kin's Settings → Deals.
-  "web:settings/sections": The app's settings address for Sections; opens Kin's Settings → Sections.
-  "web:settings/kin-profile": Where app Settings search lands for quiet hours, working hours, away and GitHub username; opens Kin's Settings → Profile.
+  "web:settings/company": The app's old address; opens Avalon Flow's Settings → Company details.
+  "web:settings/check-ins": The app's old address; opens Avalon Flow's Settings → Check-ins.
+  "web:settings/kin-connections": The app's old address; opens Avalon Flow's Settings → Connections.
+  "web:settings/deals": The app's settings address for Deals; opens Avalon Flow's Settings → Deals.
+  "web:settings/sections": The app's settings address for Sections; opens Avalon Flow's Settings → Sections.
+  "web:settings/kin-profile": Where app Settings search lands for quiet hours, working hours, away and GitHub username; opens Avalon Flow's Settings → Profile.
   "web:?v": Picks the version of the open doc; not a screen.
   "web:?card": The draft card a doc was opened from, so its reader reads that version without the Docs place; not a screen.
   "web:?tab": Switches the Clients place between its Clients, Deals and Projects lists; not a screen.

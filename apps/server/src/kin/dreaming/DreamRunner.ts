@@ -120,7 +120,7 @@ const leftOutLine = (leftOut: ReadonlyArray<string>) =>
 const zoned = (ms: number, timeZone: string) => DateTime.makeZonedUnsafe(ms, { timeZone });
 
 const extractPrompt = (input: { orgId: string; head: string; full: boolean }) =>
-  `You are Kin's nightly dream for organization ${input.orgId}. Your working directory is a scratch copy of the memory repository at main ${input.head}.
+  `You are Avalon Flow's nightly dream for organization ${input.orgId}. Your working directory is a scratch copy of the memory repository at main ${input.head}.
 
 Read ${scratch}/material.json. It lists every original since the last good dream${input.full ? ", plus every current item" : ""}. Cite entries by their "ref".
 

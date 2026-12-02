@@ -15,7 +15,7 @@ export const KIN_SET_UP = {
   noChief: "This needs a Chief of staff. Add one under Agents.",
   failed: "Couldn't open the chat with your Chief of staff.",
   /** The message the action sends as the owner's own. */
-  ask: "Set Kin up for my kind of company. Go by What we sell, and ask me what we sell if it doesn't say.",
+  ask: "Set Avalon Flow up for my kind of company. Go by What we sell, and ask me what we sell if it doesn't say.",
 } as const;
 
 /** A lead in the Chief of staff's seat, by the same reading of its area as the host's. */

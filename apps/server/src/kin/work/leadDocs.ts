@@ -572,7 +572,7 @@ const runStartOfferings = Effect.fnUntraced(function* (lead: Lead, input: typeof
 
 /** What a refused doc for a teammate's own ask tells the agent to do instead: draft it for the owner. */
 const draftUpLine = (owner: string, asker: string) =>
-  `Nothing was written. Draft it for ${owner} instead: send it up with kin_ask to ${owner}, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Kin adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
+  `Nothing was written. Draft it for ${owner} instead: send it up with kin_ask to ${owner}, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Avalon Flow adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
 
 /**
  * A doc refused for the one teammate behind the turn, asked in their own direct chat with this
@@ -624,11 +624,11 @@ export const draftNote = (
     ...(draft.noAccount === undefined
       ? []
       : [
-          `No ${draft.noAccount.service} account is connected, so Kin can't post it; ${draft.noAccount.by.name} can connect one in Settings on a computer. Say both: it can't be posted yet, and ${draft.noAccount.by.name} can connect one.`,
+          `No ${draft.noAccount.service} account is connected, so Avalon Flow can't post it; ${draft.noAccount.by.name} can connect one in Settings on a computer. Say both: it can't be posted yet, and ${draft.noAccount.by.name} can connect one.`,
         ]),
   ].join(" ");
 const NOT_A_REDRAFT =
-  "Kin couldn't tie it to a draft waiting on Changes first here, so no Approve card was made for it: never say it waits to be approved.";
+  "Avalon Flow couldn't tie it to a draft waiting on Changes first here, so no Approve card was made for it: never say it waits to be approved.";
 const DRAFT_BLANK = "A draft needs its text. Nothing was written.";
 const DRAFT_CARD_FULL =
   "With who asks and who it is for, this draft is too long for the card it goes up on. Shorten it, or file it without draft. Nothing was written.";
@@ -914,7 +914,7 @@ const runRead = Effect.fnUntraced(function* (lead: Lead, input: typeof ReadInput
     chars: version.body.length,
     updated: {
       at: iso(version.createdAt),
-      by: by._tag === "system" ? "Kin" : (name(by) ?? "someone"),
+      by: by._tag === "system" ? "Avalon Flow" : (name(by) ?? "someone"),
       summary: version.summary,
     },
     outline: [...outlineOf(version.body)],
@@ -1150,7 +1150,7 @@ const runHistory = Effect.fnUntraced(function* (lead: Lead, input: typeof Histor
           at: version.at,
           by:
             version.provenance.by._tag === "system"
-              ? "Kin"
+              ? "Avalon Flow"
               : (name(version.provenance.by) ?? "someone"),
           kind: version.kind,
           summary: version.summary,

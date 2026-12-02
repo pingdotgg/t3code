@@ -518,12 +518,12 @@ describe("the gh a Kin agent's shell runs", () => {
   });
 
   it("refuses every merge, approval and settings change however it is spelled, as the App or the owner", async () => {
-    const merge = /^kin: Kin agents don't merge/;
-    const approve = /^kin: Kin agents don't approve/;
-    const settings = /^kin: Kin agents don't change a repository's settings/;
-    const removal = /^kin: Kin agents don't delete/;
-    const unknown = /^kin: Kin agents' gh makes only the GitHub writes Kin knows/;
-    const unreadable = /^kin: Kin can't read this GitHub write in full/;
+    const merge = /^kin: Avalon Flow agents don't merge/;
+    const approve = /^kin: Avalon Flow agents don't approve/;
+    const settings = /^kin: Avalon Flow agents don't change a repository's settings/;
+    const removal = /^kin: Avalon Flow agents don't delete/;
+    const unknown = /^kin: Avalon Flow agents' gh makes only the GitHub writes it knows/;
+    const unreadable = /^kin: Avalon Flow can't read this GitHub write in full/;
     const graphql = (query: string) => JSON.stringify({ query });
     const refused: ReadonlyArray<readonly [ReadonlyArray<string>, RegExp, string?]> = [
       [["pr", "merge", "3", "--squash"], merge],
@@ -537,7 +537,7 @@ describe("the gh a Kin agent's shell runs", () => {
       [["release", "create", "v1"], unknown],
       [["secret", "set", "TOKEN"], settings],
       [["workflow", "run", "deploy.yml"], unknown],
-      [["auth", "token"], /^kin: Kin agents don't change the owner's gh login/],
+      [["auth", "token"], /^kin: Avalon Flow agents don't change the owner's gh login/],
       [["copilot"], unknown],
       [["api", "-X", "PUT", "repos/invented-co/app/pulls/3/merge"], merge],
       [["api", "--method=put", "/repos/invented-co/app/pulls/3/merge"], merge],
@@ -597,7 +597,7 @@ describe("the gh a Kin agent's shell runs", () => {
       ],
       [
         ["api", "graphql", "--input", "-"],
-        /^kin: Kin agents don't dismiss reviews/,
+        /^kin: Avalon Flow agents don't dismiss reviews/,
         graphql("mutation { dismissPullRequestReview(input: {}) { clientMutationId } }"),
       ],
       [
@@ -609,7 +609,7 @@ describe("the gh a Kin agent's shell runs", () => {
           "-f",
           "message=x",
         ],
-        /^kin: Kin agents don't dismiss reviews/,
+        /^kin: Avalon Flow agents don't dismiss reviews/,
       ],
       [["api", "-X", "PATCH", "repos/invented-co/app", "-f", "private=false"], settings],
       [["api", "-X", "PUT", "repos/invented-co/app/collaborators/someone"], settings],
@@ -912,10 +912,12 @@ describe("the git a Kin agent's shell runs", () => {
         const result = git(...push);
         expect(result.status, push.join(" ")).not.toBe(0);
         expect(result.stderr, push.join(" ")).toContain(
-          "kin: Kin agents don't push to a repository's default branch (main)",
+          "kin: Avalon Flow agents don't push to a repository's default branch (main)",
         );
       }
-      expect(git("push", "origin", "v1").stderr).toContain("kin: Kin agents push branches only");
+      expect(git("push", "origin", "v1").stderr).toContain(
+        "kin: Avalon Flow agents push branches only",
+      );
       expect(plain(["rev-parse", "main"], origin).stdout).toBe(mainBefore);
       expect(plain(["tag", "--list"], origin).stdout).toBe("");
       // As the owner, only what ran is listed: the commit, the tag and the two branch pushes.
@@ -997,7 +999,7 @@ describe("kin-as-owner", () => {
       path,
     });
     expect(merged.status).toBe(1);
-    expect(merged.stderr).toMatch(/^kin: Kin agents don't merge/);
+    expect(merged.stderr).toMatch(/^kin: Avalon Flow agents don't merge/);
     const repo = shell.checkout();
     shell.run("kin-as-owner", ["git", "commit", "-q", "-m", "Add a readme"], {
       cwd: repo,
