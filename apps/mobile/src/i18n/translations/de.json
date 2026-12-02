@@ -5898,5 +5898,21 @@
   "081f0f637f74d1a5": "{file} ist zu groß. Die Frames verwenden das Standardlayout.",
   "7fd124df32fa87e3": "{file} konnte nicht gelesen werden. Die Frames verwenden das Standardlayout.",
   "ef2c08da078e1973": "Die Dateivorschau konnte nicht geladen werden.",
-  "ee0b1d4690da5222": "Canvas schließen"
+  "ee0b1d4690da5222": "Canvas schließen",
+  "24714066b5080d25": "Paper (Cloud)",
+  "bff79e9c3e68a00f": "Nicht hinzugefügt",
+  "f83aba181abb9425": "An",
+  "a4abd940ba3fe6d0": "Aus",
+  "96aefba24f895248": "Von dir konfiguriert",
+  "0cf841be1c28af84": "Pen ist für die Plattform von {environment} nicht verfügbar.",
+  "1218f24f8eae28f5": "Verbinde dich von {environment} aus mit dem Cloud-Dienst von Paper. Paper Desktop kann geschlossen bleiben.",
+  "7890cffd4f13e570": "Öffne eine Designdatei in {app} auf {environment}. Stelle sicher, dass {command} auf diesem Rechner im PATH liegt.",
+  "fa3503855a7fcd3e": "Starte einen Thread und bitte den Agenten, Paper zu verwenden. Melde dich im Thread an, wenn du dazu aufgefordert wirst.",
+  "27cd7cb4b094ebf2": "Starte einen Thread und bitte den Agenten, {app} zu verwenden.",
+  "adc3a1bed315e30f": "Designwerkzeuge",
+  "0ca0023babf7aacb": "Wähle eine verbundene Umgebung aus.",
+  "c0a040fb81d5cedb": "Diese Verbindung darf keine Designwerkzeuge verwalten.",
+  "a68c48d3650bcdcf": "Dieses Designwerkzeug konnte nicht gespeichert werden.",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

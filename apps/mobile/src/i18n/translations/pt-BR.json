@@ -5892,5 +5892,21 @@
   "081f0f637f74d1a5": "O arquivo {file} é grande demais. Os quadros usam o layout padrão.",
   "7fd124df32fa87e3": "Não foi possível ler o arquivo {file}. Os quadros usam o layout padrão.",
   "ef2c08da078e1973": "Não foi possível carregar a prévia do arquivo.",
-  "ee0b1d4690da5222": "Fechar canvas"
+  "ee0b1d4690da5222": "Fechar canvas",
+  "24714066b5080d25": "Paper na nuvem",
+  "bff79e9c3e68a00f": "Não adicionado",
+  "f83aba181abb9425": "Ativado",
+  "a4abd940ba3fe6d0": "Desativado",
+  "96aefba24f895248": "Configurado por você",
+  "0cf841be1c28af84": "O Pen não está disponível na plataforma de {environment}.",
+  "1218f24f8eae28f5": "Conecte-se de {environment} ao serviço hospedado do Paper. O Paper Desktop pode ficar fechado.",
+  "7890cffd4f13e570": "Abra um arquivo de design no {app} em {environment}. Verifique se {command} está no PATH dessa máquina.",
+  "fa3503855a7fcd3e": "Inicie uma conversa e peça ao agente para usar o Paper. Entre na sua conta pela conversa quando solicitado.",
+  "27cd7cb4b094ebf2": "Inicie uma conversa e peça ao agente para usar {app}.",
+  "adc3a1bed315e30f": "Ferramentas de design",
+  "0ca0023babf7aacb": "Selecione um ambiente conectado.",
+  "c0a040fb81d5cedb": "Esta conexão não tem permissão para gerenciar ferramentas de design.",
+  "a68c48d3650bcdcf": "Não foi possível salvar esta ferramenta de design.",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

@@ -5892,5 +5892,21 @@
   "081f0f637f74d1a5": "{file} est trop volumineux. Les cadres utilisent la disposition par défaut.",
   "7fd124df32fa87e3": "Impossible de lire {file}. Les cadres utilisent la disposition par défaut.",
   "ef2c08da078e1973": "Impossible de charger l’aperçu du fichier.",
-  "ee0b1d4690da5222": "Fermer le canevas"
+  "ee0b1d4690da5222": "Fermer le canevas",
+  "24714066b5080d25": "Paper hébergé",
+  "bff79e9c3e68a00f": "Non ajouté",
+  "f83aba181abb9425": "Activé",
+  "a4abd940ba3fe6d0": "Désactivé",
+  "96aefba24f895248": "Configuré par vous",
+  "0cf841be1c28af84": "Pen n’est pas disponible sur la plateforme de {environment}.",
+  "1218f24f8eae28f5": "Connectez-vous depuis {environment} au service hébergé de Paper. Paper Desktop peut rester fermé.",
+  "7890cffd4f13e570": "Ouvrez un fichier de design dans {app} sur {environment}. Assurez-vous que {command} figure dans le PATH de cette machine.",
+  "fa3503855a7fcd3e": "Démarrez un fil et demandez à l’agent d’utiliser Paper. Connectez-vous depuis le fil lorsque vous y êtes invité.",
+  "27cd7cb4b094ebf2": "Démarrez un fil et demandez à l’agent d’utiliser {app}.",
+  "adc3a1bed315e30f": "Outils de design",
+  "0ca0023babf7aacb": "Sélectionnez un environnement connecté.",
+  "c0a040fb81d5cedb": "Cette connexion n’a pas l’autorisation de gérer les outils de design.",
+  "a68c48d3650bcdcf": "Impossible d’enregistrer cet outil de design.",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

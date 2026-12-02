@@ -13338,5 +13338,23 @@
       "c": "design.canvas"
     },
     " 文件夹内的 HTML 文件组成。"
-  ]
+  ],
+  "24714066b5080d25": "Paper 云端",
+  "f83aba181abb9425": "已开启",
+  "a4abd940ba3fe6d0": "已关闭",
+  "96aefba24f895248": "由你配置",
+  "0cf841be1c28af84": "{environment} 的平台不支持 Pen。",
+  "1218f24f8eae28f5": "从 {environment} 连接到 Paper 的托管服务。Paper Desktop 无需保持打开。",
+  "7890cffd4f13e570": "在 {environment} 上用 {app} 打开一个设计文件。确保该机器的 PATH 中可以找到 {command}。",
+  "fa3503855a7fcd3e": "开始一个会话，并请代理使用 Paper。收到提示后，在会话中登录。",
+  "27cd7cb4b094ebf2": "开始一个会话，并请代理使用 {app}。",
+  "adc3a1bed315e30f": "设计工具",
+  "0ca0023babf7aacb": "请选择已连接的环境。",
+  "c0a040fb81d5cedb": "此连接没有管理设计工具的权限。",
+  "a68c48d3650bcdcf": "无法保存此设计工具。",
+  "9e13f70b0144f4dd": "启用 {tool}",
+  "077063da1b931cdb": "移除 {tool}",
+  "448fe0eefc8bdf4c": "添加 {tool}",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

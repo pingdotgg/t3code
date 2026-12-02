@@ -5892,5 +5892,21 @@
   "081f0f637f74d1a5": "{file} es demasiado grande. Los marcos usan la disposición predeterminada.",
   "7fd124df32fa87e3": "No se pudo leer {file}. Los marcos usan la disposición predeterminada.",
   "ef2c08da078e1973": "No se pudo cargar la vista previa del archivo.",
-  "ee0b1d4690da5222": "Cerrar lienzo"
+  "ee0b1d4690da5222": "Cerrar lienzo",
+  "24714066b5080d25": "Paper en la nube",
+  "bff79e9c3e68a00f": "Sin añadir",
+  "f83aba181abb9425": "Activado",
+  "a4abd940ba3fe6d0": "Desactivado",
+  "96aefba24f895248": "Configurado por ti",
+  "0cf841be1c28af84": "Pen no está disponible en la plataforma de {environment}.",
+  "1218f24f8eae28f5": "Conéctate desde {environment} al servicio de Paper en la nube. Paper Desktop puede permanecer cerrado.",
+  "7890cffd4f13e570": "Abre un archivo de diseño en {app} en {environment}. Asegúrate de que {command} esté en el PATH de ese equipo.",
+  "fa3503855a7fcd3e": "Inicia un hilo y pide al agente que use Paper. Inicia sesión desde el hilo cuando se te solicite.",
+  "27cd7cb4b094ebf2": "Inicia un hilo y pide al agente que use {app}.",
+  "adc3a1bed315e30f": "Herramientas de diseño",
+  "0ca0023babf7aacb": "Selecciona un entorno conectado.",
+  "c0a040fb81d5cedb": "Esta conexión no tiene permiso para gestionar herramientas de diseño.",
+  "a68c48d3650bcdcf": "No se pudo guardar esta herramienta de diseño.",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

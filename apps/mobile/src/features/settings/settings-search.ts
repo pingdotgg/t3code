@@ -1,3 +1,4 @@
+import { DESIGN_TOOL_SEARCH_TERMS } from "@t3tools/client-runtime/design-tools";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-react-native";
 
@@ -22,6 +23,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("remote", { $context: "settings search keyword" }),
     "tailscale",
   ],
+  SettingsDesignTools: DESIGN_TOOL_SEARCH_TERMS,
   SettingsNotifications: [
     msg("push", { $context: "settings search keyword" }),
     msg("alerts", { $context: "settings search keyword" }),

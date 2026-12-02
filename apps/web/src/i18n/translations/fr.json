@@ -13324,5 +13324,23 @@
       "c": "design.canvas"
     },
     " du dossier de travail de ce fil."
-  ]
+  ],
+  "24714066b5080d25": "Paper hébergé",
+  "f83aba181abb9425": "Activé",
+  "a4abd940ba3fe6d0": "Désactivé",
+  "96aefba24f895248": "Configuré par vous",
+  "0cf841be1c28af84": "Pen n’est pas disponible sur la plateforme de {environment}.",
+  "1218f24f8eae28f5": "Connectez-vous depuis {environment} au service hébergé de Paper. Paper Desktop peut rester fermé.",
+  "7890cffd4f13e570": "Ouvrez un fichier de design dans {app} sur {environment}. Assurez-vous que {command} figure dans le PATH de cette machine.",
+  "fa3503855a7fcd3e": "Démarrez un fil et demandez à l’agent d’utiliser Paper. Connectez-vous depuis le fil lorsque vous y êtes invité.",
+  "27cd7cb4b094ebf2": "Démarrez un fil et demandez à l’agent d’utiliser {app}.",
+  "adc3a1bed315e30f": "Outils de design",
+  "0ca0023babf7aacb": "Sélectionnez un environnement connecté.",
+  "c0a040fb81d5cedb": "Cette connexion n’a pas l’autorisation de gérer les outils de design.",
+  "a68c48d3650bcdcf": "Impossible d’enregistrer cet outil de design.",
+  "9e13f70b0144f4dd": "Activer {tool}",
+  "077063da1b931cdb": "Supprimer {tool}",
+  "448fe0eefc8bdf4c": "Ajouter {tool}",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

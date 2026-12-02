@@ -13331,5 +13331,23 @@
       "c": "design.canvas"
     },
     " i den här trådens arbetsmapp."
-  ]
+  ],
+  "24714066b5080d25": "Paper i molnet",
+  "f83aba181abb9425": "På",
+  "a4abd940ba3fe6d0": "Av",
+  "96aefba24f895248": "Konfigurerat av dig",
+  "0cf841be1c28af84": "Pen är inte tillgängligt på plattformen för {environment}.",
+  "1218f24f8eae28f5": "Anslut från {environment} till Papers molntjänst. Paper Desktop kan vara stängt.",
+  "7890cffd4f13e570": "Öppna en designfil i {app} på {environment}. Se till att {command} finns i PATH på den datorn.",
+  "fa3503855a7fcd3e": "Starta en tråd och be agenten att använda Paper. Logga in från tråden när du blir ombedd.",
+  "27cd7cb4b094ebf2": "Starta en tråd och be agenten att använda {app}.",
+  "adc3a1bed315e30f": "Designverktyg",
+  "0ca0023babf7aacb": "Välj en ansluten miljö.",
+  "c0a040fb81d5cedb": "Den här anslutningen saknar behörighet att hantera designverktyg.",
+  "a68c48d3650bcdcf": "Det gick inte att spara det här designverktyget.",
+  "9e13f70b0144f4dd": "Aktivera {tool}",
+  "077063da1b931cdb": "Ta bort {tool}",
+  "448fe0eefc8bdf4c": "Lägg till {tool}",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

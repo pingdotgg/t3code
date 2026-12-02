@@ -4,6 +4,7 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { DESIGN_TOOL_SEARCH_TERMS } from "@t3tools/client-runtime/design-tools";
 import {
   sourceControlClients,
   type SourceControlDefinition,
@@ -28,6 +29,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/design-tools"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -106,6 +108,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/design-tools": msg("Design tools"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -156,6 +159,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/design-tools",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -1542,6 +1546,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "design-tools",
+    title: msg("Design tools"),
+    to: "/settings/design-tools",
+    searchTerms: DESIGN_TOOL_SEARCH_TERMS,
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1579,6 +1589,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/design-tools": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,

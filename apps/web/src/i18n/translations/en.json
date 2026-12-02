@@ -13333,5 +13333,23 @@
       "c": "design.canvas"
     },
     " folder in this thread's working folder."
-  ]
+  ],
+  "24714066b5080d25": "Paper hosted",
+  "f83aba181abb9425": "On",
+  "a4abd940ba3fe6d0": "Off",
+  "96aefba24f895248": "Configured by you",
+  "0cf841be1c28af84": "Pen isn’t available for {environment}’s platform.",
+  "1218f24f8eae28f5": "Connect from {environment} to Paper’s hosted service. Paper Desktop can stay closed.",
+  "7890cffd4f13e570": "Open {app} with a design file on {environment}. Make {command} available on that machine’s PATH.",
+  "fa3503855a7fcd3e": "Start a thread and ask the agent to use Paper. Sign in from the thread when prompted.",
+  "27cd7cb4b094ebf2": "Start a thread and ask the agent to use {app}.",
+  "adc3a1bed315e30f": "Design tools",
+  "0ca0023babf7aacb": "Select a connected environment.",
+  "c0a040fb81d5cedb": "This connection lacks permission to manage design tools.",
+  "a68c48d3650bcdcf": "Could not save this design tool.",
+  "9e13f70b0144f4dd": "Enable {tool}",
+  "077063da1b931cdb": "Remove {tool}",
+  "448fe0eefc8bdf4c": "Add {tool}",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }

@@ -93,6 +93,11 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+    for (const query of ["Paper hosted", "Paper Desktop", "Pencil"]) {
+      expect(searchSettings(query)).toContainEqual(
+        expect.objectContaining({ to: "/settings/design-tools" }),
+      );
+    }
   });
 
   it("ranks a setting by its displayed title in the active language", () => {

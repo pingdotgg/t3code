@@ -13319,5 +13319,23 @@
       "c": "design.canvas"
     },
     " de la carpeta de trabajo de este hilo."
-  ]
+  ],
+  "24714066b5080d25": "Paper en la nube",
+  "f83aba181abb9425": "Activado",
+  "a4abd940ba3fe6d0": "Desactivado",
+  "96aefba24f895248": "Configurado por ti",
+  "0cf841be1c28af84": "Pen no está disponible en la plataforma de {environment}.",
+  "1218f24f8eae28f5": "Conéctate desde {environment} al servicio de Paper en la nube. Paper Desktop puede permanecer cerrado.",
+  "7890cffd4f13e570": "Abre un archivo de diseño en {app} en {environment}. Asegúrate de que {command} esté en el PATH de ese equipo.",
+  "fa3503855a7fcd3e": "Inicia un hilo y pide al agente que use Paper. Inicia sesión desde el hilo cuando se te solicite.",
+  "27cd7cb4b094ebf2": "Inicia un hilo y pide al agente que use {app}.",
+  "adc3a1bed315e30f": "Herramientas de diseño",
+  "0ca0023babf7aacb": "Selecciona un entorno conectado.",
+  "c0a040fb81d5cedb": "Esta conexión no tiene permiso para gestionar herramientas de diseño.",
+  "a68c48d3650bcdcf": "No se pudo guardar esta herramienta de diseño.",
+  "9e13f70b0144f4dd": "Activar {tool}",
+  "077063da1b931cdb": "Quitar {tool}",
+  "448fe0eefc8bdf4c": "Añadir {tool}",
+  "5afde2d91aa0cda0": "Paper Desktop",
+  "120bde8886b8b16b": "Pen"
 }
