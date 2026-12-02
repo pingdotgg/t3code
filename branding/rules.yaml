@@ -77,15 +77,16 @@ text:
   - files: [apps/mobile/app.config.ts]
     from: T3 Code
     to: Avalon Flow
-  # Release Android icon colours: the adaptive background behind Kin's foreground, and the
-  # notification tint. Must match the night and ember in branding/source/kin-icon.svg.
+  # Release Android icon colours: the adaptive background behind the foreground, and the
+  # notification tint. Must match the ground and star in
+  # branding/source/avalon-flow-icon-espresso.svg.
   - files: [apps/mobile/app.config.ts]
     from: "#000000"
-    to: "#182543"
+    to: "#2A1810"
     exact: true
   - files: [apps/mobile/app.config.ts]
     from: "#FFFFFF"
-    to: "#FFB238"
+    to: "#FF8A2A"
     exact: true
   # The dev client opens the scheme it is started with, so it must match the branded app.
   # Longer schemes first: the last rule only sees the plain one.
@@ -130,16 +131,17 @@ text:
     from: t3code
     to: kin
     exact: true
-  # The wordmark itself is an asset (assets/apps/mobile/src/components/T3Wordmark.tsx).
+  # The mark is an asset (assets/apps/mobile/src/components/T3Wordmark.tsx); the name follows it
+  # where upstream writes "Code".
   - files:
       - apps/mobile/src/components/BrandMark.tsx
       - apps/mobile/src/components/CompactBrandTitle.tsx
       - apps/mobile/src/features/home/HomeRouteScreen.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/mobile/src/components/CompactBrandTitle.tsx]
     from: Code
-    to: ""
+    to: Avalon Flow
     exact: true
   # The folder name in the terminal preview of the appearance settings.
   - files: [apps/mobile/src/features/settings/appearance/components/AppearancePreviews.tsx]
@@ -549,16 +551,17 @@ text:
   - files: [apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx]
     from: wait on threads there
     to: wait on work there
-  # The wordmark itself is an asset (assets/apps/web/src/components/T3Wordmark.tsx).
+  # The mark is an asset (assets/apps/web/src/components/T3Wordmark.tsx); the name follows it
+  # where upstream writes "Code".
   - files: [apps/web/src/components/sidebar/SidebarChrome.tsx]
     from: T3
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files:
       - apps/web/src/components/sidebar/SidebarChrome.tsx
       - apps/web/src/components/ui/standalone-page.tsx
     from: Code
-    to: ""
+    to: Avalon Flow
     exact: true
 
   # Startup recovery: Avalon Flow publishes no releases, so its recovery links open its source, not
@@ -738,6 +741,11 @@ scopes:
       # The server build copies these over the client's icons (applyDevelopmentIconOverrides).
       - assets/dev/blueprint-web-*
     # apps/web/public/kin-icon.png stays one release for tabs that still link it; then delete it.
+
+# New files in branding/assets that upstream has no path for.
+addAssets:
+  # The iPhone icon's star is its own layer so each colour can follow light and dark mode.
+  - assets/prod/app-icon.icon/Assets/star.svg
 
 sourceAssets:
   apps/web/src/components/T3Wordmark.tsx: ba20ddca13c7436ca7ad1f25fbc1acc67b95b9242573fd6e70611f389deabf4d

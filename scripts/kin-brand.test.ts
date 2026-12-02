@@ -179,6 +179,36 @@ describe("kin-brand", () => {
       const { root, repo } = yield* makeRepo({ assets: { "app/missing.png": "x" } });
       const message = yield* failure(brand(repo, path.join(root, "kin")));
       assert.include(message, "asset replaces nothing: app/missing.png");
+
+      // Named in addAssets, a new file is copied in; once the copy has that path it must be reviewed.
+      const fs = yield* FileSystem.FileSystem;
+      const addRules = RULES.replace("leaks:", "addAssets: [app/layer.svg, app/name.ts]\nleaks:");
+      const added = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>", "app/name.ts": "x" },
+        rules: addRules,
+      });
+      const target = path.join(added.root, "kin");
+      assert.include(
+        yield* failure(brand(added.repo, target)),
+        "addAssets names app/name.ts, but the copy now has that file",
+      );
+      const fresh = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>" },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg, app/gone.svg]\nleaks:"),
+      });
+      assert.include(
+        yield* failure(brand(fresh.repo, path.join(fresh.root, "kin"))),
+        "addAssets names app/gone.svg, but branding/assets has no such file",
+      );
+      const ok = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>" },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg]\nleaks:"),
+      });
+      yield* brand(ok.repo, path.join(ok.root, "kin"));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(ok.root, "kin", "app/layer.svg")),
+        "<svg/>",
+      );
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

@@ -40,6 +40,7 @@ const BrandRules = Schema.Struct({
   leaks: Schema.Struct({ allow: Schema.Array(LeakAllow) }),
   remove: Schema.optional(Schema.Array(RemoveEntry)),
   sourceAssets: Schema.optional(Schema.Record(Schema.String, Sha256)),
+  addAssets: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   scopes: Schema.optional(Schema.Record(Schema.String, Scope)),
 });
 export type BrandRules = typeof BrandRules.Type;

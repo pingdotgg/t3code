@@ -194,8 +194,9 @@ const sha256 = (bytes: Uint8Array) =>
   );
 
 /**
- * Copies branding assets over the copy's files. Problems: an asset with no upstream file, and a
- * source-file asset (a copied .tsx) whose upstream file no longer has the hash in `sourceAssets`.
+ * Copies branding assets over the copy's files. Problems: an asset with no upstream file that
+ * `addAssets` doesn't name, and a source-file asset (a copied .tsx) whose upstream file no longer
+ * has the hash in `sourceAssets`.
  */
 const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   rules: BrandRules,
@@ -210,6 +211,7 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
     (entry) => entry !== "README.md" && !entry.endsWith(".DS_Store"),
   );
   const hashes = rules.sourceAssets ?? {};
+  const added = new Set(rules.addAssets ?? []);
   const problems: Array<string> = [];
   const copied: Array<string> = [];
   for (const asset of entries.toSorted()) {
@@ -219,7 +221,22 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
     if (!inScope(file)) continue;
     const destination = path.join(target, file);
     yield* assertNoSymlink(target, file);
-    if (!(yield* fs.exists(destination))) {
+    const exists = yield* fs.exists(destination);
+    if (added.has(file)) {
+      if (exists) {
+        problems.push(
+          `addAssets names ${file}, but the copy now has that file; review it, then drop the entry`,
+        );
+        continue;
+      }
+      if (write) {
+        yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+        yield* fs.copyFile(source, destination);
+      }
+      copied.push(file);
+      continue;
+    }
+    if (!exists) {
       problems.push(`asset replaces nothing: ${file} (the copy has no such file)`);
       continue;
     }
@@ -245,6 +262,9 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   const assetFiles = new Set(entries.map((entry) => entry.split(path.sep).join("/")));
   for (const file of Object.keys(hashes).filter((file) => inScope(file) && !assetFiles.has(file))) {
     problems.push(`sourceAssets names ${file}, but branding/assets has no such file`);
+  }
+  for (const file of [...added].filter((file) => inScope(file) && !assetFiles.has(file))) {
+    problems.push(`addAssets names ${file}, but branding/assets has no such file`);
   }
   return { copied, problems };
 });
