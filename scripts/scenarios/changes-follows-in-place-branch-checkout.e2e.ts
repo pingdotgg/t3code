@@ -1,7 +1,6 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Schedule from "effect/Schedule";
 
 import { run, ScenarioError } from "./shell.ts";
 import { runPromise, test, WEB } from "./t3.ts";
@@ -52,17 +51,13 @@ test(
       .first();
     await branch.tap();
     await screen.getByRole("option", "second-topic", { exact: true }).tap();
-    await branch.filter({ hasText: "second-topic" }).waitFor();
+    // The picker stays disabled until the checkout returns, so Git has switched once it is enabled.
+    await expect(branch.filter({ hasText: "second-topic" })).toBeEnabled();
     // Setup, not the assertion: a checkout Git never made must not read as the stale-diff bug.
-    await runPromise(
-      git("branch", "--show-current").pipe(
-        Effect.filterOrFail(
-          (result) => result.stdout.trim() === "second-topic",
-          () => new ScenarioError({ message: "Git did not check out second-topic" }),
-        ),
-        Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 50 }),
-      ),
-    );
+    const current = await runPromise(git("branch", "--show-current"));
+    if (current.stdout.trim() !== "second-topic") {
+      throw new ScenarioError({ message: "Git did not check out second-topic" });
+    }
 
     await app.screenshot("changes-after-checking-out-second-topic");
     await expect(screen.getByRole("button", /^(Expand|Collapse) second-topic\.txt$/)).toBeVisible();
