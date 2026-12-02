@@ -1187,7 +1187,11 @@ function deriveFoldRetainedAssistantEntryIds(
       }
       continue;
     }
-    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
+    const ownRunId =
+      timelineEntryFoldRunId(entry, runlessKey) ??
+      (entry.kind === "html-render" || entry.kind === "mcp-app"
+        ? (entry.runId ?? responseKey)
+        : null);
     if (!ownRunId) continue;
     const runId =
       responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index

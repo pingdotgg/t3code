@@ -3326,6 +3326,79 @@ describe("v2 run and attempt history", () => {
     ]);
   });
 
+  it("treats html-render entries as real work so earlier drafts stay folded in normal and zen modes", () => {
+    const runId = RunId.make("turn-html-render");
+    const timelineEntries: TimelineEntry[] = [
+      {
+        id: "user-1",
+        kind: "message",
+        createdAt: "2026-01-01T00:00:00Z",
+        message: {
+          id: "user-1" as never,
+          role: "user",
+          text: "Render the dashboard",
+          runId,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          streaming: false,
+        },
+      },
+      {
+        id: "assistant-draft",
+        kind: "message",
+        createdAt: "2026-01-01T00:00:02Z",
+        message: {
+          id: "assistant-draft" as never,
+          role: "assistant",
+          text: "First draft layout covering the metric cards, throughput chart, error breakdown table, and footer notes before rendering the interactive preview directly into the timeline.",
+          runId,
+          createdAt: "2026-01-01T00:00:02Z",
+          updatedAt: "2026-01-01T00:00:02Z",
+          streaming: false,
+        },
+      },
+      {
+        id: "render-1",
+        kind: "html-render",
+        createdAt: "2026-01-01T00:00:05Z",
+        runId,
+        render: { title: "Dashboard", html: "<p>ok</p>" },
+      } as never,
+      {
+        id: "assistant-final",
+        kind: "message",
+        createdAt: "2026-01-01T00:00:08Z",
+        message: {
+          id: "assistant-final" as never,
+          role: "assistant",
+          text: "Rendered.",
+          runId,
+          createdAt: "2026-01-01T00:00:08Z",
+          updatedAt: "2026-01-01T00:00:08Z",
+          streaming: false,
+        },
+      },
+    ];
+
+    const collapsed = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(collapsed.map((row) => row.id)).not.toContain("assistant-draft");
+
+    const zen = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(zen.map((row) => row.id)).not.toContain("assistant-draft");
+    expect(zen.map((row) => row.id)).toContain("assistant-final");
+  });
+
   it("hides tool calls or everything but the final answer", () => {
     const runId = RunId.make("turn-1");
     const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
