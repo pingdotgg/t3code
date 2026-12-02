@@ -392,7 +392,7 @@ export async function openEpub(archive: JSZip) {
     if (!chapterIndex.has(chapter.path)) chapterIndex.set(chapter.path, index);
   function resolve(base: string, href: string): EpubLocation | undefined {
     const [path, fragment] = href.trim().split(/#(.*)/s);
-    const target = path ? localPath(archive, base, path) : base;
+    const target = path && !path.startsWith("?") ? localPath(archive, base, path) : base;
     const index = target ? chapterIndex.get(target) : undefined;
     if (index === undefined) return;
     let anchor = fragment;
