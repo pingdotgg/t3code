@@ -697,22 +697,22 @@ export interface CardTerm {
 }
 
 const MARKS = '[*_`$"\u201c\u201d]*';
-// Plurals share a stem (logits, logit); symbol edges such as kΩ or ≈0.9 take no word boundary.
+const wordLike = (term: string) =>
+  /^[\p{Script=Latin}\p{N}]/u.test(term) && /[\p{Script=Latin}\p{N}]$/u.test(term);
+// Plurals share a stem (logits, logit). Symbols match after kΩ's k or 10's 0, never inside μF.
 const termAt = (term: string) => {
   const stem = term.replace(/(?<=\p{L}{3})(?<![siu])s$/u, "");
   const escaped = stem.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
-  return (
-    (/^[\p{Script=Latin}\p{N}]/u.test(stem) ? "(?<![\\p{L}\\p{N}_./\\\\-])" : "") +
-    escaped +
-    (/[\p{Script=Latin}\p{N}]$/u.test(stem) ? "(?:e?s)?(?![\\p{L}\\p{N}_/-])" : "")
-  );
+  return wordLike(stem)
+    ? `(?<![\\p{L}\\p{N}_./\\\\-])${escaped}(?:e?s)?(?![\\p{L}\\p{N}_/-])`
+    : `${escaped}${/\p{L}$/u.test(stem) ? "(?!\\p{L})" : ""}`;
 };
-const definedAt = (at: string) =>
+const definedAt = (at: string, flags: string) =>
   new RegExp(
-    `${at}(?:\\s+\\p{L}+)?${MARKS}\\s*(?:\\((?!\\d)[^)]*\\)|(?:is|are)\\s+(?:an?|the|one|how|what|when|where|any|each|every)\\s|means\\s|refers?\\s+to\\s|[:\\u2013\\u2014]\\s|,\\s+(?:an?|the|which|meaning|i\\.e\\.)\\s(?!(?:and|or)\\s))` +
+    `${at}(?:\\s+\\p{L}+)?${MARKS}\\s*(?:\\((?!\\d)[^)\\n]{0,200}\\)|(?:is|are)\\s+(?:an?|the|one|how|what|when|where|any|each|every)\\s|means\\s|refers?\\s+to\\s|[:\\u2013\\u2014]\\s|,\\s+(?:an?|the|which|meaning|i\\.e\\.)\\s(?!(?:and|or)\\s))` +
       `|\\(\\s*(?:the|an?|its|called)?\\s*${MARKS}${at}${MARKS}\\s*\\)` +
       `|(?:called|known\\s+as|named)\\s+(?:the\\s+|an?\\s+|its\\s+)?${MARKS}${at}`,
-    "iu",
+    flags,
   );
 
 const TEX_CHARACTERS: Record<string, string> = {
@@ -789,21 +789,24 @@ export function withTermMeanings(input: {
     if (answers.some((answer) => lower(name).includes(answer) || leaks(answer))) continue;
     // "Theta (θ)" is also written theta or θ.
     const named = /^(.+?)\s*\((.+)\)$/u.exec(name);
-    const at = `(?:${[name, ...(named === null ? [] : [named[1]!, named[2]!])].map(termAt).join("|")})`;
+    const names = [name, ...(named === null ? [] : [named[1]!, named[2]!])];
+    const at = `(?:${names.map(termAt).join("|")})`;
+    // Greek and symbol names keep their case: Ω is not ω, μ is not the micro sign µ.
+    const flags = names.some(wordLike) ? "iu" : "u";
     const text = `${above}\n${asRead(reply)}`;
-    const use = new RegExp(at, "iu").exec(text);
+    const use = new RegExp(at, flags).exec(text);
     // Most of the meaning's words right by the first use: the card already says it another way.
     const nearby =
       use === null ? "" : text.slice(Math.max(0, use.index - 100), use.index + use[0].length + 150);
-    const nearbyWithoutTerm = nearby.replace(new RegExp(at, "giu"), " ");
+    const nearbyWithoutTerm = nearby.replace(new RegExp(at, `g${flags}`), " ");
     if (
-      definedAt(at).test(text) ||
-      new RegExp(`\\*{1,2}${at}\\*{1,2}`, "iu").test(above) ||
+      definedAt(at, flags).test(text) ||
+      new RegExp(`\\*{1,2}${at}\\*{1,2}`, flags).test(above) ||
       (!symbols.some((symbol) => symbol.term === term) &&
         replyCoverage(plain, nearbyWithoutTerm) >= 0.5)
     )
       continue;
-    const first = new RegExp(`${at}${MARKS}`, "iu").exec(reply);
+    const first = new RegExp(`${at}${MARKS}`, flags).exec(reply);
     const before = first === null ? "" : reply.slice(0, first.index);
     const end = first === null ? 0 : first.index + first[0].length;
     const inCode = before.split("`").length % 2 === 0;

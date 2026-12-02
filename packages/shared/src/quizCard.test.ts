@@ -675,6 +675,9 @@ describe("quiz cards", () => {
     expect(fold("A model has two tokens, A and B.", "token", "a piece of a word")).toBe(
       "A model has two tokens (a piece of a word), A and B.",
     );
+    expect(fold("Use a 10 μF capacitor; μ is 0.3 here.", "μ", "the grip number")).toBe(
+      "Use a 10 μF capacitor; μ (the grip number) is 0.3 here.",
+    );
     expect(fold("It is faster.", "μ", "the letter for friction's grip", "Here $\\mu = 0.4$.")).toBe(
       "It is faster.\n\nμ: the letter for friction's grip.",
     );
@@ -705,6 +708,9 @@ describe("quiz cards", () => {
       "So $p \\approx 0.88$.",
     );
     expect(fold("It is 0.88.")).toBe("It is 0.88.");
+    expect(fold("At ω = 100 rad/s the 10 Ω resistor drops 1 V.")).toBe(
+      "At ω = 100 rad/s the 10 Ω (ohms, the unit of electrical resistance; kΩ is a thousand ohms) resistor drops 1 V.",
+    );
   });
   it("refuses explain-back claims that do not hold", () => {
     expect(explainBackClaimsProblem([{ claim: "A wrong claim", holds: false }])).toContain(
