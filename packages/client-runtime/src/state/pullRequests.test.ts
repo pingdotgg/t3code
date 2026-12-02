@@ -2177,6 +2177,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
     let candidateReads = 0;
     let refuse = false;
     let failDetail = false;
+    const applied = new Set(["existing"]);
     const existing = { name: "existing", color: "111111" };
     const addedLabel = { name: "new", color: "abcdef" };
     const detailRefreshStarted = yield* Latch.make();
@@ -2198,14 +2199,24 @@ it.effect("updates cached labels after successful edits without rereading the ho
           candidateReads++;
           return {
             candidates: [
-              { ...existing, description: null, isApplied: true },
-              { ...addedLabel, description: "description", isApplied: false },
+              { ...existing, description: null, isApplied: applied.has("existing") },
+              { ...addedLabel, description: "description", isApplied: applied.has("new") },
             ],
             truncated: false,
           };
         }),
-      [WS_METHODS.pullRequestsSetLabels]: () =>
-        refuse ? Effect.fail(new MutationRefused()) : Effect.void,
+      [WS_METHODS.pullRequestsSetLabels]: (input: {
+        readonly labels: ReadonlyArray<string>;
+        readonly applied: boolean;
+      }) =>
+        Effect.suspend(() => {
+          if (refuse) return Effect.fail(new MutationRefused());
+          for (const name of input.labels) {
+            if (input.applied) applied.add(name);
+            else applied.delete(name);
+          }
+          return Effect.void;
+        }),
     } as unknown as WsRpcProtocolClient;
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = {
@@ -2266,7 +2277,8 @@ it.effect("updates cached labels after successful edits without rereading the ho
       ]);
     }
     expect(detailReads).toBe(1);
-    expect(candidateReads).toBe(1);
+    // A refused change may have been applied partway, so only it rereads the candidates.
+    expect(candidateReads).toBe(2);
 
     failDetail = true;
     registry.refresh(detail);
