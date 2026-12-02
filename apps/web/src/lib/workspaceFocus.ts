@@ -485,6 +485,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostAreaKey = lostArea ? workspaceAreaKey(lostArea) : undefined;
     // Focus lost inside the timeline goes back to that pane's composer, as on main.
     const toComposer = lostArea?.dataset.workspaceArea === "conversation";
+    // A dialog that is still open returns focus itself when it closes (a submit disabled while saving).
+    const dialog = lost.closest('[role="dialog"], [role="alertdialog"]');
     const tabId = lost.closest<HTMLElement>(PANE_SELECTOR)?.dataset.layoutTabId;
     const label = lost.getAttribute("aria-label");
     // Removal fires focusout while the row is still laid out, so its list and place are known.
@@ -494,6 +496,7 @@ export function createWorkspaceFocusController(doc: Document) {
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
+        dialog?.isConnected ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
         lost.closest("[inert][data-workspace-scroll-swap]") ||
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
