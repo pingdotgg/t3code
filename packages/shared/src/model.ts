@@ -92,13 +92,8 @@ function canonicalModelSelectionOptions(
         selection.value,
       ],
     ),
-    (
-      [leftId, leftValue]: readonly [id: string, value: string | boolean],
-      [rightId, rightValue]: readonly [id: string, value: string | boolean],
-    ) => {
-      const idOrder = leftId.localeCompare(rightId);
-      return idOrder !== 0 ? idOrder : String(leftValue).localeCompare(String(rightValue));
-    },
+    // Stable sort: readers use the first entry for an id, so same-id order must survive.
+    ([leftId], [rightId]) => (leftId < rightId ? -1 : leftId > rightId ? 1 : 0),
   );
 }
 
@@ -121,12 +116,13 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
 export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
-  const withoutFastModeOff = (selection: ModelSelection) =>
-    createModelSelection(
-      selection.instanceId,
-      selection.model,
-      selection.options?.filter((option) => option.id !== "fastMode" || option.value !== false),
-    );
+  const withoutFastModeOff = (selection: ModelSelection) => {
+    const fastMode = selection.options?.find((option) => option.id === "fastMode");
+    return createModelSelection(selection.instanceId, selection.model, [
+      ...(selection.options?.filter((option) => option.id !== "fastMode") ?? []),
+      ...(fastMode !== undefined && fastMode.value !== false ? [fastMode] : []),
+    ]);
+  };
   return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
 }
 
@@ -284,6 +280,9 @@ export function getProviderOptionStatedValue(
   );
 }
 
+/** The variant choice that sends no variant; distinct from any variant name a provider defines. */
+export const DEFAULT_VARIANT_CHOICE_ID = "t3:default";
+
 export function getProviderOptionCurrentValue(
   descriptor: ProviderOptionDescriptor | null | undefined,
   selection?: ModelSelection | null,
@@ -296,6 +295,16 @@ export function getProviderOptionCurrentValue(
   // Reported values are display-only; callers that build dispatch options omit this context.
   const reportedValue = getReportedOptionValue(descriptor.id, selection, reportedSelection);
   if (reportedValue !== undefined) return reportedValue;
+  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
+  if (
+    descriptor.type === "select" &&
+    descriptor.id === "variant" &&
+    selection &&
+    !hasExplicitOption &&
+    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID)
+  ) {
+    return DEFAULT_VARIANT_CHOICE_ID;
+  }
   if (descriptor.id === "variant" && selection && !hasExplicitOption) return undefined;
   if (descriptor.type === "boolean") {
     return descriptor.currentValue;

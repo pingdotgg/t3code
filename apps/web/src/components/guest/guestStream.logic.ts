@@ -154,17 +154,18 @@ export function unplacedGuestMessages(
     .toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
-/** "23h left" or "5m left", rounded down, for the guest page header. */
+/** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */
 export function formatGuestExpiry(
   expiresAt: string,
   nowMs: number,
   resolve: MessageResolver = m,
 ): string {
-  const minutes = Math.floor((Date.parse(expiresAt) - nowMs) / 60_000);
-  if (minutes <= 0) return resolve(msg("Expired"));
+  const remainingMs = Date.parse(expiresAt) - nowMs;
+  if (remainingMs <= 0) return resolve(msg("Expired"));
+  const minutes = Math.max(1, Math.floor(remainingMs / 60_000));
   return minutes >= 60
-    ? resolve(msg("{hours}h left", { hours: Math.floor(minutes / 60) }))
-    : resolve(msg("{minutes}m left", { minutes }));
+    ? resolve(msg`${{ hours: Math.floor(minutes / 60) }}h left`)
+    : resolve(msg`${{ minutes }}m left`);
 }
 
 /**
@@ -194,7 +195,7 @@ export function guestFilesProblem(
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(
-      msg("Attach up to {count} files to a message.", { count: GUEST_MESSAGE_MAX_ATTACHMENTS }),
+      msg`Attach up to ${{ count: GUEST_MESSAGE_MAX_ATTACHMENTS }} files to a message.`,
     );
   }
   if (files.reduce((total, file) => total + file.size, 0) > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) {
