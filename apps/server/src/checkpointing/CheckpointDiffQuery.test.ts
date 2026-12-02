@@ -463,9 +463,10 @@ function changedFilesProjection(): ProjectionCheckpointContext {
   };
 }
 
-it.effect("pages only the changed files for the requested run's checkpoint pair", () => {
+it.effect("pages only authored files for the requested run's checkpoint pair", () => {
   const layer = layerFor({
     projection: Effect.succeed(changedFilesProjection()),
+    authoredPaths: new Set(["old.txt", "z.txt", "y.txt"]),
     diffCheckpoints: (input) => {
       assert.deepEqual(input, {
         cwd: "/repo",
@@ -474,7 +475,24 @@ it.effect("pages only the changed files for the requested run's checkpoint pair"
         ignoreWhitespace: false,
         format: "name-status",
       });
-      return Effect.succeed(["M", "z.txt", "R100", "old.txt", "a.txt", ""].join("\0"));
+      return Effect.succeed(
+        [
+          "A",
+          "0-upstream.txt",
+          "R100",
+          "upstream-old.txt",
+          "b-upstream.txt",
+          "M",
+          "z.txt",
+          "R100",
+          "old.txt",
+          "a.txt",
+          "R100",
+          "different-old.txt",
+          "y.txt",
+          "",
+        ].join("\0"),
+      );
     },
   });
   return Effect.gen(function* () {
@@ -485,10 +503,13 @@ it.effect("pages only the changed files for the requested run's checkpoint pair"
       files: [{ path: "a.txt", status: "renamed", previousPath: "old.txt" }],
       nextCursor: 1,
     });
-    const second = yield* query.getRunChangedFiles({ ...changedFilesTarget, cursor: 1, limit: 1 });
+    const second = yield* query.getRunChangedFiles({ ...changedFilesTarget, cursor: 1, limit: 2 });
     assert.deepInclude(second, {
       status: "ready",
-      files: [{ path: "z.txt", status: "modified" }],
+      files: [
+        { path: "y.txt", status: "renamed", previousPath: "different-old.txt" },
+        { path: "z.txt", status: "modified" },
+      ],
       nextCursor: null,
     });
   }).pipe(Effect.provide(layer));

@@ -400,8 +400,8 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           ...input,
           format: "name-status",
         });
-        expect(parseCheckpointChangedFiles(metadata)).toEqual(
-          [
+        expect(new Set(parseCheckpointChangedFiles(metadata))).toEqual(
+          new Set([
             { path: "binary.bin", status: "modified" },
             { path: "copied.txt", status: "added" },
             { path: "copy-source.txt", status: "modified" },
@@ -409,7 +409,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
             { path: "empty.txt", status: "added" },
             { path: addedPath, status: "added" },
             { path: renamedPath, previousPath: "rename-old.txt", status: "renamed" },
-          ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)),
+          ]),
         );
         expect(metadata).not.toContain("keep one");
 

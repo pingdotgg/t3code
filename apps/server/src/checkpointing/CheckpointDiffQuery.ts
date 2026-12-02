@@ -552,11 +552,14 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(hasOtherRepositories)) return unavailable;
     if (hasOtherRepositories.value) return unsupported;
 
+    const comparison = {
+      cwd: scope.cwd,
+      fromCheckpointRef: before.ref,
+      toCheckpointRef: after.ref,
+    };
     const files = yield* checkpointStore
       .diffCheckpoints({
-        cwd: scope.cwd,
-        fromCheckpointRef: before.ref,
-        toCheckpointRef: after.ref,
+        ...comparison,
         ignoreWhitespace: false,
         format: "name-status",
       })
@@ -566,10 +569,21 @@ export const make = Effect.gen(function* () {
       );
     if (files === undefined) return unavailable;
 
+    const authoredPaths = yield* checkpointStore.listAuthoredPaths(comparison).pipe(Effect.option);
+    if (Option.isNone(authoredPaths)) return unavailable;
+    // Code-unit order keeps the cursor stable across host locales and distinguishes letter case.
+    const authoredFiles = files
+      .filter((file) => !isGitImport(file, authoredPaths.value))
+      .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
     const offset = input.cursor ?? 0;
-    const page = files.slice(offset, offset + (input.limit ?? 50));
+    const page = authoredFiles.slice(offset, offset + (input.limit ?? 50));
     const end = offset + page.length;
-    return { ...target, status: "ready", files: page, nextCursor: end < files.length ? end : null };
+    return {
+      ...target,
+      status: "ready",
+      files: page,
+      nextCursor: end < authoredFiles.length ? end : null,
+    };
   });
 
   return CheckpointDiffQuery.of({

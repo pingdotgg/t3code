@@ -37,7 +37,7 @@ export function parseTurnDiffFilesFromNumstat(numstat: string): ReadonlyArray<Tu
 }
 
 export function isGitImport(
-  file: TurnDiffFileSummary,
+  file: Pick<TurnDiffFileSummary, "path" | "previousPath">,
   authoredPaths: ReadonlySet<string> | null,
 ): boolean {
   return (
@@ -77,8 +77,5 @@ export function parseCheckpointChangedFiles(
       files.push({ path: firstPath, status });
     }
   }
-  // Code-unit order keeps the offset stable across host locales and handles case distinctly.
-  return files.toSorted((left, right) =>
-    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-  );
+  return files;
 }

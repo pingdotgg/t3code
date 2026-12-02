@@ -93,8 +93,9 @@ T3 Code.
   `delegate_task`.
 - To list a completed run's changed files in a single Git repository, call
   `t3_thread_changed_files` with its `threadId` and `runId`. It returns
-  repository-relative paths and change types. Retry if the run is still
-  `pending`. Pass `nextCursor` as `cursor` for the next page.
+  repository-relative paths and change types. Like the turn diff, it skips
+  changes brought in only by a pull, merge, or rebase. Retry if the run is
+  still `pending`. Pass `nextCursor` as `cursor` for the next page.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `t3_thread_list` with
