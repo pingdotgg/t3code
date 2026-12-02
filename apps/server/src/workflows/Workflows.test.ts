@@ -2693,6 +2693,9 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         yield* workflows.sweep;
         assert.isUndefined(yield* store.run(ping.runId));
         assert.isDefined(yield* store.run(hello.runId));
+        // A retry of the deleted run is still that run, not a new one.
+        assert.deepStrictEqual(yield* deliver("ping", "d1"), ping);
+        assert.isUndefined(yield* store.run(ping.runId));
       }),
     ).pipe(
       Effect.provide(
