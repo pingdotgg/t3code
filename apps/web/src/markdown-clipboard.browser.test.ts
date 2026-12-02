@@ -1,7 +1,9 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownTree } from "./markdown/wordsHast";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 import {
+  chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
   serializeTableElementToCsv,
@@ -133,6 +135,57 @@ describe("copying rendered Markdown links", () => {
         tagName: "p",
         children: [{ tagName: "a", properties: { href: url } }],
       });
+    }
+  });
+});
+
+describe("copying rendered Markdown links", () => {
+  it.each([
+    {
+      source: 'abc<a href="https://example.com/"> there </a>friend',
+      text: "abc there friend",
+      hrefs: ["https://example.com/"],
+    },
+    {
+      source: "[ label ](https://example.com/)!",
+      text: "label !",
+      hrefs: ["https://example.com/"],
+    },
+    {
+      source:
+        "Visit[ https://example.com/ ](https://example.com/)or[ hi@example.com ](mailto:hi@example.com)today.",
+      text: "Visit https://example.com/ or hi@example.com today.",
+      hrefs: ["https://example.com/", "mailto:hi@example.com"],
+    },
+  ])("keeps link edge spaces when copying $source", ({ source, text, hrefs }) => {
+    const container = document.createElement("div");
+    const renderMarkdown = (markdown: string) => {
+      container.innerHTML = toHtml(
+        wordsHast(markdown, {
+          math: false,
+          breaks: false,
+          escapeHtml: false,
+          insights: false,
+          extensions: {},
+        }),
+      );
+      return container.querySelector("p")!;
+    };
+    const selection = window.getSelection()!;
+    document.body.append(container);
+    try {
+      const paragraph = renderMarkdown(source);
+      expect(paragraph.innerText).toBe(text);
+      selection.selectAllChildren(paragraph);
+      const copied = chatMarkdownClipboardPayload(selection);
+      const pasted = renderMarkdown(copied!.text);
+      expect(pasted.innerText).toBe(text);
+      expect(
+        [...pasted.querySelectorAll("a")].map((anchor) => anchor.getAttribute("href")),
+      ).toEqual(hrefs);
+    } finally {
+      selection.removeAllRanges();
+      container.remove();
     }
   });
 });

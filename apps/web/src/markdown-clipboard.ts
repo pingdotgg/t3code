@@ -388,7 +388,11 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const href = anchor.getAttribute("href") ?? "";
   if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
-  if (!label) return "";
+  if (!label) return content;
+  if (label.length !== content.length) {
+    const start = content.length - content.trimStart().length;
+    return `${content.slice(0, start)}${markdownAnchor(label, href, inTableCell)}${content.slice(start + label.length)}`;
+  }
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
