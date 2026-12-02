@@ -77,6 +77,8 @@ describe("device tool helpers", () => {
     const text = agentDeviceQuickStart(device, [], command);
     const examples = text.split("\n").filter((line) => line.trimStart().startsWith(command));
     expect(examples).toContain(`  ${command} snapshot -i  # accessibility tree with @eN refs`);
+    expect(examples).toContain(`  ${command} press "@e3" --settle`);
+    expect(examples).toContain(`  ${command} fill "@e5" "text" --settle`);
     expect(examples.find((line) => line.includes(" screenshot "))).toContain("--pixel-density <n>");
     expect(agentDeviceQuickStart({ ...device, platform: "android" }, [], command)).not.toContain(
       "--pixel-density",
