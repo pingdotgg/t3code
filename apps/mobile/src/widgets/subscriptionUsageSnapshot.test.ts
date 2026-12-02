@@ -234,7 +234,7 @@ describe("subscription widget expiry", () => {
   );
 
   it.each([
-    { resetAccount: 1, expiresAt: maxAgeDeadline, label: /^Reset / },
+    { resetAccount: 1, expiresAt: maxAgeDeadline, label: /^Next reset / },
     { resetAccount: 0, expiresAt: now + 2 * 60_000, label: /^Next reset / },
   ])(
     "compares a pooled reset with its own account's observation (account $resetAccount)",
@@ -270,6 +270,38 @@ describe("subscription widget expiry", () => {
       });
     },
   );
+
+  it("labels a pooled window with its upcoming reset when another account's already passed", () => {
+    const upcoming = "2026-09-05T12:10:00.000Z";
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations(
+        (
+          [
+            ["first", "2026-09-05T11:50:00.000Z"],
+            ["second", upcoming],
+          ] as const
+        ).map(([id, resetsAt]) =>
+          provider({
+            instanceId: ProviderInstanceId.make(id),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            auth: { status: "authenticated", email: `${id}@example.com` },
+            usageLimits: { checkedAt, windows: [{ ...window, resetsAt }] },
+          }),
+        ),
+      ),
+      deepLink,
+    );
+    const time = new Date(upcoming).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(snapshot.providers[0]).toMatchObject({
+      expiresAt: Date.parse(upcoming),
+      windows: [{ reset: `Next reset ${time}` }],
+    });
+  });
 });
 
 describe("widget refresh probes", () => {
