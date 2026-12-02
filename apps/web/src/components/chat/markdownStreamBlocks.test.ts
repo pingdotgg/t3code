@@ -45,7 +45,7 @@ describe("splitMarkdownBlocks", () => {
     "> quote\n\n> another quote\n\n> [!NOTE]\n> alert",
     "See [ref].\n\n> [ref]: https://example.com",
     "See [multi line].\n\n[multi\nline]: https://example.com",
-    "See [path\\\u2028name\\\u2029end].\n\n[path\\\u2028name\\\u2029end]: https://example.com",
+    "See [a\\]b].\n\n[a\\]b]: https://example.com",
     "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter the table.",
     "para\n\n    indented code\n\nnext",
     "Setext\n===\n\nnext\n---\n\n- [ ] task\n- [x] done",
