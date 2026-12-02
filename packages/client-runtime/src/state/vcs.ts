@@ -321,7 +321,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       cwd: target.input.cwd,
     });
 
-  const refreshStatusInvalidation = {
+  const refreshStatusChangedRefs = {
     onStart: (target: VcsRefsTarget, registry: AtomRegistry.AtomRegistry) =>
       registry.get(vcsRefsCacheStateAtom(target)).revision,
     onSuccess: (
@@ -336,6 +336,10 @@ export function createVcsEnvironmentAtoms<R, E>(
         result.refsDigest,
         startedAtRevision,
       ),
+  };
+  // A failed remote refresh may have fetched refs before failing; a local-only read cannot.
+  const refreshStatusInvalidation = {
+    ...refreshStatusChangedRefs,
     onSettled: (
       target: VcsRefsTarget,
       registry: AtomRegistry.AtomRegistry,
@@ -400,7 +404,7 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       execute: (input: { readonly cwd: string }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
-      ...refreshStatusInvalidation,
+      ...refreshStatusChangedRefs,
     }),
     createWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:create-worktree",
