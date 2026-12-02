@@ -91,15 +91,14 @@ it.effect.each([
     const auth = makeAuth(scopes);
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
-    const acked = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
     const frame = new Uint8Array([255, 216, 255, 217]);
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
-    yield* Queue.offer(output, {
-      _tag: "frame",
-      data: frame,
-      ack: Effect.sync(() => acked.resolve()),
-    });
+    yield* Queue.offerAll(output, [
+      { _tag: "frame", data: frame, ack: Effect.void },
+      { _tag: "frame", data: frame, ack: Effect.void },
+    ]);
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
@@ -110,7 +109,10 @@ it.effect.each([
           attachments.push(input);
           return {
             output,
-            input: (message) => Effect.sync(() => void inputs.push(message)),
+            input: (message) =>
+              Effect.sync(() => {
+                if (inputs.push(message) > mutations.length) delivered.resolve();
+              }),
           };
         }),
     });
@@ -141,15 +143,16 @@ it.effect.each([
         return;
       }
       frames.push(new Uint8Array(event.data as ArrayBuffer));
+      if (frames.length === 2) return received.resolve();
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
       socket.send(JSON.stringify({ type: "ack" }));
-      received.resolve();
     });
+    // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
     yield* Effect.promise(() => received.promise);
-    // The socket ack follows every mutation, providing a barrier without sleeps.
-    yield* Effect.promise(() => acked.promise);
-    expect(frames).toEqual([frame]);
+    // Input is forked, so a viewer allowed to operate also waits for the last of it.
+    if (canOperate) yield* Effect.promise(() => delivered.promise);
+    expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([{ type: "viewport", width: 1280, height: 800 }]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([
@@ -174,8 +177,23 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
       data: new Uint8Array([id]),
-      ack: Effect.sync(() => void released.push(id)),
+      ack: Effect.sync(() => {
+        released.push(id);
+        onRelease();
+      }),
     });
+    // Chromium acks are forked, so they can land after the viewer has the next message.
+    let onRelease = () => {};
+    const releasedCount = (count: number) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            onRelease = () => {
+              if (released.length >= count) resolve();
+            };
+            onRelease();
+          }),
+      );
     const browser = ServerBrowser.ServerBrowser.of({
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
@@ -232,13 +250,39 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     ]);
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe"]);
-    expect(released).toEqual([2, 3]);
+    yield* releasedCount(3);
+    expect(released).toEqual([1, 2, 3]);
 
     next = Promise.withResolvers();
     socket.send(JSON.stringify({ type: "ack" }));
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe", 4]);
-    expect(released).toEqual([2, 3, 1]);
+    yield* releasedCount(4);
+    expect(released).toEqual([1, 2, 3, 4]);
+
+    // A second prompt ack shows the link carries more, so two frames go out unacked.
+    // The frame waiting behind them is still replaced by a newer one, never sent after it.
+    const receivedCount = (count: number) =>
+      Effect.promise(async () => {
+        while (received.length < count) {
+          next = Promise.withResolvers();
+          await next.promise;
+        }
+      });
+    yield* Queue.offer(output, frame(5));
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* receivedCount(4);
+    yield* Queue.offerAll(output, [
+      frame(6),
+      frame(7),
+      frame(8),
+      { _tag: "probe", x: 0, y: 0, editable: false },
+    ]);
+    yield* receivedCount(6);
+    expect(received).toEqual([1, "probe", 4, 5, 6, "probe"]);
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* receivedCount(7);
+    expect(received).toEqual([1, "probe", 4, 5, 6, "probe", 8]);
 
     const closed = new Promise<void>((resolve) =>
       socket.addEventListener("close", () => resolve(), { once: true }),

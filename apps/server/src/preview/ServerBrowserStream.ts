@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -24,6 +25,7 @@ import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
+import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -127,11 +129,11 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so Chromium's ack for each
-      // frame waits for the viewer's `ack` message instead. Only one frame
-      // is on the wire and only the newest waits behind it, so replies never
-      // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      // `write` returns once the frame is queued, so the viewer's `ack` messages
+      // say what the link carries. Only as many frames as it has carried without
+      // queuing are on the wire and only the newest waits behind them, so replies
+      // never queue behind stale images on a slow link.
+      const window = makePreviewFrameWindow();
       let pending: Frame | null = null;
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
@@ -144,15 +146,18 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }
           return writer.write(data);
         });
-      const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
-        return write(frame.data);
+      // Chromium is released when its frame is sent or superseded: holding it for the
+      // viewer's ack would cap capture at the frames Chromium leaves unacked per round trip.
+      const sendFrame = (frame: Frame, now: number) => {
+        window.sent(now);
+        return Effect.andThen(write(frame.data), Effect.forkScoped(frame.ack));
       };
-      const sendOutput = Queue.take(viewer.output).pipe(
-        Effect.flatMap((output) => {
+      const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
+        Effect.flatMap(([output, now]) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
+              // A waiting frame is older, so a newer one replaces it rather than passing it.
+              if (pending === null && window.canSend(now)) return sendFrame(output, now);
               const superseded = pending;
               pending = output;
               // Never sent, but Chromium still waits for its ack.
@@ -190,15 +195,12 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
+        const now = yield* Clock.currentTimeMillis;
+        window.acked(now);
         const next = pending;
-        inFlight = null;
+        if (next === null || !window.canSend(now)) return;
         pending = null;
-        // Forked: Chromium acks are paced and must not hold up input.
-        return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
-          next ? sendFrame(next) : Effect.void,
-        );
+        return yield* sendFrame(next, now);
       });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
