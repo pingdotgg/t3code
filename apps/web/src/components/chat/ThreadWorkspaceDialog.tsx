@@ -4,7 +4,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, T, useGT } from "gt-react";
-import { FolderXIcon } from "lucide-react";
+import { EllipsisIcon, FolderMinusIcon, FolderOpenIcon, FolderXIcon } from "lucide-react";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -23,9 +23,11 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 /** The thread's workspace folder is gone: what it was, and the ways back. */
@@ -40,6 +42,18 @@ export function missingWorkspaceBannerItem(
   },
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
+  const chooseFolder = () =>
+    openThreadWorkspaceDialog(
+      input.thread,
+      input.changeProject ? "project-directory" : "directory",
+    );
+  const continueWithoutProject = () => openThreadWorkspaceDialog(input.thread, "scratch");
+  const chooseFolderLabel = input.changeProject ? (
+    <T>Change project folder</T>
+  ) : (
+    <T>Choose folder</T>
+  );
+  const moreLabel = resolve(msg("More actions"));
   return {
     id: `missing-workspace:${input.thread.threadId}`,
     variant: "warning",
@@ -54,6 +68,7 @@ export function missingWorkspaceBannerItem(
         {input.path}
       </SharedTooltipTrigger>
     ),
+    // Below the width where three actions fit beside the path's end, the two moves fold into a menu.
     actions: (
       <>
         {input.canMove ? (
@@ -61,19 +76,16 @@ export function missingWorkspaceBannerItem(
             <Button
               size="xs"
               variant="ghost-muted"
-              onClick={() =>
-                openThreadWorkspaceDialog(
-                  input.thread,
-                  input.changeProject ? "project-directory" : "directory",
-                )
-              }
+              className="@max-3xl:hidden"
+              onClick={chooseFolder}
             >
-              {input.changeProject ? <T>Change project folder</T> : <T>Choose folder</T>}
+              {chooseFolderLabel}
             </Button>
             <Button
               size="xs"
               variant="ghost-muted"
-              onClick={() => openThreadWorkspaceDialog(input.thread, "scratch")}
+              className="@max-3xl:hidden"
+              onClick={continueWithoutProject}
             >
               <T>Continue without project</T>
             </Button>
@@ -82,6 +94,41 @@ export function missingWorkspaceBannerItem(
         <Button size="xs" variant="ghost-muted" disabled={input.checking} onClick={input.onCheck}>
           {input.checking ? resolve(msg("Checking…")) : resolve(msg("Check again"))}
         </Button>
+        {input.canMove ? (
+          <Menu>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={moreLabel}
+                        className="@3xl:hidden"
+                      />
+                    }
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{moreLabel}</TooltipPopup>
+            </Tooltip>
+            <MenuPopup side="top" align="end">
+              <MenuItem onClick={chooseFolder}>
+                <FolderOpenIcon />
+                <MenuItemLabel>{chooseFolderLabel}</MenuItemLabel>
+              </MenuItem>
+              <MenuItem onClick={continueWithoutProject}>
+                <FolderMinusIcon />
+                <MenuItemLabel>
+                  <T>Continue without project</T>
+                </MenuItemLabel>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
       </>
     ),
   };
