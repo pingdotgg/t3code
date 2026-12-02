@@ -1,5 +1,4 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -109,21 +108,15 @@ describe("CloudAuthProvider relay account isolation", () => {
 });
 
 describe("cloudAccountService", () => {
-  it("uses the leaving account token after Clerk signs out during cleanup", async () => {
+  it("unregisters the device with the departing account's token after Clerk signs out", async () => {
     const { clerk, emit, setSession } = fakeClerk();
     using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
-    const removalFinished = Promise.withResolvers<void>();
-    vi.mocked(runAtomCommand).mockImplementationOnce(async () => {
-      await removalFinished.promise;
-      return { _tag: "Success" } as never;
-    });
-    setSession({ getToken: vi.fn(async () => "account-1-token") });
+    setSession({ user: { id: "account-1" }, getToken: vi.fn(async () => "account-1-token") });
 
     emit("account-1");
     await vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Active"));
-    emit(null);
     setSession(null);
-    removalFinished.resolve();
+    emit(null);
 
     await vi.waitFor(() =>
       expect(vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser)).toHaveBeenCalled(),

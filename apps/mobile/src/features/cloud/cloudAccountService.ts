@@ -45,10 +45,12 @@ export function activateCloudRelayAccount(
   });
 }
 
-function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
-  let session = clerk.session;
+// Keeps the account's last session after Clerk drops it: a native sign-out leaves
+// that session's cached token readable, which device unregistration needs.
+function accountTokenReader(clerk: ClerkInstance, accountId: string): () => Promise<string | null> {
+  let session: ClerkInstance["session"] = null;
   return async () => {
-    session ??= clerk.session;
+    if (clerk.session?.user.id === accountId) session = clerk.session;
     return session ? await session.getToken(resolveRelayClerkTokenOptions()) : null;
   };
 }
@@ -57,7 +59,9 @@ let activeClerkTokenProvider: (() => Promise<string | null>) | null = null;
 
 const cleanUpCloudAccount = async (accountId: string | null, wasActive: boolean) => {
   const tokenProvider = wasActive ? activeClerkTokenProvider : null;
+  // Read before removal, while the departing session's cached token is freshest.
   const clerkToken = tokenProvider ? tokenProvider() : Promise.resolve(null);
+  clerkToken.catch(() => undefined);
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
@@ -94,7 +98,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ accountId, wasActive }) => cleanUpCloudAccount(accountId, wasActive),
-  prepare: async ({ source, accountId, isCurrent }) => {
+  prepare: async ({ accountId, isCurrent }) => {
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
       await cleanUpCloudAccount(storedAccount, false);
@@ -103,8 +107,9 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
-    const tokenProvider = clerkTokenReader(source);
+    const tokenProvider = accountTokenReader(source, accountId);
     activeClerkTokenProvider = tokenProvider;
+    // Warms Clerk's token cache so a sign-out cleanup can still read a token.
     void tokenProvider().catch(() => null);
     activateCloudRelayAccount(accountId, tokenProvider);
     // Issued after cleanup so the sheet never lists the previous account's environments.
