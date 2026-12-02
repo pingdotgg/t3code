@@ -163,9 +163,9 @@ export const ThreadViewProps = Schema.Struct({
   diffPanelOpen: Schema.Boolean,
   terminalOpen: Schema.Boolean,
   theme: Schema.Literals(["dark", "light"]),
-  /** Bumped by the app's find shortcut to open the find bar. */
-  findRequest: Schema.optional(Schema.Number),
-  /** Opens a file in the right panel each time `requestId` changes (command palette "Go to file"). */
+  /** The app asked to open the find bar; the view reports `HandledFindRequest` once it did. */
+  findRequested: Schema.optional(Schema.Boolean),
+  /** The palette's "Go to file" for the right panel; the view reports `HandledOpenFileRequest`. */
   openFileRequest: Schema.optional(
     Schema.Struct({ path: Schema.String, line: Schema.Number, requestId: Schema.String }),
   ),
@@ -294,6 +294,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** A response fork finished; it opens only while this thread is still the one on screen. */
   CreatedFork: { threadId: ThreadId },
   HandledPanelReopen: {},
+  HandledFindRequest: {},
+  HandledOpenFileRequest: {},
   /** The right panel's pull request actions, routed as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
@@ -1107,7 +1109,8 @@ const ThreadViewBase = Html.component({
               composerFocus: (n) => n + 1,
             })
           : $.evolve({ findOpen: true }),
-      RequestedFind: ($) => $.evolve({ findOpen: true }),
+      ReceivedFindRequest: ($) =>
+        $.evolve({ findOpen: true }).emit(ThreadViewEvents.HandledFindRequest()),
       UpdatedFindQuery: ($, { value }) => {
         const rows = $.model.snapshot?.rows ?? [];
         const result = findInRows(rows, value);
@@ -1268,21 +1271,11 @@ const ThreadViewBase = Html.component({
         text.length === 0
           ? $
           : $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
-      RequestedOpenFileInPanel: ($, { path, line, requestId, directory }) => {
-        const previous = $.model.panelFileRequest?.requestId ?? "";
-        const serial = Number(previous.split(":").pop() ?? 0) + 1;
-        const step = $.evolve({
-          panelFileRequest: {
-            path,
-            line,
-            requestId: `${requestId}:${serial}`,
-            ...(directory === true ? { directory: true } : {}),
-          },
-        });
-        return $.props.diffPanelOpen
-          ? step
-          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
-      },
+      RequestedOpenFileInPanel: ($, request) => openFileInPanel($, request, $.props.diffPanelOpen),
+      ReceivedOpenFileRequest: ($, request) =>
+        openFileInPanel($, request, $.props.diffPanelOpen).emit(
+          ThreadViewEvents.HandledOpenFileRequest(),
+        ),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
       ReceivedCitationLocation: ($, { pathname, hash }) => {
@@ -1586,10 +1579,11 @@ const ThreadViewBase = Html.component({
           }),
         ),
       ),
+      // The app holds each request until the view reports it handled, so a remount never replays one.
       props.openFileRequest !== undefined &&
         Subscription.make("open-file-request", props.openFileRequest.requestId, () =>
           Stream.succeed(
-            ThreadViewMessage.RequestedOpenFileInPanel({
+            ThreadViewMessage.ReceivedOpenFileRequest({
               path: props.openFileRequest?.path ?? "",
               line: props.openFileRequest?.line ?? 1,
               requestId: props.openFileRequest?.requestId ?? "",
@@ -1600,10 +1594,8 @@ const ThreadViewBase = Html.component({
         Subscription.make("open-surface-request", props.openSurfaceRequest.requestId, () =>
           Stream.succeed(ThreadViewMessage.ReceivedSurfaceRequest()),
         ),
-      (props.findRequest ?? 0) > 0 &&
-        Subscription.make("find-request", props.findRequest ?? 0, () =>
-          Stream.succeed(ThreadViewMessage.RequestedFind()),
-        ),
+      props.findRequested === true &&
+        Subscription.make("find-request", Stream.succeed(ThreadViewMessage.ReceivedFindRequest())),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
@@ -2331,6 +2323,24 @@ type ThreadViewStep<R, L> = Component.Step<
  * apps/web's citation procedure: jump to the quoted row, loading the turns around it first when
  * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
  */
+function openFileInPanel<R, L>(
+  step: ThreadViewStep<R, L>,
+  request: { path: string; line: number; requestId: string; directory?: boolean | undefined },
+  panelOpen: boolean,
+) {
+  const previous = step.model.panelFileRequest?.requestId ?? "";
+  const serial = Number(previous.split(":").pop() ?? 0) + 1;
+  const opened = step.evolve({
+    panelFileRequest: {
+      path: request.path,
+      line: request.line,
+      requestId: `${request.requestId}:${serial}`,
+      ...(request.directory === true ? { directory: true } : {}),
+    },
+  });
+  return panelOpen ? opened : opened.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+}
+
 function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: M) {
   const request = step.model.citationReveal;
   const snapshot = step.model.snapshot;

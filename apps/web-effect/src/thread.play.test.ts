@@ -31,6 +31,7 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
 import { CiteSelection } from "./components/thread/mounts.ts";
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
+import { ThreadTimeline } from "./components/thread/ThreadTimeline.ts";
 import {
   projectThreadSnapshot,
   ThreadRow,
@@ -653,7 +654,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-      findRequest: 1,
+      findRequested: true,
     }).pipe(
       Effect.provide(
         ThreadApi.makeMemory({
@@ -985,5 +986,46 @@ it.effect("prompt recall stops at the start of the thread once no older history 
     yield* recallDraft(play, "");
 
     assert.deepStrictEqual(yield* Ref.get(calls), [{ _tag: "loadEarlier", threadId }]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps a cited plan the reader collapsed collapsed when its row remounts", () =>
+  Effect.gen(function* () {
+    const plan = ThreadRow.ProposedPlan({
+      id: "plan-1",
+      foldId: null,
+      markdown: ["# Plan", ...Array.from({ length: 30 }, (_, index) => `- step ${index + 1}`)].join(
+        "\n",
+      ),
+      streaming: false,
+      status: "proposed",
+    });
+    const props = (rows: ReadonlyArray<ThreadRow>) => ({
+      rows,
+      threadId,
+      theme: "dark" as const,
+      busy: false,
+      findQuery: "",
+      readOnly: false,
+      guestShareId: null,
+      hasEarlier: false,
+      loadingEarlier: false,
+      earlierError: null,
+      scrollRequest: { rowId: null, nonce: 0 },
+      citation: { rowId: plan.id, nonce: 1 },
+    });
+    const play = yield* HtmlPlay.make(ThreadTimeline, props([plan]));
+    const collapse = HtmlLocator.role("button", { name: "Collapse plan" });
+    const expand = HtmlLocator.role("button", { name: "Expand plan" });
+
+    // The citation opens the plan, and the reader closes it again.
+    yield* play.click(collapse);
+    yield* play.expect(expand).toExist();
+
+    play.root.setProps(props([]));
+    yield* play.expect(expand).toBeAbsent();
+    play.root.setProps(props([plan]));
+    yield* play.expect(expand).toExist();
+    yield* play.expect(collapse).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );

@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
@@ -18,7 +18,6 @@ import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shar
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -99,8 +98,11 @@ export const TimelineRowProps = Schema.Struct({
   timestampFormat: TimestampFormat,
   /** The thread's checkout, which relative file paths in its markdown resolve against. */
   cwd: Schema.String,
-  /** Set while a citation jumps to this row; each new one opens a collapsed plan. */
-  citationNonce: Schema.optional(Schema.Number),
+  /**
+   * Set while a citation jumps to this row: whether its plan shows. The timeline owns it, so a
+   * row the list remounts keeps what the reader chose; the toggle emits `RequestedCitedPlanOpen`.
+   */
+  citedPlanOpen: Schema.optional(Schema.Boolean),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -108,6 +110,7 @@ const ApprovalDecision = Schema.Literals(["accept", "acceptForSession", "decline
 
 export const TimelineRowMessage = UiSchema.TaggedEnum({
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
+  ToggledCitedPlan: { open: Schema.Boolean },
   PressedCopy: { id: Schema.String, text: Schema.String },
   CompletedCopy: { id: Schema.String },
   ElapsedCopyFeedback: { id: Schema.String },
@@ -174,7 +177,10 @@ export const timelineRowEventFields = {
   RequestedFileDrag: { path: Schema.String },
 } as const;
 
-export const TimelineRowEvents = UiSchema.TaggedEnum(timelineRowEventFields);
+export const TimelineRowEvents = UiSchema.TaggedEnum({
+  ...timelineRowEventFields,
+  RequestedCitedPlanOpen: { open: Schema.Boolean },
+});
 
 const CopyText = Command.make(
   "t3/thread/CopyText",
@@ -1000,7 +1006,13 @@ function renderPlan(
   const title = proposedPlanTitle(row.markdown) ?? "Plan";
   const body = stripDisplayedPlanMarkdown(row.markdown);
   const canCollapse = !row.streaming && body.split("\n").length > LONG_PLAN_LINES;
-  const state = toggle(model, "plan", false);
+  const state =
+    props.citedPlanOpen === undefined
+      ? toggle(model, "plan", false)
+      : {
+          open: props.citedPlanOpen,
+          onPress: TimelineRowMessage.ToggledCitedPlan({ open: !props.citedPlanOpen }),
+        };
   const collapsed = canCollapse && !state.open && !matches(props, row.markdown);
   const actionable =
     !props.readOnly && !row.streaming && (row.status === "active" || row.status === "proposed");
@@ -1642,19 +1654,12 @@ export const TimelineRow = Html.component({
       DismissedQuestion: ($, { requestId }) =>
         $.emit(TimelineRowEvents.DismissedQuestion({ requestId })),
       PressedCitation: ($, { path }) => $.run(OpenCitationSource.make({ path })),
+      ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
       PressedStatusAction: ($, { action }) =>
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
     },
-    subscriptions: ({ props }) => [
-      props.row._tag === "ProposedPlan" &&
-        props.citationNonce !== undefined &&
-        Subscription.make(
-          `citation-${props.citationNonce}`,
-          Stream.make(TimelineRowMessage.ToggledItem({ disclosure: "plan", open: true })),
-        ),
-    ],
     view: (h, model) =>
       renderRow(h, messagesFor(h.reads.i18n?.locale), h.props, model, h.reads.i18n?.locale) ??
       h.div,

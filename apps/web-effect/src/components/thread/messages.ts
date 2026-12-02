@@ -49,7 +49,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedNewThreadInProject: {},
   PressedOpenProjectSettings: {},
   ToggledFind: {},
-  RequestedFind: {},
+  /** The app's find shortcut, pending until this view reports `HandledFindRequest`. */
+  ReceivedFindRequest: {},
   UpdatedFindQuery: { value: Schema.String },
   PressedFindNext: {},
   PressedFindPrevious: {},
@@ -110,6 +111,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     requestId: Schema.String,
     directory: Schema.optional(Schema.Boolean),
   },
+  /** The palette's "Go to file", pending until this view reports `HandledOpenFileRequest`. */
+  ReceivedOpenFileRequest: { path: Schema.String, line: Schema.Number, requestId: Schema.String },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
   ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   ForwardedOpenThread: { thread: ScopedThreadRef },

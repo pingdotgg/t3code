@@ -473,8 +473,20 @@ export function AppView(h: AppH, model: AppModel) {
                       : {}),
                     terminalOpen: shownTerminalOpen,
                     theme: model.theme,
-                    findRequest: model.findRequest,
-                    ...(model.openFileRequest ? { openFileRequest: model.openFileRequest } : {}),
+                    ...(model.threadFindRequest !== null &&
+                    model.threadFindRequest === rightPanelKey(model)
+                      ? { findRequested: true }
+                      : {}),
+                    ...(model.openFileRequest !== null &&
+                    model.openFileRequest.threadKey === rightPanelKey(model)
+                      ? {
+                          openFileRequest: {
+                            path: model.openFileRequest.path,
+                            line: model.openFileRequest.line,
+                            requestId: model.openFileRequest.requestId,
+                          },
+                        }
+                      : {}),
                     ...(model.previewToggleRequest?.threadKey === rightPanelKey(model)
                       ? {
                           previewToggleRequest: {
@@ -516,6 +528,10 @@ export function AppView(h: AppH, model: AppModel) {
                       }
                       case "HandledPanelReopen":
                         return AppMessage.HandledPanelReopen();
+                      case "HandledFindRequest":
+                        return AppMessage.HandledFindRequest();
+                      case "HandledOpenFileRequest":
+                        return AppMessage.HandledOpenFileRequest();
                       case "RequestedToggleDiffPanel":
                         return AppMessage.RequestedToggleDiffPanel();
                       case "RequestedToggleTerminal":

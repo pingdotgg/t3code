@@ -46,7 +46,7 @@ export const ThreadTimelineProps = Schema.Struct({
     Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
   ),
   scrollRequest: ScrollRequest,
-  /** The row a citation jumped to, which opens it once per nonce. */
+  /** The row a citation jumped to; its plan shows until the reader collapses it, per nonce. */
   citation: Schema.optional(Schema.Struct({ rowId: Schema.String, nonce: Schema.Number })),
   /** The 12/24-hour setting; the locale's when unset. */
   timestampFormat: Schema.optional(TimestampFormat),
@@ -202,7 +202,13 @@ function nextRow(items: ReadonlyArray<TimelineItem>, index: number): ThreadRow |
   return next === undefined ? undefined : next._tag === "Row" ? next.row : next.header;
 }
 
-function row(h: H, value: ThreadRow, props: ThreadTimelineProps, hits: ReadonlySet<string>) {
+function row(
+  h: H,
+  value: ThreadRow,
+  props: ThreadTimelineProps,
+  hits: ReadonlySet<string>,
+  collapsedCitation: number | null,
+) {
   return TimelineRow(h, {
     key: value.id,
     props: {
@@ -216,7 +222,9 @@ function row(h: H, value: ThreadRow, props: ThreadTimelineProps, hits: ReadonlyS
       guestShareId: props.guestShareId,
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",
-      ...(props.citation?.rowId === value.id ? { citationNonce: props.citation.nonce } : {}),
+      ...(props.citation?.rowId === value.id
+        ? { citedPlanOpen: collapsedCitation !== props.citation.nonce }
+        : {}),
     },
     onEmit: (event) => ThreadTimelineMessage.EmittedRow({ event }),
   });
@@ -230,6 +238,7 @@ function fold(
   props: ThreadTimelineProps,
   expanded: Readonly<Record<string, boolean>>,
   hits: ReadonlySet<string>,
+  collapsedCitation: number | null,
 ) {
   const findOpen = hits.size > 0 && folded.some((next) => hits.has(next.id));
   const stored = expanded[header.id] ?? false;
@@ -296,7 +305,7 @@ function fold(
           h.div
             .key(value.id)
             .class(rowSpacing(value, folded[index + 1]))
-            .children(row(h, value, props, hits)),
+            .children(row(h, value, props, hits, collapsedCitation)),
       ),
     );
 }
@@ -308,10 +317,11 @@ function item(
   props: ThreadTimelineProps,
   expanded: Readonly<Record<string, boolean>>,
   hits: ReadonlySet<string>,
+  collapsedCitation: number | null,
 ) {
   return value._tag === "Row"
-    ? row(h, value.row, props, hits)
-    : fold(h, m, value.header, value.folded, props, expanded, hits);
+    ? row(h, value.row, props, hits, collapsedCitation)
+    : fold(h, m, value.header, value.folded, props, expanded, hits, collapsedCitation);
 }
 
 /**
@@ -322,12 +332,16 @@ function item(
 export const ThreadTimeline = Html.component({
   name: "ThreadTimeline",
   props: ThreadTimelineProps,
-  model: Schema.Struct({ expanded: Schema.Record(Schema.String, Schema.Boolean) }),
+  model: Schema.Struct({
+    expanded: Schema.Record(Schema.String, Schema.Boolean),
+    /** The citation nonce whose plan the reader collapsed; rows remount, so it lives here. */
+    collapsedCitation: Schema.NullOr(Schema.Number),
+  }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
   reads: { i18n: { owner: I18n, optional: true } },
 }).make({
-  init: () => ({ expanded: {} }),
+  init: () => ({ expanded: {}, collapsedCitation: null }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
       const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }) });
@@ -342,7 +356,12 @@ export const ThreadTimeline = Html.component({
     },
     PressedFailedFold: ($, { anchorIds }) =>
       $.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds })),
-    EmittedRow: ($, { event }) => $.emit(event),
+    EmittedRow: ($, { event }) =>
+      event._tag === "RequestedCitedPlanOpen"
+        ? $.evolve({
+            collapsedCitation: event.open ? null : ($.props.citation?.nonce ?? null),
+          })
+        : $.emit(event),
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
@@ -427,7 +446,7 @@ export const ThreadTimeline = Html.component({
                 )
                 .children(
                   gapControls(keys[itemIndex]!),
-                  item(h, m, value, props, model.expanded, hits),
+                  item(h, m, value, props, model.expanded, hits, model.collapsedCitation),
                 );
             }),
           ),

@@ -275,6 +275,7 @@ export const App = Html.component({
         threadWorkspaceDialog: null,
         commandPaletteQuery: null,
         findRequest: 0,
+        threadFindRequest: null,
         settingsJump: { targetId: "", request: 0 },
         openFileRequest: null,
         error: null,
@@ -732,16 +733,23 @@ export const App = Html.component({
           }),
         );
       },
-      RequestedFindInThread: ($) => $.evolve({ findRequest: (n) => n + 1 }),
-      RequestedOpenFile: ($, { path, line }) =>
-        $.evolve({
+      RequestedFindInThread: ($) =>
+        $.evolve({ findRequest: (n) => n + 1, threadFindRequest: rightPanelKey($.model) }),
+      RequestedOpenFile: ($, { path, line }) => {
+        const threadKey = rightPanelKey($.model);
+        return $.evolve({
           commandPaletteOpen: false,
-          openFileRequest: (previous) => ({
-            path,
-            line,
-            requestId: `palette:${Number(previous?.requestId.split(":")[1] ?? 0) + 1}`,
-          }),
-        }),
+          openFileRequest: (previous) =>
+            threadKey === null
+              ? null
+              : {
+                  threadKey,
+                  path,
+                  line,
+                  requestId: `palette:${Number(previous?.requestId.split(":")[1] ?? 0) + 1}`,
+                },
+        });
+      },
       PressedShortcut: ($, { command }) => {
         switch (command) {
           case "sidebar.toggle": {
@@ -805,7 +813,10 @@ export const App = Html.component({
             }).run(PersistRightPanel.make({ threadKey: key, open: true }));
           }
           case "chat.find":
-            return $.evolve({ findRequest: (n) => n + 1 });
+            return $.evolve({
+              findRequest: (n) => n + 1,
+              threadFindRequest: rightPanelKey($.model),
+            });
           case "chat.new": {
             // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
             // one open group, or none at all, needs no picker.
@@ -938,6 +949,8 @@ export const App = Html.component({
         return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
       },
       PressedEscapeOnPullRequests: ($) => $.run(BackInSession.make({})),
+      HandledFindRequest: ($) => $.evolve({ threadFindRequest: null }),
+      HandledOpenFileRequest: ($) => $.evolve({ openFileRequest: null }),
       HandledPanelReopen: ($) => {
         const key = rightPanelKey($.model);
         if (key === null) return $;

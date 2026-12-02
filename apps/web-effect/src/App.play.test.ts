@@ -20,6 +20,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRefOf } from "./model.ts";
 
 import { App } from "./components/App.ts";
+import { AppMessage } from "./components/app/appSchema.ts";
 import { notificationOf } from "./components/app/appState.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { TimelineItem } from "./model.ts";
@@ -514,4 +515,34 @@ it.effect("Mod+Shift+O starts a thread in the only project without asking which"
     yield* play.expect(Locator.text("What should we build in")).toExist();
     yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "a find or Go to file asked for with no thread open does not fire in the next thread",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+      const thread = HtmlLocator.role("button", { name: /Try Effect UI/ });
+      const findBox = HtmlLocator.role("searchbox", { name: "Find in thread" });
+      const panelOpen = () =>
+        Object.values(play.root.model()?.rightPanelOpenByThread ?? {}).some((open) => open);
+      yield* play.expect(thread).toExist();
+
+      // The command palette's "Find in thread" and "Go to file", picked off a thread.
+      play.root.send(AppMessage.RequestedFindInThread());
+      play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
+      yield* play.click(thread);
+      yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+      yield* play.expect(findBox).toBeAbsent();
+      assert.isFalse(panelOpen());
+
+      // On the thread both act, and the app forgets each once the view reports it handled.
+      yield* play.keydown("document", "f", { meta: true });
+      yield* play.expect(findBox).toExist();
+      play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
+      yield* play.expect(findBox).toExist();
+      assert.isTrue(panelOpen());
+      assert.isNull(play.root.model()?.threadFindRequest);
+      assert.isNull(play.root.model()?.openFileRequest);
+    }).pipe(Effect.provide(makeTestLayer())),
 );

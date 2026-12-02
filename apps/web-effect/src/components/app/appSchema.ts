@@ -117,11 +117,20 @@ export const AppModel = Schema.Struct({
       linkedThreads: Schema.optional(PaletteLinkedThreads),
     }),
   ),
+  /** Bumped by the find shortcut; the PR and issue lists focus their search on each change. */
   findRequest: Schema.Number,
+  /** The thread whose find bar the app asked to open, until its view says it opened it. */
+  threadFindRequest: Schema.NullOr(Schema.String),
   /** The setting a palette search picked, for Settings to scroll to; bumped per pick. */
   settingsJump: Schema.Struct({ targetId: Schema.String, request: Schema.Number }),
+  /** A file the palette asked a thread's right panel to open, until that view says it did. */
   openFileRequest: Schema.NullOr(
-    Schema.Struct({ path: Schema.String, line: Schema.Number, requestId: Schema.String }),
+    Schema.Struct({
+      threadKey: Schema.String,
+      path: Schema.String,
+      line: Schema.Number,
+      requestId: Schema.String,
+    }),
   ),
   error: Schema.NullOr(Schema.String),
 });
@@ -250,6 +259,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedGoHome: {},
   PressedEscapeOnPullRequests: {},
   HandledPanelReopen: {},
+  HandledFindRequest: {},
+  HandledOpenFileRequest: {},
   SucceededCreateThread: { thread: ScopedThreadRef },
   FailedCommand: { message: Schema.String },
 });
