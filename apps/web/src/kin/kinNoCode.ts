@@ -70,6 +70,8 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "prompt-font",
   "terminal-font",
   "separate-fonts",
+  "html-preview-width",
+  "sidebar-row-layout",
   // Providers
   "text-generators",
   // Environments
@@ -89,6 +91,7 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "simlock-hosts",
   "worktree-fast-checkout",
   "workflows-beta",
+  "workflow-skipped-runs",
   "agent-feedback",
   // About: T3 Code's CLI, and T3 Code's phone app in the stores
   "cli-command",
