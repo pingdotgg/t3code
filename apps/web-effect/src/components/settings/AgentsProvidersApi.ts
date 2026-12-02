@@ -49,9 +49,9 @@ const PROVIDERS_REQUEST_LABELS = {
   searchAcpRegistry: msg("Could not search the ACP Registry"),
   prepareAcpAgent: msg("Could not prepare the agent"),
   uninstallAcpManagedBinary: msg("Managed binary cleanup failed"),
-  listAcpSessions: msg("Could not list sessions"),
-  importAcpSession: msg("Could not import the session"),
-  deleteAcpSession: msg("Could not delete the session"),
+  listAcpSessions: msg("Could not list ACP sessions"),
+  importAcpSession: msg("Could not import ACP session"),
+  deleteAcpSession: msg("Could not delete ACP session"),
   listTextGeneratorModels: msg("The model list couldn't load"),
 } as const;
 

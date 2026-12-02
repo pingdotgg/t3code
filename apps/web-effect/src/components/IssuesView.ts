@@ -401,9 +401,9 @@ export const IssuesView = Html.component({
               }),
             );
           case "copy-link":
-            return step.run(copy(issue.url, m(msg("Link"))));
+            return step.run(copy(issue.url, m(msg("Copied"))));
           case "copy-key":
-            return step.run(copy(issue.displayKey, m(msg("Issue key"))));
+            return step.run(copy(issue.displayKey, m(msg("Copied"))));
           default:
             return step;
         }
@@ -411,9 +411,7 @@ export const IssuesView = Html.component({
       SucceededCopy: ($, { label, copied }) => {
         const m = messagesFor($.reads.i18n?.locale);
         return $.evolve({
-          notice: copied
-            ? m(msg`${{ label }} copied`)
-            : m(msg("The clipboard is not available here.")),
+          notice: copied ? label : m(msg("Clipboard API unavailable.")),
         });
       },
       PickedSavedView: ($, { id }) => {
@@ -1024,6 +1022,7 @@ export const IssuesView = Html.component({
                           state: model.menu,
                           views: model.savedViews,
                           activeId: model.activeViewId,
+                          list: "issue",
                           onOpen: IssuesMessage.RequestedOpenMenu({ menu: "views" }),
                           onClose: IssuesMessage.RequestedCloseMenu(),
                           onPick: (id) => IssuesMessage.PickedSavedView({ id }),

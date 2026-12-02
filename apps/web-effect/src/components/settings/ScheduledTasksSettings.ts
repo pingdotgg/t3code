@@ -67,7 +67,7 @@ import { DataModelOptionValue, DataModelPicker } from "./DataModelPicker.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { WebhookDeliveryMode } from "./WebhookDeliveryMode.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
-import { msg } from "gt-i18n";
+import { msg, plural } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { SettingsSelect } from "./DataSelect.ts";
@@ -935,7 +935,10 @@ export const ScheduledTasksSettings = Html.component({
                   isWebhook
                     ? { value: "deliveries", label: m(msg("Deliveries")) }
                     : { value: "run", label: m(msg("Run now")) },
-                  { value: "delete", label: m(msg("Delete")) },
+                  {
+                    value: "delete",
+                    label: m(msg({ context: "verb, delete the scheduled task" })`Delete`),
+                  },
                 ],
               },
               onEmit: Menu.events(h, {
@@ -972,7 +975,7 @@ export const ScheduledTasksSettings = Html.component({
                     Menu.Separator(h, menu),
                     Menu.Item(h, menu, { value: "delete" }).children(
                       menuIcon(Trash2),
-                      m(msg("Delete")),
+                      m(msg({ context: "verb, delete the scheduled task" })`Delete`),
                     ),
                   ),
                 ),
@@ -1180,7 +1183,7 @@ export const ScheduledTasksSettings = Html.component({
                     id: editing.id,
                     action: "rotate",
                   }),
-                }).children(m(msg("Rotate"))),
+                }).children(m(msg({ context: "verb, replace the webhook URL" })`Rotate`)),
               )
             : h.p
                 .class("text-sm text-muted-foreground")
@@ -1330,11 +1333,9 @@ export const ScheduledTasksSettings = Html.component({
           ),
           draft.signatureEnabled
             ? h.div.class("grid gap-3 sm:grid-cols-2").children(
-                FormField(h, m(msg("Header")), [
-                  field("signatureHeader", m(msg("Signature header"))),
-                ]),
+                FormField(h, m(msg("Header")), [field("signatureHeader", m(msg("Header")))]),
                 FormField(h, m(msg("Prefix")), [
-                  field("signaturePrefix", m(msg("Signature prefix")), {
+                  field("signaturePrefix", m(msg("Prefix")), {
                     placeholder: m(msg("None")),
                   }),
                 ]),
@@ -1342,7 +1343,7 @@ export const ScheduledTasksSettings = Html.component({
                   SettingsSelect(h, {
                     key: "signature-encoding",
                     width: "w-full",
-                    label: m(msg("Signature encoding")),
+                    label: m(msg("Encoding")),
                     value: draft.signatureEncoding,
                     options: [
                       { value: "hex", label: "hex" },
@@ -1361,7 +1362,7 @@ export const ScheduledTasksSettings = Html.component({
                       }),
                   })
                     .attr("type", "password")
-                    .attr("aria-label", m(msg("Signing secret")))
+                    .attr("aria-label", m(msg("Secret")))
                     .attr("autocomplete", "off")
                     .attr(
                       "placeholder",
@@ -1378,7 +1379,7 @@ export const ScheduledTasksSettings = Html.component({
             : draft.scheduleMode === "once"
               ? h.div.class("flex items-center gap-2").children(
                   Label(h).children(m(msg("Run on"))),
-                  field("runAt", m(msg("Run once at")), {
+                  field("runAt", m(msg("Run on")), {
                     type: "datetime-local",
                     className: "w-56",
                   }),
@@ -1432,11 +1433,20 @@ export const ScheduledTasksSettings = Html.component({
                   )
                 : h.div.class("flex items-center gap-2").children(
                     Label(h).children(m(msg("Run every"))),
-                    field("intervalMinutes", m(msg("Interval in minutes")), {
+                    field("intervalMinutes", m(msg("Run every")), {
                       type: "number",
                       className: "w-24",
                     }),
-                    h.span.class("text-xs text-muted-foreground").children(m(msg("minutes"))),
+                    h.span
+                      .class("text-xs text-muted-foreground")
+                      .children(
+                        m(
+                          msg`${plural(
+                            { count: Number(draft.intervalMinutes) },
+                            { one: "minute", other: "minutes" },
+                          )}`,
+                        ),
+                      ),
                   );
 
         return Dialog.Root(h, {
@@ -1492,7 +1502,7 @@ export const ScheduledTasksSettings = Html.component({
                         SelectFieldEnd(h),
                       ]),
                       FormField(h, m(msg("Name")), [
-                        field("title", m(msg("Scheduled task title")), {
+                        field("title", m(msg("Name")), {
                           placeholder: m(msg("e.g. Check for Sentry issues")),
                         }),
                       ]),
@@ -1506,7 +1516,7 @@ export const ScheduledTasksSettings = Html.component({
                             : SettingsSelect(h, {
                                 key: "draft-project",
                                 width: "w-full",
-                                label: m(msg("Scheduled task project")),
+                                label: m(msg("Project")),
                                 value: draft.projectId,
                                 options: environmentProjects.map((project) => ({
                                   value: project.id,
@@ -1527,7 +1537,7 @@ export const ScheduledTasksSettings = Html.component({
                           SettingsSelect(h, {
                             key: "draft-workspace",
                             width: "w-full",
-                            label: m(msg("Scheduled task workspace")),
+                            label: m(msg("Workspace")),
                             value: draft.workspaceMode,
                             options: [
                               { value: "worktree", label: m(msg("Create a new worktree")) },
@@ -1578,7 +1588,7 @@ export const ScheduledTasksSettings = Html.component({
                         : null,
                       FormField(h, m(msg("Prompt")), [
                         Textarea(h)
-                          .attr("aria-label", m(msg("Scheduled task prompt")))
+                          .attr("aria-label", m(msg("Prompt")))
                           .attr(
                             "placeholder",
                             m(msg("What should the agent do each time this runs?")),
@@ -1593,7 +1603,7 @@ export const ScheduledTasksSettings = Html.component({
                             ? DataModelPicker(h, {
                                 key: "draft-model",
                                 props: {
-                                  label: m(msg("Scheduled task model")),
+                                  label: m(msg("Model")),
                                   value: (() => {
                                     const shown = withShownModel(draft, model.models);
                                     return shown.model === "" || shown.modelInstanceId === null
@@ -1605,7 +1615,7 @@ export const ScheduledTasksSettings = Html.component({
                                   // A bound thread keeps its own model; the saved one only seeds new threads.
                                   showOptions: draft.threadId === null,
                                   optionsLabel: m(
-                                    msg`${{ model: m(msg("Scheduled task model")) }} ${{
+                                    msg`${{ model: m(msg("Model")) }} ${{
                                       option: m(
                                         msg({ context: "heading for model options" })`Options`,
                                       ),
@@ -1628,7 +1638,7 @@ export const ScheduledTasksSettings = Html.component({
                                 providerChoices.length > 0
                                   ? SettingsSelect(h, {
                                       key: "draft-provider",
-                                      label: m(msg("Scheduled task provider")),
+                                      label: m(msg("Provider")),
                                       value: draft.modelInstanceId,
                                       options: providerChoices,
                                       onChange: (instanceId) =>
@@ -1637,7 +1647,7 @@ export const ScheduledTasksSettings = Html.component({
                                         }),
                                     })
                                   : null,
-                                field("model", m(msg("Scheduled task model")), {
+                                field("model", m(msg("Model")), {
                                   placeholder: m(msg("Model")),
                                   className: "w-44",
                                 }),

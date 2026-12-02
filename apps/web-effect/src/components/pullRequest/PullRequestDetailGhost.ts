@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import type { PullRequestListEntry } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
   ArrowLeft,
@@ -61,7 +61,12 @@ export function PullRequestDetailGhost<M>(
     seed?.checksState === "failing" || seed?.checksState === "pending" ? seed.checksState : null;
   return h.div
     .attr("role", "status")
-    .attr("aria-label", m(msg("Loading pull request")))
+    .attr(
+      "aria-label",
+      m(
+        msg`Loading ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+      ),
+    )
     .class("flex h-full min-h-0 flex-col overflow-hidden bg-background")
     .children(
       h.div
@@ -94,7 +99,12 @@ export function PullRequestDetailGhost<M>(
           h.div.class("mr-4 flex h-7 shrink-0 items-center justify-end gap-1").children(
             options.actions ?? bar(h, "h-6 w-16 rounded-md"),
             Button(h, { variant: "ghost", size: "icon-xs", disabled: true })
-              .attr("aria-label", m(msg("Pull request actions loading")))
+              .attr(
+                "aria-label",
+                m(
+                  msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions loading`,
+                ),
+              )
               .children(LucideIcon(h, Ellipsis, { size: 16 })),
           ),
           h.div.class("col-span-2 mt-1 min-w-0 px-4 pb-4").children(

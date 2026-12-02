@@ -647,11 +647,11 @@ export const PullRequestsView = Html.component({
               }),
             );
           case "copy-link":
-            return step.run(copy(entry.url, m(msg("Link"))));
+            return step.run(copy(entry.url, m(msg("Copied"))));
           case "copy-number":
-            return step.run(copy(`#${entry.number}`, m(msg("Number"))));
+            return step.run(copy(`#${entry.number}`, m(msg("Copied"))));
           case "copy-branch":
-            return step.run(copy(entry.headBranch, m(msg("Branch name"))));
+            return step.run(copy(entry.headBranch, m(msg("Branch name copied"))));
           default:
             return step;
         }
@@ -659,9 +659,7 @@ export const PullRequestsView = Html.component({
       SucceededCopy: ($, { label, copied }) => {
         const m = messagesFor($.reads.i18n?.locale);
         return $.evolve({
-          notice: copied
-            ? m(msg`${{ label }} copied`)
-            : m(msg("The clipboard is not available here.")),
+          notice: copied ? label : m(msg("Clipboard API unavailable.")),
         });
       },
       PickedSavedView: ($, { id }) => {
@@ -1209,7 +1207,7 @@ export const PullRequestsView = Html.component({
         Option.isNone(held) && loading
           ? ListGhost(h, {
               label: m(msg("Loading pull requests")),
-              caption: m(msg("Loading pull requests...")),
+              caption: m(msg("Loading pull requests…")),
             })
           : ordered.length === 0
             ? emptyState()
@@ -1375,6 +1373,7 @@ export const PullRequestsView = Html.component({
                           state: model.menu,
                           views: model.savedViews,
                           activeId: model.activeViewId,
+                          list: "pullRequest",
                           onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "views" }),
                           onClose: PullRequestsMessage.RequestedCloseMenu(),
                           onPick: (id) => PullRequestsMessage.PickedSavedView({ id }),

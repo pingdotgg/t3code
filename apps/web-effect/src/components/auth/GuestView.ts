@@ -219,7 +219,7 @@ const attachmentUrl = (shareId: GuestShareId, id: string) =>
 
 const STATUS_LABEL: Record<ThreadGuestMessage["status"], Marked> = {
   pending: msg("Waiting for approval"),
-  sent: msg({ context: "guest message status" })`Sent`,
+  sent: msg({ context: "message status" })`Sent`,
   dismissed: msg("Not sent"),
 };
 
@@ -394,7 +394,7 @@ export const GuestView = Html.component({
                 ? null
                 : Alert(h, { variant: "error", size: "sm" }).children(model.joinError),
               Button(h, { type: "submit", disabled: joining || model.name.trim() === "" }).children(
-                m(msg({ context: "verb, joins a shared thread" })`Join`),
+                m(msg({ context: "verb, join a shared thread" })`Join`),
               ),
               h.p
                 .class("text-xs text-muted-foreground")
@@ -547,7 +547,7 @@ export const GuestView = Html.component({
                   size: "icon-sm",
                   onPress: GuestMessage.PressedScrollToBottom(),
                 })
-                  .attr("aria-label", m(msg("Scroll to bottom")))
+                  .attr("aria-label", m(msg("Scroll to end")))
                   .class("pointer-events-auto rounded-full shadow-md")
                   .children(Icons.chevronDown(h, 14)),
               ),

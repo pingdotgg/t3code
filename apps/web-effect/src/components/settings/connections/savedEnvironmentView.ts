@@ -7,7 +7,7 @@ import {
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ChevronRight, Ellipsis, Plus, Route, X } from "lucide";
 
@@ -179,7 +179,11 @@ export const SavedRow = <M>(
               .class(DISCLOSURE)
               .on("click", () => actions.onToggleRoutes)
               .children(
-                routes.length <= 1 ? m(msg("Routes")) : m(msg`${{ count: routes.length }} routes`),
+                routes.length <= 1
+                  ? m(msg("Routes"))
+                  : m(
+                      msg`${plural({ count: routes.length }, { one: part`${{ count: routes.length }} route`, other: part`${{ count: routes.length }} routes` })}`,
+                    ),
                 Chevron(h, state.routesOpen),
               ),
             h.span.attr("aria-hidden", "true").class("shrink-0").children("·"),

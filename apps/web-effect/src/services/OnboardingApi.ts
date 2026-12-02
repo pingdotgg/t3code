@@ -28,7 +28,7 @@ import {
   withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { asText } from "../i18n/messages.ts";
+import { withDetail } from "../i18n/messages.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -137,7 +137,7 @@ class PairingTokenRejectedError extends Schema.TaggedError<PairingTokenRejectedE
   { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
-    return msg("That pairing token is not valid or was already used.");
+    return msg("Invalid pairing token. Check the token and try again.");
   }
 }
 
@@ -211,7 +211,7 @@ export const onboardingErrorText = (error: {
   isOnboardingRequestError(error)
     ? causeMessage(error.cause)
     : isPairingRequestError(error)
-      ? asText(msg`Authentication failed: ${{ error: causeMessage(error.cause) }}`)
+      ? withDetail(msg("Authentication failed."), causeMessage(error.cause))
       : error.message;
 
 export class OnboardingApi extends Context.Service<
@@ -809,7 +809,7 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
             return yield* new GuestRequestRefusedError({
               operation: "redeem",
               status: 403,
-              reason: msg("This link has ended or is not valid."),
+              reason: msg("This link has ended or is not valid"),
             });
           }
           yield* Ref.set(guestPaired, true);

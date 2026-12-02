@@ -504,7 +504,7 @@ function ThemeCardView(h: CoreFormH, m: M, state: CoreThemeState, card: ThemeCar
                     label: asText(msg`${{ label }} as a theme file`),
                   }),
                   m(msg`Export ${{ label }}`),
-                  m(msg("Copy theme file")),
+                  m(msg("Export theme file")),
                   "fileJson",
                 ),
                 action(
@@ -666,7 +666,7 @@ function ThemeEditorDialog(
             h.div.class("flex flex-col gap-4").children(
               h.div.class("flex flex-wrap items-end gap-3").children(
                 h.label.class("flex min-w-48 flex-1 flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg({ context: "theme name field" })`Name`),
+                  m(msg("Theme name")),
                   Input(h, {
                     value: dialog.name,
                     size: "sm",
@@ -676,7 +676,7 @@ function ThemeEditorDialog(
                     .attr("maxlength", "48"),
                 ),
                 h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg({ context: "theme appearance field" })`Appearance`),
+                  m(msg("Appearance")),
                   CoreSelect(h, {
                     label: m(msg("Theme appearance")),
                     value: dialog.appearance,
@@ -699,7 +699,7 @@ function ThemeEditorDialog(
                     .children(
                       h.input
                         .attr("type", "color")
-                        .attr("aria-label", m(msg`${{ label: m(label) }} color`))
+                        .attr("aria-label", m(msg`Choose ${{ label: m(label) }} color`))
                         .class(
                           "size-7 shrink-0 cursor-pointer rounded border border-input bg-transparent",
                         )
@@ -724,7 +724,7 @@ function ThemeEditorDialog(
               onPress: CoreFormMessage.ClosedThemeDialog(),
             }).children(m(msg("Cancel"))),
             Button(h, { size: "sm", onPress: CoreFormMessage.PressedSaveTheme() }).children(
-              m(msg("Save theme")),
+              dialog.editingId ? m(msg("Save changes")) : m(msg("Create theme")),
             ),
           ),
         ],
@@ -812,7 +812,7 @@ function ThemeLibrary(h: CoreFormH, { m, model }: CoreFormContext) {
   const lightColors = previewColors(findTheme(state, themeIdForMode(state, "light")), "light");
   const darkColors = previewColors(findTheme(state, themeIdForMode(state, "dark")), "dark");
   const cards: ReadonlyArray<ThemeCard> = [
-    { id: null, label: m(msg("T3 Code")), theme: null, custom: false },
+    { id: null, label: "T3 Code", theme: null, custom: false },
     ...themeDefinitions(state).map((theme) => ({
       id: theme.id,
       label: theme.label,

@@ -293,7 +293,7 @@ const ProvidersSkeleton = (h: H, m: M) =>
     children: [
       h.div
         .attr("role", "status")
-        .attr("aria-label", m(msg("Loading providers…")))
+        .attr("aria-label", m(msg("Loading provider settings")))
         .class(PROVIDER_LIST_CLASS)
         .children(
           h.div.class(PROVIDER_RAIL_CLASS).children(
@@ -654,11 +654,7 @@ const Editor = (
                     variant: "destructive-outline",
                     size: "compact",
                     onPress: Msg.PressedConfirmRemoval(),
-                  }).children(
-                    removal.kind === "delete"
-                      ? m(msg("Remove"))
-                      : m(msg({ context: "verb" })`Reset`),
-                  ),
+                  }).children(removal.kind === "delete" ? m(msg("Remove")) : m(msg("Reset"))),
                 ),
               )
           : null,
@@ -1671,11 +1667,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                 policy
                   ? h.p
                       .class("px-3 py-2 text-xs text-muted-foreground sm:px-4")
-                      .children(
-                        m(
-                          msg`Some provider settings are managed by ${{ organization: policy.organization }}.`,
-                        ),
-                      )
+                      .children(m(msg`Managed by ${{ organization: policy.organization }}.`))
                   : null,
                 h.div.class(PROVIDER_LIST_CLASS).children(
                   h.div.class(PROVIDER_RAIL_CLASS).children(

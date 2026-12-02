@@ -44,6 +44,8 @@ import {
 } from "lucide";
 import {
   Alert,
+  AlertDescription,
+  AlertTitle,
   Badge,
   Button,
   Dialog,
@@ -69,6 +71,7 @@ import {
   MetaDot,
   MUTED,
   PICKER_ROW_CLASS,
+  providerPresentation,
   PullRequestStateGlyph,
   ReactionBar,
 } from "../pullRequest/presentation.ts";
@@ -376,7 +379,7 @@ function writeFailure(write: IssueWrite, detail: string, m: Messages): string {
       case "Comment":
         return m(msg("The comment could not be posted"));
       case "Reaction":
-        return m(msg("The reaction could not be changed"));
+        return m(msg("The reaction could not be saved"));
       case "Update":
         return write.labels !== null
           ? m(msg("Could not change labels"))
@@ -385,8 +388,11 @@ function writeFailure(write: IssueWrite, detail: string, m: Messages): string {
             : m(msg("The issue could not be updated"));
     }
   })();
-  return m(msg`${{ title }}. ${{ detail }}`);
+  return failure(title, detail, m);
 }
+
+/** A failure's title and the host's reason, read as one line. */
+const failure = (title: string, detail: string, m: Messages) => m(msg`${{ title }}. ${{ detail }}`);
 
 class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue", {
   args: { reference: IssueRefArgs, write: IssueWrite },
@@ -635,13 +641,11 @@ export const IssueDetailPanel = Html.component({
         $.evolve(
           copied
             ? {
-                notice: messagesFor($.reads.i18n?.locale)(msg`${{ label }} copied`),
+                notice: label,
                 writeError: null,
               }
             : {
-                writeError: messagesFor($.reads.i18n?.locale)(
-                  msg("The clipboard is not available here."),
-                ),
+                writeError: messagesFor($.reads.i18n?.locale)(msg("Clipboard API unavailable.")),
                 notice: null,
               },
         ),
@@ -673,9 +677,10 @@ export const IssueDetailPanel = Html.component({
       FailedLoadOlderComments: ($, { message }) =>
         $.evolve({
           loadingOlder: false,
-          writeError: messagesFor($.reads.i18n?.locale)(
-            msg`Older comments could not be read. ${{ detail: message }}`,
-          ),
+          writeError: (() => {
+            const m = messagesFor($.reads.i18n?.locale);
+            return failure(m(msg("Older comments could not be read")), message, m);
+          })(),
         }),
       SucceededWriteIssue: ($, { write }) =>
         $.evolve({
@@ -775,9 +780,10 @@ export const IssueDetailPanel = Html.component({
       FailedLinkThread: ($, { message }) =>
         $.evolve({
           threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
-          writeError: messagesFor($.reads.i18n?.locale)(
-            msg`Could not link the issue. ${{ detail: message }}`,
-          ),
+          writeError: (() => {
+            const m = messagesFor($.reads.i18n?.locale);
+            return failure(m(msg("Could not link the issue")), message, m);
+          })(),
         }),
       PressedEditTitle: ($) => $.evolve({ editingTitle: $.model.detail?.title ?? "" }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
@@ -1171,7 +1177,6 @@ export const IssueDetailPanel = Html.component({
             entry.reactions !== undefined
               ? ReactionBar(h, {
                   reactions: entry.reactions,
-                  subject: m(msg`${{ login: entry.author?.login ?? "ghost" }}'s comment`),
                   m,
                   canReact: access.react,
                   pickerOpen: model.reactionPickerFor === entry.id,
@@ -1217,7 +1222,12 @@ export const IssueDetailPanel = Html.component({
                   .attr("href", detail.url)
                   .attr("target", "_blank")
                   .attr("rel", "noopener noreferrer")
-                  .attr("aria-label", m(msg`Open ${{ issue: detail.displayKey }} on host`))
+                  .attr(
+                    "aria-label",
+                    m(
+                      msg`Open ${{ issue: detail.displayKey }} on ${{ provider: providerPresentation(issueKey.tracker).name }}`,
+                    ),
+                  )
                   .class(
                     "inline-flex shrink-0 items-center gap-0.5 font-medium hover:underline",
                     detail.state.category === "open"
@@ -1273,7 +1283,8 @@ export const IssueDetailPanel = Html.component({
                     .class("mt-2")
                     .children(
                       Alert(h, { variant: "error", size: "sm" }).children(
-                        m(msg`Could not refresh this issue. ${{ detail: model.error }}`),
+                        AlertTitle(h).children(m(msg("Could not refresh this issue"))),
+                        AlertDescription(h).children(model.error),
                       ),
                     )
                 : null,
@@ -1422,7 +1433,6 @@ export const IssueDetailPanel = Html.component({
                   detail.reactions !== undefined
                     ? ReactionBar(h, {
                         reactions: detail.reactions,
-                        subject: m(msg("the description")),
                         m,
                         canReact: access.react,
                         pickerOpen: model.reactionPickerFor === BODY_SUBJECT,

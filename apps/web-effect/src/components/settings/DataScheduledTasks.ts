@@ -321,11 +321,15 @@ export function draftToUpsert(
   hasSecretDraft: boolean,
   resolve: M = mFallback,
 ): { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> } | { readonly error: string } {
-  if (!draft.title.trim() || !draft.prompt.trim() || !draft.projectId || !draft.model.trim()) {
+  if (
+    !draft.title.trim() ||
+    !draft.prompt.trim() ||
+    !draft.projectId ||
+    !draft.model.trim() ||
+    draft.modelInstanceId === null
+  ) {
     return { error: resolve(msg("Add a title, prompt, project, and model.")) };
   }
-  if (draft.modelInstanceId === null)
-    return { error: resolve(msg("Choose a provider for the model.")) };
   if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
     return { error: resolve(msg("Enter the path of the checkout to run in.")) };
   }

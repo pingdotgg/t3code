@@ -168,7 +168,7 @@ class SaveKeybinding extends Command.Service<SaveKeybinding>()("t3/settingsCore/
       const api = yield* SettingsCoreApi.SettingsCoreApi;
       return (args) =>
         decodeSaveKeybindingInput(args).pipe(
-          Effect.mapError(() => msg("The keybinding is not valid.")),
+          Effect.mapError(() => msg("The keybinding was not saved.")),
           Effect.flatMap((input) =>
             api.upsertKeybinding(input).pipe(Effect.mapError(SettingsCoreApi.coreErrorText)),
           ),
@@ -190,7 +190,7 @@ class RemoveKeybinding extends Command.Service<RemoveKeybinding>()(
       const api = yield* SettingsCoreApi.SettingsCoreApi;
       return (args) =>
         decodeRemoveKeybindingInput(args).pipe(
-          Effect.mapError(() => msg("The keybinding is not valid.")),
+          Effect.mapError(() => msg("The keybinding was not removed.")),
           Effect.flatMap((input) =>
             api.removeKeybinding(input).pipe(Effect.mapError(SettingsCoreApi.coreErrorText)),
           ),
@@ -217,7 +217,7 @@ class OpenKeybindingsFile extends Command.Service<OpenKeybindingsFile>()(
         SettingsCoreApi.preferredEditor(editors).pipe(
           Effect.flatMap((editor) =>
             editor === null
-              ? Effect.fail(msg("No editor is available to open this file."))
+              ? Effect.fail(msg("The keybindings file was not opened."))
               : api
                   .openInEditor({ path, editor })
                   .pipe(Effect.mapError(SettingsCoreApi.coreErrorText)),
@@ -637,9 +637,7 @@ function ConflictWarning(h: H, m: M, labels: ReadonlyArray<string>) {
       : labels.length > 3
         ? m(msg`Conflicts with ${{ commands: labels.slice(0, 3).join(", ") }}, and more.`)
         : m(msg`Conflicts with ${{ commands: labels.join(", ") }}.`);
-  const message = m(
-    msg`${{ description }} The most recent matching binding wins when both conditions can apply.`,
-  );
+  const message = `${description} ${m(msg("The most recent matching binding wins when both conditions can apply."))}`;
   return h.span
     .attr("role", "img")
     .attr("aria-label", message)
@@ -805,7 +803,7 @@ function KeybindingRowView(
                     rowId: row.id,
                     text: whenText,
                     editLabel: m(msg`Edit when clause for ${{ command: label }}`),
-                    expressionLabel: m(msg`When expression for ${{ command: label }}`),
+                    expressionLabel: m(msg("When expression")),
                     draft,
                     triggerClass: "max-w-72",
                   }),
@@ -1009,10 +1007,7 @@ function NewKeybindingRow(
               label === null
                 ? m(msg("Edit when clause for new keybinding"))
                 : m(msg`Edit when clause for ${{ command: label }}`),
-            expressionLabel:
-              label === null
-                ? m(msg("When expression for new keybinding"))
-                : m(msg`When expression for ${{ command: label }}`),
+            expressionLabel: m(msg("When expression")),
             draft,
           }),
         ),

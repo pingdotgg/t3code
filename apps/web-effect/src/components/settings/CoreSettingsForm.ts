@@ -723,10 +723,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           const state = $.model.theme;
           if (dialog?._tag !== "Import" || state === null) return $;
           let patch: CoreThemeStatePatch;
-          let count = 0;
+          let themes: ReadonlyArray<CoreThemeDefinition> = [];
           try {
-            const themes = parseThemeFiles(dialog.text);
-            count = themes.length;
+            themes = parseThemeFiles(dialog.text);
             patch = installThemes(state, themes);
           } catch (error) {
             return $.evolve({ themeDialog: { ...dialog, error: errorMessage(error) } });
@@ -736,7 +735,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             theme: next,
             themeDialog: null,
             status: asText(
-              msg`${plural({ count }, { "=1": "Theme added. It's now active.", other: part`${{ count }} themes added.` })}`,
+              msg`${plural({ count: themes.length }, { "=1": part`${{ label: themes[0]!.label }} added`, other: part`${{ count: themes.length }} themes added` })}`,
             ),
           }).run(UpdateThemeState.make({ patch }));
         },
@@ -764,7 +763,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             theme: next,
             themeDialog: null,
             status: asText(
-              msg`${plural({ count: themes.length }, { "=1": "Theme added. It's now active.", other: part`${{ count: themes.length }} themes added.` })}`,
+              msg`${plural({ count: themes.length }, { "=1": part`${{ label: themes[0]!.label }} added`, other: part`${{ count: themes.length }} themes added` })}`,
             ),
           }).run(UpdateThemeState.make({ patch }));
         },
@@ -841,7 +840,10 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             return $.evolve({
               themeDialog: {
                 ...dialog,
-                error: msg("Give the theme a name of 48 characters or fewer."),
+                error:
+                  name.length === 0
+                    ? msg("Name your theme first.")
+                    : msg("Theme files need a name (48 characters or fewer)."),
               },
             });
           }

@@ -1354,9 +1354,7 @@ export const DiffViewNoDeps = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const threadId = props.threadId;
     const editor = props.editor ?? "vscode";
-    const projectName =
-      props.projectName ??
-      (props.cwd.split("/").at(-1) || m(msg({ context: "a code project" })`Project`));
+    const projectName = props.projectName ?? (props.cwd.split("/").at(-1) || m(msg("Project")));
     const browserAvailable = model.serverBrowser && threadId.length > 0;
     // apps/web offers devices from any thread; the device hub answers what it has.
     const deviceAvailable = devicePanelAvailable && threadId.length > 0;

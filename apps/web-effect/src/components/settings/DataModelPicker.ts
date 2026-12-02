@@ -404,7 +404,7 @@ const ModelListPopup = (
                           .class("px-2 py-1.5 text-sm text-muted-foreground")
                           .children(
                             model.tab === FAVORITES && !searching
-                              ? m(msg("No favorite models yet"))
+                              ? m(msg("No favorites yet"))
                               : m(msg("No models found")),
                           )
                       : rows.map((row, index) => {

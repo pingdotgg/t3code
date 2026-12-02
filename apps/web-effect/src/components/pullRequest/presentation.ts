@@ -329,8 +329,6 @@ export function ReactionBar<M>(
   h: Html.H<M>,
   input: {
     readonly reactions: ReadonlyArray<PullRequestReaction> | undefined;
-    /** What the reactions are on, for the picker's name: "the description", "julius's comment". */
-    readonly subject: string;
     readonly canReact: boolean;
     readonly pickerOpen: boolean;
     readonly onToggle: (content: PullRequestReactionContent, reacted: boolean) => M;
@@ -354,19 +352,17 @@ export function ReactionBar<M>(
         .attr("aria-pressed", reaction.viewerHasReacted ? "true" : "false")
         .attr(
           "aria-label",
-          reaction.viewerHasReacted
-            ? m(
-                msg`${{ reaction: pullRequestReactionName(reaction.content, m) }}, ${{ count: reaction.count }}, you reacted`,
-              )
-            : m(
-                msg`${{ reaction: pullRequestReactionName(reaction.content, m) }}, ${{ count: reaction.count }}`,
-              ),
+          m(
+            msg({
+              context: "reaction button: reaction name and how many people used it",
+            })`${{ reaction: pullRequestReactionName(reaction.content, m) }}, ${{ count: reaction.count }}`,
+          ),
         )
         .children(`${pullRequestReactionEmoji(reaction.content)} ${reaction.count}`),
     ),
     input.canReact
       ? Button(h, { variant: "ghost-muted", size: "micro", onPress: input.onTogglePicker })
-          .attr("aria-label", m(msg`Add reaction to ${{ subject: input.subject }}`))
+          .attr("aria-label", m(msg("Add a reaction")))
           .attr("aria-expanded", input.pickerOpen ? "true" : "false")
           .children("☺+")
       : null,
@@ -381,10 +377,7 @@ export function ReactionBar<M>(
                 onPress: input.onToggle(content, true),
               })
                 .key(`pick:${content}`)
-                .attr(
-                  "aria-label",
-                  m(msg`React with ${{ reaction: pullRequestReactionName(content, m) }}`),
-                )
+                .attr("aria-label", pullRequestReactionName(content, m))
                 .children(pullRequestReactionEmoji(content)),
             ),
           )
@@ -392,7 +385,7 @@ export function ReactionBar<M>(
   );
 }
 
-/** Writes text to the clipboard; the result names what was copied for the notice. */
+/** Writes text to the clipboard; `label` is the notice to show once it is copied. */
 export class CopyToClipboard extends Command.Service<CopyToClipboard>()(
   "sourceControl/CopyToClipboard",
   {

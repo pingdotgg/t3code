@@ -865,9 +865,9 @@ const LinkDialog = (
             h.label.class("block").children(
               h.span
                 .class("mb-1.5 block text-xs font-medium text-foreground")
-                .children(m(msg("Access"))),
+                .children(m(msg({ context: "access level" })`Access`)),
               NativeSelect(h, {
-                label: m(msg("Access")),
+                label: m(msg({ context: "access level" })`Access`),
                 value: draft.access,
                 options: AGENTS_ACCESS_LEVELS.map((level) => ({
                   value: level.access,
@@ -949,7 +949,7 @@ const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: M) => {
               environmentId: link.environmentId,
             }),
           })
-            .attr("aria-label", m(msg`Forget ${{ label: link.label }}`))
+            .attr("aria-label", m(msg`Forget ${{ name: link.label }}`))
             .children(forgetting ? m(msg("Forgetting…")) : m(msg("Forget"))),
         ),
       ),
@@ -2090,7 +2090,7 @@ export const ConnectionsSettings = Html.component({
                 variant: "default",
                 onPress: ConnectionsSettingsMessage.PressedLinkEnvironment(),
               })
-                .attr("aria-label", m(msg("Link environment")))
+                .attr("aria-label", m(msg("Link an environment")))
                 .children(
                   LucideIcon(h, Plus, { size: 12 }),
                   m(msg({ context: "verb, links an environment" })`Link`),

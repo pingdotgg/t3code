@@ -217,7 +217,7 @@ export function NotebookView<M>(h: Html.H<M>, m: Messages, cells: ReadonlyArray<
                     ? h.img
                         .key(`out${outputIndex}`)
                         .attr("src", output.src)
-                        .attr("alt", m(msg("Cell output")))
+                        .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
                         .class("max-w-full self-start rounded-sm bg-white")
                     : h.pre
                         .key(`out${outputIndex}`)

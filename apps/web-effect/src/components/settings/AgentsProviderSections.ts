@@ -311,7 +311,7 @@ const UsageSourceDialog = (
               http
                 ? m(msg`Read quotas from an endpoint on ${{ environment: environmentLabel }}.`)
                 : m(
-                    msg`Show the quota of every account the hub pools, next to the providers on ${{ environment: environmentLabel }}. The key stays on that server.`,
+                    msg`Show the quota of every Codex, Claude, and Grok account the hub pools, next to the providers on ${{ environment: environmentLabel }}. The key stays on that server.`,
                   ),
             ),
           ),
@@ -863,7 +863,7 @@ export const TextGeneratorsSettings = Html.component({
                 Settings.Row(h, {
                   title: m(task.label),
                   description: picker.follows
-                    ? m(msg("Follows the text generation model."))
+                    ? m(msg("Follows the text generation model"))
                     : undefined,
                   control: picker.control,
                 }),
@@ -1398,7 +1398,7 @@ export const AcpSessionsSettings = Html.component({
     const m = messagesFor(h.reads.i18n.locale);
     const projectId = model.projectId ?? h.props.projects[0]?.id ?? null;
     return Settings.Section(h, {
-      title: m(msg("Sessions")),
+      title: m(msg("Native sessions")),
       headerAction:
         h.props.projects.length > 0
           ? SettingsSelect(h, {
@@ -1416,11 +1416,7 @@ export const AcpSessionsSettings = Html.component({
           : undefined,
       children:
         projectId === null
-          ? [
-              Settings.Note(h).children(
-                m(msg("Add a project to list this agent's sessions in it.")),
-              ),
-            ]
+          ? [Settings.Note(h).children(m(msg("Add a project before importing sessions.")))]
           : AsyncResult.match(h.queries.sessions, {
               onInitial: () => [
                 Settings.SkeletonRows(h, {
@@ -1470,7 +1466,7 @@ export const AcpSessionsSettings = Html.component({
                                   }).children(
                                     session.importedThreadId
                                       ? m(msg("Import again"))
-                                      : m(msg("Import")),
+                                      : m(msg({ context: "verb" })`Import`),
                                   )
                                 : null,
                               value.canDelete
@@ -1488,7 +1484,9 @@ export const AcpSessionsSettings = Html.component({
                                         msg`Delete session ${{ name: session.title ?? session.sessionId }}`,
                                       ),
                                     )
-                                    .children(m(msg("Delete")))
+                                    .children(
+                                      m(msg({ context: "verb, deletes a session" })`Delete`),
+                                    )
                                 : null,
                             ],
                     }),

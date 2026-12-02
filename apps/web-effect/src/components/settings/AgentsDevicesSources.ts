@@ -233,15 +233,31 @@ function buildSimlock(draft: Draft, id: string, existing: SimlockDeviceHostConfi
   });
 }
 
-const DRAFT_PROBLEM: Record<HostKind, string> = {
-  ssh: msg("Give the host a name and an SSH target such as user@host or an SSH alias."),
-  eas: msg(
-    "Give the host a label and limits within the ranges shown. Idle minutes must be smaller than session minutes.",
-  ),
-  simlock: msg(
-    "Give the host a name, an http or https gateway URL and limits within the ranges shown.",
-  ),
-};
+/** Why the draft does not save, worded as apps/web's editors word it. */
+function draftProblem(draft: Draft): string {
+  switch (draft.kind) {
+    case "ssh":
+      return msg("Give the host a name and an SSH target such as user@host or an SSH alias.");
+    case "eas": {
+      const session = int(draft.maxSessionMinutes);
+      return session > 0 && int(draft.idleMinutes) >= session
+        ? msg("Idle minutes must be smaller than session minutes.")
+        : msg("Give the host a label and limits within the ranges shown.");
+    }
+    case "simlock":
+      if (!draft.label.trim()) return msg("Give the host a label.");
+      // With in-range limits, a draft that still fails has a bad gateway URL.
+      return Option.isNone(
+        buildSimlock(
+          { ...draft, token: "token", maxLeases: "1", maxLeaseMinutes: "60" },
+          "draft",
+          undefined,
+        ),
+      )
+        ? msg("Enter the gateway's origin, such as https://gateway.example.ts.net:4700.")
+        : msg("Keep the limits within the ranges shown.");
+  }
+}
 
 /** Builds the settings patch that saves the draft, or null when the draft does not decode. */
 function draftPatch(draft: Draft, hosts: AgentsDeviceHosts): Option.Option<AgentsDeviceHostsPatch> {
@@ -636,7 +652,7 @@ const DraftEditor = (
               ? h.p
                   .attr("role", "alert")
                   .class("text-xs text-destructive")
-                  .children(m(DRAFT_PROBLEM[draft.kind]))
+                  .children(m(draftProblem(draft)))
               : null,
           ),
           Dialog.Footer(h).children(
@@ -1162,7 +1178,13 @@ export const AgentsDeviceSources = Html.component({
                 : {
                     ok: true,
                     pending: false,
-                    message: asText(msg`Signed in as ${{ account: account.signedInAs }}.`),
+                    message: asText(
+                      account.credentialSource === "env"
+                        ? msg`Signed in as ${{ account: account.signedInAs }} with EXPO_TOKEN on the server.`
+                        : account.credentialSource === "eas-login"
+                          ? msg`Signed in as ${{ account: account.signedInAs }} with the server's eas login.`
+                          : msg`Signed in as ${{ account: account.signedInAs }} with the access token saved here.`,
+                    ),
                     detail: null,
                   },
           }),

@@ -30,7 +30,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import type { M } from "gt-i18n";
-import { asText } from "../i18n/messages.ts";
+import { asText, withDetail } from "../i18n/messages.ts";
 import {
   presentConnectionDiagnosis,
   presentConnectionState,
@@ -136,9 +136,9 @@ export class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()(
   override get message(): string {
     switch (this.stage) {
       case "microphone":
-        return msg("Microphone access was denied.");
+        return msg("Microphone access is required for voice input.");
       case "record":
-        return msg("Could not start recording.");
+        return msg("Could not start voice recording.");
       case "transcribe":
         return msg("Could not transcribe this recording.");
       case "cleanup":
@@ -163,29 +163,30 @@ const IDLE_ACTIVITY: VoiceActivity = { level: 0, preview: null };
 
 type ComposerError = ComposerRequestError | Environments.ClientError;
 
+/** A failure's title, resolved now in the language on screen, then the error it wrapped. */
 /** What the composer shows for a failure: the operation, then the error it wrapped. */
 export const composerErrorText = (error: { readonly _tag: string; readonly message: string }) => {
   if (!isComposerRequestError(error)) return error.message;
   const cause = Environments.isClientError(error.cause) ? error.cause.message : String(error.cause);
   switch (error.operation) {
     case "compact":
-      return asText(msg`Compaction failed: ${{ error: cause }}`);
+      return withDetail(msg("Failed to compact context."), cause);
     case "sendPrompt":
-      return asText(msg`Send message failed: ${{ error: cause }}`);
+      return withDetail(msg("Failed to send message."), cause);
     case "launchThread":
-      return asText(msg`Start thread failed: ${{ error: cause }}`);
+      return withDetail(msg("Could not start thread"), cause);
     case "setRuntimeMode":
       return asText(msg`Change permissions failed: ${{ error: cause }}`);
     case "restartAgentSession":
       return asText(msg`Restart agent session failed: ${{ error: cause }}`);
     case "forkSideChat":
-      return asText(msg`Side chat failed: ${{ error: cause }}`);
+      return withDetail(msg("Could not start a side chat."), cause);
     case "promptSuggestion":
       return asText(msg`Prompt suggestion failed: ${{ error: cause }}`);
     case "ensureScratch":
-      return asText(msg`Could not start without a project: ${{ error: cause }}`);
+      return withDetail(msg("Could not start without a project"), cause);
     case "limitRecovery":
-      return asText(msg`Could not change auto-resume: ${{ error: cause }}`);
+      return withDetail(msg("Could not change auto-resume"), cause);
     case "projectClone":
       return asText(msg`Project clone action failed: ${{ error: cause }}`);
   }

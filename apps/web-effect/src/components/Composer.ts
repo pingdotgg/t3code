@@ -258,7 +258,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
               Effect.mapError(() =>
                 file.name
                   ? asText(msg`Could not read ${{ name: file.name }}.`)
-                  : msg("Could not read the file."),
+                  : msg("Could not read this file."),
               ),
               Effect.flatMap((bytes) =>
                 server.uploadAttachment({
@@ -1435,7 +1435,7 @@ function ComposerFooter(
 }
 
 // Marked once: `msg` encodes its message on every call, and the view runs on every keystroke.
-const PROMPT_LABEL = msg({ context: "composer text field" })`Prompt`;
+const PROMPT_LABEL = msg("Prompt");
 
 const listboxLabelOf = (kind: string | undefined) =>
   kind === "path"

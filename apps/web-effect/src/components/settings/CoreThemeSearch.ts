@@ -420,8 +420,9 @@ const ThemeSearchBase = Html.component({
                               h.p
                                 .class("truncate text-xs text-muted-foreground")
                                 .children(
+                                  `${extension.publisher} · `,
                                   m(
-                                    msg`${{ publisher: extension.publisher }} · ${{ downloads: DOWNLOAD_FORMAT.format(extension.downloadCount) }} downloads`,
+                                    msg`${plural({ count: extension.downloadCount }, { one: part`${{ formatted: DOWNLOAD_FORMAT.format(extension.downloadCount) }} download`, other: part`${{ formatted: DOWNLOAD_FORMAT.format(extension.downloadCount) }} downloads` })}`,
                                   ),
                                 ),
                             ),

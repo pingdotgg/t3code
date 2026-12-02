@@ -1129,7 +1129,7 @@ export const NewThreadViewNoDeps = Html.component({
             .trigger({ element: h.button.attr("type", "button") })
             .attr("disabled", model.extraModels.length > 0 ? "" : undefined)
             .class(STRIP_CONTROL, "min-w-0 shrink")
-            .attr("aria-label", m(msg`Workspace: ${{ workspace: workspaceLabel(envMode) }}`))
+            .attr("aria-label", m(msg("Workspace")))
             .attr(
               "title",
               model.extraModels.length > 0
@@ -1210,15 +1210,15 @@ export const NewThreadViewNoDeps = Html.component({
                   onUpdate: (query) => NewThreadMessage.UpdatedBranchQuery({ query }),
                 })
                   .attr("type", "search")
-                  .attr("aria-label", m(msg("Search branches")))
-                  .attr("placeholder", m(msg("Search branches")))
+                  .attr("aria-label", m(msg("Search refs...")))
+                  .attr("placeholder", m(msg("Search refs...")))
                   .attr("autofocus", ""),
               ),
               h.div.class("flex max-h-56 flex-col overflow-y-auto p-1").children(
                 branchMatches.length === 0
                   ? h.div
                       .class("px-2 py-1.5 text-xs text-muted-foreground")
-                      .children(m(msg("No matching branches.")))
+                      .children(m(msg("No refs found.")))
                   : branchMatches.map((ref) =>
                       Button(h, {
                         variant: "ghost",
@@ -1310,7 +1310,8 @@ export const NewThreadViewNoDeps = Html.component({
                   threadId: null,
                   environmentId: model.selectedEnvironmentId,
                   cwd: project.workspaceRoot,
-                  environmentLabel: environment?.label ?? m(msg("Local")),
+                  environmentLabel:
+                    environment?.label ?? m(msg({ context: "machine location" })`Local`),
                   scripts: project.scripts ?? [],
                   belowFind: false,
                   branch: model.selectedBranch,

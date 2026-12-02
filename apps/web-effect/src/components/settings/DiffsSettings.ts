@@ -51,8 +51,8 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             value: client.diffLayout,
             label: m(msg("Diff layout")),
             options: [
-              { value: "stacked", label: m(msg("Stacked")) },
-              { value: "split", label: m(msg("Split")) },
+              { value: "stacked", label: m(msg({ context: "diff layout" })`Stacked`) },
+              { value: "split", label: m(msg({ context: "diff layout" })`Split`) },
             ],
             onChange: (value) =>
               value === "stacked" || value === "split"

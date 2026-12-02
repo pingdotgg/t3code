@@ -766,21 +766,23 @@ function addProjectSourceGroups(
         {
           id: "add:local",
           label: m(msg("Local folder")),
-          description: m(msg("Enter a folder path on the host")),
+          description: m(msg("Browse a folder on disk")),
           keywords: ["path", "directory"],
           action: { _tag: "EnterInput", mode: "add-project-path", ...on },
         },
         {
           id: "add:url",
           label: addProjectRemoteSourceLabel("url", m),
-          description: m(msg("Clone a repository from its URL")),
+          description: m(msg("Clone from a remote URL")),
           keywords: ["clone", "git", "url", "remote"],
           action: { _tag: "EnterInput", mode: "clone-url", ...on },
         },
         {
           id: "add:github",
           label: addProjectRemoteSourceLabel(GITHUB, m),
-          description: m(msg("Clone a repository by its owner/name")),
+          description: m(
+            msg`Clone ${{ source: addProjectRemoteSourceLabel(GITHUB, m) }} ${{ hint: addProjectRemoteSourcePathHint(GITHUB, m) }}`,
+          ),
           keywords: ["clone", "github", "repository"],
           action: { _tag: "EnterInput", mode: "clone-repository", ...on },
         },
@@ -869,7 +871,7 @@ export function submenuTitle(submenu: string | null, resolve: M = mFallback): st
     case "files":
       return resolve(msg("Go to file"));
     case "contents":
-      return resolve(msg("Search contents"));
+      return resolve(msg("Search project contents"));
     default:
       return submenu.startsWith("add-project:")
         ? resolve(msg("Add project"))
@@ -1029,13 +1031,13 @@ export function inputModePlaceholder(mode: PaletteInputMode, resolve: M = mFallb
     case "add-project-path":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
     case "new-project":
-      return resolve(msg("Enter a name for the new project"));
+      return resolve(msg("Project name"));
     case "clone-url":
       return addProjectRemoteSourcePathHint("url", resolve);
     case "clone-repository":
       return addProjectRemoteSourcePathHint(GITHUB, resolve);
     case "clone-destination":
-      return resolve(msg("Folder to clone into"));
+      return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
   }
 }
 

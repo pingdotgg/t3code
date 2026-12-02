@@ -1062,12 +1062,7 @@ export const WelcomeView = Html.component({
                                                       )
                                                       .children(
                                                         candidate.alreadyImported
-                                                          ? m(
-                                                              msg({
-                                                                context:
-                                                                  "project already in T3 Code",
-                                                              })`Added`,
-                                                            )
+                                                          ? m(msg("Added"))
                                                           : m(
                                                               msg`${plural({ count: candidate.threadCount }, { one: gtPart`${{ count: candidate.threadCount }} thread`, other: gtPart`${{ count: candidate.threadCount }} threads` })}`,
                                                             ),

@@ -283,7 +283,9 @@ export const DataStorageCleanup = Html.component({
           report,
           reportLoaded: true,
           error: failure
-            ? messagesFor($.reads.i18n?.locale)(msg`Cleanup failed: ${{ reason: failure.reason }}`)
+            ? messagesFor($.reads.i18n?.locale)(
+                msg`Cleanup failed on ${{ label: $.props.environmentLabel }}`,
+              )
             : null,
         });
       },
@@ -446,7 +448,9 @@ export const DataStorageCleanup = Html.component({
               id: "storage-database",
               children: [
                 Settings.Row(h, {
-                  title: m(msg`${{ amount: formatBytes(database.reclaimableBytes) }} reclaimable`),
+                  title: m(
+                    msg`${{ amount: formatBytes(database.reclaimableBytes) }} on ${{ environment: h.props.environmentLabel }}`,
+                  ),
                   description:
                     database.canReclaim === true
                       ? database.reclaimFailure === undefined
@@ -456,7 +460,7 @@ export const DataStorageCleanup = Html.component({
                         : m(msg`The last attempt failed: ${{ reason: database.reclaimFailure }}`)
                       : m(
                           msg(
-                            "This database still holds space freed by history cleanup. Run the command on the machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
+                            "These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",
                           ),
                         ),
                   status:

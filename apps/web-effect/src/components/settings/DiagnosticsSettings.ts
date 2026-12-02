@@ -271,18 +271,20 @@ class RetryMonitor extends Command.Service<RetryMonitor>()("settingsData/RetryMo
 }
 
 class OpenLogsFolder extends Command.Service<OpenLogsFolder>()("settingsData/OpenLogsFolder", {
-  args: { path: Schema.String, editors: Schema.Array(EditorId) },
+  args: { path: Schema.String, editors: Schema.Array(EditorId), environmentId: Schema.String },
   success: DiagnosticsSettingsMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const files = yield* FilesApi.FilesApi;
-      return ({ path, editors }) =>
+      return ({ path, editors, environmentId }) =>
         Effect.gen(function* () {
           const editor = yield* preferredEditor(editors);
           if (editor === null) {
             return DiagnosticsSettingsMessage.FailedOpenLogsFolder({
-              message: asText(msg`No available editor can open ${{ targetPath: path }}.`),
+              message: asText(
+                msg`No available editor can open ${{ targetPath: path }} in environment ${{ environmentId }}.`,
+              ),
             });
           }
           return yield* files.openInEditor({ path, editor }).pipe(
@@ -788,7 +790,11 @@ export const DiagnosticsSettings = Html.component({
         const folder = $.model.logsFolder;
         if (folder === null || $.model.openingLogsFolder) return $.model;
         return $.evolve({ openingLogsFolder: true, logsFolderError: null }).run(
-          OpenLogsFolder.make({ path: folder.path, editors: folder.editors }),
+          OpenLogsFolder.make({
+            path: folder.path,
+            editors: folder.editors,
+            environmentId: $.props.environmentId ?? $.props.serverSummary?.environmentId ?? "",
+          }),
         );
       },
       SucceededOpenLogsFolder: ($) => $.evolve({ openingLogsFolder: false }),

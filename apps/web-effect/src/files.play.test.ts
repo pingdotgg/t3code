@@ -101,9 +101,9 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
     yield* play.keydown(HtmlLocator.label("File contents"), "f", { meta: true });
     yield* play.expect(HtmlLocator.role("button", { name: "Close find" })).toExist();
     yield* play.type(HtmlLocator.label("Find text"), "return");
-    yield* play.expect(Locator.text("1 of 2")).toExist();
+    yield* play.expect(Locator.text("1/2")).toExist();
     yield* play.keydown(HtmlLocator.label("Find text"), "Enter");
-    yield* play.expect(Locator.text("2 of 2")).toExist();
+    yield* play.expect(Locator.text("2/2")).toExist();
 
     // The file tab takes the Files tab's place, with the tree beside it as apps/web's explorer.
     yield* play.expect(HtmlLocator.role("tab", { name: "Files" })).toBeAbsent();
@@ -274,7 +274,7 @@ it.effect("edits and saves a workspace file, and previews images", () =>
     // As apps/web, Markdown opens as source until the rendered view is picked.
     yield* play.expect(HtmlLocator.role("button", { name: "Show rendered markdown" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Edit file" }));
-    yield* play.type(HtmlLocator.label("File contents editor"), "# Renamed project\n");
+    yield* play.type(HtmlLocator.label("File contents"), "# Renamed project\n");
     yield* play.click(HtmlLocator.role("button", { name: "Save file" }));
     yield* play.expect(Locator.text("Saved")).toExist();
     yield* play.expect(Locator.text("# Renamed project")).toExist();

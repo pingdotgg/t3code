@@ -327,7 +327,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                   .children(
                     metric === "cost"
                       ? m(
-                          msg`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} tokens`,
+                          msg`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} ${plural({ n: Math.round(totals?.totalTokens ?? 0) }, { one: "token", other: "tokens" })}`,
                         )
                       : m(
                           msg`${{ share: formatPercent(share) }} of tokens · ${{ cost: usd(totals?.costUsd ?? 0) }}`,

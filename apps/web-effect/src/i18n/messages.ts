@@ -58,9 +58,37 @@ function readStored(text: string): string | Msg {
   }
 }
 
-const readingStored = (resolve: M): M =>
-  ((message: string | Msg | null | undefined, values?: Record<string, unknown>) =>
-    resolve(typeof message === "string" ? readStored(message) : message, values)) as M;
+// A title with the server's detail after it, as apps/web shows a toast title over its description.
+const STORED_DETAIL = "\u0001msg+detail:";
+
+/**
+ * Stored text (see `asText`) for a `msg()` title followed by an untranslated detail, such as a
+ * server error: the resolvers translate the title and append the detail.
+ */
+export function withDetail(title: string | Msg, detail: string): string {
+  return STORED_DETAIL + JSON.stringify({ title: asText(title), detail });
+}
+
+const joinDetail = (title: string, detail: string) =>
+  `${title}${/[.!?…]$/.test(title) ? " " : ": "}${detail}`;
+
+const readingStored = (resolve: M): M => {
+  const read = ((message: string | Msg | null | undefined, values?: Record<string, unknown>) => {
+    if (typeof message === "string" && message.startsWith(STORED_DETAIL)) {
+      try {
+        const { title, detail } = JSON.parse(message.slice(STORED_DETAIL.length)) as {
+          readonly title: string;
+          readonly detail: string;
+        };
+        return joinDetail(read(title), detail);
+      } catch {
+        return message;
+      }
+    }
+    return resolve(typeof message === "string" ? readStored(message) : message, values);
+  }) as M;
+  return read;
+};
 
 /**
  * Resolves `msg()` messages in `locale`, English when its catalog has not loaded. Views pass

@@ -105,7 +105,7 @@ it.effect("keybindings record a shortcut, build a when clause, and reset to defa
     yield* play.expect(HtmlLocator.label("Conflicts with ", { exact: false })).toExist();
 
     yield* play.click(HtmlLocator.label("Edit when clause for Terminal: Toggle"));
-    yield* play.type(HtmlLocator.label("When expression for Terminal: Toggle"), "terminalFocus");
+    yield* play.type(HtmlLocator.label("When expression"), "terminalFocus");
     yield* play.click(HtmlLocator.label("Negate terminalFocus"));
     yield* play.expect(Locator.text("!terminalFocus")).toExist();
 

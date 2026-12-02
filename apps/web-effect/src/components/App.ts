@@ -863,7 +863,7 @@ export const App = Html.component({
         const route = appPath === null ? null : Option.getOrNull(AppRoute.parse(appPath));
         if (route !== null) return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
         return $.evolve({
-          error: messagesFor($.model.locale)(msg`Could not open the link: ${{ url }}`),
+          error: `${messagesFor($.model.locale)(msg("Could not open the link"))}: ${url}`,
         });
       },
       ReceivedAppActivation: ($, { request }) => {

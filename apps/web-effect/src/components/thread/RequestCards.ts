@@ -401,7 +401,7 @@ export const FeedbackRequestCard = Html.component({
               size: "xs",
               disabled: busy,
               onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
-            }).children(m(msg({ context: "verb, sends the feedback report" })`Send`)),
+            }).children(m(msg("Send"))),
           ),
         );
     },
@@ -413,9 +413,15 @@ const ACCESS_OPTIONS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { value: "read-only", label: msg("Read only") },
-  { value: "approval-required", label: msg("Approval required") },
+  {
+    value: "approval-required",
+    label: asText(msg({ context: "permission mode, agent asks before acting" })`Supervised`),
+  },
   { value: "auto-accept-edits", label: msg("Auto-accept edits") },
-  { value: "auto", label: asText(msg({ context: "access level" })`Auto`) },
+  {
+    value: "auto",
+    label: asText(msg({ context: "permission mode, provider approves routine actions" })`Auto`),
+  },
   { value: "full-access", label: msg("Full access") },
 ];
 
@@ -543,7 +549,7 @@ export const LinkRequestCard = Html.component({
               size: "xs",
               disabled: busy || model.pairingCode.trim().length === 0,
               onPress: LinkCardMessage.PressedLink(),
-            }).children(m(msg({ context: "verb, links the machine" })`Link`)),
+            }).children(m(msg({ context: "verb, button that links two machines" })`Link`)),
           ),
         );
     },

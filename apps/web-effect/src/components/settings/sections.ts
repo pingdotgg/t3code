@@ -11,22 +11,22 @@ export const REGISTERED_SETTINGS_SECTION_LABELS: Readonly<Record<string, string>
   diffs: msg("Diffs"),
   voice: msg("Voice"),
   labs: msg("Labs"),
-  "open-source-licenses": msg("Open Source Licenses"),
+  "open-source-licenses": msg("Open source licenses"),
   connections: msg("Connections"),
-  access: msg("Access"),
+  access: msg("Sharing & access"),
   devices: msg("Devices"),
   secrets: msg("Secrets"),
-  "source-control": msg("Source Control"),
+  "source-control": msg("Source control & issues"),
   browser: msg("Browser"),
-  "snap-shot": msg("Snap Shot"),
+  "snap-shot": msg("SnapShots"),
   threads: msg("Threads"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
   // Renamed pages that redirect (beta → labs, integrations → browser, storage → maintenance);
   // kept for the palette, which lists every route section.
   beta: msg("Beta"),
-  integrations: msg("Integrations"),
-  storage: msg("Storage"),
+  integrations: msg("Browser"),
+  storage: msg("Maintenance"),
 };
 
 /**

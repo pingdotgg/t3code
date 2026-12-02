@@ -1014,7 +1014,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                             .class("px-2 py-1.5 text-sm text-muted-foreground")
                             .children(
                               options.pickerProvider === "favorites" && !searching
-                                ? options.m(msg("No favorite models yet"))
+                                ? options.m(msg("No favorites yet"))
                                 : options.m(msg("No models found")),
                             )
                         : [
@@ -1283,9 +1283,9 @@ export const StashPopover = (
                   ? h.li
                       .class("px-2 py-1.5 text-xs text-muted-foreground")
                       .children(
-                        options.m(
-                          msg`Nothing stashed. ${{ shortcut: `${options.mod}+S` }} sets the current prompt aside.`,
-                        ),
+                        `${options.m(msg("Nothing stashed yet."))} ${options.m(
+                          msg`Press ${{ shortcut: `${options.mod}+S` }} with a prompt in the composer to stash it.`,
+                        )}`,
                       )
                   : options.entries.map((entry) => {
                       const snippet =

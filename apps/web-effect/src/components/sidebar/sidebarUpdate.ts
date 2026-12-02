@@ -340,7 +340,7 @@ export function commitRename(ctx: Ctx): Outcome {
         error:
           renaming.target === "thread"
             ? ctx.m(msg("Thread title cannot be empty"))
-            : ctx.m(msg("Project name cannot be empty")),
+            : ctx.m(msg("Project title cannot be empty")),
       },
     };
   }
@@ -748,7 +748,7 @@ export function submitCustomSnooze(ctx: Ctx): Outcome {
     { mode: "duration", amount: custom.amount, unit: custom.unit },
     new Date(ctx.derived.now),
   );
-  if (until === null) return { patch: { error: ctx.m(msg("Choose a time in the future.")) } };
+  if (until === null) return { patch: { error: ctx.m(msg("Enter a positive duration.")) } };
   const outcome = snoozeThreadsUntil(ctx, custom.threads, until);
   return { ...outcome, patch: { ...outcome.patch, customSnooze: null } };
 }

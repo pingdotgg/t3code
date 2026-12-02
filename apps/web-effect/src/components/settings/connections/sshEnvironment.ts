@@ -170,7 +170,7 @@ export class ConnectSshEnvironment extends Command.Service<ConnectSshEnvironment
           if (Option.isNone(onboarding) || desktopBridge === undefined) {
             return yield* Effect.fail<SshConnectOutcome>({
               target: null,
-              error: [msg("SSH environments need the desktop app.")],
+              error: [msg("SSH environments are only available in the desktop app.")],
             });
           }
           const bridge = desktopBridge;

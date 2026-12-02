@@ -147,7 +147,7 @@ export const Content = <M, C extends View.Children<M>>(
         )
         .children(
           Empty(h, combobox).children(
-            options.empty ?? (options.resolve ?? mFallback)(msg("No results")),
+            options.empty ?? (options.resolve ?? mFallback)(msg("No results found.")),
           ),
           combobox.list(h.div).children(options.children),
         ),

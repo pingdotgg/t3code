@@ -106,7 +106,7 @@ class UnlinkPullRequest extends Command.Service<UnlinkPullRequest>()("t3/panel/U
           });
           if (mutation?.type !== "thread.pull-request.unlink") {
             return yield* Effect.fail(
-              msg("This environment does not support unlinking pull requests."),
+              msg("This environment does not support linking this pull request."),
             );
           }
           const client = yield* rpc.client.pipe(Effect.mapError(errorText));

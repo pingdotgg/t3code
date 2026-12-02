@@ -1539,7 +1539,9 @@ export const DiffPanelNoDeps = Html.component({
     ];
     const scopeItems = [
       ...topItems.map((item) => ({ ...item, checked: item.value === model.scope })),
-      ...(turns.length > 0 ? [{ value: "submenu:turns", label: m(msg("Turn")) }] : []),
+      ...(turns.length > 0
+        ? [{ value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) }]
+        : []),
       { value: "submenu:commits", label: m(msg("Commits")) },
     ];
     const turnItems = turns.map((turn) => ({
@@ -1841,7 +1843,7 @@ export const DiffPanelNoDeps = Html.component({
                             size: "sm",
                             onUpdate: (value) => DiffPanelMessage.UpdatedRefQuery({ value }),
                           })
-                            .attr("aria-label", m(msg("Search refs")))
+                            .attr("aria-label", m(msg("Search refs...")))
                             .attr("placeholder", m(msg("Search refs..."))),
                         ),
                         // apps/web's column heads: the branch, then whether to use its remote copy.
@@ -1866,7 +1868,7 @@ export const DiffPanelNoDeps = Html.component({
                                   .class(
                                     "flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground",
                                   )
-                                  .children(Spinner(h, { size: 11 }), m(msg("Loading refs…")))
+                                  .children(Spinner(h, { size: 11 }), m(msg("Loading refs...")))
                               : refs.length === 0
                                 ? h.div
                                     .class("px-2 py-1.5 text-xs text-muted-foreground")
@@ -2241,18 +2243,21 @@ export const DiffPanelNoDeps = Html.component({
                     .class("flex flex-col gap-2 border-b border-border bg-surface-raised p-2")
                     .on("submit", () => DiffPanelMessage.SubmittedComment())
                     .children(
-                      h.span
-                        .class("font-mono text-[10px] text-muted-foreground")
-                        .children(
-                          draft.start === draft.end
-                            ? m(msg`Comment on line ${{ line: draft.start }}`)
-                            : m(
-                                msg`Comment on lines ${{ start: draft.start }}-${{ end: draft.end }}`,
-                              ),
+                      h.span.class("font-mono text-[10px] text-muted-foreground").children(
+                        m(
+                          msg`Comment on lines ${{
+                            rangeLabel:
+                              draft.start === draft.end
+                                ? `L${draft.start}`
+                                : m(
+                                    msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
+                                  ),
+                          }}`,
                         ),
+                      ),
                       Textarea(h, { size: "sm" })
                         .attr("aria-label", m(msg("Review comment")))
-                        .attr("placeholder", m(msg("Leave a comment for the agent")))
+                        .attr("placeholder", m(msg("Add a comment…")))
                         .attr("rows", "3")
                         .value(draft.text)
                         .on("input", ({ value }) =>
@@ -2281,7 +2286,7 @@ export const DiffPanelNoDeps = Html.component({
                           size: "xs",
                           onPress: DiffPanelMessage.SubmittedComment(),
                           disabled: draft.text.trim().length === 0,
-                        }).children(m(msg("Add comment"))),
+                        }).children(m(msg({ context: "verb, submit button" })`Comment`)),
                       ),
                     )
                 : null,

@@ -2,7 +2,7 @@ import { Command, Component, Subscription } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { msg, plural, part } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 
@@ -283,9 +283,12 @@ export const PullRequestDetailPanel = Html.component({
               comments: replies[threadId]?.comments ?? [],
               nextCursor: replies[threadId]?.nextCursor ?? null,
               loading: false,
-              error: messagesFor($.reads.i18n?.locale)(
-                msg`Older replies could not be read. ${{ detail: message }}`,
-              ),
+              error: (() => {
+                const m = messagesFor($.reads.i18n?.locale);
+                return m(
+                  msg`${{ title: m(msg("More comments could not be loaded")) }}. ${{ detail: message }}`,
+                );
+              })(),
             },
           }),
         }),
@@ -297,11 +300,9 @@ export const PullRequestDetailPanel = Html.component({
           writeError: null,
           notice: onHead
             ? worktreePath === null
-              ? m(msg`Checked out ${{ branch }} here`)
-              : m(msg`Checked out ${{ branch }} in its own worktree`)
-            : m(
-                msg`Checked out ${{ branch }}, but local changes kept it off the pull request's head`,
-              ),
+              ? m(msg("Checked out here"))
+              : m(msg("Checked out"))
+            : m(msg("Checked out, but not confirmed on the latest commit")),
         });
         return detail
           ? step.emit(
@@ -317,22 +318,24 @@ export const PullRequestDetailPanel = Html.component({
       FailedCheckout: ($, { message }) =>
         $.evolve({
           pending: null,
-          writeError: messagesFor($.reads.i18n?.locale)(
-            msg`Could not prepare the checkout. ${{ detail: message }}`,
-          ),
+          writeError: (() => {
+            const m = messagesFor($.reads.i18n?.locale);
+            const title = m(
+              msg`Could not prepare the ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout`,
+            );
+            return m(msg`${{ title }}. ${{ detail: message }}`);
+          })(),
           notice: null,
         }),
       SucceededCopy: ($, { label, copied }) =>
         $.evolve(
           copied
             ? {
-                notice: messagesFor($.reads.i18n?.locale)(msg`${{ label }} copied`),
+                notice: label,
                 writeError: null,
               }
             : {
-                writeError: messagesFor($.reads.i18n?.locale)(
-                  msg("The clipboard is not available here."),
-                ),
+                writeError: messagesFor($.reads.i18n?.locale)(msg("Clipboard API unavailable.")),
                 notice: null,
               },
         ),
@@ -425,7 +428,7 @@ export const PullRequestDetailPanel = Html.component({
         $.run(
           CopyToClipboard.make({
             text: `#${$.props.reference.number}`,
-            label: messagesFor($.reads.i18n?.locale)(msg("PR number")),
+            label: messagesFor($.reads.i18n?.locale)(msg("Copied")),
           }).pipe(Command.map((result) => Msg.SucceededCopy(result))),
         ),
       PressedLinkToThread: ($) =>
@@ -794,7 +797,7 @@ export const PullRequestDetailPanel = Html.component({
               m,
             })
           : Empty(h, {
-              title: m(msg("Could not load this pull request")),
+              title: m(msg("Could not load pull requests")),
               description: model.error ?? undefined,
               children: [
                 Button(h, {

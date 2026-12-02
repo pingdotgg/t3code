@@ -433,7 +433,10 @@ export const composerBannerItems = (
       icon: LucideIcon(h, PenLine, { size: 12 }),
       title: m(msg("Editing queued message")),
       description: m(msg("Send saves the change; the message keeps its place in the queue.")),
-      dismiss: { label: m(msg("Cancel editing")), message: ComposerMessage.CancelledReplacement() },
+      dismiss: {
+        label: m(msg("Cancel editing queued message")),
+        message: ComposerMessage.CancelledReplacement(),
+      },
     });
   }
   if (model.freshSession) {

@@ -222,10 +222,10 @@ it.effect("scheduled tasks create, pause and run", () =>
 
     yield* play.expect(Locator.text("No scheduled tasks")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "New task" }));
-    yield* play.type(HtmlLocator.label("Scheduled task title"), "Nightly audit");
-    yield* play.type(HtmlLocator.label("Scheduled task prompt"), "Audit dependencies");
+    yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
+    yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
     yield* play.click(Locator.text("Every interval"));
-    yield* play.type(HtmlLocator.label("Interval in minutes"), "30");
+    yield* play.type(HtmlLocator.label("Run every"), "30");
     yield* play.click(Locator.text("Create task"));
 
     yield* play.expect(Locator.text("Every 30 min", { exact: false })).toExist();
@@ -318,7 +318,7 @@ it.effect(
       const play = yield* HtmlPlay.make(ScheduledTasksSettings, props);
 
       yield* play.click(HtmlLocator.role("button", { name: "New task" }));
-      yield* play.type(HtmlLocator.label("Scheduled task title"), "Triage PRs");
+      yield* play.type(HtmlLocator.label("Name"), "Triage PRs");
       yield* play.click(HtmlLocator.label("Destination"));
       yield* play.click(Locator.text("One thread, continuing the conversation"));
       yield* play.type(HtmlLocator.label("Search threads"), "rel");
@@ -329,7 +329,7 @@ it.effect(
       yield* play.type(HtmlLocator.label("Filter 1 value"), "pull_request");
       yield* play.type(HtmlLocator.label("Coalesce key"), "{{body.number}}");
       yield* play.click(HtmlLocator.label("Require signature"));
-      yield* play.type(HtmlLocator.label("Signing secret"), "s3cret-value");
+      yield* play.type(HtmlLocator.label("Secret"), "s3cret-value");
       yield* play.click(Locator.text("Create task"));
       yield* play.expect(Locator.text("On webhook", { exact: false })).toExist();
 

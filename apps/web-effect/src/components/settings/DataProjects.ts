@@ -313,8 +313,8 @@ export function saveScriptDraft(
   };
 }
 
-export const SCRIPT_ICON_LABELS: Record<ProjectScriptIcon, string> = {
-  play: msg("Play"),
+export const SCRIPT_ICON_LABELS: Record<ProjectScriptIcon, Marked> = {
+  play: msg({ context: "icon name, play symbol" })`Play`,
   test: msg("Test"),
   lint: msg("Lint"),
   configure: msg("Configure"),

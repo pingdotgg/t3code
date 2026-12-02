@@ -274,7 +274,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Close" }));
 
       // Sidebar project filter popover
-      yield* play.click(HtmlLocator.role("button", { name: "Filter by project" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
       yield* play.expect(Locator.text("All projects")).toExist();
       // The scope picker is a popover, so its options are hidden from role queries in the test host.
       yield* play.click(HtmlLocator.role("option", { name: "All projects", hidden: true }));
@@ -379,7 +379,7 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
     );
     yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
     yield* play.click(Locator.text("Submit review"));
-    yield* play.expect(Locator.text("Pull request approved.")).toExist();
+    yield* play.expect(Locator.text("Pull request approved")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Squash and merge" }));
     yield* play.click(HtmlLocator.role("button", { name: "Confirm merge?" }));
     yield* play.expect(Locator.text("Merge requested")).toExist();

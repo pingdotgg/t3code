@@ -216,7 +216,7 @@ export function fileChipMenuItems(
         : m(msg("Reveal in Files"));
   return [
     ...(options.actions && !target.isDirectory && opensInFilesTab(target)
-      ? [{ value: "files" as const, label: m(msg("Open in Files tab")) }]
+      ? [{ value: "files" as const, label: m(msg("Open in file viewer")) }]
       : []),
     ...(options.canPreview && target.media !== null
       ? [{ value: "preview" as const, label: m(msg("Preview media")) }]

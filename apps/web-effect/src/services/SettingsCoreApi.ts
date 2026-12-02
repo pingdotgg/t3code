@@ -114,7 +114,7 @@ class LicenseManifestUnavailableError extends Schema.TaggedError<LicenseManifest
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return msg("The license manifest could not load. Check that this build includes it.");
+    return msg("The license manifest could not load.");
   }
 }
 
@@ -140,7 +140,7 @@ class ClipboardWriteError extends Schema.TaggedError<ClipboardWriteError>()("Cli
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return msg("Clipboard API is unavailable while copying.");
+    return msg("Clipboard API is unavailable while copying text.");
   }
 }
 
@@ -149,7 +149,7 @@ class TextFileReadError extends Schema.TaggedError<TextFileReadError>()("TextFil
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return asText(msg`Couldn't read ${{ file: this.fileName }}.`);
+    return msg("Could not read that file. Paste the JSON below instead.");
   }
 }
 
@@ -567,7 +567,7 @@ const checkFontFamily = (input: { readonly family: string; readonly monospace: b
       return asText(msg`${{ family: input.family.trim() }} isn't installed on this device.`);
     }
     if (input.monospace && !isMonospaceFamily(input.family)) {
-      return asText(msg`${{ family: input.family.trim() }} isn't a monospace font.`);
+      return asText(msg`"${{ font: input.family.trim() }}" isn't monospace`);
     }
     return null;
   });

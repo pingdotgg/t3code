@@ -569,7 +569,7 @@ export const FileBrowserNoDeps = Html.component({
         return step.emit(FileBrowserEvents.RequestedMention({ path: menu.path }));
       if (value === "copy-mention") {
         return step
-          .evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied mention")) })
+          .evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) })
           .run(CopyText.make({ text: serializeComposerFileLink(menu.path) }));
       }
       const editor = $.model.editors.find((id) => `editor:${id}` === value);

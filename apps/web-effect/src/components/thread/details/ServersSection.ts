@@ -10,7 +10,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { msg, plural, part as gtPart } from "gt-i18n";
 import { Cable, Globe, Square } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
@@ -438,7 +438,9 @@ export const ServersSection = Html.component({
               .children(
                 moreIcon(h, hidden === 0),
                 hidden > 0
-                  ? m(msg`Show ${{ remaining: Math.min(hidden, SERVER_PAGE_COUNT) }} more`)
+                  ? m(
+                      msg`${plural({ count: Math.min(hidden, SERVER_PAGE_COUNT) }, { one: gtPart`Show ${{ count: Math.min(hidden, SERVER_PAGE_COUNT) }} more`, other: gtPart`Show ${{ count: Math.min(hidden, SERVER_PAGE_COUNT) }} more` })}`,
+                    )
                   : m(msg("Show less")),
               ),
         );

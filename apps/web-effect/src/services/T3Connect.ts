@@ -44,7 +44,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 
 import {
   CloudLinkError,
@@ -207,7 +207,9 @@ function failure(cause: unknown, reason?: MarkedText): CloudLinkOutcome {
   };
 }
 
-const refusal = (text: string) => failure(CloudLinkError.of([text]));
+const refusal = (text: string | Msg) => failure(CloudLinkError.of([text]));
+
+const NOT_CONFIGURED = msg`${{ name: "T3 Connect" }} is not configured.`;
 
 const SUCCESS: CloudLinkOutcome = {
   ok: true,
@@ -623,10 +625,10 @@ export const layerUnavailable = Layer.succeed(
   T3Connect,
   T3Connect.of({
     linkState: Effect.fn("T3Connect.linkState")(function* () {
-      return yield* CloudLinkError.of([msg("T3 Connect is not configured.")]);
+      return yield* CloudLinkError.of([NOT_CONFIGURED]);
     }),
     checkReachability: Effect.fn("T3Connect.checkReachability")(function* () {
-      return yield* CloudLinkError.of([msg("T3 Connect is not configured.")]);
+      return yield* CloudLinkError.of([NOT_CONFIGURED]);
     }),
     access: Effect.fn("T3Connect.access")(function* () {
       return yield* Effect.succeed({
@@ -638,7 +640,7 @@ export const layerUnavailable = Layer.succeed(
       });
     }),
     reconcile: Effect.fn("T3Connect.reconcile")(function* () {
-      return yield* Effect.succeed(refusal(msg("T3 Connect is not configured.")));
+      return yield* Effect.succeed(refusal(NOT_CONFIGURED));
     }),
     discovery: Stream.make(Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE),
     refreshDiscovery: Effect.void,
@@ -648,7 +650,7 @@ export const layerUnavailable = Layer.succeed(
     createT3ChatLinkRequest: Effect.fail(
       new T3ConnectRequestError({
         operation: "link-t3chat",
-        text: [msg("T3 Connect is not configured.")],
+        text: [NOT_CONFIGURED],
         traceId: null,
       }),
     ),
@@ -657,14 +659,14 @@ export const layerUnavailable = Layer.succeed(
     unregisterDevice: Effect.fn("T3Connect.unregisterDevice")(function* () {}),
     relayManaged: Stream.make([]),
     connectRelayEnvironment: Effect.fn("T3Connect.connectRelayEnvironment")(function* () {
-      return yield* CloudLinkError.of([msg("T3 Connect is not configured.")]);
+      return yield* CloudLinkError.of([NOT_CONFIGURED]);
     }),
     linkableMachines: Effect.succeed([]),
     canMintPeerPairingCode: Effect.fn("T3Connect.canMintPeerPairingCode")(function* () {
       return yield* Effect.succeed(false);
     }),
     mintPeerPairingCode: Effect.fn("T3Connect.mintPeerPairingCode")(function* () {
-      return yield* CloudLinkError.of([msg("T3 Connect is not configured.")]);
+      return yield* CloudLinkError.of([NOT_CONFIGURED]);
     }),
   }),
 );

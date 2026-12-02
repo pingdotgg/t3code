@@ -224,7 +224,7 @@ it.effect("connections, source control and devices render and act", () =>
       .expect(Locator.text("Each line from here is a saved route to an environment."))
       .toExist();
     yield* connections.click(HtmlLocator.role("button", { name: "List" }));
-    yield* connections.click(HtmlLocator.role("button", { name: "Link environment" }));
+    yield* connections.click(HtmlLocator.role("button", { name: "Link an environment" }));
     yield* connections.type(HtmlLocator.label("Address"), "https://peer.example.com");
     yield* connections.type(HtmlLocator.label("Pairing code"), "abc");
     yield* connections.click(
@@ -301,7 +301,9 @@ it.effect("devices: add, test, edit and remove an SSH host; check an Expo accoun
     yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Expo Simulators" }));
     yield* play.click(HtmlLocator.role("button", { name: "Check account", hidden: true }));
-    yield* play.expect(Locator.text("Signed in as expo-dev.")).toExist();
+    yield* play
+      .expect(Locator.text("Signed in as expo-dev with the access token saved here."))
+      .toExist();
     yield* play.click(HtmlLocator.role("combobox", { name: "Expo project", hidden: true }));
     yield* play
       .expect(HtmlLocator.role("option", { name: "@expo-dev/demo", hidden: true }))
@@ -425,8 +427,11 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
     const api = yield* SettingsAgentsApi.SettingsAgentsApi;
 
     yield* play.click(HtmlLocator.role("button", { name: "Add variable" }));
-    yield* play.type(HtmlLocator.label("New variable name"), "OPENAI_BASE_URL");
-    yield* play.type(HtmlLocator.label("New variable value"), "https://proxy.example.com");
+    yield* play.type(HtmlLocator.label("Environment variable name 1"), "OPENAI_BASE_URL");
+    yield* play.type(
+      HtmlLocator.label("Environment variable value 1"),
+      "https://proxy.example.com",
+    );
     yield* play.click(HtmlLocator.role("button", { name: "Save variable" }));
     yield* play
       .expect(HtmlLocator.label("Environment variable name 1"))

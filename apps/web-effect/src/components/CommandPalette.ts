@@ -1393,7 +1393,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           model.inputMode === "new-project"
             ? m(msg("Create"))
             : model.inputMode === "add-project-path"
-              ? m(msg({ context: "button, adds the typed folder as a project" })`Add`)
+              ? m(msg("Add"))
               : model.inputMode === "clone-destination"
                 ? m(msg("Clone"))
                 : model.inputMode === "clone-url" || model.inputMode === "clone-repository"
@@ -1489,12 +1489,13 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       .children(
                         model.inputMode === "add-project-path"
                           ? m(msg("Press Enter to add the folder as a project."))
-                          : model.inputMode === "clone-url" ||
-                              model.inputMode === "clone-repository"
-                            ? m(msg("Press Enter to choose where to clone it."))
-                            : model.inputMode === "clone-destination"
-                              ? m(msg("Press Enter to clone the repository into this folder."))
-                              : m(msg("Press Enter to create the project.")),
+                          : model.inputMode === "clone-url"
+                            ? m(msg("Enter a Git clone URL and press Enter to continue."))
+                            : model.inputMode === "clone-repository"
+                              ? m(msg("Enter a repository path and press Enter to look it up."))
+                              : model.inputMode === "clone-destination"
+                                ? m(msg("Choose a destination path and press Enter to clone."))
+                                : m(msg("Press Enter to create the project.")),
                       )
                   : items.length === 0
                     ? h.div
@@ -1502,7 +1503,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         .children(
                           searchMode
                             ? searchEmptyState(h.props, model, m)
-                            : m(msg("No matching commands or threads.")),
+                            : m(msg("No matching commands, projects, or threads.")),
                         )
                     : groups.map((group, groupIndex) =>
                         h.div

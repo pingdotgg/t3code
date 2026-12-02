@@ -238,7 +238,7 @@ it.effect("pairs with a token after a rejected one", () =>
     yield* play.type(HtmlLocator.label("Pairing token"), "wrong");
     yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
     yield* play
-      .expect(Locator.text("That pairing token is not valid or was already used."))
+      .expect(Locator.text("Invalid pairing token. Check the token and try again."))
       .toExist();
 
     yield* play.type(HtmlLocator.label("Pairing token"), "test-token-123");

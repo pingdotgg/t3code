@@ -644,7 +644,7 @@ export function SnoozePresetMenu(
     }),
     view: (menu) =>
       Menu.Popup(h, menu)
-        .attr("aria-label", m(msg`Snooze ${{ title: thread.title }}`))
+        .attr("aria-label", m(msg("Snooze thread")))
         .class("w-60")
         .children(
           presets.map((preset) =>
@@ -837,7 +837,7 @@ export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["gu
               ? share.creating
                 ? h.div
                     .class("flex items-center gap-2 text-sm text-muted-foreground")
-                    .children(Spinner(h, { size: 14 }), m(msg("Creating link…")))
+                    .children(Spinner(h, { size: 14 }), m(msg("Creating...")))
                 : [
                     h.p
                       .class("text-sm text-muted-foreground")

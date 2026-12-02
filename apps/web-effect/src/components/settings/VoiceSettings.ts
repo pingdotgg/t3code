@@ -3,7 +3,7 @@ import { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";
-import type { M } from "gt-i18n";
+import type { M, Msg as GtMsg } from "gt-i18n";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import {
@@ -77,6 +77,9 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { MicrophoneTest } from "./CoreMicrophoneTest.ts";
+
+/** A product name, shown untranslated, as apps/web. */
+const APPLE_SPEECH_LABEL = "Apple Speech";
 
 // apps/web's CloudVoiceConfiguration: consent to send audio to a cloud provider through an
 // environment, with the provider's API key (and OpenRouter's model) saved there. Secret-provider
@@ -1164,9 +1167,9 @@ function DictionaryEditor(
   ];
 }
 
-const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string> = {
-  never: msg("Never"),
-  immediately: msg("Right after each transcription"),
+const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | GtMsg> = {
+  never: msg({ context: "unload the speech model" })`Never`,
+  immediately: msg("Immediately"),
   min_2: msg("After 2 minutes"),
   min_5: msg("After 5 minutes"),
   min_10: msg("After 10 minutes"),
@@ -1201,7 +1204,7 @@ function SpeechModelRow(h: CoreFormH, m: M, model: CoreSpeechModel, busy: boolea
             }),
           })
             .attr("aria-label", m(msg`Use ${{ name: model.name }}`))
-            .children(m(msg("Use")))
+            .children(m(msg("Use model")))
       : model.state === "downloadable"
         ? Button(h, {
             variant: "outline",
@@ -1220,7 +1223,7 @@ function SpeechModelRow(h: CoreFormH, m: M, model: CoreSpeechModel, busy: boolea
               action: { _tag: "Cancel", modelId: model.id },
             }),
           })
-            .attr("aria-label", m(msg`Cancel downloading ${{ name: model.name }}`))
+            .attr("aria-label", m(msg`Cancel ${{ name: model.name }} download`))
             .children(m(msg("Cancel")));
   return h.li
     .key(model.id)
@@ -1241,7 +1244,7 @@ function SpeechModelRow(h: CoreFormH, m: M, model: CoreSpeechModel, busy: boolea
                 : null,
               model.state === "downloading" || model.state === "verifying"
                 ? Badge(h, { variant: "warning", size: "sm" }).children(
-                    model.state === "verifying" ? m(msg("Verifying")) : m(msg("Downloading")),
+                    model.state === "verifying" ? m(msg("Verifying…")) : m(msg("Downloading")),
                   )
                 : null,
             ),
@@ -1338,13 +1341,13 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
       SettingsRow(h, {
         m,
         id: "speech-models",
-        description: status.reason ?? m(msg("This environment can't transcribe audio.")),
+        description: m(msg`This environment can’t transcribe audio: ${{ reason: status.reason }}.`),
       }),
     ];
   }
   const accelerationOptions = [
-    { value: "auto", label: m(msg("Automatic")) },
-    { value: "cpu", label: m(msg("CPU only")) },
+    { value: "auto", label: m(msg("Auto")) },
+    { value: "cpu", label: m(msg("CPU")) },
     ...status.gpuDevices.map((device) => ({ value: device.id, label: device.name })),
   ];
   return [
@@ -1400,7 +1403,11 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
           ? SettingsRow(h, {
               m,
               id: "speech-streaming",
-              description: m(msg("Show words while you speak instead of after you stop.")),
+              description: m(
+                msg(
+                  "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
+                ),
+              ),
               control: Switch(h, {
                 checked: client.speechStreaming,
                 label: m(msg("Streaming transcription")),
@@ -1412,38 +1419,39 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
           m,
           id: "speech-hardware",
           title: m(msg("Hardware")),
-          description: m(
-            msg("Where this environment runs the model, and when it frees its memory."),
-          ),
-          control: h.div.class("flex w-full flex-col gap-2 sm:w-auto sm:flex-row").children(
-            CoreSelect(h, {
-              label: m(msg("Transcription hardware")),
-              value: accelerationOptions.some((option) => option.value === status.acceleration)
-                ? status.acceleration
-                : "auto",
-              options: accelerationOptions,
-              disabled: model.speechBusy,
-              onChange: (acceleration) =>
-                CoreFormMessage.PressedSpeechAction({
-                  action: { _tag: "Acceleration", acceleration },
-                }),
-              width: "w-full sm:w-36",
-            }),
-            CoreSelect(h, {
-              label: m(msg("Unload model")),
-              value: status.modelUnloadTimeout,
-              options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
-                value: timeout,
-                label: m(UNLOAD_LABELS[timeout]),
-              })),
-              disabled: model.speechBusy,
-              onChange: (timeout) =>
-                CoreFormMessage.PressedSpeechAction({
-                  action: { _tag: "UnloadTimeout", timeout },
-                }),
-              width: "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
-            }),
-          ),
+          description: m(msg("Auto uses the environment’s GPU when it has one.")),
+          control: CoreSelect(h, {
+            label: m(msg("Transcription hardware")),
+            value: accelerationOptions.some((option) => option.value === status.acceleration)
+              ? status.acceleration
+              : "auto",
+            options: accelerationOptions,
+            disabled: model.speechBusy,
+            onChange: (acceleration) =>
+              CoreFormMessage.PressedSpeechAction({
+                action: { _tag: "Acceleration", acceleration },
+              }),
+            width: "w-full sm:w-36",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          title: m(msg("Unload model")),
+          description: m(msg("Release the model’s memory on the environment after it sits idle.")),
+          control: CoreSelect(h, {
+            label: m(msg("Unload model")),
+            value: status.modelUnloadTimeout,
+            options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
+              value: timeout,
+              label: m(UNLOAD_LABELS[timeout]),
+            })),
+            disabled: model.speechBusy,
+            onChange: (timeout) =>
+              CoreFormMessage.PressedSpeechAction({
+                action: { _tag: "UnloadTimeout", timeout },
+              }),
+            width: "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
+          }),
         }),
       ],
     }),
@@ -1474,7 +1482,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       ? CloudSpeechProvider.literals.map((provider) => ({
           value: `cloud:${provider}`,
           label: m(
-            msg`${{ name: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`,
+            msg`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`,
           ),
           menuLabel: CLOUD_SPEECH_LABELS[provider],
           group: m(msg`Cloud via ${{ environment: environmentLabel }}`),
@@ -1483,7 +1491,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
   const destinationOptions = [
     { value: "off", label: m(msg("Off")) },
     // apps/web's Apple Speech choice: dictation on this Mac, in the desktop app only.
-    ...(appleSpeechBridge ? [{ value: "device", label: m(msg("Apple Speech")) }] : []),
+    ...(appleSpeechBridge ? [{ value: "device", label: APPLE_SPEECH_LABEL }] : []),
     ...(server
       ? [
           {
@@ -1501,8 +1509,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       ? [
           {
             value: "other",
-            label:
-              destination === "device" ? m(msg("Apple Speech")) : m(msg("Cloud transcription")),
+            label: destination === "device" ? APPLE_SPEECH_LABEL : m(msg("Cloud transcription")),
           },
         ]
       : []),
@@ -1877,7 +1884,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               control: h.input
                 .attr("type", "text")
                 .attr("maxlength", "50")
-                .attr("placeholder", m(msg("sorry")))
+                .attr("placeholder", "sorry")
                 .attr("aria-label", m(msg("Correction cue")))
                 .class(inputClass({ size: "sm" }), "w-full sm:w-40")
                 .value(model.drafts["speech-correction-word"] ?? client.speechCorrectionWord)

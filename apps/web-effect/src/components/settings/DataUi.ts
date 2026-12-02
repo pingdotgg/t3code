@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { ChevronRight } from "lucide";
 
 import { LucideIcon, NumberField, Switch } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
+import { msg, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 /** apps/web's `RetentionControl`: turning a rule on opens an unsaved 8-day draft. */
@@ -72,7 +72,14 @@ export const DataRetentionControl = <M>(
                   h.span
                     .class("text-xs")
                     .attr("aria-hidden", "true")
-                    .children(options.m(msg("days"))),
+                    .children(
+                      options.m(
+                        msg`${plural(
+                          { count: options.draft ?? options.value ?? 0 },
+                          { one: "day", other: "days" },
+                        )}`,
+                      ),
+                    ),
                 ),
             }),
           )

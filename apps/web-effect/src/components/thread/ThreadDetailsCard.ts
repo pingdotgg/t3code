@@ -1073,7 +1073,11 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
       .class(ROW, TONE_MUTED, "w-full active:scale-100")
       .children(
         moreIcon(h, expanded),
-        expanded ? m(msg("Show less")) : m(msg`Show ${{ remaining: rest.length }} more`),
+        expanded
+          ? m(msg("Show less"))
+          : m(
+              msg`${plural({ count: rest.length }, { one: gtPart`Show ${{ count: rest.length }} more`, other: gtPart`Show ${{ count: rest.length }} more` })}`,
+            ),
       ),
   );
 }
@@ -1144,7 +1148,10 @@ function environmentRow(
     (worktreePath === null ? undefined : worktreePath.split(/[\\/]/).findLast(Boolean)) ??
     m(msg("Local checkout"));
   return h.span
-    .attr("aria-label", m(msg`Run context: ${{ environment: environmentLabel }}, ${{ mode }}`))
+    .attr(
+      "aria-label",
+      m(msg`Run context: ${{ context: [environmentLabel, mode].filter(Boolean).join(", ") }}`),
+    )
     .class(
       "inline-flex h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 dark:text-muted-foreground",
     )
@@ -1433,7 +1440,11 @@ function pullRequestRows(
       .class(ROW, TONE_MUTED, "w-full active:scale-100")
       .children(
         moreIcon(h, expanded),
-        expanded ? m(msg("Show less")) : m(msg`Show ${{ remaining: others.length }} more`),
+        expanded
+          ? m(msg("Show less"))
+          : m(
+              msg`${plural({ count: others.length }, { one: gtPart`Show ${{ count: others.length }} more`, other: gtPart`Show ${{ count: others.length }} more` })}`,
+            ),
       ),
   );
 }
@@ -1885,7 +1896,9 @@ function sideChatsSection(h: H, m: M, model: Model, relations: ThreadRelations) 
           )
           .children(
             LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
-            m(msg`Show ${{ remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`),
+            m(
+              msg`${plural({ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }, { one: gtPart`Show ${{ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`, other: gtPart`Show ${{ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more` })}`,
+            ),
           ),
     );
 }
@@ -1992,7 +2005,9 @@ function lineageSection(
                   )
                   .children(
                     LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
-                    m(msg`Show ${{ remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`),
+                    m(
+                      msg`${plural({ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }, { one: gtPart`Show ${{ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`, other: gtPart`Show ${{ count: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more` })}`,
+                    ),
                   ),
             ),
         );

@@ -878,7 +878,7 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
   const text = [entry.command ? `$ ${entry.command}` : "", entry.output || entry.detail]
     .filter((part) => part.length > 0)
     .join("\n\n");
-  return h.pre.class(DETAIL_PRE).children(text || m(msg("(no output)")));
+  return h.pre.class(DETAIL_PRE).children(text || m(msg("No output.")));
 }
 
 function renderEntry(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
@@ -1027,7 +1027,14 @@ function renderPlan(
             .attr("aria-label", m(msg("Plan actions")))
             .class("flex items-center gap-1")
             .children(
-              copyButton(h, m, model, row.id, `${row.markdown.trimEnd()}\n`, m(msg("Copy plan"))),
+              copyButton(
+                h,
+                m,
+                model,
+                row.id,
+                `${row.markdown.trimEnd()}\n`,
+                m(msg("Copy to clipboard")),
+              ),
               Button(h, {
                 variant: "ghost-muted",
                 size: "micro",
@@ -1097,13 +1104,13 @@ function renderApproval(
     TimelineRowMessage.PressedApproval({ requestId: row.requestId, decision });
   return Alert(h, { variant: pending ? "warning" : "default" })
     .attr("data-timeline-row", "approval")
-    .attr("aria-label", m(presentation?.label ?? msg("Approval required")))
+    .attr("aria-label", m(presentation?.label ?? msg("Approval requested")))
     .class("p-4")
     .children(
       AlertTitle(h)
         .class("mb-1.5 flex items-center justify-between")
         .children(
-          h.span.children(m(presentation?.label ?? msg("Approval required"))),
+          h.span.children(m(presentation?.label ?? msg("Approval requested"))),
           Badge(h, { variant: pending ? "warning" : "secondary", size: "sm" })
             .class("uppercase")
             .children(row.status),

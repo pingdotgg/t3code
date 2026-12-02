@@ -1648,7 +1648,8 @@ const ThreadViewBase = Html.component({
                   threadId: h.props.threadId,
                   environmentId: h.props.environmentId,
                   cwd: workspaceCwd,
-                  environmentLabel: h.props.environmentLabel ?? m(msg("Local")),
+                  environmentLabel:
+                    h.props.environmentLabel ?? m(msg({ context: "machine location" })`Local`),
                   scripts: h.props.scripts ?? [],
                   belowFind: model.findOpen,
                   branch: h.props.fallbackThread?.branch ?? null,
@@ -1832,7 +1833,7 @@ const ThreadViewBase = Html.component({
                         snapshot === null
                           ? model.streamError === null &&
                               h.div
-                                .attr("aria-label", m(msg("Loading thread")))
+                                .attr("aria-label", m(msg("Loading the thread…")))
                                 .class("flex min-h-[45vh] flex-col justify-end gap-4")
                                 .children(
                                   Skeleton(h).class("ml-auto h-10 w-2/5 rounded-2xl"),

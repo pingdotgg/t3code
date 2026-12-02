@@ -218,10 +218,7 @@ function StackPopover(
               msg`Stack ${{ number: stack.number }}, layer ${{ position: plan.position }} of ${{ size: stack.layers.length }}`,
             ),
           )
-          .children(
-            Icons.layers(h, 11),
-            m(msg`Stack ${{ position: plan.position }}/${{ size: stack.layers.length }}`),
-          ),
+          .children(Icons.layers(h, 11), `${plan.position}/${stack.layers.length}`),
         Popover.Content(h, popover, {
           popupClass: "w-80",
           children: [
@@ -426,7 +423,12 @@ function headerActions(
     isOpen && actions.has("close")
       ? {
           value: "close",
-          label: armed("close", m(msg({ context: "close a pull request" })`Close`)),
+          label: armed(
+            "close",
+            m(
+              msg`Close ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+            ),
+          ),
           icon: GitPullRequestClosed,
           destructive: true,
           separatorBefore: true,
@@ -489,16 +491,16 @@ function headerActionMessage(
     case "open-host":
       return Msg.PressedOpenExternal({ url: detail.url });
     case "copy-link":
-      return Msg.PressedCopy({ text: detail.url, label: m(msg("Link")) });
+      return Msg.PressedCopy({ text: detail.url, label: m(msg("Copied")) });
     case "copy-number":
-      return Msg.PressedCopy({ text: `#${detail.number}`, label: m(msg("PR number")) });
+      return Msg.PressedCopy({ text: `#${detail.number}`, label: m(msg("Copied")) });
     case "link-thread":
       return Msg.PressedLinkToThread();
     case "copy-checkout": {
       const command = pullRequestCheckoutCommand(detail);
       return command === null
         ? undefined
-        : Msg.PressedCopy({ text: command, label: m(msg("Checkout command")) });
+        : Msg.PressedCopy({ text: command, label: m(msg("Checkout command copied")) });
     }
     default: {
       const action = PULL_REQUEST_ACTIONS.find((candidate) => candidate === value);
@@ -644,7 +646,7 @@ export function CheckoutMenu(
     props: {
       open: model.headerMenu === "checkout",
       items: [
-        { value: "worktree", label: m(msg("In a new worktree")) },
+        { value: "worktree", label: m(msg("In a separate worktree")) },
         { value: "local", label: m(msg("In this repository")) },
       ],
       side: "bottom",
@@ -681,8 +683,8 @@ export function CheckoutMenu(
           ),
         Menu.Popup(h, menu).children(
           Menu.Item(h, menu, { value: "worktree" })
-            .attr("aria-label", m(msg("In a new worktree")))
-            .children(LucideIcon(h, FolderGit2, { size: 14 }), m(msg("In a new worktree"))),
+            .attr("aria-label", m(msg("In a separate worktree")))
+            .children(LucideIcon(h, FolderGit2, { size: 14 }), m(msg("In a separate worktree"))),
           Menu.Item(h, menu, { value: "local" })
             .attr("aria-label", m(msg("In this repository")))
             .children(LucideIcon(h, GitBranch, { size: 14 }), m(msg("In this repository"))),
@@ -969,7 +971,12 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
                 value: model.editingTitle,
                 onUpdate: (value) => Msg.UpdatedTitleDraft({ value }),
               })
-                .attr("aria-label", m(msg("Pull request title")))
+                .attr(
+                  "aria-label",
+                  m(
+                    msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
+                  ),
+                )
                 .on("keydown", ({ key }) =>
                   key === "Enter"
                     ? Msg.PressedSaveTitle()
@@ -1032,7 +1039,7 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
                   copyLabel: m(msg("Copy checkout command")),
                   onCopy: Msg.PressedCopy({
                     text: checkoutCommand,
-                    label: m(msg("Checkout command")),
+                    label: m(msg("Checkout command copied")),
                   }),
                   className: "ml-auto font-mono",
                   side: "bottom",
@@ -1064,7 +1071,7 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
                   ),
                   onCopy: Msg.PressedCopy({
                     text: detail.headBranch,
-                    label: m(msg("Branch name")),
+                    label: m(msg("Branch name copied")),
                   }),
                 }),
               ),

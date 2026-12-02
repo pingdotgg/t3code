@@ -213,13 +213,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const COLOR_PATTERN =
   /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([^()]{1,120}\))$/i;
 
-function parseColors(value: unknown, label: string): Record<string, string> {
-  if (!isRecord(value)) throw new Error(m(msg`Theme ${{ label }} must be an object of colors.`));
+function parseColors(value: unknown): Record<string, string> {
+  if (!isRecord(value)) throw new Error(msg("Theme colors must be objects."));
   const colors: Record<string, string> = {};
   for (const [role, color] of Object.entries(value)) {
     if (!ROLE_SET.has(role)) continue;
     if (typeof color !== "string" || !COLOR_PATTERN.test(color.trim())) {
-      throw new Error(m(msg`The ${{ role }} color is not a valid CSS color.`));
+      throw new Error(
+        m(
+          msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
+        ),
+      );
     }
     colors[role] = color.trim();
   }
@@ -260,8 +264,8 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
   };
   const colors =
     value.colors === undefined
-      ? parseColors(seeds, "canvas and accent")
-      : { ...parseColors(seeds, "canvas and accent"), ...parseColors(value.colors, "colors") };
+      ? parseColors(seeds)
+      : { ...parseColors(seeds), ...parseColors(value.colors) };
   const variants: { light?: Record<string, string>; dark?: Record<string, string> } = {};
   if (value.variants !== undefined) {
     if (!isRecord(value.variants)) throw new Error(msg("Theme variants must be an object."));
@@ -274,7 +278,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
           m(msg`Theme variants must not repeat the base appearance "${{ appearance }}".`),
         );
       }
-      variants[mode] = parseColors(variantColors, `${mode} variant`);
+      variants[mode] = parseColors(variantColors);
     }
   }
   const collection =
@@ -284,7 +288,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
       ? { id: value.collection.id, label: value.collection.label.trim() }
       : undefined;
   if (value.css !== undefined && (typeof value.css !== "string" || value.css.length > 20_000)) {
-    throw new Error(msg("Theme CSS must be text of 20000 characters or fewer."));
+    throw new Error(m(msg`Theme CSS must be text of ${{ max: 20_000 }} characters or fewer.`));
   }
   const syntax = parseThemeSyntax(value.syntax);
   return {
@@ -335,16 +339,16 @@ export function parseStoredThemes(raw: unknown): ReadonlyArray<CoreThemeDefiniti
 
 /** The roles the theme editor offers; the rest follow the standard palette. */
 export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, Marked]> = [
-  ["canvas", msg({ context: "theme color role" })`Background`],
-  ["surface", msg({ context: "theme color role" })`Surface`],
-  ["text", msg({ context: "theme color role" })`Text`],
-  ["textMuted", msg({ context: "theme color role" })`Muted text`],
-  ["border", msg({ context: "theme color role" })`Border`],
-  ["accent", msg({ context: "theme color role" })`Accent`],
+  ["canvas", msg("Background")],
+  ["surface", msg("Surface")],
+  ["text", msg("Text")],
+  ["textMuted", msg("Muted text")],
+  ["border", msg("Border")],
+  ["accent", msg("Accent")],
   ["accentForeground", msg({ context: "theme color role" })`Accent text`],
-  ["sidebar", msg({ context: "theme color role" })`Sidebar`],
+  ["sidebar", msg("Sidebar background")],
   ["sidebarForeground", msg({ context: "theme color role" })`Sidebar text`],
-  ["codeBackground", msg({ context: "theme color role" })`Code background`],
+  ["codeBackground", msg("Code surface")],
 ];
 
 /** `#rrggbb` for a color input; non-hex colors fall back to black so the picker still opens. */

@@ -172,9 +172,9 @@ function CommentCard(
             ? Button(h, {
                 variant: "ghost-muted",
                 size: "icon-micro",
-                onPress: Msg.PressedCopy({ text: comment.url, label: m(msg("Comment link")) }),
+                onPress: Msg.PressedCopy({ text: comment.url, label: m(msg("Copied")) }),
               })
-                .attr("aria-label", m(msg("Copy comment link")))
+                .attr("aria-label", m(msg("Copy link")))
                 .children(Icons.paperclip(h, 10))
             : null,
           comment.url
@@ -188,7 +188,7 @@ function CommentCard(
         ? h.div.class("flex flex-col gap-2").children(
             Textarea(h, { size: "sm" })
               .attr("rows", "4")
-              .attr("aria-label", m(msg("Edit comment body")))
+              .attr("aria-label", m(msg("Edit comment")))
               .value(model.editingCommentBody)
               .on("input", ({ value }) => Msg.UpdatedEditCommentBody({ value })),
             h.div.class("flex justify-end gap-2").children(
@@ -210,7 +210,6 @@ function CommentCard(
           : h.p.class(`text-[11px] ${MUTED}`).children(m(msg("No summary."))),
       ReactionBar(h, {
         reactions: comment.reactions,
-        subject: m(msg`${{ login: comment.author?.login ?? "ghost" }}'s comment`),
         m,
         canReact: canReactPullRequestComment(detail, comment),
         pickerOpen: model.reactionPickerFor === comment.id,
@@ -220,6 +219,11 @@ function CommentCard(
       }),
     );
 }
+
+const moreReplies = (count: number, m: M) =>
+  m(
+    msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} more reply`, other: part`${{ formatted: count.toLocaleString() }} more replies` })}`,
+  );
 
 function ThreadCard(
   h: DetailH,
@@ -253,10 +257,14 @@ function ThreadCard(
           ),
         h.span.class("flex shrink-0 items-center gap-1.5").children(
           thread.isOutdated
-            ? Badge(h, { variant: "outline", size: "sm" }).children(m(msg("Outdated")))
+            ? Badge(h, { variant: "outline", size: "sm" }).children(
+                m(msg({ context: "review thread state" })`Outdated`),
+              )
             : null,
           thread.isResolved
-            ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Resolved")))
+            ? Badge(h, { variant: "success", size: "sm" }).children(
+                m(msg({ context: "review thread state" })`Resolved`),
+              )
             : null,
           canResolve
             ? Button(h, {
@@ -308,17 +316,13 @@ function ThreadCard(
               .class("self-start")
               .children(
                 extra?.loading === true
-                  ? m(msg("Loading replies…"))
+                  ? m(msg("Loading..."))
                   : hidden > 0
-                    ? m(
-                        msg`${plural({ count: hidden }, { one: part`Show ${{ count: hidden }} more reply`, other: part`Show ${{ count: hidden }} more replies` })}`,
-                      )
-                    : m(msg("Show more replies")),
+                    ? moreReplies(hidden, m)
+                    : m(msg("More replies")),
               )
           : hidden > 0
-            ? h.p
-                .class(`text-[11px] ${MUTED}`)
-                .children(m(msg`${{ count: hidden }} more on the host`))
+            ? h.p.class(`text-[11px] ${MUTED}`).children(moreReplies(hidden, m))
             : null,
         extra?.error ? h.p.class("text-[11px] text-destructive").children(extra.error) : null,
       ),
@@ -327,8 +331,8 @@ function ThreadCard(
           ? h.div.class("mt-3 flex flex-col gap-2").children(
               Textarea(h, { size: "sm" })
                 .attr("rows", "3")
-                .attr("aria-label", m(msg("Reply to conversation")))
-                .attr("placeholder", m(msg("Reply")))
+                .attr("aria-label", m(msg("Reply to this conversation")))
+                .attr("placeholder", m(msg({ context: "noun, placeholder" })`Reply`))
                 .value(model.replyDraft)
                 .on("input", ({ value }) => Msg.UpdatedReplyDraft({ value })),
               h.div.class("flex justify-end gap-2").children(
@@ -342,7 +346,11 @@ function ThreadCard(
                   size: "compact",
                   disabled: model.pending === "reply" || model.replyDraft.trim().length === 0,
                   onPress: Msg.PressedSendReply(),
-                }).children(model.pending === "reply" ? m(msg("Posting...")) : m(msg("Reply"))),
+                }).children(
+                  model.pending === "reply"
+                    ? m(msg("Posting..."))
+                    : m(msg({ context: "verb, button" })`Reply`),
+                ),
               ),
             )
           : Button(h, {
@@ -351,7 +359,7 @@ function ThreadCard(
               onPress: Msg.PressedReply({ threadId: thread.id }),
             })
               .class("mt-2")
-              .children(m(msg("Reply")))
+              .children(m(msg({ context: "verb, button" })`Reply`))
         : null,
     );
 }
@@ -786,7 +794,6 @@ export function SummaryTab(
             ),
         ReactionBar(h, {
           reactions: activity?.reactions,
-          subject: m(msg("the description")),
           m,
           canReact: detail.capabilities.reactions === true,
           pickerOpen: model.reactionPickerFor === BODY_REACTION_SUBJECT,
@@ -1208,7 +1215,11 @@ export function Composer(
               onPress: Msg.PressedSubmitComment(),
             })
               .key("comment")
-              .children(pending === "comment" ? m(msg("Posting...")) : m(msg("Comment"))),
+              .children(
+                pending === "comment"
+                  ? m(msg("Posting..."))
+                  : m(msg({ context: "verb, submit button" })`Comment`),
+              ),
           ],
     ),
   );

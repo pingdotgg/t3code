@@ -332,7 +332,7 @@ export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
             Effect.mapError(() =>
               file.name
                 ? messagesFor(locale)(msg`Could not read ${{ name: file.name }}.`)
-                : messagesFor(locale)(msg("Could not read the file.")),
+                : messagesFor(locale)(msg("Could not read this file.")),
             ),
             Effect.flatMap((bytes) =>
               server.uploadAttachment({
@@ -1507,18 +1507,19 @@ export const SidebarNoDeps = SidebarDef.make({
                       model.projectFilterOpen ? undefined : SidebarMessage.ToggledProjectFilter(),
                     onClose: () => SidebarMessage.ClosedProjectFilter(),
                   }),
-                  view: (popover) =>
-                    h.div.class("contents").children(
+                  view: (popover) => {
+                    const projectScopeLabel =
+                      scoped.length > 0
+                        ? m(
+                            msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
+                          )
+                        : m(msg("Projects"));
+                    return h.div.class("contents").children(
                       sidebarTip(h, model, {
                         id: "project-scope",
-                        label:
-                          scoped.length > 0
-                            ? m(
-                                msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
-                              )
-                            : m(msg("Projects")),
+                        label: projectScopeLabel,
                         element: SidebarIconButton(h, {
-                          label: m(msg("Filter by project")),
+                          label: projectScopeLabel,
                           element: popover.trigger({ element: h.button }),
                           size: 7,
                           active: model.projectFilterOpen,
@@ -1541,7 +1542,8 @@ export const SidebarNoDeps = SidebarDef.make({
                       }),
                       popover.mounted &&
                         ProjectScopePopover(h, m, model, derived.orderedProjects, popover),
-                    ),
+                    );
+                  },
                 }),
               sidebarTip(h, model, {
                 id: "new-thread",
@@ -1642,7 +1644,7 @@ export const SidebarNoDeps = SidebarDef.make({
         h.div
           .attr("role", "separator")
           .attr("aria-orientation", "vertical")
-          .attr("aria-label", m(msg("Resize sidebar")))
+          .attr("aria-label", m(msg("Resize Sidebar")))
           .attr("aria-valuenow", String(model.width))
           .attr("tabindex", "0")
           .class(

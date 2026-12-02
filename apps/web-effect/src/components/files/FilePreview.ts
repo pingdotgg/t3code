@@ -28,7 +28,7 @@ import {
   Spinner,
   Textarea,
 } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { cachedThenFresh } from "../panel/diffQueries.ts";
@@ -763,8 +763,8 @@ export const FilePreviewNoDeps = Html.component({
                   model.findQuery.length === 0
                     ? ""
                     : total === 0
-                      ? m(msg("No results"))
-                      : m(msg`${{ current: model.activeMatch + 1 }} of ${{ total }}`),
+                      ? m(msg("No results found."))
+                      : `${model.activeMatch + 1}/${total}`,
                 ),
               IconButton(h, tips, {
                 id: "find-previous",
@@ -799,16 +799,21 @@ export const FilePreviewNoDeps = Html.component({
           .class("flex shrink-0 flex-col gap-2 border-b border-border bg-surface-raised p-2")
           .on("submit", () => FilePreviewMessage.SubmittedComment())
           .children(
-            h.span
-              .class("font-mono text-[10px] text-muted-foreground")
-              .children(
-                draft.start === draft.end
-                  ? m(msg`Comment on line ${{ line: draft.start }}`)
-                  : m(msg`Comment on lines ${{ start: draft.start }}-${{ end: draft.end }}`),
+            h.span.class("font-mono text-[10px] text-muted-foreground").children(
+              m(
+                msg`Comment on lines ${{
+                  rangeLabel:
+                    draft.start === draft.end
+                      ? `L${draft.start}`
+                      : m(
+                          msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
+                        ),
+                }}`,
               ),
+            ),
             Textarea(h, { size: "sm" })
               .attr("aria-label", m(msg("Review comment")))
-              .attr("placeholder", m(msg("Leave a comment for the agent")))
+              .attr("placeholder", m(msg("Add a comment…")))
               .attr("rows", "3")
               .value(draft.text)
               .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
@@ -832,7 +837,7 @@ export const FilePreviewNoDeps = Html.component({
                 size: "xs",
                 onPress: FilePreviewMessage.SubmittedComment(),
                 disabled: draft.text.trim().length === 0,
-              }).children(m(msg("Add comment"))),
+              }).children(m(msg({ context: "verb, submit button" })`Comment`)),
             ),
           )
       : null;
@@ -954,16 +959,16 @@ export const FilePreviewNoDeps = Html.component({
                 .class(
                   "flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground",
                 )
-                .children(Spinner(h), m(msg("Loading file…")))
+                .children(Spinner(h))
             : file.binary
               ? Empty(h, {
                   size: "compact",
                   title: m(msg("Binary file")),
-                  description: m(msg("This file cannot be previewed as text.")),
+                  description: m(msg("The file is binary and cannot be displayed as text.")),
                 })
               : editing !== null
                 ? h.textarea
-                    .attr("aria-label", m(msg("File contents editor")))
+                    .attr("aria-label", m(msg("File contents")))
                     .attr("spellcheck", "false")
                     .class(
                       "min-h-0 flex-1 resize-none bg-background p-3 font-mono text-[12px] leading-[18px] text-foreground outline-none",
@@ -1050,7 +1055,15 @@ export const FilePreviewNoDeps = Html.component({
                 "border-b border-border bg-warning-surface px-3 py-1.5 text-[11px] text-warning-foreground",
               )
               .children(
-                m(msg("This file is too large to show in full. Only the beginning is shown.")),
+                m(
+                  msg`${plural(
+                    { count: file.byteLength },
+                    {
+                      one: part`Preview limited to the first 1 MB of a ${{ formatted: new Intl.NumberFormat(h.reads.i18n.locale).format(file.byteLength) }} byte file.`,
+                      other: part`Preview limited to the first 1 MB of a ${{ formatted: new Intl.NumberFormat(h.reads.i18n.locale).format(file.byteLength) }} byte file.`,
+                    },
+                  )}`,
+                ),
               )
           : null,
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(

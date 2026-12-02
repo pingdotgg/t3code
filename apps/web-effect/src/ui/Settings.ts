@@ -251,8 +251,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
         h.span
           .class("inline-flex transition-transform", options.open ? "rotate-90" : "")
           .children(Icons.chevronRight(h, 14)),
-        options.label ??
-          (options.resolve ?? mFallback)(msg({ context: "settings section fold" })`Advanced`),
+        options.label ?? (options.resolve ?? mFallback)(msg("Advanced")),
       ),
     options.open
       ? h.div

@@ -806,9 +806,7 @@ export const TerminalDrawer = Html.component({
                       h.span.children(
                         session.status === "error"
                           ? m(msg("Terminal disconnected"))
-                          : session.exitCode === null
-                            ? m(msg("Process exited"))
-                            : m(msg`Process exited with code ${{ code: session.exitCode }}`),
+                          : m(msg("Process exited")),
                       ),
                       Button(h, {
                         variant: "ghost",

@@ -297,7 +297,7 @@ export const WorktreesSettings = Html.component({
         return Settings.Page(h).children(
           model.error ? Alert(h, { variant: "error" }).children(model.error) : null,
           Settings.Section(h, {
-            title: m(msg("Creation")),
+            title: m(msg({ context: "settings section about creating worktrees" })`Creation`),
             children: [
               Settings.SkeletonRows(h, {
                 label: m(msg("Loading worktree settings")),
@@ -352,7 +352,7 @@ export const WorktreesSettings = Html.component({
       return Settings.Page(h).children(
         model.error ? Alert(h, { variant: "error" }).children(model.error) : null,
         Settings.Section(h, {
-          title: m(msg("Creation")),
+          title: m(msg({ context: "settings section about creating worktrees" })`Creation`),
           id: "worktree-creation",
           children: [
             environmentWide

@@ -818,7 +818,19 @@ export const ResourceMonitorSections = <M>(
             value: allT3 ? String(allT3.processCount) : "...",
             detail: allT3
               ? m(
-                  msg`${{ processStarts: allT3.processStarts }} starts · ${{ processExits: allT3.processExits }} exits`,
+                  msg`${plural(
+                    { processStarts: allT3.processStarts },
+                    {
+                      one: part`${{ processStarts: allT3.processStarts }} start`,
+                      other: part`${{ processStarts: allT3.processStarts }} starts`,
+                    },
+                  )} · ${plural(
+                    { processExits: allT3.processExits },
+                    {
+                      one: part`${{ processExits: allT3.processExits }} exit`,
+                      other: part`${{ processExits: allT3.processExits }} exits`,
+                    },
+                  )}`,
                 )
               : undefined,
           }),

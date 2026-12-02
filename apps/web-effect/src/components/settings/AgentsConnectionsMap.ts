@@ -246,20 +246,18 @@ const MapDetails = <M, R>(
     ];
   }
   if (options.ticked.length > 0) {
-    return h.div
-      .class(DETAILS_SECTION, "flex items-center gap-3")
-      .children(
-        h.h3
-          .class("text-sm font-medium text-foreground")
-          .children(
-            m(
-              msg`${plural({ count: options.ticked.length }, { one: gtPart`${n} machine selected`, other: gtPart`${n} machines selected` })}`,
-            ),
-          ),
-        Button(h, { size: "xs", variant: "ghost-muted", onPress: options.onClearTicked }).children(
-          m(msg("Clear selection")),
+    return h.div.class(DETAILS_SECTION, "flex items-center gap-3").children(
+      h.h3.class("text-sm font-medium text-foreground").children(
+        m(
+          msg({
+            context: "how many machines are selected on a map",
+          })`${plural({ count: options.ticked.length }, { one: gtPart`${n} selected`, other: gtPart`${n} selected` })}`,
         ),
-      );
+      ),
+      Button(h, { size: "xs", variant: "ghost-muted", onPress: options.onClearTicked }).children(
+        m(msg({ context: "clears the selection of machines" })`Clear`),
+      ),
+    );
   }
   if (options.selection === CLIENT_ID) {
     return h.div
@@ -441,7 +439,9 @@ export const ConnectionsMap = <M, R = never>(
             query.length === 0
               ? null
               : m(
-                  msg`${plural({ count: environments.filter(matches).length }, { one: gtPart`${n} match`, other: gtPart`${n} matches` })}`,
+                  msg({
+                    context: "how many machines a search by name found",
+                  })`${plural({ count: environments.filter(matches).length }, { one: gtPart`${n} match`, other: gtPart`${n} matches` })}`,
                 ),
           ),
         h.div.class("ml-auto flex items-center gap-2").children(

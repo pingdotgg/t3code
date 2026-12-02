@@ -340,6 +340,7 @@ export function SavedViewsMenu<M>(
     readonly state: ListMenuState;
     readonly views: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly activeId: string;
+    readonly list: "pullRequest" | "issue";
     readonly onOpen: M;
     readonly onClose: M;
     readonly onPick: (id: string) => M;
@@ -351,6 +352,9 @@ export function SavedViewsMenu<M>(
   const m = input.m;
   const active = input.views.find((view) => view.id === input.activeId);
   const label = m(msg({ context: "saved filter views menu" })`Views`);
+  const savedViewsLabel = m(
+    msg`${select({ list: input.list }, { pullRequest: "Saved pull request views", other: "Saved issue views" })}`,
+  );
   return Menu.Root(h, {
     key: input.key,
     props: {
@@ -376,14 +380,14 @@ export function SavedViewsMenu<M>(
     view: (menu) =>
       h.div.class("contents").children(
         Button(h, { variant: "outline", element: menu.trigger({ element: h.button }) })
-          .attr("aria-label", m(msg("Saved views")))
+          .attr("aria-label", savedViewsLabel)
           .children(
             LucideIcon(h, Bookmark, { size: 16 }),
             h.span.class("max-w-40 truncate").children(active?.name ?? label),
             LucideIcon(h, ChevronDown, { size: 12 }),
           ),
         Menu.Popup(h, menu)
-          .attr("aria-label", m(msg("Saved views")))
+          .attr("aria-label", savedViewsLabel)
           .class("w-56")
           .children(
             input.views.map((view) =>
@@ -444,7 +448,6 @@ export function SaveViewDialog<M>(
             h.label.class("flex flex-col gap-1.5 text-sm font-medium").children(
               m(msg("View name")),
               Input(h, { value: input.name, onUpdate: input.onUpdateName })
-                .attr("aria-label", m(msg("Saved view name")))
                 .attr("maxlength", String(SAVED_VIEW_NAME_MAX))
                 .on("keydown", ({ key }) => (key === "Enter" ? input.onSave : undefined)),
             ),

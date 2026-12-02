@@ -315,7 +315,7 @@ export function buildMenuItems(
         kind: "thread" as const,
         id: `thread:${thread.threadId}`,
         label: thread.title,
-        description: resolve(msg({ context: "composer mention kind" })`Thread`),
+        description: resolve(msg("Thread")),
         threadId: thread.threadId,
       }));
     // The picker hides older models by default, so they don't fill the mention list's cap.

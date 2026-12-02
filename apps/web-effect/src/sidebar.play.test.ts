@@ -124,7 +124,7 @@ it.effect("filters threads by search and project, and moves between threads by k
     yield* play.keydown("document", "{", { ...mod, shift: true });
     assert.strictEqual(router.location().url, "/local/thread-2");
 
-    yield* play.click(HtmlLocator.role("button", { name: "Filter by project" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
     yield* play.type(HtmlLocator.label("Search projects"), "nothing-like-this");
     yield* play.expect(Locator.text("No matching projects.")).toExist();
     yield* play.type(HtmlLocator.label("Search projects"), "codething");

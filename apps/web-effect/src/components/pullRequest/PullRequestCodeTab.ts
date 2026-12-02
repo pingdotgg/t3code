@@ -12,7 +12,7 @@ import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg, plural, part as gtPart } from "gt-i18n";
+import { msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
   ChevronDown,
@@ -1042,7 +1042,12 @@ export const PullRequestCodeTab = Html.component({
           h.div
             .attr("role", "status")
             .class(`flex flex-1 items-center justify-center gap-2 py-16 text-xs ${MUTED}`)
-            .children(Spinner(h, { size: 12 }), m(msg("Loading pull request diff..."))),
+            .children(
+              Spinner(h, { size: 12 }),
+              m(
+                msg`Loading ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} diff...`,
+              ),
+            ),
         );
       }
       if (model.error !== null && model.files.length === 0) {
@@ -1078,7 +1083,9 @@ export const PullRequestCodeTab = Html.component({
                 .class("px-4 py-5 text-sm text-muted-foreground")
                 .children(
                   model.commit === null
-                    ? m(msg("This pull request has no file changes."))
+                    ? m(
+                        msg`This ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} has no file changes.`,
+                      )
                     : m(msg("This commit has no file changes.")),
                 ),
         );
@@ -1135,8 +1142,13 @@ export const PullRequestCodeTab = Html.component({
           ),
           Textarea(h, { size: "sm" })
             .attr("rows", "3")
-            .attr("placeholder", m(msg("Leave a comment on this line")))
-            .attr("aria-label", m(msg("Line comment")))
+            .attr("placeholder", m(msg("Add a comment…")))
+            .attr(
+              "aria-label",
+              m(
+                msg`Comment on lines ${{ rangeLabel: draft.end > 0 ? `${draft.path}:${draft.end}` : draft.path }}`,
+              ),
+            )
             .value(draft.body)
             .on("input", ({ value }) => PullRequestCodeTabMessage.UpdatedDraftBody({ value })),
           model.commentError !== null
@@ -1153,7 +1165,11 @@ export const PullRequestCodeTab = Html.component({
               size: "xs",
               disabled: model.posting || draft.body.trim().length === 0,
               onPress: PullRequestCodeTabMessage.PressedCommentNow(),
-            }).children(model.posting ? m(msg("Posting...")) : m(msg("Comment now"))),
+            }).children(
+              model.posting
+                ? m(msg("Posting..."))
+                : m(msg({ context: "verb, submit button" })`Comment`),
+            ),
             Button(h, {
               size: "xs",
               disabled: model.posting || draft.body.trim().length === 0,
@@ -1176,10 +1192,14 @@ export const PullRequestCodeTab = Html.component({
                       thread.line === null ? m(msg("File")) : m(msg`Line ${{ line: thread.line }}`),
                     ),
                   thread.isResolved
-                    ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Resolved")))
+                    ? Badge(h, { variant: "success", size: "sm" }).children(
+                        m(msg({ context: "review thread state" })`Resolved`),
+                      )
                     : null,
                   thread.isOutdated
-                    ? Badge(h, { variant: "outline", size: "sm" }).children(m(msg("Outdated")))
+                    ? Badge(h, { variant: "outline", size: "sm" }).children(
+                        m(msg({ context: "review thread state" })`Outdated`),
+                      )
                     : null,
                   // apps/web's review annotation actions.
                   h.span.class("ms-auto flex items-center gap-1").children(
@@ -1386,7 +1406,12 @@ export const PullRequestCodeTab = Html.component({
           );
       };
       const fileTree = h.aside
-        .attr("aria-label", m(msg`Pull request #${{ number: h.props.reference.number }} files`))
+        .attr(
+          "aria-label",
+          m(
+            msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: h.props.reference.number }} files`,
+          ),
+        )
         .class("relative flex min-h-0 shrink-0 flex-col border-l border-border/60")
         // apps/web's FileExplorerPane: 320px, or 40% of the tab when that is less, until dragged.
         .style({

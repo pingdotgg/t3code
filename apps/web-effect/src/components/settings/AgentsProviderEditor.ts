@@ -117,11 +117,14 @@ export const SecretSourceControl = (
     options.providers.length > 0
       ? SettingsSelect(h, {
           key: `secret-source:${options.slot}`,
-          label: m(msg`${{ field: options.label }} source`),
+          label: m(msg`${{ label: options.label }} source`),
           value: source,
           disabled: options.disabled,
           options: [
-            { value: "", label: m(msg("Typed value")) },
+            {
+              value: "",
+              label: m(msg({ context: "secret source: a value typed in directly" })`Value`),
+            },
             ...options.providers.map((provider) => ({ value: provider.id, label: provider.label })),
           ],
           onChange: (providerId) => options.onSource(providerId === "" ? null : providerId),
@@ -495,14 +498,20 @@ export const VariablesEditor = (
                   .class("flex min-w-0 flex-wrap items-center gap-1.5")
                   .children(
                     h.input
-                      .attr("aria-label", m(msg("New variable name")))
+                      .attr(
+                        "aria-label",
+                        m(msg`Environment variable name ${{ number: variables.length + 1 }}`),
+                      )
                       .attr("placeholder", "NAME")
                       .attr("spellcheck", "false")
                       .class(textInput("w-40"), "font-mono")
                       .value(draft.name)
                       .on("input", ({ value }) => Msg.ChangedNewVariableName({ value })),
                     h.input
-                      .attr("aria-label", m(msg("New variable value")))
+                      .attr(
+                        "aria-label",
+                        m(msg`Environment variable value ${{ number: variables.length + 1 }}`),
+                      )
                       .attr("type", draft.sensitive ? "password" : "text")
                       .attr("placeholder", "value")
                       .class(textInput("w-48"))
@@ -511,7 +520,9 @@ export const VariablesEditor = (
                     Checkbox(h, {
                       key: `new-variable-sensitive:${instanceId}`,
                       checked: draft.sensitive,
-                      label: m(msg("New variable is sensitive")),
+                      label: m(
+                        msg`Mark environment variable ${{ name: draft.name || variables.length + 1 }} as sensitive`,
+                      ),
                       onCheckedChange: () => Msg.ToggledNewVariableSensitive(),
                     }),
                     h.span
@@ -932,7 +943,10 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
       h.div.class("flex gap-2").children(
         h.input
           .attr("type", "url")
-          .attr("aria-label", m(msg("Sign-in redirect URL")))
+          .attr(
+            "aria-label",
+            m(msg("If the final localhost page does not load, paste its full URL here.")),
+          )
           .attr("placeholder", "http://localhost:…")
           .class(textInput("flex-1"))
           .value(model.callbackUrl[instanceId] ?? "")
@@ -977,7 +991,7 @@ export const AccountRow = (
             : m(msg("Finish signing in in your browser."))
     : signedIn
       ? live.authEmail
-        ? m(msg`Signed in as ${{ email: live.authEmail }}.`)
+        ? m(msg`Signed in as ${{ email: live.authEmail }}`)
         : m(msg("Signed in."))
       : !live.canAuthenticate
         ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
@@ -1081,6 +1095,8 @@ const megabytes = (bytes: number) => (bytes / 1_048_576).toFixed(1);
 export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
   const state = model.install[row.instanceId];
   const running = state !== undefined && INSTALL_RUNNING.has(state.phase);
+  // Only Codex and Antigravity have managed installs, worded per provider as apps/web does.
+  const codex = row.driver === "codex";
   const description = running
     ? state.phase === "downloading"
       ? state.totalBytes === null
@@ -1089,15 +1105,19 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
             msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} of ${{ total: megabytes(state.totalBytes) }} MB.`,
           )
       : state.phase === "extracting"
-        ? m(msg`Installing ${{ provider: row.driverLabel }}.`)
-        : m(msg`Checking ${{ provider: row.driverLabel }}.`)
+        ? m(codex ? msg("Installing Codex.") : msg("Extracting Antigravity."))
+        : m(codex ? msg("Checking Codex.") : msg("Checking the downloaded runtime."))
     : state?.phase === "failed"
-      ? (state.message ?? m(msg("Install failed. Try again.")))
+      ? (state.message ?? m(msg("Install failed.")))
       : row.live?.installed
         ? state?.installedVersion
           ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
-          : m(msg`${{ provider: row.driverLabel }} is installed.`)
-        : m(msg`T3 Code downloads and manages ${{ provider: row.driverLabel }} for you.`);
+          : m(codex ? msg("Managed by T3 Code.") : msg("Installed."))
+        : m(
+            codex
+              ? msg("T3 Code downloads and manages Codex for you.")
+              : msg("Install and manage Antigravity."),
+          );
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,
@@ -1112,9 +1132,7 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
           size: "compact",
           onPress: Msg.PressedInstall({ instanceId: row.instanceId }),
         }).children(
-          row.live?.installed
-            ? m(msg("Reinstall"))
-            : m(msg`Install ${{ provider: row.driverLabel }}`),
+          row.live?.installed ? m(msg("Reinstall")) : m(msg`Install ${{ name: row.driverLabel }}`),
         ),
   });
 };

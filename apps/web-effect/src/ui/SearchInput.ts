@@ -68,12 +68,12 @@ export const SearchInput = <M>(
         .attr("type", "search")
         .attr("autofocus", options.autoFocus ? "" : undefined)
         .attr("aria-label", options.label)
-        .attr("placeholder", options.placeholder ?? resolve(msg("Search…")))
+        .attr("placeholder", options.placeholder ?? resolve(msg("Search...")))
         .class("ps-1.5"),
       options.onClear !== undefined && options.value.length > 0
         ? InputGroup.Addon(h, { align: "end" }).children(
             InputGroup.Button(h, { onPress: options.onClear })
-              .attr("aria-label", resolve(msg`Clear ${{ label: options.label.toLowerCase() }}`))
+              .attr("aria-label", resolve(msg`Clear ${{ field: options.label.toLowerCase() }}`))
               .children(Icons.x(h, 11)),
           )
         : null,

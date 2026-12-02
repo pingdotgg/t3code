@@ -6,7 +6,7 @@ import {
 import type { UsageSummaryInput } from "@t3tools/contracts";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
-import { msg } from "gt-i18n";
+import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { Button, Dialog } from "../../ui/index.ts";
@@ -137,7 +137,7 @@ export const UsageModelDialog = (
                     .class("text-xs text-muted-foreground")
                     .children(
                       m(
-                        msg`${{ tokens: formatTokens(model.unpricedTokens) }} tokens have no known price`,
+                        msg`${plural({ n: Math.round(model.unpricedTokens) }, { one: gtPart`${{ tokens: formatTokens(model.unpricedTokens) }} token has no known price`, other: gtPart`${{ tokens: formatTokens(model.unpricedTokens) }} tokens have no known price` })}`,
                       ),
                     ),
                   Button(h, {

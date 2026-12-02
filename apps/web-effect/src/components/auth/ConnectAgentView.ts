@@ -378,7 +378,7 @@ export const ConnectAgentView = Html.component({
                 .class("text-xs text-muted-foreground")
                 .children(
                   m(
-                    msg`Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or ${{ command: "t3 auth pairing create" }} on this machine.`,
+                    msg`Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or t3 auth pairing create on this machine.`,
                   ),
                 ),
             ),

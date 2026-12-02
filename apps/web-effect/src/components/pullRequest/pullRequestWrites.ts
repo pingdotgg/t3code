@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -301,7 +301,9 @@ export function writeNotice(write: PullRequestWrite, m: M): string {
       return m(msg("Comment posted"));
     case "Review":
       return write.verdict === "approve"
-        ? m(msg("Pull request approved."))
+        ? m(
+            msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} approved`,
+          )
         : write.verdict === "request-changes"
           ? m(msg("Changes requested"))
           : m(msg("Review submitted"));
@@ -330,21 +332,21 @@ export function writeFailure(write: PullRequestWrite, detail: string, m: M): str
             ? m(msg("Could not merge the stack"))
             : m(msg("Could not rebase the stack"));
       case "Reaction":
-        return m(msg("Could not change the reaction"));
+        return m(msg("The reaction could not be saved"));
       case "Comment":
         return m(msg("Could not post the comment"));
       case "Review":
         return m(msg("The review could not be submitted"));
       case "Update":
         return write.title !== null
-          ? m(msg("Could not save the title"))
+          ? m(msg("The title could not be saved"))
           : m(msg("Could not save the description"));
       case "UpdateComment":
         return m(msg("Could not save the comment"));
       case "Reply":
-        return m(msg("Could not post the reply"));
+        return m(msg("Reply could not be posted"));
       case "Resolve":
-        return m(msg("Could not change the conversation"));
+        return m(msg("The conversation could not be updated"));
       case "Labels":
         return m(msg("Could not change labels"));
       case "Reviewers":

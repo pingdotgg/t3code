@@ -876,21 +876,21 @@ const AccountChoices = (
               .key(entry.account)
               .class("text-xs text-muted-foreground/70")
               .children(
-                m(
-                  msg`${{ account: shown(entry.account) }} can't be used: ${{
-                    reason:
-                      entry.error ??
-                      m(msg`${{ cliName: credentials.cliName }} reports this login as invalid.`),
-                  }}`,
-                ),
+                entry.error
+                  ? m(
+                      msg`${{ account: shown(entry.account) }} can't be used: ${{ error: entry.error }}`,
+                    )
+                  : m(
+                      msg`${{ account: shown(entry.account) }} can't be used: ${{ cliName: credentials.cliName }} reports this login as invalid.`,
+                    ),
               ),
           ),
           group.environmentVariable
             ? h.p
-                .class("text-xs text-muted-foreground")
+                .class("text-xs text-warning")
                 .children(
                   m(
-                    msg`${{ variable: group.environmentVariable }} is set on the server, so its token is used for ${{ host: group.host }}.`,
+                    msg`${{ variable: group.environmentVariable }} is set on the server, so it overrides the account chosen here until it is unset.`,
                   ),
                 )
             : null,
@@ -928,7 +928,7 @@ const GenericHostSettings = (
             .attr(
               "placeholder",
               field.secret && isSaved
-                ? m(msg("Saved. Enter a new value to replace it."))
+                ? m(msg("Stored secret, enter a new value to replace"))
                 : (field.placeholder ?? ""),
             )
             .attr("data-slot", "input")
@@ -1096,7 +1096,9 @@ const TrackerRow = (
                     .attr("aria-label", tracker.credential.label)
                     .attr(
                       "placeholder",
-                      tracker.connected ? m(msg("Saved. Enter a new one to replace it.")) : "",
+                      tracker.connected
+                        ? m(msg("Stored secret, enter a new value to replace"))
+                        : m(msg("Not set")),
                     )
                     .class("sm:w-48"),
                   Button(h, {
@@ -1182,10 +1184,7 @@ const TrackerRow = (
                             }),
                         })
                           .attr("type", "password")
-                          .attr(
-                            "aria-label",
-                            m(msg`New ${{ tracker: tracker.displayName }} account credential`),
-                          )
+                          .attr("aria-label", tracker.credential.label)
                           .class("sm:w-48"),
                         Button(h, {
                           size: "xs",
@@ -1346,7 +1345,7 @@ const WritingSection = (
             badge: layers("reviewGuideModelSelection"),
             description: m(
               msg(
-                "Model for review guides. When disabled, use the text generation model configured for this environment.",
+                "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.",
               ),
             ),
             control: ModelPicker(h, m, settings, "reviewGuide", m(msg("Review guide model"))),
@@ -1356,7 +1355,11 @@ const WritingSection = (
         ? Settings.Row(h, {
             title: m(msg("Review guide instructions")),
             badge: layers("reviewGuideInstructions"),
-            description: m(msg("Extra guidance for the agent that writes review guides.")),
+            description: m(
+              msg(
+                "Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.",
+              ),
+            ),
             reset:
               settings.reviewGuideInstructions !== ""
                 ? Settings.ResetButton(h, {
@@ -1522,7 +1525,7 @@ const IssueTrackersSection = (
       Settings.Section(h, {
         id: "issue-trackers",
         title: m(msg("Issue trackers")),
-        children: [Settings.Note(h).children(m(msg("Could not load issue trackers.")))],
+        children: [Settings.Note(h).children(m(msg("Could not load issue trackers")))],
       }),
     onSuccess: ({ value: list }) =>
       list.trackers.length === 0

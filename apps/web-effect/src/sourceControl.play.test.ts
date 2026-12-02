@@ -55,7 +55,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     yield* play.expect(Locator.text("Should this use the shared services layer?")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
-    yield* play.type(HtmlLocator.label("Reply to conversation"), "Done, thanks");
+    yield* play.type(HtmlLocator.label("Reply to this conversation"), "Done, thanks");
     yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
     yield* play.expect(Locator.text("Reply posted")).toExist();
     yield* play.expect(Locator.text("Done, thanks")).toExist();
@@ -70,7 +70,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     );
     yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
     yield* play.click(Locator.text("Submit review"));
-    yield* play.expect(Locator.text("Pull request approved.")).toExist();
+    yield* play.expect(Locator.text("Pull request approved")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Squash and merge" }));
     yield* play.click(HtmlLocator.role("button", { name: "Confirm merge?" }));
@@ -100,12 +100,18 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     yield* play.expect(Locator.text("Looks super clean!")).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Add reaction to theo's comment" }));
-    yield* play.click(HtmlLocator.role("button", { name: "React with heart" }));
+    // theo's comment is the only article with reactions; review threads have none.
+    yield* play.click(
+      Locator.inside(
+        Locator.tag("article"),
+        HtmlLocator.role("button", { name: "Add a reaction" }),
+      ),
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "heart" }));
     yield* play.expect(Locator.text("Reaction added")).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "heart, 1, you reacted" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "heart, 1" })).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Show 1 more reply" }));
+    yield* play.click(HtmlLocator.role("button", { name: "1 more reply" }));
     yield* play.expect(Locator.text("It does, through AppServicesLive.")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
@@ -115,8 +121,8 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.expect(HtmlLocator.label("Question about this pull request")).toBeAbsent();
 
     yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
-    yield* play.click(HtmlLocator.role("menuitem", { name: "In a new worktree" }));
-    yield* play.expect(Locator.text("Checked out feat/effect-ui in its own worktree")).toExist();
+    yield* play.click(HtmlLocator.role("menuitem", { name: "In a separate worktree" }));
+    yield* play.expect(Locator.text("Checked out")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
     yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
@@ -173,8 +179,13 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
     yield* play.expect(Locator.text("Comment posted")).toExist();
     yield* play.expect(Locator.text("On it")).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Add reaction to the description" }));
-    yield* play.click(HtmlLocator.role("button", { name: "React with rocket" }));
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("aria-label", "Description"),
+        HtmlLocator.role("button", { name: "Add a reaction" }),
+      ),
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
     yield* play.expect(Locator.text("Reaction added")).toExist();
 
     // apps/web links the issue to a thread picked from the environment's threads.

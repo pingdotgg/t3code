@@ -79,11 +79,11 @@ class LoadGuide extends Command.Service<LoadGuide>()("pullRequests/LoadGuide", {
 }
 
 const ATTENTION_LABEL = {
-  tradeoff: msg("Tradeoff"),
-  contract: msg("Contract"),
-  product: msg("Product"),
-  risk: msg("Risk"),
-  accessibility: msg("Accessibility"),
+  tradeoff: msg("A tradeoff to weigh"),
+  contract: msg("A contract to check"),
+  product: msg("A product call"),
+  risk: msg("A risk to judge"),
+  accessibility: msg("An accessibility call"),
 } as const;
 
 export const PullRequestGuideTab = Html.component({
@@ -129,7 +129,7 @@ export const PullRequestGuideTab = Html.component({
       if (model.loading && model.result === null) {
         return h.div
           .class(`flex items-center justify-center gap-2 py-16 text-xs ${MUTED}`)
-          .children(Spinner(h), m(msg("Loading the review guide…")));
+          .children(Spinner(h));
       }
       const result = model.result;
       const guide = result?.guide ?? null;
@@ -152,19 +152,25 @@ export const PullRequestGuideTab = Html.component({
         model.error ? Alert(h, { variant: "error", size: "sm" }).children(model.error) : null,
         failed
           ? Alert(h, { variant: "error", size: "sm" }).children(
-              m(msg`The guide could not be written. ${{ detail: failed }}`),
+              m(msg`${{ title: m(msg("Could not write a review guide")) }}. ${{ detail: failed }}`),
             )
           : null,
         guide === null
           ? Empty(h, {
               title: model.writing
-                ? m(msg("Writing the review guide"))
+                ? m(msg("Writing a review guide"))
                 : m(msg("No review guide yet")),
-              description: m(
-                msg(
-                  "A guide walks through this change in reading order, with what to look at and why.",
-                ),
-              ),
+              description: model.writing
+                ? m(
+                    msg(
+                      "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
+                    ),
+                  ),
               children: [writeButton],
             })
           : [
@@ -188,7 +194,7 @@ export const PullRequestGuideTab = Html.component({
               ),
               stale
                 ? Alert(h, { variant: "warning", size: "sm" }).children(
-                    m(msg("New commits were pushed since this guide was written.")),
+                    m(msg("Written before the latest push.")),
                   )
                 : null,
               h.ol.class("flex flex-col gap-3").children(
@@ -263,7 +269,9 @@ export const PullRequestGuideTab = Html.component({
                         : null,
                       stop.questions.length > 0
                         ? h.div.class("flex flex-col gap-1").children(
-                            h.span.class(SECTION_TITLE_CLASS).children(m(msg("Questions to ask"))),
+                            h.span
+                              .class(SECTION_TITLE_CLASS)
+                              .children(m(msg("Questions to consider"))),
                             stop.questions.map((question) =>
                               h.div
                                 .key(question)
@@ -277,7 +285,7 @@ export const PullRequestGuideTab = Html.component({
                                       question,
                                     }),
                                   })
-                                    .attr("aria-label", m(msg`Ask: ${{ question }}`))
+                                    .attr("aria-label", `${m(msg("Ask an agent: "))}${question}`)
                                     .children(m(msg("Ask"))),
                                 ),
                             ),
