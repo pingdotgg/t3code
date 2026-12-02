@@ -914,6 +914,7 @@ impl Render for ChatView {
             let hovered_slot = self.toc_hovered_slot.or(self.toc_pinned_slot);
             let show_latest_pill = self.anchored_prompt.is_some() || !self.is_at_bottom();
 
+            let timeline_bounds = Rc::clone(&self.timeline_bounds);
             let mut container = div()
                 .id("chat-timeline-scroll")
                 .a11y(
@@ -927,6 +928,22 @@ impl Render for ChatView {
                 .w_full()
                 .min_w_0()
                 .overflow_hidden()
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|view, _, _, _| {
+                        view.selection_drag_active = true;
+                    }),
+                )
+                .child(
+                    gpui_kit::canvas(
+                        move |bounds, _, _| {
+                            timeline_bounds.set(Some(bounds));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .child(virtual_list);
             // The scrollbar and the jump pill stay above the composer the timeline runs under.
             let mut above_composer = div()
@@ -1034,6 +1051,23 @@ impl Render for ChatView {
             .min_h_0()
             .min_w_0()
             .relative()
+            .on_mouse_move(
+                cx.listener(|view, event: &gpui_kit::MouseMoveEvent, window, cx| {
+                    view.update_selection_autoscroll(event, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|view, _, _, _| {
+                    view.stop_selection_autoscroll();
+                }),
+            )
+            .on_mouse_up_out(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|view, _, _, _| {
+                    view.stop_selection_autoscroll();
+                }),
+            )
             .child(div().absolute().inset_0().flex().flex_col().child(timeline))
             .when(!self.read_only, |root| root.child(composer_lane))
             .when_some(link_menu, |root, menu| root.child(menu))

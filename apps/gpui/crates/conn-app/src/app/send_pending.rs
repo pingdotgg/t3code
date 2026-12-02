@@ -251,8 +251,10 @@ impl ConnApp {
                     app.sends
                         .remember_unsent(&thread_id, text.clone(), attachments.clone(), ids);
                 }
-                app.chat
-                    .update(cx, |chat, cx| chat.set_error(Some(message), cx));
+                if app.layout.selected_thread_id.as_deref() == Some(thread_id.as_str()) {
+                    app.chat
+                        .update(cx, |chat, cx| chat.set_error(Some(message), cx));
+                }
                 let chat = app.chat.clone();
                 let returned = window.and_then(|window| {
                     window

@@ -402,6 +402,16 @@ pub(crate) struct ChatView {
     composer_height: Rc<std::cell::Cell<f32>>,
     /// The `composer_height` the last row was measured with.
     composer_height_applied: f32,
+    /// Last measured bounds of the chat timeline container, used for drag-selection edge auto-scroll.
+    timeline_bounds: Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
+    /// True while a left-button drag started inside the chat timeline is in progress.
+    selection_drag_active: bool,
+    /// Current per-tick vertical scroll delta (px) while drag-selecting near a viewport edge.
+    selection_autoscroll_delta: Option<f32>,
+    /// Last clamped pointer position inside the visible timeline for selection extension ticks.
+    selection_autoscroll_pos: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// Active 60fps auto-scroll loop task while drag-selecting past the top/bottom viewport edge.
+    selection_autoscroll_task: Option<gpui_kit::Task<()>>,
     /// Thumbnails of sent image attachments, by attachment id and decode size (filled while
     /// rendering, bounded by [`thumb_cache::THUMB_BUDGET_BYTES`]).
     attachment_thumbs:
@@ -684,6 +694,11 @@ impl ChatView {
             link_preview: link_preview::LinkPreview::default(),
             composer_height: Rc::new(std::cell::Cell::new(0.0)),
             composer_height_applied: 0.0,
+            timeline_bounds: Rc::new(std::cell::Cell::new(None)),
+            selection_drag_active: false,
+            selection_autoscroll_delta: None,
+            selection_autoscroll_pos: None,
+            selection_autoscroll_task: None,
             attachment_thumbs: std::cell::RefCell::new(thumb_cache::ByteLru::new(
                 thumb_cache::THUMB_BUDGET_BYTES,
             )),
@@ -1065,5 +1080,106 @@ impl ChatView {
             c.cancel_edit_queued(window, cx);
         });
         cx.notify();
+    }
+
+    /// Drives vertical auto-scroll on the virtualized timeline `ListState` while the user drags a
+    /// text selection into the top/bottom edge of the visible timeline (above the floating
+    /// composer).
+    pub(super) fn update_selection_autoscroll(
+        &mut self,
+        event: &gpui_kit::MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !self.selection_drag_active || event.pressed_button != Some(gpui_kit::MouseButton::Left)
+        {
+            self.stop_selection_autoscroll();
+            return;
+        }
+        let Some(bounds) = self.timeline_bounds.get() else {
+            self.stop_selection_autoscroll();
+            return;
+        };
+        let top = f32::from(bounds.top());
+        let composer_h = if self.read_only {
+            0.0
+        } else {
+            self.composer_height.get()
+        };
+        let bottom = (f32::from(bounds.bottom()) - composer_h).max(top + 2.0);
+        let y = f32::from(event.position.y);
+        const EDGE_PX: f32 = 40.0;
+        const MIN_SPEED_PX: f32 = 4.0;
+        const MAX_SPEED_PX: f32 = 24.0;
+
+        let delta = if y < top + EDGE_PX {
+            let depth = ((top + EDGE_PX - y) / EDGE_PX).clamp(0.0, 2.0);
+            Some(-(MIN_SPEED_PX + (MAX_SPEED_PX - MIN_SPEED_PX) * (depth * 0.5)))
+        } else if y > bottom - EDGE_PX {
+            let depth = ((y - (bottom - EDGE_PX)) / EDGE_PX).clamp(0.0, 2.0);
+            Some(MIN_SPEED_PX + (MAX_SPEED_PX - MIN_SPEED_PX) * (depth * 0.5))
+        } else {
+            None
+        };
+
+        let Some(delta) = delta else {
+            self.selection_autoscroll_delta = None;
+            self.selection_autoscroll_pos = None;
+            self.selection_autoscroll_task = None;
+            return;
+        };
+
+        let clamped_x = f32::from(event.position.x).clamp(
+            f32::from(bounds.left()) + 1.0,
+            f32::from(bounds.right()) - 1.0,
+        );
+        let clamped_y = y.clamp(top + 1.0, bottom - 1.0);
+        self.selection_autoscroll_delta = Some(delta);
+        self.selection_autoscroll_pos = Some(gpui_kit::point(px(clamped_x), px(clamped_y)));
+
+        if self.selection_autoscroll_task.is_some() {
+            return;
+        }
+
+        let window_handle = window.window_handle();
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let next = this.update(cx, |view, cx| {
+                    if !view.selection_drag_active {
+                        view.selection_autoscroll_delta = None;
+                        view.selection_autoscroll_pos = None;
+                        view.selection_autoscroll_task = None;
+                        return None;
+                    }
+                    let delta = view.selection_autoscroll_delta?;
+                    let pos = view.selection_autoscroll_pos?;
+                    view.list_state.scroll_by(px(delta));
+                    cx.notify();
+                    Some(pos)
+                });
+                let Ok(Some(pos)) = next else {
+                    break;
+                };
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let input = gpui_kit::InputEvent::to_platform_input(gpui_kit::MouseMoveEvent {
+                        position: pos,
+                        pressed_button: Some(gpui_kit::MouseButton::Left),
+                        modifiers: gpui_kit::Modifiers::default(),
+                    });
+                    let _ = window.dispatch_event(input, cx);
+                });
+            }
+        });
+        self.selection_autoscroll_task = Some(task);
+    }
+
+    pub(super) fn stop_selection_autoscroll(&mut self) {
+        self.selection_drag_active = false;
+        self.selection_autoscroll_delta = None;
+        self.selection_autoscroll_pos = None;
+        self.selection_autoscroll_task = None;
     }
 }
