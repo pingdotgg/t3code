@@ -24,6 +24,8 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
     readonly event?: {
       readonly metaKey: boolean;
       readonly ctrlKey: boolean;
+      readonly shiftKey?: boolean | undefined;
+      readonly altKey?: boolean | undefined;
       readonly button?: number | undefined;
     };
     readonly threadRef?: ScopedThreadRef | undefined;

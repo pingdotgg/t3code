@@ -16,6 +16,8 @@ export interface ResolveLinkTargetInput {
   readonly event: {
     readonly metaKey: boolean;
     readonly ctrlKey: boolean;
+    readonly shiftKey?: boolean | undefined;
+    readonly altKey?: boolean | undefined;
     readonly button?: number | undefined;
   };
   readonly preference: BrowserLinkTarget;
@@ -23,7 +25,11 @@ export interface ResolveLinkTargetInput {
 }
 
 export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTarget {
-  if (input.event.metaKey || input.event.ctrlKey || input.event.button === 1) return "system";
+  const { event } = input;
+  // Shift and Alt keep their browser meaning (new window, download), as on pull request links.
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1) {
+    return "system";
+  }
   if (input.preference !== "app") return "system";
   if (!input.canOpenInApp) return "system";
   if (!isWebUrl(input.url)) return "system";
