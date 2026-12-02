@@ -1816,6 +1816,7 @@ interface TerminalManagerOptions {
     TerminalSubprocessCheckError
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2021,6 +2022,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
+  // Whether the kernel still line-buffers the terminal's input, which no PTY library reports.
+  const canonicalInput =
+    options.canonicalInput ??
+    ((process: PtyAdapter.PtyProcess) =>
+      process.device === undefined
+        ? Effect.undefined
+        : processRunner
+            .run({
+              command: "stty",
+              args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            })
+            .pipe(
+              Effect.map((result) => {
+                const flags =
+                  result.code === 0 && !result.timedOut ? result.stdout.split(/[\s;]+/) : [];
+                return flags.includes("-icanon")
+                  ? false
+                  : flags.includes("icanon")
+                    ? true
+                    : undefined;
+              }),
+              Effect.orElseSucceed(() => undefined),
+            ));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -2108,6 +2134,56 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     activePastes.delete(process);
     Deferred.doneUnsafe(paste.finished, Effect.void);
   };
+
+  // A terminal nobody reads raw yet keeps this many bytes of an input line and drops the rest
+  // (Linux N_TTY, MAX_CANON elsewhere), so a longer command typed into a starting shell is cut.
+  const canonicalLineBytes = platform === "win32" ? undefined : platform === "linux" ? 4095 : 1023;
+  const exceedsCanonicalLine = (data: string) =>
+    canonicalLineBytes !== undefined &&
+    // A UTF-16 code unit is at most three UTF-8 bytes, so keystrokes skip the scan.
+    data.length * 3 > canonicalLineBytes &&
+    data.split(/[\r\n]/).some((line) => Buffer.byteLength(line) > canonicalLineBytes);
+  // `true` once a shell has been sent input; a Deferred while its first input waits for raw mode,
+  // which resolves `false` when the shell is still reading whole lines at the deadline.
+  const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
+  // Long enough for slow startup files; a shell with no line editor never reads raw.
+  const rawInputWait = "60 seconds";
+
+  const watchRawInput = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    const raw = Deferred.makeUnsafe<boolean>();
+    let changed = Deferred.makeUnsafe<void>();
+    const wake = () => Deferred.doneUnsafe(changed, Effect.void);
+    // A line editor enters raw mode and then draws its prompt, so output is when to look again;
+    // the interval covers one that draws nothing.
+    const stopData = process.onData(wake);
+    const stopExit = process.onExit(wake);
+    yield* Effect.gen(function* () {
+      while (session.process === process && session.status === "running") {
+        const next = Deferred.makeUnsafe<void>();
+        changed = next;
+        if ((yield* canonicalInput(process)) !== true) return;
+        yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
+      }
+    }).pipe(
+      Effect.timeoutOption(rawInputWait),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          stopData();
+          stopExit();
+          const ready = Exit.isSuccess(exit) && Option.isSome(exit.value);
+          // A write that gave up leaves the next one to look again.
+          if (ready) firstInputs.set(process, true);
+          else firstInputs.delete(process);
+          Deferred.doneUnsafe(raw, Effect.succeed(ready));
+        }),
+      ),
+      Effect.forkIn(workerScope),
+    );
+    return raw;
+  });
 
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
@@ -3682,6 +3758,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
+    // Resuming replays the original attach input, which can predate a newer setting.
+    if (!input.resume && input.stopOnSettle !== undefined) {
+      session.stopOnSettle = input.stopOnSettle;
+    }
     return snapshot(session, input.supportsSnapshotSequenceState);
   });
 
@@ -4054,6 +4134,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
         }
         return releasePaste(process);
+      }
+
+      // A command can reach a new shell before its line editor reads raw. Only a line the kernel
+      // would cut waits for that, so a startup prompt can still be answered.
+      if (!input.reply) {
+        const overlong = exceedsCanonicalLine(input.data);
+        const raw =
+          firstInputs.get(process) ?? (overlong ? yield* watchRawInput(session, process) : true);
+        firstInputs.set(process, raw);
+        if (overlong && raw !== true) {
+          const ready = yield* Deferred.await(raw);
+          if (session.process !== process || session.status !== "running") {
+            return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+          }
+          if (!ready) {
+            return yield* writeError("The shell reads whole lines and would cut this input");
+          }
+        }
       }
 
       // A write that waits for a paste belongs to the same PTY even if its session restarts.

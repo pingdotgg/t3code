@@ -100,6 +100,15 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
   ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
+    "See index.ts · L42.",
+  ]);
+  expect(
+    assistantSegments(
+      "[See <code>./src/index.ts:42</code>](https://example.com)\n\n<pre><code>./src/index.ts:42</code></pre>",
+      "/work",
+    ),
+  ).toEqual(["See ./src/index.ts:42", "./src/index.ts:42"]);
   expect(assistantSegments("[label](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
     "label main.ts · L3:C2",
   ]);
@@ -147,11 +156,28 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   ).toEqual(["a page.tsx · repo/a<b &c and b page.tsx · repo/d<e &f"]);
 });
 
+it("indexes the folders of angle-bracket file links that end in a literal space", () => {
+  const encoded = assistantSegments("[first](/tmp/one/a.ts%20) and [second](/tmp/two/a.ts%20)");
+  expect(encoded).toEqual(["first a.ts  · tmp/one and second a.ts  · tmp/two"]);
+  expect(assistantSegments("[first](</tmp/one/a.ts >) and [second](</tmp/two/a.ts >)")).toEqual(
+    encoded,
+  );
+  expect(assistantSegments("[a](</tmp/one/a&percnt;.ts >) and [b](/tmp/two/a%25.ts%2520)")).toEqual(
+    ["a a%.ts  and b a%.ts%20"],
+  );
+});
+
 it("keeps fence paths literal and indexes file-chip labels in user messages", () => {
   expect(assistantSegments("```text\n/tmp/file.ts:42\n```")).toEqual(["/tmp/file.ts:42\n"]);
   expect(
     searchableMessageSegments({ role: "user", text: "`/tmp/file.ts:42`", streaming: false }),
   ).toEqual(["file.ts · L42"]);
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "<code>./src/index.ts:42</code>", streaming: false },
+      "/work",
+    ),
+  ).toEqual(["<code>./src/index.ts:42</code>"]);
 });
 
 it.each([
