@@ -51,15 +51,24 @@ function readEnumerationState(): FontEnumerationState {
 
 let enumerationLoad: Promise<void> | null = null;
 
+function sameFamilies(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((family, index) => family === right[index]);
+}
+
 /** Query installed fonts; call from a user gesture (the permission prompt needs one). */
 export function discoverInstalledFonts(): void {
-  if (enumerationState.status !== "unknown" || enumerationLoad !== null) return;
+  if (enumerationState.status === "unavailable" || enumerationLoad !== null) return;
   enumerationLoad = queryInstalledFontFamilies().then((result) => {
+    enumerationLoad = null;
+    const previous = enumerationState;
+    if (previous.status === "granted") {
+      // A failed refresh keeps the last list rather than swapping the open picker for an input.
+      if (result.status !== "granted" || sameFamilies(previous.families, result.families)) return;
+    }
     enumerationState =
       result.status === "granted"
         ? { status: "granted", families: result.families }
         : { status: "unavailable" };
-    enumerationLoad = null;
     for (const listener of enumerationListeners) listener();
   });
 }
@@ -121,7 +130,10 @@ export function FontFamilyPicker({
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (nextOpen) setQuery("");
+    if (!nextOpen) return;
+    setQuery("");
+    // Fonts installed while the app runs should appear without a relaunch.
+    discoverInstalledFonts();
   };
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
