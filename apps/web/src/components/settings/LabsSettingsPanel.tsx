@@ -90,14 +90,12 @@ function NotchRow() {
     <SettingsRow
       {...searchableSetting("notch")}
       devicePreference
-      description={gt(
-        "Show which threads are working, waiting for you, or done at the top of the screen. Hover to see them, click one to open it.",
-      )}
+      description={gt`Show which threads are working, waiting for you, or done at the top of the screen. Hover to see them, click one to open it.`}
       control={
         <Switch
           checked={settings.notchEnabled}
           onCheckedChange={(checked) => updateSettings({ notchEnabled: Boolean(checked) })}
-          aria-label={gt("Threads in the notch")}
+          aria-label={gt`Threads in the notch`}
         />
       }
     />
