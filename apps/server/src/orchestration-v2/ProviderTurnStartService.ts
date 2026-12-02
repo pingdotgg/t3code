@@ -1013,6 +1013,7 @@ export const layer: Layer.Layer<
               }),
             );
             if (setupResult._tag === "Failure") {
+              yield* worktreeRestore.keepRecreated(projection.thread.id, recreated);
               yield* settleStartFailure({
                 signal: "worktree-setup-failure",
                 title: "Couldn't set up restored workspace",

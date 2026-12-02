@@ -2053,6 +2053,9 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function () {
     return Effect.undefined;
   }),
+  keepRecreated: Effect.fn("ThreadWorktreeRestore.keepRecreated")(function () {
+    return Effect.void;
+  }),
 });
 
 const layerLegacyV1ThreadImporterNoop = Layer.succeed(
