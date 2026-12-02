@@ -3090,313 +3090,121 @@ describe("v2 run and attempt history", () => {
     ]);
   });
 
-  it("folds a trailing blank assistant reply and keeps the last non-blank reply visible", () => {
-    const runId = RunId.make("turn-blank");
-    const timelineEntries: TimelineEntry[] = [
-      {
-        id: "user-1",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:00Z",
-        message: {
-          id: "user-1" as never,
-          role: "user",
-          text: "Audit PRs",
-          runId,
-          createdAt: "2026-01-01T00:00:00Z",
-          updatedAt: "2026-01-01T00:00:00Z",
-          streaming: false,
-        },
+  describe("replies kept outside a turn fold", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => `2026-01-01T00:00:0${second}Z`;
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      text: string,
+      second: number,
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: id as never,
+        role,
+        text,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
       },
-      {
-        id: "work-1",
-        kind: "work",
-        createdAt: "2026-01-01T00:00:02Z",
-        entry: {
-          id: "work-1",
-          createdAt: "2026-01-01T00:00:02Z",
-          runId,
-          label: "Ran command",
-          tone: "tool",
-        },
+    });
+    const tool = (id: string, second: number, toolName?: string): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: "Ran tool",
+        tone: "tool",
+        ...(toolName === undefined
+          ? {}
+          : {
+              projectedItem: {
+                item: { id, type: "dynamic_tool", toolName, runId },
+              } as never,
+            }),
       },
-      {
-        id: "assistant-real",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:05Z",
-        message: {
-          id: "assistant-real" as never,
-          role: "assistant",
-          text: "Found two duplicate PRs and kept the newer ports open.",
-          runId,
-          createdAt: "2026-01-01T00:00:05Z",
-          updatedAt: "2026-01-01T00:00:05Z",
-          streaming: false,
-        },
-      },
-      {
-        id: "assistant-blank",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:08Z",
-        message: {
-          id: "assistant-blank" as never,
-          role: "assistant",
-          text: "   ",
-          runId,
-          createdAt: "2026-01-01T00:00:08Z",
-          updatedAt: "2026-01-01T00:00:08Z",
-          streaming: false,
-        },
-      },
-    ];
+    });
+    const rowIds = (timelineEntries: TimelineEntry[], toolCallVisibility?: "zen" | "hideAll") =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...(toolCallVisibility === undefined ? {} : { toolCallVisibility }),
+      }).map((row) => row.id);
+    const summary =
+      "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.";
+    const plan =
+      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.";
 
-    const collapsed = deriveMessagesTimelineRows({
-      timelineEntries,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
+    it("drops a settled blank reply once its run has a real one", () => {
+      expect(
+        rowIds([
+          message("user-1", "user", "Audit PRs", 0),
+          tool("work-1", 2),
+          message("assistant-real", "assistant", "Found two duplicate PRs.", 5),
+          message("assistant-blank", "assistant", "   ", 8),
+        ]),
+      ).toEqual(["user-1", "turn-fold:turn-1", "assistant-real"]);
+      expect(
+        rowIds([
+          message("user-1", "user", "Audit PRs", 0),
+          tool("work-1", 2),
+          message("assistant-blank", "assistant", "", 8),
+        ]),
+      ).toContain("assistant-blank");
     });
 
-    expect(collapsed.map((row) => row.id)).toEqual([
-      "user-1",
-      "turn-fold:turn-blank",
-      "assistant-real",
-    ]);
-  });
+    it("keeps the answer before a sign-off that only housekeeping tools separate", () => {
+      const entries = [
+        message("user-1", "user", "Ship the PR", 0),
+        tool("work-edit", 2),
+        message("assistant-summary", "assistant", summary, 5),
+        tool("work-watch", 6, "mcp__t3-code__watch_pull_request"),
+        message("assistant-final", "assistant", "Watching #25632.", 8),
+      ];
+      expect(rowIds(entries)).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-summary",
+        "assistant-final",
+      ]);
+      expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
+    });
 
-  it("treats native subagent items as real work so pre-subagent plans stay folded", () => {
-    const runId = RunId.make("turn-subagent");
-    const timelineEntries: TimelineEntry[] = [
-      {
-        id: "user-1",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:00Z",
-        message: {
-          id: "user-1" as never,
-          role: "user",
-          text: "Review the diff",
-          runId,
-          createdAt: "2026-01-01T00:00:00Z",
-          updatedAt: "2026-01-01T00:00:00Z",
-          streaming: false,
-        },
-      },
-      {
-        id: "assistant-plan",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:02Z",
-        message: {
-          id: "assistant-plan" as never,
-          role: "assistant",
-          text: "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.",
-          runId,
-          createdAt: "2026-01-01T00:00:02Z",
-          updatedAt: "2026-01-01T00:00:02Z",
-          streaming: false,
-        },
-      },
-      {
+    it("counts subagents and embedded results as real work, also when tools are hidden", () => {
+      const subagent = {
         id: "subagent-1",
         kind: "event",
-        createdAt: "2026-01-01T00:00:05Z",
-        projectedItem: {
-          item: { id: "subagent-1", type: "subagent", status: "completed", runId },
-        } as never,
-      },
-      {
-        id: "assistant-final",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:08Z",
-        message: {
-          id: "assistant-final" as never,
-          role: "assistant",
-          text: "Both reviewers approved. No changes needed.",
-          runId,
-          createdAt: "2026-01-01T00:00:08Z",
-          updatedAt: "2026-01-01T00:00:08Z",
-          streaming: false,
-        },
-      },
-    ];
-
-    const collapsed = deriveMessagesTimelineRows({
-      timelineEntries,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-
-    expect(collapsed.map((row) => row.id)).toEqual([
-      "user-1",
-      "turn-fold:turn-subagent",
-      "assistant-final",
-    ]);
-  });
-
-  it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {
-    const runId = RunId.make("turn-watch");
-    const timelineEntries: TimelineEntry[] = [
-      {
-        id: "user-1",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:00Z",
-        message: {
-          id: "user-1" as never,
-          role: "user",
-          text: "Ship the PR",
-          runId,
-          createdAt: "2026-01-01T00:00:00Z",
-          updatedAt: "2026-01-01T00:00:00Z",
-          streaming: false,
-        },
-      },
-      {
-        id: "work-edit",
-        kind: "work",
-        createdAt: "2026-01-01T00:00:02Z",
-        entry: {
-          id: "work-edit",
-          createdAt: "2026-01-01T00:00:02Z",
-          runId,
-          label: "Edited file",
-          tone: "tool",
-        },
-      },
-      {
-        id: "assistant-summary",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:05Z",
-        message: {
-          id: "assistant-summary" as never,
-          role: "assistant",
-          text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
-          runId,
-          createdAt: "2026-01-01T00:00:05Z",
-          updatedAt: "2026-01-01T00:00:05Z",
-          streaming: false,
-        },
-      },
-      {
-        id: "work-watch",
-        kind: "work",
-        createdAt: "2026-01-01T00:00:06Z",
-        entry: {
-          id: "work-watch",
-          createdAt: "2026-01-01T00:00:06Z",
-          runId,
-          label: "watch_pull_request",
-          tone: "tool",
-          projectedItem: {
-            item: {
-              id: "work-watch",
-              type: "dynamic_tool",
-              toolName: "mcp__t3-code__watch_pull_request",
-              runId,
-            },
-          } as never,
-        },
-      },
-      {
-        id: "assistant-final",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:08Z",
-        message: {
-          id: "assistant-final" as never,
-          role: "assistant",
-          text: "Watching #25632. I'll continue when checks arrive.",
-          runId,
-          createdAt: "2026-01-01T00:00:08Z",
-          updatedAt: "2026-01-01T00:00:08Z",
-          streaming: false,
-        },
-      },
-    ];
-
-    const collapsed = deriveMessagesTimelineRows({
-      timelineEntries,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-
-    expect(collapsed.map((row) => row.id)).toEqual([
-      "user-1",
-      "turn-fold:turn-watch",
-      "assistant-summary",
-      "assistant-final",
-    ]);
-  });
-
-  it("treats html-render entries as real work so earlier drafts stay folded in normal and zen modes", () => {
-    const runId = RunId.make("turn-html-render");
-    const timelineEntries: TimelineEntry[] = [
-      {
-        id: "user-1",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:00Z",
-        message: {
-          id: "user-1" as never,
-          role: "user",
-          text: "Render the dashboard",
-          runId,
-          createdAt: "2026-01-01T00:00:00Z",
-          updatedAt: "2026-01-01T00:00:00Z",
-          streaming: false,
-        },
-      },
-      {
-        id: "assistant-draft",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:02Z",
-        message: {
-          id: "assistant-draft" as never,
-          role: "assistant",
-          text: "First draft layout covering the metric cards, throughput chart, error breakdown table, and footer notes before rendering the interactive preview directly into the timeline.",
-          runId,
-          createdAt: "2026-01-01T00:00:02Z",
-          updatedAt: "2026-01-01T00:00:02Z",
-          streaming: false,
-        },
-      },
-      {
+        createdAt: at(5),
+        projectedItem: { item: { id: "subagent-1", type: "subagent", status: "completed", runId } },
+      } as never;
+      const render = {
         id: "render-1",
         kind: "html-render",
-        createdAt: "2026-01-01T00:00:05Z",
+        createdAt: at(5),
         runId,
         render: { title: "Dashboard", html: "<p>ok</p>" },
-      } as never,
-      {
-        id: "assistant-final",
-        kind: "message",
-        createdAt: "2026-01-01T00:00:08Z",
-        message: {
-          id: "assistant-final" as never,
-          role: "assistant",
-          text: "Rendered.",
-          runId,
-          createdAt: "2026-01-01T00:00:08Z",
-          updatedAt: "2026-01-01T00:00:08Z",
-          streaming: false,
-        },
-      },
-    ];
-
-    const collapsed = deriveMessagesTimelineRows({
-      timelineEntries,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
+      } as never;
+      for (const work of [subagent, render, tool("work-1", 5)]) {
+        const entries = [
+          message("user-1", "user", "Review the diff", 0),
+          message("assistant-plan", "assistant", plan, 2),
+          work,
+          message("assistant-final", "assistant", "Both reviewers approved.", 8),
+        ];
+        expect(rowIds(entries)).not.toContain("assistant-plan");
+        expect(rowIds(entries, "zen")).not.toContain("assistant-plan");
+        expect(rowIds(entries, "hideAll")).not.toContain("assistant-plan");
+      }
     });
-    expect(collapsed.map((row) => row.id)).not.toContain("assistant-draft");
-
-    const zen = deriveMessagesTimelineRows({
-      timelineEntries,
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-      toolCallVisibility: "zen",
-    });
-    expect(zen.map((row) => row.id)).not.toContain("assistant-draft");
-    expect(zen.map((row) => row.id)).toContain("assistant-final");
   });
 
   it("hides tool calls or everything but the final answer", () => {

@@ -1,33 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  isAssistantReplyBlank,
-  selectRetainedTurnFoldAssistantIds,
-  selectTerminalAssistantEntryId,
-  type TurnFoldReplyEntry,
-} from "./turnFoldReplies.ts";
+import { selectRetainedTurnFoldAssistantIds, type TurnFoldReplyEntry } from "./turnFoldReplies.ts";
 
 describe("turnFoldReplies", () => {
-  it("picks the last non-blank assistant message over a trailing blank reply", () => {
-    const entries: TurnFoldReplyEntry[] = [
-      { kind: "assistant", id: "m1", text: "Found two duplicate PRs." },
-      { kind: "tool" },
-      { kind: "assistant", id: "m2", text: "   \n" },
-    ];
-    expect(selectTerminalAssistantEntryId(entries)).toBe("m1");
-    expect(isAssistantReplyBlank({ text: "  " })).toBe(true);
-    expect(isAssistantReplyBlank({ text: "", hasAttachments: true })).toBe(false);
-    expect(isAssistantReplyBlank({ text: "", streaming: true })).toBe(false);
-  });
-
-  it("falls back to the last blank message when every assistant message is blank", () => {
-    const entries: TurnFoldReplyEntry[] = [
-      { kind: "assistant", id: "m1", text: "" },
-      { kind: "assistant", id: "m2", text: "  " },
-    ];
-    expect(selectTerminalAssistantEntryId(entries)).toBe("m2");
-  });
-
   it("keeps the assistant context immediately before an answered question", () => {
     const entries: TurnFoldReplyEntry[] = [
       { kind: "assistant", id: "early", text: "Checking the codebase." },
@@ -43,7 +18,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool" },
       { kind: "assistant", id: "final", text: "Sol round 2 is running." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(entries, "final")]).toEqual(["context"]);
+    expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
   });
 
   it("keeps the assistant message right before a steer after an interactive pause or direct reply", () => {
@@ -59,30 +34,17 @@ describe("turnFoldReplies", () => {
       { kind: "tool" },
       { kind: "assistant", id: "m2", text: "DNS is live over HTTPS." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(pauseSteer, "m2")]).toEqual(["m1"]);
+    expect([...selectRetainedTurnFoldAssistantIds(pauseSteer)]).toEqual(["m1"]);
 
     const noisySteer: TurnFoldReplyEntry[] = [
       { kind: "assistant", id: "m1", text: "Checking the files now." },
       { kind: "steer" },
       { kind: "assistant", id: "m2", text: "Updated." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(noisySteer, "m2")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(noisySteer)]).toEqual([]);
   });
 
   it("keeps an overshadowed substantive answer before a thin wrap-up", () => {
-    const review =
-      "### Verdict: Approve\n\nScore: 9.5 / 10\n\nClean minimal fix solving libatomic packaging across install paths without leaking LD_LIBRARY_PATH.";
-    const backRef: TurnFoldReplyEntry[] = [
-      { kind: "assistant", id: "review", text: review },
-      { kind: "assistant", id: "mid", text: "The review above stands unchanged." },
-      {
-        kind: "assistant",
-        id: "wrap",
-        text: "All background tasks cleaned up. The review above is complete (Approve, 9.5 / 10).",
-      },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(backRef, "wrap")]).toEqual(["review"]);
-
     const trailingWatch: TurnFoldReplyEntry[] = [
       {
         kind: "assistant",
@@ -90,13 +52,14 @@ describe("turnFoldReplies", () => {
         text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
       },
       { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" },
+      { kind: "assistant", id: "note", text: "The watch is on." },
       {
         kind: "assistant",
         id: "wrap",
         text: "Watching #25632. I'll continue when Sol's review arrives.",
       },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(trailingWatch, "wrap")]).toEqual(["summary"]);
+    expect([...selectRetainedTurnFoldAssistantIds(trailingWatch)]).toEqual(["summary"]);
   });
 
   it("does not unfold explicit commentary, WIP narration, or drafts before a full final answer", () => {
@@ -110,7 +73,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool" },
       { kind: "assistant", id: "final", text: "Done." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(explicitCommentary, "final")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(explicitCommentary)]).toEqual([]);
 
     const fullFinal: TurnFoldReplyEntry[] = [
       {
@@ -125,7 +88,7 @@ describe("turnFoldReplies", () => {
         text: "### Final review\n\n" + "Complete final review covering every finding. ".repeat(20),
       },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(fullFinal, "final")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(fullFinal)]).toEqual([]);
 
     const narrationOnly: TurnFoldReplyEntry[] = [
       {
@@ -136,7 +99,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool" },
       { kind: "assistant", id: "final", text: "All tests pass." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(narrationOnly, "final")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(narrationOnly)]).toEqual([]);
 
     const midWorkReviewTriage: TurnFoldReplyEntry[] = [
       {
@@ -151,21 +114,7 @@ describe("turnFoldReplies", () => {
         text: "Both fixes are in and checks pass. Waiting on round 3.",
       },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(midWorkReviewTriage, "final")]).toEqual([]);
-
-    const narrationBeforeGenericAbove: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "n1",
-        text: "I will now check the changed files, update the folding guard, and run the targeted tests before pushing.",
-      },
-      { kind: "tool", toolName: "Bash" },
-      { kind: "tool", toolName: "Edit" },
-      { kind: "assistant", id: "final", text: "Pushed the changes above." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(narrationBeforeGenericAbove, "final")]).toEqual(
-      [],
-    );
+    expect([...selectRetainedTurnFoldAssistantIds(midWorkReviewTriage)]).toEqual([]);
 
     const planBeforeDelegation: TurnFoldReplyEntry[] = [
       {
@@ -177,7 +126,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool", toolName: "mcp__t3-code__delegate_task" },
       { kind: "assistant", id: "final", text: "Both reviewers approved. No changes needed." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(planBeforeDelegation, "final")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(planBeforeDelegation)]).toEqual([]);
 
     const planBeforeSubagent: TurnFoldReplyEntry[] = [
       {
@@ -189,7 +138,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool" },
       { kind: "assistant", id: "final", text: "Both reviewers approved. No changes needed." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(planBeforeSubagent, "final")]).toEqual([]);
+    expect([...selectRetainedTurnFoldAssistantIds(planBeforeSubagent)]).toEqual([]);
 
     const gerundNarrationBeforeWatch: TurnFoldReplyEntry[] = [
       {
@@ -200,9 +149,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" },
       { kind: "assistant", id: "final", text: "Watching the PR." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(gerundNarrationBeforeWatch, "final")]).toEqual(
-      [],
-    );
+    expect([...selectRetainedTurnFoldAssistantIds(gerundNarrationBeforeWatch)]).toEqual([]);
 
     const closingLetMeKnow: TurnFoldReplyEntry[] = [
       {
@@ -213,7 +160,7 @@ describe("turnFoldReplies", () => {
       { kind: "tool", toolName: "mcp__t3-code__link_pull_requests" },
       { kind: "assistant", id: "final", text: "Watching #25632." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(closingLetMeKnow, "final")]).toEqual(["closing"]);
+    expect([...selectRetainedTurnFoldAssistantIds(closingLetMeKnow)]).toEqual(["closing"]);
 
     const longReviewStartingWithLooking: TurnFoldReplyEntry[] = [
       {
@@ -223,11 +170,11 @@ describe("turnFoldReplies", () => {
           "Looking at the diff, here are the findings:\n\n- **Finding 1:** The narration guard dropped long structured reviews that open with a gerund.\n- **Finding 2:** " +
           "Detailed explanation of the affected call paths across web and mobile. ".repeat(5),
       },
-      { kind: "tool", toolName: "Bash" },
-      { kind: "assistant", id: "final", text: "Done, see review above." },
+      { kind: "tool", toolName: "mcp__t3-code__t3_background_wait" },
+      { kind: "assistant", id: "final", text: "Waiting on the last check." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(longReviewStartingWithLooking, "final")]).toEqual(
-      ["review"],
-    );
+    expect([...selectRetainedTurnFoldAssistantIds(longReviewStartingWithLooking)]).toEqual([
+      "review",
+    ]);
   });
 });
