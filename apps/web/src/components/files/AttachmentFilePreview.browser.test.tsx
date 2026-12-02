@@ -1391,6 +1391,27 @@ describe("large text preview recovery", () => {
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("shows quoted CSV column headers on the first paint after a BOM and blank line", async () => {
+    using _worker = stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage = vi.fn();
+        terminate = vi.fn();
+      },
+    );
+    await using screen = await render(
+      <div className="flex h-64 w-[600px]">
+        <LargeTextViewer
+          name="inventory.csv"
+          text={'\uFEFF\r\n"Item, name",Quantity\r\nBolts,30\r\n'}
+          delimiter=","
+        />
+      </div>,
+    );
+    await expect.element(screen.getByRole("columnheader", { name: "Item, name" })).toBeVisible();
+    await expect.element(screen.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
+  });
+
   it.each([
     [1024, false],
     [1025, true],
