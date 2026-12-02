@@ -31,25 +31,20 @@ export function FileManagerSettingsSection() {
   }
 
   const sourceLabels: Record<Exclude<FileManagerSource, "setting">, string> = {
-    compositor: gt("your desktop's keyboard shortcuts"),
-    "os-default": gt("the system default for folders"),
-    fallback: gt("the installed apps"),
+    compositor: gt`your desktop's keyboard shortcuts`,
+    "os-default": gt`the system default for folders`,
+    fallback: gt`the installed apps`,
   };
   // Each machine detects its own file manager, so only a single machine has one to show.
   const detected =
     connectedEnvironments.length === 1 ? connectedEnvironments[0]?.serverConfig?.fileManager : null;
   const commandDescription =
     detected != null && detected.source !== "setting"
-      ? gt(
-          "Opens folders in {app}, found in {source}. Enter a command to use another app; the folder is passed as its last argument.",
-          { app: detected.name, source: sourceLabels[detected.source] },
-        )
-      : gt(
-          'Command that opens folders on this machine, such as nautilus or "C:\\Tools\\Files.exe". The folder is passed as its last argument. Leave empty to detect it.',
-        );
+      ? gt`Opens folders in ${{ app: detected.name }}, found in ${{ source: sourceLabels[detected.source] }}. Enter a command to use another app; the folder is passed as its last argument.`
+      : gt`Command that opens folders on this machine, such as nautilus or "C:\\Tools\\Files.exe". The folder is passed as its last argument. Leave empty to detect it.`;
 
   return (
-    <SettingsSection id="file-manager" title={gt("File manager")}>
+    <SettingsSection id="file-manager" title={gt`File manager`}>
       <SettingsRow
         serverScoped
         settingKeys={["fileManagerCommand"]}
@@ -59,7 +54,7 @@ export function FileManagerSettingsSection() {
           mixedCommand ||
           settings.fileManagerCommand !== DEFAULT_SERVER_SETTINGS.fileManagerCommand ? (
             <SettingResetButton
-              ariaLabel={gt("Reset file manager to detected")}
+              ariaLabel={gt`Reset file manager to detected`}
               onClick={() =>
                 updateSettings({ fileManagerCommand: DEFAULT_SERVER_SETTINGS.fileManagerCommand })
               }
@@ -74,12 +69,12 @@ export function FileManagerSettingsSection() {
             onCommit={(next) => updateSettings({ fileManagerCommand: next })}
             placeholder={
               mixedCommand
-                ? gt("Mixed")
+                ? gt`Mixed`
                 : (detected?.name ??
-                  gt("Detected", { $context: "placeholder, the file manager found automatically" }))
+                  gt({ context: "placeholder, the file manager found automatically" })`Detected`)
             }
             spellCheck={false}
-            aria-label={gt("File manager command")}
+            aria-label={gt`File manager command`}
           />
         }
       />
@@ -87,15 +82,13 @@ export function FileManagerSettingsSection() {
         serverScoped
         settingKeys={["fileManagerRunsInTerminal"]}
         {...setting("file-manager-terminal")}
-        description={gt(
-          "Open the command above inside this machine's terminal, for terminal file managers such as yazi.",
-        )}
+        description={gt`Open the command above inside this machine's terminal, for terminal file managers such as yazi.`}
         resetAction={
           mixedTerminal ||
           settings.fileManagerRunsInTerminal !==
             DEFAULT_SERVER_SETTINGS.fileManagerRunsInTerminal ? (
             <SettingResetButton
-              ariaLabel={gt("Reset runs in a terminal to default")}
+              ariaLabel={gt`Reset runs in a terminal to default`}
               onClick={() =>
                 updateSettings({
                   fileManagerRunsInTerminal: DEFAULT_SERVER_SETTINGS.fileManagerRunsInTerminal,
@@ -112,7 +105,7 @@ export function FileManagerSettingsSection() {
             onCheckedChange={(checked) =>
               updateSettings({ fileManagerRunsInTerminal: Boolean(checked) })
             }
-            aria-label={gt("Runs in a terminal")}
+            aria-label={gt`Runs in a terminal`}
           />
         }
       />

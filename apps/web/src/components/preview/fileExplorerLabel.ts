@@ -21,7 +21,7 @@ export function revealInFileExplorerLabelForOs(
 }
 
 export function revealInNamedFileManagerLabel(name: string, resolve: MessageResolver = m): string {
-  return resolve(msg("Reveal in {app}", { app: name }));
+  return resolve(msg`Reveal in ${{ app: name }}`);
 }
 
 export function revealInFileExplorerLabelForKind(

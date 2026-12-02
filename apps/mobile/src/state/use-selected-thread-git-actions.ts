@@ -396,7 +396,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           title:
             result.value.status === "skipped_up_to_date"
               ? m(msg("Already up to date"))
-              : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
+              : m(msg`Pulled latest on ${{ branch: result.value.refName }}`),
         });
         return result;
       },
