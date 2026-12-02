@@ -305,7 +305,9 @@ it("folds only the diff whose title has a leading space", async () => {
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(tab(0), { container });
-  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
+  // The redesign's toolbar is a container query; in this flex harness it takes the overflow menu.
+  await screen.getByRole("button", { name: "More diff actions" }).click();
+  await page.getByRole("menuitem", { name: "Expand all files" }).click();
 
   const toggles = screen.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
   await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "true");

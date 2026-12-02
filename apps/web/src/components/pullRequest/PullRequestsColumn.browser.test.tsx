@@ -165,9 +165,10 @@ describe("PullRequestsColumn find shortcut", () => {
 
     expect(dispatchFindShortcut(menu.element()).defaultPrevented).toBe(false);
     await expect.element(menu).toHaveFocus();
+    // Layer 3's column keeps search folded into its button until it opens.
     await expect
       .element(screen.getByRole("textbox", { name: "Search pull requests" }))
-      .not.toHaveFocus();
+      .not.toBeInTheDocument();
   });
 });
 
@@ -320,7 +321,7 @@ describe("PullRequestsPage shortcuts", () => {
       );
     await vi.waitFor(() => expect(panelState().isOpen).toBe(true));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests:/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests/ }));
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
 
@@ -350,9 +351,6 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
     const Icon = () => null;
     await using screen = await render(
       <PullRequestFiltersMenu
-        state="open"
-        stateOptions={[{ value: "open", label: "Open", Icon }]}
-        onState={() => {}}
         involvement="all"
         involvementOptions={[{ value: "all", label: "All", Icon }]}
         onInvolvement={() => {}}
@@ -367,9 +365,6 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
           { name: "docs", color: "0075ca", count: 1 },
         ]}
         optionScope={[]}
-        host={undefined}
-        hostOptions={[]}
-        onHost={() => {}}
         server={undefined}
         serverOptions={[]}
         onServer={() => {}}
@@ -391,7 +386,8 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
     const labelsTrigger = page.getByRole("menuitem", { name: /Labels/ });
     await expect.element(authorTrigger).toBeVisible();
 
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    // Layer 3's menu opens on Involvement; State is its own control.
+    await userEvent.keyboard("{ArrowDown}");
     await expect.element(authorTrigger).toHaveFocus();
     await userEvent.keyboard("{ArrowRight}");
 
