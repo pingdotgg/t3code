@@ -81,10 +81,7 @@ function showActionFailure(
     Dialog.alert(
       m(msg("Thread no longer exists")),
       m(
-        msg(
-          "“{title}” is no longer on its server. It was probably deleted on another device, and this list is showing an old copy.",
-          { title: thread.title },
-        ),
+        msg`“${{ title: thread.title }}” is no longer on its server. It was probably deleted on another device, and this list is showing an old copy.`,
       ),
       run === null
         ? [{ text: m(msg("OK")), style: "cancel" }]
@@ -108,10 +105,7 @@ function showActionFailure(
     Dialog.alert(
       m(msg("Thread is archived")),
       m(
-        msg(
-          "“{title}” is archived, so it is already out of your active list. Unarchive it first, then try again.",
-          { title: thread.title },
-        ),
+        msg`“${{ title: thread.title }}” is archived, so it is already out of your active list. Unarchive it first, then try again.`,
       ),
       [
         { text: m(msg("OK")), style: "cancel" },
@@ -303,14 +297,12 @@ function confirmThreadDeletion(
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const title = m(msg("Delete thread?"));
   const message = m(
-    msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
-    }),
+    msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
   );
   Dialog.confirm({
     title,
     message,
-    confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+    confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
       void executeAction("delete", thread);
@@ -774,7 +766,7 @@ export function useThreadListActions(): {
     Dialog.prompt({
       title: m(msg("Rename thread")),
       initialValue: thread.title,
-      confirmText: m(msg("Rename", { $context: "verb, confirms renaming a thread" })),
+      confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
       onConfirm: commit,
     });
   };

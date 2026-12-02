@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { expect } from "vite-plus/test";
 
 import { checkTriggers, daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -46,6 +47,8 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -56,7 +59,7 @@ import {
   WorkflowForgeError,
 } from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
-import { agent, ask } from "./workflowAgent.ts";
+import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -1007,7 +1010,11 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
-const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer) {
+const harness = Effect.fnUntraced(function* (
+  store?: typeof WorkflowStore.layer,
+  agentService: (agents: ReturnType<typeof fakeAgents>) => WorkflowAgents["Service"] = (agents) =>
+    agents.service,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
@@ -1018,6 +1025,8 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
     ),
     database,
   );
@@ -1047,7 +1056,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
-      Layer.provide(Layer.succeed(WorkflowAgents, agents.service)),
+      Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
@@ -1083,6 +1092,46 @@ const status =
   (...statuses: ReadonlyArray<WorkflowRunStatus>) =>
   (run: WorkflowRun) =>
     statuses.includes(run.status);
+
+it.effect("a paused run with an infinite retry delay stays readable and resumable", () =>
+  Effect.gen(function* () {
+    const paused = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runPaused: (runId, ...rest) =>
+            Effect.tap(real.runPaused(runId, ...rest), () => Deferred.succeed(paused, undefined)),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    const definition = workflow(
+      "pause-infinity",
+      { version: 1, payload: Schema.Struct({}), resumeAfter: ["Infinity"] },
+      () => step("fail", { returns: Schema.Void, ...once }, Effect.fail("synthetic failure")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("pause-infinity", {}, { idempotencyKey: "one" });
+        yield* Deferred.await(paused);
+
+        const listed = yield* workflows.list({ status: "paused" });
+        assert.lengthOf(listed, 1);
+        assert.include(listed[0], { runId, status: "paused", resumesAt: null });
+        assert.include((yield* workflows.get(runId)).run, { status: "paused", resumesAt: null });
+        assert.isNull((yield* workflows.waitFor(runId, status("paused"))).resumesAt);
+
+        yield* workflows.resume(runId);
+        const pausedAgain = yield* workflows.waitFor(runId, (run) => run.pauses === 2);
+        assert.equal(pausedAgain.status, "paused");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
@@ -2021,8 +2070,8 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
       Effect.map(WorkflowStore.make, (real) =>
         WorkflowStore.WorkflowStore.of({
           ...real,
-          stepsCancelled: (runId, except) => {
-            if (!first) return real.stepsCancelled(runId, except);
+          stepsCancelled: (...args) => {
+            if (!first) return real.stepsCancelled(...args);
             first = false;
             return Effect.andThen(Deferred.succeed(reached, undefined), Effect.never);
           },
@@ -2047,6 +2096,40 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("honors the step deadline while a restarted agent turn is still running", () =>
+  Effect.gen(function* () {
+    const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
+    const continuation = yield* Deferred.make<AgentResult>();
+    const waiting = yield* Deferred.make<void>();
+    const agents = WorkflowAgents.of({
+      start: () => Effect.die("the agent already started"),
+      // Waiting for the original follows its still-running restart continuation.
+      result: () =>
+        Effect.andThen(Deferred.succeed(waiting, undefined), Deferred.await(continuation)),
+      // A stop by the original turn's ID sees that the original already ended.
+      interrupt: () => Effect.succeed("ended"),
+    });
+    const settling = yield* settleTurn({
+      agent: {
+        step: "write",
+        turn: { threadId: "thread-1", turnId: "original" },
+        startedAt,
+        timeoutMs: 60_000,
+        owesOutput: false,
+        onFailure: "return",
+      },
+    }).pipe(
+      Effect.provideService(WorkflowAgents, agents),
+      Effect.timeoutOption("2 minutes"),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(waiting);
+    yield* TestClock.adjust("2 minutes");
+    const end = Option.getOrUndefined(yield* Fiber.join(settling));
+    expect(end && "result" in end ? end.result.ending : undefined).toBe("stopped");
+  }),
 );
 
 it.effect("two agents run side by side, and one past its time limit is stopped", () =>
@@ -2144,6 +2227,55 @@ it.effect("an agent step in a linked environment keeps its thread there", () =>
         assert.deepStrictEqual(agents.interrupted, [
           { threadId: "thread-1", environment: "env-b", turnId: `${run.runId}/land/0` },
         ]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("stops a cancelled workflow's agent when its linked environment returns", () =>
+  Effect.gen(function* () {
+    let online = true;
+    let workerStatus = "idle";
+    let deliveredStops = 0;
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      start: (input) =>
+        Effect.tap(service.start(input), () => Effect.sync(() => (workerStatus = "working"))),
+      interrupt: (turn) =>
+        Effect.suspend(() => {
+          if (!online) return Effect.fail(new WorkflowAgentError({ reason: "the link is down" }));
+          if (turn.environment !== "env-b" || !turn.turnId?.endsWith("/write/0")) {
+            return Effect.succeed("ended" as const);
+          }
+          workerStatus = "stopped";
+          deliveredStops++;
+          return Effect.succeed("stopped" as const);
+        }),
+    }));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "offline-cancel" },
+        );
+        yield* agents.started(runId, "write/0");
+        yield* workflows.waitFor(runId, (run) => run.detail === "agent write");
+        online = false;
+        yield* workflows.cancel(runId);
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+        yield* workflows.sweep;
+        yield* TestClock.adjust("20 minutes");
+        online = true;
+        yield* workflows.sweep;
+        assert.equal(workerStatus, "stopped");
+        yield* workflows.sweep;
+        assert.equal(deliveredStops, 1);
+        assert.equal(
+          (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
+          "failed",
+        );
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -2333,6 +2465,37 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an unrepresentable workflow interval does not block a healthy schedule", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const swept = yield* Effect.exit(workflows.sweep);
+        assert.isTrue(
+          Exit.isSuccess(swept),
+          Exit.isFailure(swept) ? Cause.pretty(swept.cause) : "",
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(
+          new Set((yield* workflows.list()).map((run) => run.workflow)),
+          new Set(["healthy"]),
+        );
+      }),
+      (
+        [
+          ["oversized", every("20000000 weeks")],
+          ["healthy", every("1 minute")],
+        ] as const
+      ).map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a wait on a pull request ends when its checks have, and says how", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
@@ -2392,9 +2555,10 @@ it("hooks of different workflows never share an id", () => {
   assert.equal(Workflows.hookId("inbound", "push"), "wf-inbound.push");
 });
 
-it("every accepts bigint nanoseconds and names short ones in its error", () => {
+it("every accepts bigint nanoseconds and rejects short or infinite workflow intervals", () => {
   assert.deepStrictEqual(every(60_000_000_000n), every("1 minute"));
   assert.throws(() => every(1_000n), /^every\(1000n\) is shorter than the shortest, one minute\.$/);
+  assert.throws(() => every("Infinity"), /^every\("Infinity"\) needs a finite interval\.$/);
 });
 
 it("a workflow refuses two daily schedules that fire at the same times", () => {
@@ -2406,6 +2570,55 @@ it("a workflow refuses two daily schedules that fire at the same times", () => {
   refused(daily("09:00"), daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] }));
   refused(daily("09:00", { weekdays: [3, 1, 1] }), daily("09:00", { weekdays: [1, 3] }));
   checkTriggers("standup", [daily("09:00", { weekdays: [1] }), daily("09:00")]);
+});
+
+it.effect("a daily workflow summary lists weekdays only when restricted", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definitions = [
+      ["empty", daily("09:00", { weekdays: [] })],
+      ["omitted", daily("09:00")],
+      ["restricted", daily("09:00", { weekdays: [1, 3] })],
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
+    ] as const;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const summaries = Object.fromEntries(
+          snapshot.workflows.map(({ name, triggers }) => [name, triggers]),
+        );
+        assert.deepStrictEqual(summaries, {
+          empty: ["daily at 09:00"],
+          omitted: ["daily at 09:00"],
+          restricted: ["daily at 09:00 on Mon, Wed"],
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
+        });
+      }),
+      definitions.map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("a workflow refuses two issue triggers whose labels differ only by repetition", () => {
+  assert.throws(
+    () =>
+      checkTriggers("triage", [
+        issues.opened({ project: "p", labels: ["bug"] }),
+        issues.opened({ project: "p", labels: ["bug", "bug"] }),
+      ]),
+    /^workflow\("triage"\) lists the same trigger twice\. List it once\.$/,
+  );
+  checkTriggers("triage", [
+    issues.opened({ project: "p", labels: ["bug"] }),
+    issues.opened({ project: "p", labels: ["bug", "ui"] }),
+  ]);
 });
 
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
@@ -2482,6 +2695,56 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         assert.isDefined(yield* store.run(hello.runId));
       }),
     ).pipe(
+      Effect.provide(
+        ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
+  Effect.gen(function* () {
+    const definition = workflow(
+      "skip-issue",
+      { version: 1, payload: Issue, triggers: [issues.opened({ project: PROJECT })] },
+      (issue) =>
+        Effect.gen(function* () {
+          yield* step("comment", { returns: Schema.Void }, issues.comment(issue, "Checking."));
+          return yield* skip("does not need work");
+        }),
+    );
+    const { boot, forge } = yield* harness();
+    yield* Effect.gen(function* () {
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"));
+          yield* TestClock.adjust("2 minutes");
+          yield* workflows.sweep;
+          const [run] = yield* workflows.list();
+          yield* workflows.waitFor(run!.runId, status("skipped"));
+          // An empty poll leaves the cursor behind the run, and the sweep prunes it.
+          forge.open.length = 0;
+          yield* TestClock.adjust("2 hours");
+          yield* workflows.sweep;
+          assert.lengthOf(yield* workflows.list(), 0);
+        }),
+        [definition],
+      );
+      forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"), issueAt("2", "1970-01-01T00:01:00Z"));
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          const runs = yield* workflows.list();
+          assert.lengthOf(runs, 1);
+          yield* workflows.waitFor(runs[0]!.runId, status("skipped"));
+          assert.deepStrictEqual(forge.comments, ["1: Checking.", "2: Checking."]);
+        }),
+        [definition],
+      );
+    }).pipe(
       Effect.provide(
         ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
       ),
@@ -2875,6 +3138,44 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
         assert.include(
           (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
           run.runId,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list by tag shows a run once when it turns skipped between the two reads", () =>
+  Effect.gen(function* () {
+    const skipAfterRead = yield* Ref.make<string | undefined>(undefined);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          runsWhere: (where) =>
+            Effect.tap(real.runsWhere(where), () =>
+              where.skippedTopLevel === false
+                ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
+                    runId === undefined
+                      ? Effect.void
+                      : real.runEnded(runId, "skipped", "not applicable", null),
+                  )
+                : Effect.void,
+            ),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["triage"] }, { idempotencyKey: "r" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Ref.set(skipAfterRead, run.runId);
+        assert.deepStrictEqual(
+          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          [[run.runId, "skipped"]],
         );
       }),
     );
@@ -3295,9 +3596,10 @@ it.effect("a run says what it is about, and is found by it", () =>
           (yield* workflows.get(onIssue.runId)).references.map((reference) => reference.kind),
           ["issue"],
         );
+        // The run that moved on from the issue still touched it, so the issue finds it too.
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: issue.url })).map((run) => run.runId),
-          [onIssue.runId],
+          [moved.runId, onIssue.runId],
         );
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: "thread-1" })).map((run) => run.runId),
@@ -3310,7 +3612,7 @@ it.effect("a run says what it is about, and is found by it", () =>
           { idempotencyKey: "f" },
         );
         const found = yield* workflows.waitFor(finder.runId, status("completed", "paused"));
-        assert.deepStrictEqual(found.result, ["started thread", "b thread", "a issue"]);
+        assert.deepStrictEqual(found.result, ["started thread", "b thread", "b thread", "a issue"]);
         assert.throws(() => subject("not an address"), /is not a web address/);
         assert.throws(() => subject({ project: "/x", url: "https://x" } as never), /subject takes/);
         // Nothing can open a bare project, so it is no subject.
