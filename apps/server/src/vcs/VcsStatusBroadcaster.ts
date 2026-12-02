@@ -1160,8 +1160,12 @@ export const make = Effect.gen(function* () {
   // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
   // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, and a
   // gitfile's target can lag the gitfile, so each `.git` event retries until Git sees it.
-  const awaitInitializedHead = (cwd: string, ready: Deferred.Deferred<void>) =>
-    fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+  // Untraced like `watchHead`: a folder that never gets a repository waits for its whole subscription.
+  const awaitInitializedHead = Effect.fnUntraced(function* (
+    cwd: string,
+    ready: Deferred.Deferred<void>,
+  ) {
+    return yield* fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
       // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
       Stream.takeUntilEffect((event) =>
         event._tag === "Remove"
@@ -1170,8 +1174,18 @@ export const make = Effect.gen(function* () {
       ),
       Stream.filter((event) => path.basename(event.path) === ".git" && event._tag !== "Remove"),
       Stream.map(() => GIT_INIT_PROBE_RETRY),
-      // A repository created before the watch registered sent it no event.
-      (events) => Stream.merge(Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(0))), events),
+      // A repository created before the watch registered sent it no event, and may still be partial.
+      (events) =>
+        Stream.merge(
+          Stream.fromEffect(
+            Deferred.await(ready).pipe(
+              Effect.andThen(fs.exists(path.join(cwd, ".git"))),
+              Effect.orElseSucceed(() => false),
+              Effect.map((exists) => (exists ? GIT_INIT_PROBE_RETRY : 0)),
+            ),
+          ),
+          events,
+        ),
       Stream.mapEffect((times) =>
         workflow.headPath(cwd).pipe(
           Effect.repeat({
@@ -1190,6 +1204,7 @@ export const make = Effect.gen(function* () {
         () => Effect.succeed(null),
       ),
     );
+  });
 
   // Runs for the subscription lifetime, so tracing would leave a span open indefinitely.
   // `ready` releases subscribers; `watching` means HEAD itself is watched, so branches can be trusted.
