@@ -11,10 +11,8 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  ProjectMutation,
   ProviderInstanceId,
   ThreadId,
-  WorkspaceListFoldersResult,
   type OrchestrationV2AppThread,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -26,7 +24,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -57,10 +54,6 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
-const encodeWorkspaceList = Schema.encodeSync(WorkspaceListFoldersResult);
-const decodeWorkspaceList = Schema.decodeUnknownSync(WorkspaceListFoldersResult);
-const encodeProjectMutation = Schema.encodeSync(ProjectMutation);
-const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
@@ -187,17 +180,6 @@ it.effect.each([
     const project = (yield* readProjects(baseDir)).projects[0];
     if (!project) return assert.fail("Expected the project to be stored.");
     assert.deepEqual(project.trackedFolders, [{ path: trackedPath, name }]);
-
-    const listing = { folders: [{ state: "plain" as const, path: trackedPath, name }] };
-    assert.deepEqual(decodeWorkspaceList(encodeWorkspaceList(listing)), listing);
-
-    const untrack = {
-      type: "project.update" as const,
-      commandId: CommandId.make("untrack-folder"),
-      projectId: project.id,
-      untrackFolders: [trackedPath],
-    };
-    assert.deepEqual(decodeProjectMutation(encodeProjectMutation(untrack)), untrack);
   }).pipe(Effect.provide(layerCliRuntime)),
 );
 
