@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
@@ -36,10 +36,15 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
+import {
+  joinDiffFilePath,
+  openDiffFilePrimaryAction,
+  resolveDiffPathForWorkspace,
+} from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
 import {
+  branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -48,13 +53,14 @@ import {
   type DiffPanelSelection,
   resolveToolCallDiffTarget,
   selectThreadBranchBaseRef,
+  selectThreadGitRepositoryPath,
   selectThreadDiffPanelSelection,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
 import { workspaceAssetResource } from "./files/filePreviewMode";
@@ -352,8 +358,8 @@ export default function DiffPanel({
     threadCwd: activeCwd ?? null,
   });
   const [repositoryQuery, setRepositoryQuery] = useState("");
-  const requestedRepositoryCwd = useDiffPanelStore((state) =>
-    panelThreadRef ? state.repositoryCwdByThreadKey[scopedThreadKey(panelThreadRef)] : undefined,
+  const requestedRepositoryPath = useDiffPanelStore((state) =>
+    selectThreadGitRepositoryPath(state, panelThreadRef),
   );
   const repositoriesQuery = useEnvironmentQuery(
     visible && canReadFiles && activeThread && activeCwd
@@ -367,23 +373,31 @@ export default function DiffPanel({
   const discoveredRepositories = repositoriesQuery.data?.repositories ?? [];
   const submodules = discoveredRepositories.filter((repository) => repository.path !== "");
   const submoduleCwds = new Set(submodules.map((repository) => repository.cwd));
+  const trackedPathsByCwd = new Map(
+    trackedRepositories.map(({ cwd, repositoryPath }) => [cwd, repositoryPath]),
+  );
   const gitRepositories = [
     ...submodules.map((repository) => ({
       cwd: repository.cwd,
+      repositoryPath: trackedPathsByCwd.get(repository.cwd) ?? repository.cwd,
       name: repository.name + ": " + (repository.branch ?? "HEAD"),
       path: repository.path,
     })),
     ...trackedRepositories
       .filter((repository) => repository.cwd !== activeCwd && !submoduleCwds.has(repository.cwd))
-      .map((repository) => ({ cwd: repository.cwd, name: repository.name, path: "" })),
+      .map((repository) => ({ ...repository, path: "" })),
   ];
+  const savedGitRepository = gitRepositories.find(
+    (repository) =>
+      repository.repositoryPath === requestedRepositoryPath ||
+      repository.cwd === requestedRepositoryPath,
+  );
   const gitRepository =
-    gitRepositories.find((repository) => repository.cwd === requestedRepositoryCwd) ??
-    (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+    savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
   const repositoryUnavailable =
-    requestedRepositoryCwd !== undefined &&
-    requestedRepositoryCwd !== activeCwd &&
-    !gitRepositories.some((repository) => repository.cwd === requestedRepositoryCwd);
+    requestedRepositoryPath !== null &&
+    requestedRepositoryPath !== activeCwd &&
+    savedGitRepository === undefined;
   const repositoryPartial = repositoriesQuery.data?.truncated === true;
   const repositoryMissing =
     repositoryUnavailable &&
@@ -394,10 +408,10 @@ export default function DiffPanel({
     (!readsProjectFolders || projectFoldersQuery.data !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears a persisted checkout and refs after discovery confirms it is gone
   useEffect(() => {
-    if (repositoryMissing && panelThreadRef && requestedRepositoryCwd !== undefined) {
-      useDiffPanelStore.getState().clearRepository(panelThreadRef, requestedRepositoryCwd);
+    if (repositoryMissing && panelThreadRef && requestedRepositoryPath !== null) {
+      useDiffPanelStore.getState().clearRepository(panelThreadRef, requestedRepositoryPath);
     }
-  }, [repositoryMissing, panelThreadRef, requestedRepositoryCwd]);
+  }, [repositoryMissing, panelThreadRef, requestedRepositoryPath]);
 
   const repositoryUnresolved = repositoryUnavailable && !repositoryMissing;
   const repositoryPending =
@@ -543,14 +557,17 @@ export default function DiffPanel({
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
   // The repository the preview reads; the same query as the thread folder's when they match.
   const gitCwdStatusQuery = useEnvironmentQuery(
-    selectedGitScope === "unstaged" && activeThread && gitCwd
+    branchDiffPreviewInput && selectedCommitSha === null && activeThread && gitCwd
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
           input: { cwd: gitCwd },
         })
       : null,
   );
-  const statusRevision = workingTreeStatusRevision(gitCwdStatusQuery.data);
+  const statusRevision =
+    selectedGitScope === "unstaged"
+      ? workingTreeStatusRevision(gitCwdStatusQuery.data)
+      : branchChangesStatusRevision(gitCwdStatusQuery.data);
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
   const branchDiffPreviewAtom =
@@ -628,7 +645,8 @@ export default function DiffPanel({
       : selectedGitScopeLabel;
   const headerCommitSha = selectedRunId === null ? selectedCommitSha : null;
   // The project's remote is the thread folder's; another repository's commits are not on it.
-  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
+  const commitLinkIdentity =
+    gitRepository === null && !repositoryUnresolved ? activeProject?.repositoryIdentity : null;
   const selectedCommitUrl =
     headerCommitSha !== null ? projectCommitUrl(commitLinkIdentity, headerCommitSha) : null;
   const openLink = useOpenLink(routeThreadRef);
@@ -653,6 +671,7 @@ export default function DiffPanel({
       ? [
           {
             cwd: activeCwd,
+            repositoryPath: null,
             name: parentRepository
               ? threadFolderName + ": " + (parentRepository.branch ?? "HEAD")
               : threadFolderName,
@@ -662,7 +681,7 @@ export default function DiffPanel({
         ]
       : gitRepositories;
   const repositoryLabel =
-    (repositoryUnresolved ? requestedRepositoryCwd : gitRepository?.name) ??
+    (repositoryUnresolved ? requestedRepositoryPath : gitRepository?.name) ??
     repositoryOptions[0]?.name ??
     threadFolderName;
   const preview = branchDiffPreview.data;
@@ -979,9 +998,22 @@ export default function DiffPanel({
   const repositoryFileTarget = (filePath: string) => {
     // A Git scope of a repository lists paths from that repository's folder.
     if (isGitSelection && gitRepository !== null) {
+      const folder = workspaceRelativeFilePath(gitRepository.cwd, activeCwd);
+      // A leading `~` reads as the home folder and a POSIX backslash as a separator.
+      const readable = folder !== null && !folder.startsWith("~") && !folder.includes("\\");
+      const threadPath = !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`;
       return {
         path: filePath,
-        insideThreadFolder: gitRepository.path !== "",
+        // A path the file action would refuse (a POSIX folder named `a:repo`) opens in the editor.
+        threadPath:
+          threadPath !== null &&
+          resolveDiffPathForWorkspace({
+            filePath: threadPath,
+            workspaceRoot: activeCwd,
+            repositoryRoot: undefined,
+          }) !== null
+            ? threadPath
+            : null,
         cwd: gitRepository.cwd,
       };
     }
@@ -989,7 +1021,7 @@ export default function DiffPanel({
     if (match === null) return null;
     return {
       path: match.path,
-      insideThreadFolder: isRelativePathInsideFolder(match.section.relativePath),
+      threadPath: isRelativePathInsideFolder(match.section.relativePath) ? filePath : null,
       cwd: selectedTurn?.repositories?.find(
         (repository) => repository.repositoryPath === match.section.repositoryPath,
       )?.cwd,
@@ -1005,13 +1037,13 @@ export default function DiffPanel({
     ) {
       return null;
     }
-    if (gitRepository !== null) return resolvePathLinkTarget(filePath, gitRepository.cwd);
+    if (gitRepository !== null) return joinDiffFilePath(gitRepository.cwd, filePath);
     const workspacePath = resolveDiffPathForWorkspace({
       filePath,
       workspaceRoot: activeCwd,
       repositoryRoot: activeRepositoryRoot,
     });
-    return workspacePath === null ? null : resolvePathLinkTarget(workspacePath, activeCwd);
+    return workspacePath === null ? null : joinDiffFilePath(activeCwd, workspacePath);
   };
   const imagePreviewPath = (fileDiff: FileDiffMetadata) => {
     const filePath = resolveFileDiffPath(fileDiff);
@@ -1051,10 +1083,11 @@ export default function DiffPanel({
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
-      threadRef: repositoryFile?.insideThreadFolder === false ? null : panelThreadRef,
-      filePath: repositoryFile?.insideThreadFolder === false ? repositoryFile.path : filePath,
-      activeCwd: repositoryFile?.insideThreadFolder === false ? repositoryFile.cwd : activeCwd,
-      fileCwd: isGitSelection && gitRepository?.path ? gitRepository.cwd : undefined,
+      threadRef: repositoryFile?.threadPath === null ? null : panelThreadRef,
+      filePath:
+        repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
+      activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
+      fileCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : undefined,
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
       openInEditor: (targetPath) => {
         void (async () => {
@@ -1117,10 +1150,10 @@ export default function DiffPanel({
     useDiffPanelStore.getState().selectBranchBaseRef(panelThreadRef, baseRef);
   };
   const selectGitRepository = (cwd: string | null) => {
-    if (!panelThreadRef || !cwd || !repositoryOptions.some((repository) => repository.cwd === cwd))
-      return;
-    if (cwd === gitCwd) return;
-    useDiffPanelStore.getState().selectRepository(panelThreadRef, cwd);
+    if (!panelThreadRef || !cwd || cwd === gitCwd) return;
+    const repository = repositoryOptions.find((option) => option.cwd === cwd);
+    if (repository === undefined) return;
+    useDiffPanelStore.getState().selectGitRepository(panelThreadRef, repository.repositoryPath);
     setOpenCommitMenu(null);
     setBaseRefQuery("");
   };
@@ -1156,7 +1189,13 @@ export default function DiffPanel({
       selectGitScope("branch");
     } else if (value.startsWith("commit:")) {
       if (panelThreadRef) {
-        useDiffPanelStore.getState().selectCommit(panelThreadRef, value.slice("commit:".length));
+        useDiffPanelStore
+          .getState()
+          .selectCommit(
+            panelThreadRef,
+            value.slice("commit:".length),
+            gitRepository?.repositoryPath ?? null,
+          );
       }
     } else if (value === "latest") {
       if (latestTurn) selectTurn(latestTurn.runId);
@@ -1888,7 +1927,7 @@ export default function DiffPanel({
                       (node): node is HTMLElement =>
                         node instanceof HTMLElement && node.hasAttribute("data-title"),
                     );
-                    const filePath = title?.textContent?.trim();
+                    const filePath = title?.textContent;
                     if (!filePath) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);

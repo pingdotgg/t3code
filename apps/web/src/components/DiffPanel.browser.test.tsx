@@ -54,6 +54,7 @@ const state = vi.hoisted(() => ({
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
+  editorOpens: [] as string[],
 }));
 
 vi.mock("~/state/server", () => ({
@@ -115,7 +116,12 @@ vi.mock("~/state/queries", () => ({
   useDebouncedValue: <A,>(value: A) => value,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
-vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
+vi.mock("~/editorPreferences", () => ({
+  useOpenInPreferredEditor: () => async (target: string) => {
+    state.editorOpens.push(target);
+    return { _tag: "Success" };
+  },
+}));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
@@ -182,7 +188,7 @@ function setup(failedBaseRef: string | null) {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
-      repositoryCwdByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
@@ -200,6 +206,7 @@ function setup(failedBaseRef: string | null) {
   state.toolCallItem = null;
   state.checkpoints = [];
   state.checkpointDiff = null;
+  state.editorOpens = [];
   const patch = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
     AsyncResult.initial(),
   );
@@ -332,6 +339,51 @@ it("opens a repository-relative file from a nested project without a remote", as
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
   ).toMatchObject({ activeSurfaceId: "file:back\\slash.txt" });
+});
+
+// The file panel reads below the thread's folder; anything else goes to the editor.
+it.each([
+  { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
+  { repository: `${cwd}/~`, surface: null },
+  { repository: `${cwd}/api\\..`, surface: null },
+  { repository: `${cwd}/a:repo`, surface: null },
+  { repository: "/elsewhere/api", surface: null },
+])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
+  using context = setup(null);
+  const path = "notes.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    kind: "working-tree" as const,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const threadFolderStatus = AsyncResult.getOrThrow(context.registry.get(state.status));
+  state.status = Atom.make(AsyncResult.success({ ...threadFolderStatus, isRepo: false }));
+  state.project = { ...state.project, trackedFolders: [{}] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+      },
+    }),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByText(path, { exact: true }));
+  const { activeSurfaceId } = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    context.threadRef,
+  );
+  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
+  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
 });
 
 // A repository the picker selects in a plain task folder has a status of its own.
@@ -558,7 +610,7 @@ it.each(["saved", "draft"] as const)(
 it("keeps the loading state while a saved repository is still being discovered", async () => {
   using context = setup(null);
   state.repositories = Atom.make(AsyncResult.initial(true));
-  useDiffPanelStore.getState().selectRepository(context.threadRef, `${cwd}/packages/auth`);
+  useDiffPanelStore.getState().selectGitRepository(context.threadRef, `${cwd}/packages/auth`);
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
       <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
@@ -582,7 +634,7 @@ it.each(["failed", "truncated"] as const)(
             truncated: true,
           }),
     );
-    useDiffPanelStore.getState().selectRepository(context.threadRef, childCwd);
+    useDiffPanelStore.getState().selectGitRepository(context.threadRef, childCwd);
     useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
@@ -590,13 +642,13 @@ it.each(["failed", "truncated"] as const)(
       </RegistryContext.Provider>,
     );
     await expect.element(screen.getByText(error, { exact: true })).toBeVisible();
-    expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBe(childCwd);
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe(childCwd);
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
     await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
     await expect
       .element(screen.getByRole("button", { name: "Review the thread's repository" }))
       .not.toBeInTheDocument();
-    expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBeUndefined();
   },
 );
 
@@ -661,7 +713,7 @@ it.each([
       ];
     }
     const key = scopedThreadKey(context.threadRef);
-    useDiffPanelStore.getState().selectRepository(context.threadRef, "/tracked/worktree");
+    useDiffPanelStore.getState().selectGitRepository(context.threadRef, "/tracked/worktree");
     useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
@@ -672,7 +724,9 @@ it.each([
       .element(screen.getByText("task folder query failed", { exact: true }))
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBe("/tracked/worktree");
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe(
+      "/tracked/worktree",
+    );
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
     if (!isRepo) {
       await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
@@ -680,7 +734,7 @@ it.each([
         ? "Latest turn"
         : "Turn diffs are unavailable because this project is not a git repository.";
       await expect.element(screen.getByText(fallback, { exact: true })).toBeVisible();
-      expect(useDiffPanelStore.getState().repositoryCwdByThreadKey[key]).toBeUndefined();
+      expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBeUndefined();
     }
   },
 );

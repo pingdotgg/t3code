@@ -159,7 +159,8 @@ import { composerDraftsAtom } from "../../state/use-composer-drafts";
 
 function setup() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate"] });
+  // boundedZip yields on setTimeout once a slow runner spends 50ms reading, so settle drives both.
+  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
   server.capabilities = { repositoryIdentity: false };
