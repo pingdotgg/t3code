@@ -351,7 +351,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
-        {chatOnly || overKin ? null : <SidebarHostPressureWarning />}
+        {chatOnly ? null : <SidebarHostPressureWarning />}
         {chatOnly || overKin ? null : <SidebarProviderUpdatePill />}
         {chatOnly ? null : <SidebarUpdateArchitectureWarning />}
       </div>

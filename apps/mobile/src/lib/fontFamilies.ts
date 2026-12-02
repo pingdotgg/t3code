@@ -1,7 +1,5 @@
 import { Platform } from "react-native";
 
-import { KIN_ONLY } from "./kinOnly";
-
 export type MobileFontId = "system" | "dm-sans";
 export type MobileMonoFontId = "system" | "meslo";
 
@@ -26,9 +24,7 @@ export const MOBILE_MONO_FONT_FAMILIES: Readonly<Record<MobileMonoFontId, string
   meslo: "MesloLGS-NF-Regular",
 };
 
-// The Kin build keeps DM Sans until a person picks another font.
-export const DEFAULT_MOBILE_FONT_ID: MobileFontId =
-  Platform.OS === "ios" && !KIN_ONLY ? "system" : "dm-sans";
+export const DEFAULT_MOBILE_FONT_ID: MobileFontId = Platform.OS === "ios" ? "system" : "dm-sans";
 export const DEFAULT_MOBILE_MONO_FONT_ID: MobileMonoFontId = "system";
 
 export function resolveMobileFontId(value: unknown): MobileFontId {
