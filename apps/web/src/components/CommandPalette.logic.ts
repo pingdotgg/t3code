@@ -392,7 +392,7 @@ export function buildCommandPaletteProjectMetadata(
   for (const project of input.projects) {
     const label =
       input.locationByEnvironmentId.get(project.environmentId)?.label ??
-      resolve(msg("Remote", { $context: "machine location" }));
+      resolve(msg({ context: "machine location" })`Remote`);
     searchTerms.push(project.title, project.workspaceRoot, label);
     environmentLabels.add(label);
   }
@@ -946,10 +946,7 @@ export function remoteProjectInputPlaceholder(
     return resolve(msg("Enter Git clone URL"));
   }
   return resolve(
-    msg("Enter {source} repository ({hint})", {
-      source: addProjectRemoteSourceLabel(flow.source, resolve),
-      hint: addProjectRemoteSourcePathHint(flow.source, resolve),
-    }),
+    msg`Enter ${{ source: addProjectRemoteSourceLabel(flow.source, resolve) }} repository (${{ hint: addProjectRemoteSourcePathHint(flow.source, resolve) }})`,
   );
 }
 

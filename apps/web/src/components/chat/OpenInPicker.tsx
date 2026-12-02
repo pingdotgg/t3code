@@ -151,26 +151,26 @@ export const OpenInPicker = memo(function OpenInPicker({
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
-      ? gt("Open in {editor}", { editor: primaryOption.label })
-      : gt("Open in editor")
-    : gt("Open", { $context: "verb, opens the project in the preferred editor" });
+      ? gt`Open in ${{ editor: primaryOption.label }}`
+      : gt`Open in editor`
+    : gt({ context: "verb, opens the project in the preferred editor" })`Open`;
   const handleOpenPreferredEditor = () => {
     if (!preferredEditor) return;
     const label = editorLabelForPlatform(preferredEditor, navigator.platform);
     void openInEditor(preferredEditor).then((opened) => {
-      if (opened) announce(gt("Opened in {editor}", { editor: label }));
+      if (opened) announce(gt`Opened in ${{ editor: label }}`);
     });
   };
 
   const unavailableReason =
     remote.mode === "remote-unavailable"
       ? environmentLabel !== null
-        ? gt("No SSH route to {environment}", { environment: environmentLabel })
-        : gt("No SSH route to this machine")
+        ? gt`No SSH route to ${{ environment: environmentLabel }}`
+        : gt`No SSH route to this machine`
       : remote.mode === "remote-links" && options.length === 0
         ? environmentLabel !== null
-          ? gt("Open from a computer to edit on {environment}", { environment: environmentLabel })
-          : gt("Open from a computer to edit on this machine")
+          ? gt`Open from a computer to edit on ${{ environment: environmentLabel }}`
+          : gt`Open from a computer to edit on this machine`
         : null;
 
   const editorItems = (
@@ -213,10 +213,8 @@ export const OpenInPicker = memo(function OpenInPicker({
           {remote.mode === "remote-links" && !remoteHintSeen && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
+                ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
+                : gt`Opens over SSH. Needs your key on this machine`}
             </MenuItem>
           )}
         </>
@@ -258,11 +256,7 @@ export const OpenInPicker = memo(function OpenInPicker({
 
   if (isPanel) {
     return (
-      <div
-        className="flex shrink-0 items-center pe-1"
-        role="group"
-        aria-label={gt("Open in editor")}
-      >
+      <div className="flex shrink-0 items-center pe-1" role="group" aria-label={gt`Open in editor`}>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -293,7 +287,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger
             disabled={isHostEditorDenied}
-            render={<ThreadDetailsControl part="icon" aria-label={gt("Choose editor")} />}
+            render={<ThreadDetailsControl part="icon" aria-label={gt`Choose editor`} />}
           >
             <ChevronDownIcon />
           </MenuTrigger>
@@ -305,9 +299,9 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
-  const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
+  const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   return (
-    <Group aria-label={gt("Open in editor")} role="group">
+    <Group aria-label={gt`Open in editor`} role="group">
       <SharedTooltipTrigger
         render={
           <ThreadDetailsControl
@@ -355,7 +349,7 @@ export const OpenInPicker = memo(function OpenInPicker({
               disabled={isHostEditorDenied}
               render={
                 <ThreadDetailsControl
-                  aria-label={gt("Choose editor")}
+                  aria-label={gt`Choose editor`}
                   data-toolbar-control=""
                   size="icon-xs"
                   variant="secondary"

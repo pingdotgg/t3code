@@ -75,14 +75,14 @@ export function useCommandPaletteThemeItems() {
     kind: "submenu",
     value: "action:change-theme",
     searchTerms: ["change theme", "appearance", "colors", "palette"],
-    title: gt("Change theme"),
+    title: gt`Change theme`,
     icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
     shortcutCommand: "theme.select",
     groups: [
       {
         value: "themes",
-        label: gt("Change theme"),
+        label: gt`Change theme`,
         items: themeCards.map(({ id, label, previews }) => ({
           kind: "action",
           value: id === null ? "theme:standard" : `theme:palette:${id}`,
@@ -90,8 +90,8 @@ export function useCommandPaletteThemeItems() {
           description:
             previews.length === 1
               ? previews[0]!.mode === "light"
-                ? gt("For light mode")
-                : gt("For dark mode")
+                ? gt`For light mode`
+                : gt`For dark mode`
               : undefined,
           searchTerms: [label, "theme", "appearance"],
           icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
@@ -130,14 +130,14 @@ export function useCommandPaletteThemeItems() {
     kind: "submenu",
     value: "action:change-appearance",
     searchTerms: ["change appearance", "light", "dark", "system", "black chrome", "mode", "toggle"],
-    title: gt("Change appearance"),
+    title: gt`Change appearance`,
     icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <MonitorIcon className={ADDON_ICON_CLASS} />,
     shortcutCommand: "appearance.cycle",
     groups: [
       {
         value: "appearance",
-        label: gt("Change appearance"),
+        label: gt`Change appearance`,
         items: APPEARANCE_CHOICES.map(({ choice, label }) => {
           const Icon = APPEARANCE_ICONS[choice];
           return {
@@ -165,7 +165,7 @@ export function useCommandPaletteThemeItems() {
     kind: "action",
     value: "action:theme-editor",
     searchTerms: ["theme", "appearance", "colors", "palette", "customize"],
-    title: gt("Toggle theme editor"),
+    title: gt`Toggle theme editor`,
     icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "themeEditor.toggle",
     run: async () => {

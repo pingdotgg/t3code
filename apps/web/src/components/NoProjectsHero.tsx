@@ -19,7 +19,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
  */
 export function NoProjectsHero() {
   const gt = useGT();
-  const contentArea = workspaceAreaProps("home", 1, gt("Home"));
+  const contentArea = workspaceAreaProps("home", 1, gt`Home`);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
@@ -40,12 +40,12 @@ export function NoProjectsHero() {
             <h1 className="sr-only">
               <T>Add a project to start</T>
             </h1>
-            <div role="list" aria-label={gt("Projects")} className="flex flex-col gap-0.5">
-              <DraftProjectGroupLabel>{gt("No projects yet")}</DraftProjectGroupLabel>
+            <div role="list" aria-label={gt`Projects`} className="flex flex-col gap-0.5">
+              <DraftProjectGroupLabel>{gt`No projects yet`}</DraftProjectGroupLabel>
               <DraftProjectRow
                 icon={<FolderPlusIcon className="size-4 shrink-0 text-foreground" />}
-                label={gt("Add project…")}
-                detail={gt("Open a folder or clone a repository")}
+                label={gt`Add project…`}
+                detail={gt`Open a folder or clone a repository`}
                 onSelect={openAddProject}
               />
               {scratchTargetEnvironmentId === null ? null : (
@@ -55,8 +55,8 @@ export function NoProjectsHero() {
                     icon={
                       <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
                     }
-                    label={gt("No project")}
-                    detail={gt("Its own folder, no git")}
+                    label={gt`No project`}
+                    detail={gt`Its own folder, no git`}
                     shortcut={shortcutLabelForCommand(keybindings, "chat.newWithoutProject")}
                     onSelect={() => void startScratchThread(scratchTargetEnvironmentId)}
                   />

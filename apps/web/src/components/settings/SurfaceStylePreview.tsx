@@ -4,12 +4,12 @@ import { msg, useGT, useMessages } from "gt-react";
 import { Button, ContentButton } from "../ui/button";
 
 const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string> = {
-  "gradient-rim": msg("Toned aqua", { $context: "surface style" }),
-  flat: msg("Flat", { $context: "surface style" }),
-  "soft-gradient": msg("Soft gradient", { $context: "surface style" }),
-  "aqua-gloss-full": msg("Aqua gloss", { $context: "surface style" }),
-  "aqua-blue": msg("Aqua blue", { $context: "surface style" }),
-  "gradient-rim-everywhere": msg("Gradient rim", { $context: "surface style" }),
+  "gradient-rim": msg({ context: "surface style" })`Toned aqua`,
+  flat: msg({ context: "surface style" })`Flat`,
+  "soft-gradient": msg({ context: "surface style" })`Soft gradient`,
+  "aqua-gloss-full": msg({ context: "surface style" })`Aqua gloss`,
+  "aqua-blue": msg({ context: "surface style" })`Aqua blue`,
+  "gradient-rim-everywhere": msg({ context: "surface style" })`Gradient rim`,
 };
 
 /**
@@ -29,7 +29,7 @@ export function SurfaceStylePicker({
   const m = useMessages();
   return (
     <div
-      aria-label={gt("Style", { $context: "surface style picker" })}
+      aria-label={gt({ context: "surface style picker" })`Style`}
       className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3"
       role="group"
     >
@@ -51,7 +51,7 @@ export function SurfaceStylePicker({
               inert
             >
               <Button render={<span />} size="sm">
-                {gt("Approve", { $context: "sample button in a style preview" })}
+                {gt({ context: "sample button in a style preview" })`Approve`}
               </Button>
               <Button
                 render={<span />}
@@ -59,7 +59,7 @@ export function SurfaceStylePicker({
                 size="sm"
                 variant="secondary"
               >
-                {gt("Button", { $context: "sample button in a style preview" })}
+                {gt({ context: "sample button in a style preview" })`Button`}
               </Button>
             </span>
             {/* px-3 like the theme cards above, so names in a column share one line. */}
@@ -69,7 +69,7 @@ export function SurfaceStylePicker({
               </span>
               {style === defaultValue ? (
                 <span className="shrink-0 text-meta text-dim-foreground">
-                  {gt("Default", { $context: "marks the default choice" })}
+                  {gt({ context: "marks the default choice" })`Default`}
                 </span>
               ) : null}
             </span>

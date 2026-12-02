@@ -253,8 +253,8 @@ export function backgroundWorkNowItem(
           <span className="inline-flex flex-col">
             <span>
               {presentation.waiting
-                ? resolve(msg("Waiting", { $context: "status of background work" }))
-                : resolve(msg("Running", { $context: "status of background work" }))}
+                ? resolve(msg({ context: "status of background work" })`Waiting`)
+                : resolve(msg({ context: "status of background work" })`Running`)}
             </span>
             <span>{only.label}</span>
           </span>

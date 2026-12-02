@@ -417,13 +417,13 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
                 "pointer-events-auto",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
-              aria-label={gt("Toggle main sidebar")}
+              aria-label={gt`Toggle main sidebar`}
             />
           }
           label={
             shortcutLabel
-              ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-              : gt("Toggle main sidebar")
+              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+              : gt`Toggle main sidebar`
           }
           side="bottom"
         />
@@ -439,12 +439,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 
 const NAVIGATION_HISTORY_BUTTONS = {
   back: {
-    label: msg("Back", { $context: "browser navigation" }),
+    label: msg({ context: "browser navigation" })`Back`,
     command: "navigation.back",
     Icon: ArrowLeftIcon,
   },
   forward: {
-    label: msg("Forward", { $context: "browser navigation" }),
+    label: msg({ context: "browser navigation" })`Forward`,
     command: "navigation.forward",
     Icon: ArrowRightIcon,
   },
@@ -487,7 +487,7 @@ function NavigationHistoryButton({
         <Icon className="size-4 text-sidebar-toggle" strokeWidth={2.25} />
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        {shortcutLabel ? gt("{label} ({shortcut})", { label, shortcut: shortcutLabel }) : label}
+        {shortcutLabel ? gt`${{ label }} (${{ shortcut: shortcutLabel }})` : label}
       </TooltipPopup>
     </Tooltip>
   );
@@ -501,7 +501,7 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt("Threads"));
+  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -593,7 +593,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={gt("Threads")}
+              aria-label={gt`Threads`}
               // Light, black chrome paints the sidebar with the dark tokens (index.css).
               data-chrome-scope=""
               resizable={{
