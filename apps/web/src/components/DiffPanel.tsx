@@ -1379,7 +1379,8 @@ export default function DiffPanel({
             onValueChange={handleSelectGitRepository}
           >
             <ComboboxTrigger
-              render={<Button size="xs" variant="secondary" className="max-w-56 min-w-0" />}
+              render={<Button size="xs" variant="secondary" />}
+              className="max-w-56 min-w-0"
               aria-label={gt`Repository: ${{ name: repositoryLabel }}`}
             >
               <span className="truncate">{repositoryLabel}</span>

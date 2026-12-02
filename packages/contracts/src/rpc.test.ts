@@ -16,11 +16,11 @@ describe("WebSocket RPC contracts", () => {
     const cwd = "/work/packages/auth ";
     const path = "packages/auth ";
     const discovered = decodeReviewRepositories({
-      repositories: [{ cwd, path, name: "auth ", branch: "main" }],
+      repositories: [{ cwd, path, name: "auth ", branch: "release\u00a0" }],
       truncated: false,
     });
     const repository = discovered.repositories[0]!;
-    expect(repository).toMatchObject({ cwd, path });
+    expect(repository).toMatchObject({ cwd, path, branch: "release\u00a0" });
 
     for (const [method, fields] of [
       [WS_METHODS.subscribeVcsBranch, {}],

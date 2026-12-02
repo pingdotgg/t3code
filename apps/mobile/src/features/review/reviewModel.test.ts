@@ -28,7 +28,7 @@ it.each([
   ["git:branch-range", null, false, { showRecovery: false, showError: true }],
   ["turn:2", "turn:2", true, { showRecovery: false, showError: false }],
   ["turn:2", null, true, { showRecovery: true, showError: true }],
-  [null, null, false, { showRecovery: false, showError: false }],
+  [null, null, false, { showRecovery: false, showError: true }],
 ] as const)(
   "chooses the repository discovery notice for section %s",
   (id, saved, unresolved, expected) => {

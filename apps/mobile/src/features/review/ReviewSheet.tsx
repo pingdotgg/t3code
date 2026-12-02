@@ -114,12 +114,12 @@ function ReviewHeader(
         ...(props.repositories.length > 1
           ? [
               {
-                title: gt("Select Git repository"),
+                title: gt`Select Git repository`,
                 icon: "folder" as const,
                 items: props.repositories.map((repo) => ({
                   id: repo.cwd,
                   title: repo.name + ": " + (repo.branch ?? "HEAD"),
-                  subtitle: repo.path || gt("Workspace repository"),
+                  subtitle: repo.path || gt`Workspace repository`,
                   selected: repo.cwd === props.selectedGitRepository?.cwd,
                   onPress: () => props.onSelectGitRepository(repo.cwd),
                 })),
@@ -689,7 +689,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
           <Text className="text-xs leading-normal text-foreground-muted">{error}</Text>
           {canReviewWorkspaceRepository && (
             <Button
-              label={gt("Review the thread's repository")}
+              label={gt`Review the thread's repository`}
               tone="contrast"
               onPress={() => selectGitRepository(null)}
             />

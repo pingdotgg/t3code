@@ -56,7 +56,10 @@ export function reviewRepositoryDiscoveryVisibility(
   return {
     showRecovery,
     showError:
-      showRecovery || selected?.kind === "working-tree" || selected?.kind === "branch-range",
+      selected === null ||
+      showRecovery ||
+      selected.kind === "working-tree" ||
+      selected.kind === "branch-range",
   };
 }
 

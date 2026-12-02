@@ -113,8 +113,8 @@ export function useReviewSections(input: {
         })
       : null;
   const gitStatus = useEnvironmentQuery(
-    enabled && environmentId !== undefined && selectedThreadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+    canReadFiles && enabled && environmentId !== undefined && reviewCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: reviewCwd, includeRemote: false } })
       : null,
   );
   const workingTreeQuery = diffPreviewQuery("working-tree");

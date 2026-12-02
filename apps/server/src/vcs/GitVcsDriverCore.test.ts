@@ -4123,6 +4123,114 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
       ),
     );
+    it.effect.skipIf(!symlinksSupported)(
+      "rejects repository discovery when the workspace alias changes during the walk",
+      () =>
+        withGitFileProtocol(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const first = yield* makeTmpDir();
+              const second = yield* makeTmpDir();
+              const upstream = yield* makeTmpDir();
+              const alias = NodePath.join(yield* makeTmpDir(), "workspace");
+              const fs = yield* FileSystem.FileSystem;
+              yield* initRepoWithCommit(upstream);
+              yield* initRepoWithCommit(first);
+              yield* initRepoWithCommit(second);
+              yield* git(first, ["submodule", "add", upstream, "auth"]);
+              yield* git(second, ["submodule", "add", upstream, "auth"]);
+              yield* git(NodePath.join(second, "auth"), ["switch", "-c", "replacement"]);
+              yield* fs.symlink(first, alias);
+              const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+              let moveAlias = true;
+              const spawner = ChildProcessSpawner.make((command) =>
+                Effect.gen(function* () {
+                  if (
+                    moveAlias &&
+                    ChildProcess.isStandardCommand(command) &&
+                    command.args.includes("--get-regexp")
+                  ) {
+                    moveAlias = false;
+                    yield* fs
+                      .remove(alias)
+                      .pipe(Effect.andThen(fs.symlink(second, alias)), Effect.orDie);
+                  }
+                  return yield* delegate.spawn(command);
+                }),
+              );
+              const driver = yield* makeGitVcsDriverCore().pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              );
+              const error = yield* driver.getReviewRepositories({ cwd: alias }).pipe(Effect.flip);
+              assert.include(error.detail, "Retry discovery");
+              assert.isFalse(moveAlias);
+              const result = yield* driver.getReviewRepositories({ cwd: alias });
+              assert.deepInclude(result.repositories, {
+                cwd: NodePath.join(alias, "auth"),
+                name: "auth",
+                path: "auth",
+                branch: "replacement",
+              });
+            }),
+          ),
+        ),
+    );
+
+    it.effect("uses the branch captured in the tracked checkout identity for Automatic", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["branch", "base-a"]);
+          yield* writeTextFile(cwd, "feature.txt", "feature change\n");
+          yield* git(cwd, ["add", "feature.txt"]);
+          yield* git(cwd, ["commit", "-m", "Advance comparison"]);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["branch", "base-b"]);
+          yield* git(cwd, ["switch", "-c", "feature/a"]);
+          yield* git(cwd, ["branch", "feature/b"]);
+          yield* git(cwd, ["config", "branch.feature/a.t3-merge-base-ref", "refs/heads/base-a"]);
+          yield* git(cwd, ["config", "branch.feature/b.t3-merge-base-ref", "refs/heads/base-b"]);
+          const fixture = yield* GitVcsDriver.GitVcsDriver;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let switchBranch = true;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                switchBranch &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.includes("--absolute-git-dir")
+              ) {
+                switchBranch = false;
+                yield* git(cwd, ["switch", "feature/b"]).pipe(
+                  Effect.provideService(GitVcsDriver.GitVcsDriver, fixture),
+                  Effect.orDie,
+                );
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const input = { cwd, requireRepositoryRoot: true, sourceKind: "branch-range" } as const;
+          const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+          assert.isDefined(tracked.completionToken);
+          assert.isFalse(switchBranch);
+          assert.equal(tracked.sources[0]?.headRef, "feature/b");
+          assert.equal(tracked.sources[0]?.mergeBase, head);
+          const complete = yield* driver.getReviewDiffPreview({
+            ...input,
+            completionToken: tracked.completionToken!,
+          });
+          assert.deepStrictEqual(
+            complete.sources,
+            (yield* driver.getReviewDiffPreview(input)).sources,
+          );
+        }),
+      ),
+    );
+
     it.effect("recomputes a tracked comparison when its base advances and HEAD stays put", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -4165,10 +4273,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const first = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
         assert.isDefined(first.completionToken);
         assert.include(first.sources[0]?.diff, "+from the first checkout");
+        yield* git(cwd, ["branch", "first-checkout-only"]);
+        const refsInput = { cwd, requireRepositoryRoot: true } as const;
+        const firstRefs = yield* driver.listRefs(refsInput);
+        assert.include(
+          firstRefs.refs.map((ref) => ref.name),
+          "first-checkout-only",
+        );
 
         yield* fs.rename(cwd, NodePath.join(parent, "original-checkout"));
         yield* fs.makeDirectory(cwd);
         yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "replacement-only"]);
+        const replacementRefs = yield* driver.listRefs(refsInput);
+        assert.include(
+          replacementRefs.refs.map((ref) => ref.name),
+          "replacement-only",
+        );
+        assert.notInclude(
+          replacementRefs.refs.map((ref) => ref.name),
+          "first-checkout-only",
+        );
         yield* writeTextFile(cwd, "README.md", "from the replacement checkout\n");
         const replacement = yield* driver.getReviewDiffPreview({
           ...input,

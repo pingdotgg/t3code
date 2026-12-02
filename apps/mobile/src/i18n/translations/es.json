@@ -12802,8 +12802,8 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "f1b3ae2ae2319a51": "Seleccionar repositorio Git",
-  "18ed3e1af363c529": "Repositorio del espacio de trabajo",
-  "9bdaf65c667dedf2": "Revisar el repositorio del hilo",
-  "e0218acd571b6261": "La detección de repositorios está incompleta."
+  "fd1b49d6dd870060": "Seleccionar repositorio Git",
+  "0ce183679c6173d4": "Repositorio del espacio de trabajo",
+  "72d2f90292ea3040": "Revisar el repositorio del hilo",
+  "aa1c6de0d98da98a": "La detección de repositorios está incompleta."
 }

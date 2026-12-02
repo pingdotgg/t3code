@@ -11,7 +11,7 @@ export const ReviewRepositoriesResult = Schema.Struct({
       cwd: Schema.NonEmptyString,
       path: Schema.String,
       name: Schema.NonEmptyString,
-      branch: Schema.NullOr(TrimmedNonEmptyString),
+      branch: Schema.NullOr(GitRefName),
     }),
   ),
   truncated: Schema.Boolean,

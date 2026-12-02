@@ -12794,8 +12794,8 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "f1b3ae2ae2319a51": "Selecionar repositório Git",
-  "18ed3e1af363c529": "Repositório do espaço de trabalho",
-  "9bdaf65c667dedf2": "Revisar o repositório da conversa",
-  "e0218acd571b6261": "A detecção de repositórios está incompleta."
+  "fd1b49d6dd870060": "Selecionar repositório Git",
+  "0ce183679c6173d4": "Repositório do espaço de trabalho",
+  "72d2f90292ea3040": "Revisar o repositório da conversa",
+  "aa1c6de0d98da98a": "A detecção de repositórios está incompleta."
 }
