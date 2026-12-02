@@ -27,6 +27,7 @@ import { noticeHolder } from "../pulse/holderNotice.ts";
 import type { LeaverPlan } from "../widgets/cardPlans.ts";
 import { handOverLeaver, LEAVER_OWNERS_ONLY, type LeaverHeld, leaverHeld } from "../work/deals.ts";
 import { accessSql, ownerLevel } from "./KinAccess.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 /*
  * When someone who looked after clients leaves: one card for the owner level, in the owner's chat
@@ -377,9 +378,9 @@ export const leaverChatOwn = Effect.fn("KinLeaver.chatOwn")(function* (input: {
     sourceEvent: string;
     title: string;
   }>`SELECT s.task_id AS "taskId", s.chat_id AS "chatId", s.source_event AS "sourceEvent",
-      n.title FROM kin_schedules s JOIN scheduled_tasks n ON n.task_id = s.task_id
-    WHERE s.org_id = ${orgId} AND s.said_by = ${gone.personId} AND s.deleted_at IS NULL
-      AND s.audience = 'shared' AND COALESCE(s.pending_enabled, n.enabled) = 1
+      s.title FROM (${scheduleState(sql)}) s
+    WHERE s.org_id = ${orgId} AND s.said_by = ${gone.personId}
+      AND s.audience = 'shared' AND s.configured_on
     ORDER BY s.task_id`;
   const paused: Array<string> = [];
   for (const row of routines) {

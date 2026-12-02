@@ -672,15 +672,13 @@ const make = Effect.gen(function* () {
         Effect.provideService(SqlClient.SqlClient, sql),
       );
     const now = yield* Clock.currentTimeMillis;
-    for (const row of yield* KinSchedules.listSchedules(sql, orgId)) {
-      const task =
-        row.deletedAt === null ? yield* KinSchedules.readNativeTask(sql, row.taskId) : undefined;
+    for (const { row, task, on, nextRunAt } of yield* KinSchedules.listScheduleStates(sql, orgId)) {
       const widgetId = scheduledTaskWidgetId(orgId, row.scheduleId);
       const widget = yield* repo.getWidget({ orgId, widgetId });
       const card = Option.isSome(widget)
         ? Option.getOrUndefined(yield* decodeCard(widget.value.state).pipe(Effect.option))
         : undefined;
-      if (task === undefined) {
+      if (task === undefined || row.deletedAt !== null) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* sql`DELETE FROM kin_schedules WHERE task_id = ${row.taskId}`;
@@ -701,7 +699,6 @@ const make = Effect.gen(function* () {
       if (every === undefined) continue;
       // A check-in has no card to post (`writeCard`).
       if (Option.isNone(widget) && row.checkIn === 1) continue;
-      const enabled = row.pendingEnabled === null ? task.enabled === 1 : row.pendingEnabled === 1;
       const chatOwn = yield* sharedChatOf(sql, orgId, sourceOf(row));
       const askedBy = chatOwn === undefined ? undefined : yield* askerOf(sql, orgId, row.saidBy);
       // A room's own shows its title only while everyone there could read where it was set.
@@ -711,8 +708,8 @@ const make = Effect.gen(function* () {
         title: titled ? task.title : "",
         every,
         timeZone: KinSchedules.hostTimeZone(),
-        status: enabled ? ("active" as const) : ("paused" as const),
-        nextRunAt: enabled ? task.nextRunAt : null,
+        status: on ? ("active" as const) : ("paused" as const),
+        nextRunAt,
         around: KinSchedules.isAround(task, row.looseAt),
         lastRun: card?.lastRun ?? null,
         ...(askedBy === undefined ? {} : { askedBy }),

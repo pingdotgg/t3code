@@ -34,6 +34,7 @@ import { teamHoursNow } from "./nudge.ts";
 import { readNowState, RoutineHasNowState } from "./nowState.ts";
 import { lateReminders } from "./told.ts";
 import { LOOKED_AFTER_SENSES } from "./senses/deals.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 export const PULSE_RULE =
   "What needs attention, as Kin computed it from its own records just now. Nobody asked for these facts, so each one you raise arrives one tap from done: do what you may do alone and say it in a line; draft what leaves the company (a mail_send to its writeTo by kin_connection_call, its document attached, from an account in mailFrom) so its card waits on the owner; or put one kin_ask with the real answers. When the head start can't be made, ask whoever has what is missing yourself with kin_ask to them, such as the teammate who looks after the client; only when no one does, say once what is missing. Never ask whether to start. Leave a fact that needs nothing or is already in hand. teamHours says, per person, whether they are inside their own working hours now: go by it, never by the team's or your own reckoning.";
@@ -325,21 +326,21 @@ export const checkInIndex = Effect.fn("KinLeadPrompt.checkIns")(function* (
     schedule: string;
     checkIn: number;
     looseAt: string | null;
-    enabled: number;
+    live: number;
     ownerTime: string | null;
-  }>`SELECT s.schedule_id AS "scheduleId", t.title, t.schedule_json AS schedule, s.check_in AS "checkIn",
-      s.loose_at AS "looseAt", COALESCE(s.pending_enabled, t.enabled) AS enabled,
+  }>`SELECT s.schedule_id AS "scheduleId", s.title, s.schedule_json AS schedule, s.check_in AS "checkIn",
+      s.loose_at AS "looseAt", s.live,
       s.owner_time_json AS "ownerTime"
-    FROM kin_schedules s JOIN scheduled_tasks t ON t.task_id = s.task_id
+    FROM (${scheduleState(sql)}) s
     WHERE s.org_id = ${orgId} AND s.agent_id = ${agentId} AND s.chat_id = ${lead.chatId}
-      AND s.audience = 'owner_only' AND s.deleted_at IS NULL
-    ORDER BY s.check_in DESC, json_extract(t.schedule_json, '$.timeOfDay'), s.schedule_id`;
+      AND s.audience = 'owner_only' AND s.deleted_at IS NULL AND s.has_native_task
+    ORDER BY s.check_in DESC, s.time_of_day, s.schedule_id`;
 
   const lines = [];
   for (const row of rows) {
     const schedule = Option.getOrUndefined(decodeSchedule(row.schedule));
     if (schedule === undefined || schedule.type === "webhook") continue;
-    const paused = row.enabled === 1 ? "" : " (paused)";
+    const paused = row.live === 1 ? "" : " (paused)";
     const label =
       row.checkIn === 1
         ? `${cappedText(row.scheduleId)} ${cappedText(row.title)}`

@@ -24,7 +24,7 @@ import {
   LOOSE_BEFORE_MINUTES,
   looseSpanMinutes,
   looseWindowStartAt,
-  readNativeTask,
+  listScheduleStates,
   readSchedule,
   timeOnDayOf,
 } from "../triggers/kinSchedules.ts";
@@ -78,11 +78,9 @@ const weeklyDue = Effect.fn("KinPulse.weeklyDue")(function* (
   zones: { readonly host: string; readonly company: string },
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const row = yield* readSchedule(sql, orgId, WEEKLY);
-  if (row === undefined || row.deletedAt !== null || row.checkIn !== 1) return false;
-  const task = yield* readNativeTask(sql, row.taskId);
-  if (task === undefined || (row.pendingEnabled ?? task.enabled) !== 1) return false;
-  const every = everyOf(task, row.looseAt);
+  const [weekly] = yield* listScheduleStates(sql, orgId, WEEKLY);
+  if (weekly?.task === undefined || weekly.row.checkIn !== 1 || !weekly.on) return false;
+  const every = everyOf(weekly.task, weekly.row.looseAt);
   if (every === undefined) return false;
   return [-1, 0, 1].some((by) => {
     const slot = timeOnDayOf(at + by * DAY_MS, zones.host, every.at);

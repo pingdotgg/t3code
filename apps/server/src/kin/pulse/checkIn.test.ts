@@ -28,9 +28,10 @@ import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { coveredToday, looseOffsetMs, queueCheckIn } from "./checkIn.ts";
 import { toolAdmitted } from "../lead/SharedTools.ts";
 import { PulseHandleInput, runHandle } from "./mcp.ts";
-import { buildPulseSection } from "./prompt.ts";
+import { buildPulseSection, checkInIndex } from "./prompt.ts";
 import { toldBy } from "./told.ts";
-import { missedSlot } from "./checkInCatchUp.ts";
+import { missedCheckIns, missedSlot } from "./checkInCatchUp.ts";
+import { nextCheckIn } from "./leftForCheckIn.ts";
 import * as KinSchedules from "../triggers/kinSchedules.ts";
 import { followOwnerZone, onHostClock } from "./checkInSeeds.ts";
 import * as KinPulse from "./KinPulse.ts";
@@ -761,6 +762,50 @@ describe("pulse check-ins", () => {
     );
     assert.strictEqual(opens, row.fires ? SLOT : undefined);
   });
+
+  const nextAfternoon = Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* scheduleRow({ slug: "afternoon", at: "15:25", days: [0, 1, 2, 3, 4, 5, 6] });
+    yield* sql`UPDATE scheduled_tasks SET next_run_at = ${DateTime.formatIso(DateTime.makeUnsafe(SLOT + DAY))}`;
+    yield* TestClock.setTime(SLOT);
+    return sql;
+  });
+
+  it.effect("does not promise a next check-in while the company is stopped", () =>
+    Effect.gen(function* () {
+      const sql = yield* nextAfternoon;
+      assert.equal((yield* nextCheckIn(orgId, chief))?.title, "afternoon");
+      yield* sql`INSERT INTO kin_org_state (org_id, paused, paused_at, paused_by)
+        VALUES (${orgId}, 1, ${SLOT}, ${owner})`;
+      assert.isUndefined(yield* nextCheckIn(orgId, chief));
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("the schedule index marks a stopped check-in paused without changing its wording", () =>
+    Effect.gen(function* () {
+      const sql = yield* nextAfternoon;
+      const before = yield* checkInIndex(orgId, chief);
+      assert.lengthOf(before, 1);
+      yield* sql`INSERT INTO kin_org_state (org_id, paused, paused_at, paused_by)
+        VALUES (${orgId}, 1, ${SLOT}, ${owner})`;
+      assert.deepEqual(yield* checkInIndex(orgId, chief), [`${before[0]} (paused)`]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("catch-up skips a retired lead's check-in even if its native switch is on", () =>
+    Effect.gen(function* () {
+      const sql = yield* nextAfternoon;
+      const zone = KinSchedules.hostTimeZone();
+      const opens = KinSchedules.timeOnDayOf(SLOT, zone, "15:25");
+      yield* sql`UPDATE scheduled_tasks SET next_run_at = ${DateTime.formatIso(DateTime.makeUnsafe(opens + DAY))}`;
+      yield* sql`UPDATE kin_people SET work_hours_json =
+        '{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"23:59"}' WHERE person_id = ${owner}`;
+      assert.lengthOf(yield* missedCheckIns(orgId, opens + MINUTE), 1);
+      yield* sql`UPDATE kin_agents SET retired_at = ${stamp} WHERE agent_id = ${chief}`;
+      assert.deepEqual(yield* missedCheckIns(orgId, opens + MINUTE), []);
+    }).pipe(Effect.provide(layer)),
+  );
 
   it.effect("a fact someone has in hand brings no check-in, and is told once when it is back", () =>
     Effect.gen(function* () {

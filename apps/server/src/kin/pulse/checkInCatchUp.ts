@@ -9,6 +9,7 @@ import { recordSkips, slotsBetween, type SkipReason } from "../host/offlineSkips
 import * as KinSchedules from "../triggers/kinSchedules.ts";
 import { ownerZone } from "../work/recordRows.ts";
 import { inHoursAt } from "./nudge.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 /** A check-in the host slept through is still worth having this long after its window opened. */
 const CATCH_UP_MS = 3 * 60 * 60_000;
@@ -126,30 +127,24 @@ export const missedCheckIns = Effect.fn("KinPulse.missedCheckIns")(function* (
     weekdays: string | null;
     nextRunAt: string | null;
     lastRunAt: string | null;
-    enabled: number;
     timeZone: string | null;
     workHours: string | null;
     checkIn: number;
     since: number;
   }>`SELECT s.task_id AS "taskId", s.schedule_id AS "scheduleId",
       s.check_in AS "checkIn", s.updated_at AS since,
-      json_extract(t.schedule_json, '$.timeOfDay') AS "timeOfDay",
-      json_extract(t.schedule_json, '$.weekdays') AS weekdays,
-      t.next_run_at AS "nextRunAt", t.last_run_at AS "lastRunAt",
-      COALESCE(s.pending_enabled, t.enabled) AS enabled,
+      s.time_of_day AS "timeOfDay", s.weekdays,
+      s.next_run_at AS "nextRunAt", s.last_run_at AS "lastRunAt",
       p.time_zone AS "timeZone", p.work_hours_json AS "workHours"
-    FROM kin_schedules s
-    JOIN scheduled_tasks t ON t.task_id = s.task_id
-    JOIN kin_agents a ON a.org_id = s.org_id AND a.agent_id = s.agent_id
-    JOIN kin_people p ON p.org_id = a.org_id AND p.person_id = a.owner_person_id
-    WHERE s.org_id = ${orgId} AND s.deleted_at IS NULL
-      AND json_extract(t.schedule_json, '$.type') = 'fixed_time'
+    FROM (${scheduleState(sql)}) s
+    JOIN kin_people p ON p.org_id = s.org_id AND p.person_id = s.owner_person_id
+    WHERE s.org_id = ${orgId} AND s.live AND s.schedule_type = 'fixed_time'
     ORDER BY s.task_id`;
   const zone = KinSchedules.hostTimeZone();
   const owners = yield* ownerZone(orgId);
   const fires: Array<KinTriggerFired> = [];
   for (const row of rows) {
-    if (row.enabled !== 1 || row.timeOfDay === null) continue;
+    if (row.timeOfDay === null) continue;
     const task = {
       timeOfDay: row.timeOfDay,
       weekdays: row.weekdays === null ? [] : Option.getOrElse(decodeDays(row.weekdays), () => []),

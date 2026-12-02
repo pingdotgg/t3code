@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { nextScheduledRunAt } from "../../scheduledTasks/Schedule.ts";
-import { type KinSchedule, readNativeTask, readSchedule } from "../triggers/kinSchedules.ts";
+import { type KinSchedule, listScheduleStates, readSchedule } from "../triggers/kinSchedules.ts";
 import { pauseTriggers } from "../triggers/KinTriggerStore.ts";
 
 export const scheduledTaskTriggerId = (itemId: string) => KinTriggerId.make(`schedule:${itemId}`);
@@ -152,11 +152,10 @@ const applyNativeTap = Effect.fn("KinScheduledTasks.applyNativeTap")(function* (
   action: Exclude<KinScheduledTaskCardAction, "edit">,
   now: number,
 ) {
-  const task = yield* readNativeTask(sql, schedule.taskId);
-  if (task === undefined || schedule.deletedAt !== null)
+  const [state] = yield* listScheduleStates(sql, schedule.orgId, schedule.scheduleId);
+  if (state?.task === undefined || state.row.deletedAt !== null)
     return yield* invalid("This scheduled task was deleted.");
-  const enabled =
-    schedule.pendingEnabled === null ? task.enabled === 1 : schedule.pendingEnabled === 1;
+  const enabled = state.on;
   const where = sql`task_id = ${schedule.taskId}`;
   switch (action) {
     case "run_now": {
