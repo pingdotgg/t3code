@@ -1366,12 +1366,10 @@ export const layer: Layer.Layer<
           input.appThread.lesson !== undefined ||
           isSideChatThread(input.appThread) ||
           (yield* courses.isPrepThread(input.appThread.id).pipe(
-            Effect.tapError(() =>
+            Effect.tapError((error) =>
               Effect.logWarning(
                 "Could not check course prep-thread status; continuing without prep redaction",
-                {
-                  threadId: input.appThread.id,
-                },
+                { threadId: input.appThread.id, error },
               ),
             ),
             Effect.orElseSucceed(() => false),
