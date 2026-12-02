@@ -1013,10 +1013,19 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
-        else [noteDepth, noteParent, html] = [stack.length, html, ""];
+        else {
+          [noteDepth, noteParent, html] = [stack.length, html, ""];
+          state.inTable = false;
+        }
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
-      else if (!hidden() && word === "page") finishPage();
+      else if (!hidden() && word === "page") {
+        if (noteDepth === undefined) finishPage();
+        else {
+          const breakHtml = lineBreak();
+          if (html && !html.endsWith(breakHtml)) html += breakHtml;
+        }
+      }
       // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
       // and inside a footnote html holds the note, not the page.
       else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
@@ -1043,6 +1052,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
-  if (html || !pages.length) finishPage();
+  if (html || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }
