@@ -22,6 +22,7 @@ import {
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -83,6 +84,9 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
+  // The latest call per thread and pull request. A start whose host read is overtaken by a
+  // later call must not register its watch, or it would undo a stop that already returned.
+  const latestCalls = new Map<string, symbol>();
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -109,6 +113,14 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = yield* resolveTarget(input.target, project);
+    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    const call = Symbol();
+    latestCalls.set(callKey, call);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (latestCalls.get(callKey) === call) latestCalls.delete(callKey);
+      }),
+    );
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -152,6 +164,10 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      if (latestCalls.get(callKey) !== call) {
+        const current = yield* requireThread(thread.id);
+        return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+      }
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
@@ -183,7 +199,7 @@ const make = Effect.gen(function* () {
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
     };
-  });
+  }, Effect.scoped);
 
   return PullRequestWatchService.of({ setWatching });
 });
