@@ -1900,8 +1900,9 @@ export const make = Effect.gen(function* () {
                     message: repositoryReadError(project.repository, error),
                   },
                 ],
-                truncated: false,
-                nextCursor: null,
+                // A continuation keeps its cursor so the next load retries the slice that failed.
+                truncated: cursor !== undefined,
+                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
               }),
             ),
           );
@@ -1920,6 +1921,7 @@ export const make = Effect.gen(function* () {
         if (
           (input.filters === undefined && batch.thinned !== true) ||
           cursor === null ||
+          batch.errors.length > 0 ||
           batch.entries.length >= limit ||
           reads >= FILTERED_LIST_READS
         ) {
@@ -2199,7 +2201,7 @@ export const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated),
+      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
       ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
     };
@@ -3934,9 +3936,14 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A failed refill is retried with the same key, so it must read again.
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) && !(refillFailed in exit.value) ? LIST_CACHE_TTL : Duration.zero,
+      // A failed continuation or refill is retried with the same key, so it must read again.
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        !(refillFailed in exit.value) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
