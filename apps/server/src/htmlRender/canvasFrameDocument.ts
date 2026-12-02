@@ -65,10 +65,9 @@ export function wrapCanvasFrame(
     aspect-ratio: ${width} / ${height};
     overflow: clip;
   }
-  /* A frame with no background shows through only when its color scheme matches this element's. */
+  /* A frame with no background shows through when its color scheme matches this page's, so back it with that scheme's page color. */
   iframe {
-    color-scheme: light;
-    background: #fff;
+    background: Canvas;
     position: absolute;
     inset: 0 auto auto 0;
     width: ${width}px;

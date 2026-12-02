@@ -25,6 +25,7 @@ import { openMediaFile, streamMediaFile } from "../assets/MediaFile.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { PROJECT_READ_FILE_MAX_BYTES } from "../workspace/WorkspaceFileSystem.ts";
 
 const GUIDE = [
   `Put ${CANVAS_FOLDER}/ at the root of the thread's working folder, with one self-contained .html file per frame. Inline styles, scripts, and local assets.`,
@@ -32,7 +33,7 @@ const GUIDE = [
   `Frames default to ${DEFAULT_CANVAS_FRAME_WIDTH} × ${DEFAULT_CANVAS_FRAME_HEIGHT} and lay out in a row when unplaced.`,
 ].join(" ");
 // What clients can read through projects.readFile, so tools and boards agree on which index counts.
-const MAX_INDEX_BYTES = 1024 * 1024;
+const MAX_INDEX_BYTES = PROJECT_READ_FILE_MAX_BYTES;
 
 class CanvasWorkingFolderError extends Schema.TaggedError<CanvasWorkingFolderError>()(
   "CanvasWorkingFolderError",
