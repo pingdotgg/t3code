@@ -13,7 +13,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { DAY_MS } from "../durations.ts";
-import { accessSql } from "../people/KinAccess.ts";
+import { isOwnerLevelSql } from "../people/KinAccess.ts";
 import {
   docVersionSeen,
   type KinViewer,
@@ -169,7 +169,7 @@ export const viewerOf = Effect.fn("KinFiles.viewerOf")(function* (
   if (ids.length === 0) return { all: false, people: [] } satisfies Viewer;
   const rows = yield* sql<{ personId: KinPersonId; owner: number; files: number }>`
     SELECT p.person_id AS "personId",
-      ${sql.literal(accessSql("p"))} IN ('owner', 'co_owner') AS owner,
+      ${sql.literal(isOwnerLevelSql("p"))} AS owner,
       COALESCE(p.sees_docs, 0) AS files
     FROM kin_people p
     WHERE p.org_id = ${orgId} AND p.person_id IN ${sql.in(ids)} AND p.removed_at IS NULL`;

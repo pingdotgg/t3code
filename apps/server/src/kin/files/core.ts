@@ -42,7 +42,7 @@ import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
 import type { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
 import { DAY_MS } from "../durations.ts";
 import { outsideStamp } from "../lead/OutsideContent.ts";
-import { accessSql } from "../people/KinAccess.ts";
+import { isOwnerLevelSql } from "../people/KinAccess.ts";
 import { iso } from "../work/recordRows.ts";
 import {
   checkName,
@@ -904,7 +904,7 @@ export function build(
     }>`SELECT p.person_id AS "personId",
         p.display_name AS name FROM kin_people p
       WHERE p.org_id = ${orgId} AND p.removed_at IS NULL AND COALESCE(p.sees_docs, 0) = 1
-        AND ${sql.literal(accessSql("p"))} NOT IN ('owner', 'co_owner')
+        AND NOT (${sql.literal(isOwnerLevelSql("p"))})
       ORDER BY p.display_name, p.person_id`;
     const all = [...rows];
     const each: Array<{
