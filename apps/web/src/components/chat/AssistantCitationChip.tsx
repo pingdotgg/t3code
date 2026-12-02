@@ -23,7 +23,7 @@ import {
   assistantCitationNavigation,
   assistantCitationRoute,
 } from "../../lib/assistantCitationNavigation";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -266,6 +266,8 @@ export function AssistantCitationChip({
     if (settledForDropRef.current || !(event.target instanceof Node)) return;
     const onBox = commentPopupRef.current?.contains(event.target) ?? false;
     const composer = chipRef.current ? closestThreadContextDropTarget(chipRef.current) : null;
+    // Files dropped anywhere in the chat pane go to the composer too.
+    const pane = chipRef.current?.closest('[data-chat-workspace-drop-target="true"]') ?? composer;
     const drag = event instanceof DragEvent ? event : null;
     if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) {
       // Text dragged into the box stays there, so the press that started the drag closes nothing.
@@ -273,7 +275,7 @@ export function AssistantCitationChip({
       return;
     }
     if (!closeComment()) {
-      if (onBox || composer?.contains(event.target)) {
+      if (onBox || pane?.contains(event.target)) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -302,13 +304,20 @@ export function AssistantCitationChip({
     if (!commentOpen) return;
     settledForDropRef.current = false;
     const onPressStart = (event: PointerEvent) => {
-      if (event.button === 0) pressHeldRef.current = true;
+      if (event.target instanceof Node && commentPopupRef.current?.contains(event.target)) {
+        closeOnReleaseRef.current = false;
+        return;
+      }
+      // Control-click opens the context menu on macOS, which can swallow the release.
+      if (event.button !== 0 || (event.ctrlKey && isMacPlatform(navigator.platform))) return;
+      pressHeldRef.current = true;
     };
     const onPressCancel = () => {
       pressHeldRef.current = false;
     };
     document.addEventListener("pointerdown", onPressStart, true);
     window.addEventListener("pointercancel", onPressCancel);
+    window.addEventListener("blur", onPressCancel);
     window.addEventListener("pointerup", onPressEnd);
     window.addEventListener("dragend", onPressEnd);
     window.addEventListener("drop", settleBeforeDrop, true);
@@ -316,6 +325,7 @@ export function AssistantCitationChip({
     return () => {
       document.removeEventListener("pointerdown", onPressStart, true);
       window.removeEventListener("pointercancel", onPressCancel);
+      window.removeEventListener("blur", onPressCancel);
       window.removeEventListener("pointerup", onPressEnd);
       window.removeEventListener("dragend", onPressEnd);
       window.removeEventListener("drop", settleBeforeDrop, true);

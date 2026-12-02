@@ -569,6 +569,24 @@ describe("citation comment drops", () => {
     expect(textarea()).not.toBeNull();
   });
 
+  it("stays open when a press returns to the box after a cancelled press", async () => {
+    using _source = setup();
+    const { screen, events } = await mountDropComposer();
+    await using _screen = screen;
+    await typeComment("compare with");
+
+    await startNativeDrag();
+    const box = textarea()!;
+    await act(async () => {
+      box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+      box.focus();
+      box.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true }));
+    });
+
+    expect(events).toEqual([]);
+    expect(textarea()).not.toBeNull();
+  });
+
   it("saves on release when Escape cancels a held drag", async () => {
     using _source = setup();
     const onSave = vi.fn(() => true);
@@ -586,9 +604,28 @@ describe("citation comment drops", () => {
     await vi.waitFor(() => expect(textarea()).toBeNull());
   });
 
-  it("holds a drop on a box that cannot close and lets other drops pass", async () => {
+  it("holds a drop in the chat pane while the box cannot close and lets other drops pass", async () => {
     using _source = setup();
-    await using _screen = await mount(undefined, () => false);
+    function Pane() {
+      const [open, setOpen] = useState(true);
+      return (
+        <div data-chat-workspace-drop-target="true">
+          <p>Timeline</p>
+          <form {...threadContextDropTargetProps()}>
+            <AssistantCitationChip
+              citation={citation}
+              commentEditor={{ open, onOpenChange: setOpen, onSave: () => false }}
+            />
+          </form>
+        </div>
+      );
+    }
+    await using _screen = await render(
+      <>
+        <Pane />
+        <button type="button">Outside</button>
+      </>,
+    );
     await typeComment("compare with");
 
     const fileDrop = (target: Element) => {
@@ -600,13 +637,16 @@ describe("citation comment drops", () => {
     };
     const outside = page.getByRole("button", { name: "Outside" }).element();
     let onBox: DragEvent | undefined;
+    let onTimeline: DragEvent | undefined;
     let elsewhere: DragEvent | undefined;
     await act(async () => {
       onBox = fileDrop(textarea()!);
+      onTimeline = fileDrop(page.getByText("Timeline").element());
       elsewhere = fileDrop(outside);
     });
 
     expect(onBox?.defaultPrevented).toBe(true);
+    expect(onTimeline?.defaultPrevented).toBe(true);
     expect(elsewhere?.defaultPrevented).toBe(false);
     expect(textarea()).not.toBeNull();
   });
