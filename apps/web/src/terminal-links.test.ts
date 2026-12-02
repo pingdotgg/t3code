@@ -88,6 +88,8 @@ describe("extractTerminalLinks", () => {
     'error: "something went wrong."',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "README.md(42,7): see details",
+    "run.sh: line 3",
+    "my run.sh: line 3: foo: command not found",
     "main.cs(42,7): error CS1002: expected semicolon",
     "Connecting to api.example.com:443...",
     "dial tcp: lookup db.internal:5432: no such host",
@@ -298,6 +300,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh"],
+    ["run.sh: line 3: foo: command not found", "run.sh"],
     ["PHP Warning:  x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php"],
     ['syntax error at /home/dev/app/job.pl line 7, near "}"', "/home/dev/app/job.pl"],
   ])("opens the path at the line the words after it name in %s", (line, path) => {
