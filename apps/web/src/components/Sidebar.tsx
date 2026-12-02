@@ -1643,6 +1643,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const toggleSelectableThread = (threadRef: ScopedThreadRef) => {
+    const threadKey = scopedThreadKey(threadRef);
+    if (
+      !settledThreadKeys.has(threadKey) &&
+      serverConfigs.has(threadRef.environmentId) &&
+      threadTriagePermitted(threadRef.environmentId)
+    ) {
+      toggleThreadSelection(threadKey);
+    }
+  };
+  // Enter and Space on a row act as a click does, so selection mode toggles instead of opening.
+  const handleThreadKeyActivate = (threadRef: ScopedThreadRef) => {
+    if (selectingThreads) toggleSelectableThread(threadRef);
+    else navigateToThread(threadRef);
+  };
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -1654,13 +1669,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : null;
     if (selectingThreads) {
       event.preventDefault();
-      if (
-        !settledThreadKeys.has(threadKey) &&
-        serverConfigs.has(threadRef.environmentId) &&
-        threadTriagePermitted(threadRef.environmentId)
-      ) {
-        toggleThreadSelection(threadKey);
-      }
+      toggleSelectableThread(threadRef);
       return;
     }
     if (isModClick) {
@@ -3147,11 +3156,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
-  const settleSelection = [...selectedKeys].flatMap((key) => {
-    const thread = threadByKey.get(key);
-    return thread && !settledThreadKeys.has(key) && serverConfigs.has(thread.environmentId)
-      ? [thread]
-      : [];
+  // Collapsed folders and shelves drop rows from threadByKey but keep their selection.
+  // A selected thread that leaves the scoped list is neither counted nor settled.
+  const settleSelection = searchableThreads.filter((thread) => {
+    const key = threadShellKey(thread);
+    return (
+      selectedKeys.has(key) &&
+      !settledThreadKeys.has(key) &&
+      serverConfigs.has(thread.environmentId)
+    );
   });
   const endSelection = () => {
     clearSelection();
@@ -3460,7 +3473,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   disabled={!settleSelection.length || !canOperateThreads(settleSelection, true)}
                   onClick={() => {
                     if (!checkThreadOperations(settleSelection, true)) return;
-                    settleThreads(settleSelection.map(threadShellKey));
+                    const coSettlingKeys = new Set(settleSelection.map(threadShellKey));
+                    for (const thread of settleSelection) {
+                      attemptSettle(scopeThreadRef(thread.environmentId, thread.id), {
+                        coSettlingKeys,
+                      });
+                    }
                     endSelection();
                   }}
                 >
@@ -3726,6 +3744,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClick}
                           onThreadActivate={navigateToThread}
+                          onThreadKeyActivate={handleThreadKeyActivate}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}

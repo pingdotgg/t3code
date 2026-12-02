@@ -668,6 +668,73 @@ describe("sidebar selection menu", () => {
       .toBeInTheDocument();
   });
 
+  it("toggles a row on Enter in selection mode instead of opening it", async () => {
+    const activeProject = project("active");
+    const threads = [0, 1].map((i) => threadShell(activeProject.id, i));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[activeProject.environmentId, {} as EnvironmentServerConfig]]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Select threads" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 0" }));
+    screen
+      .getByText("Thread 1")
+      .first()
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!
+      .focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("checkbox", { name: "Thread 1" })).toBeChecked();
+    await expect.element(screen.getByRole("checkbox", { name: "Thread 0" })).toBeChecked();
+    await expect.element(screen.getByRole("button", { name: "Settle (2)" })).toBeEnabled();
+    expect(navigate).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  });
+
+  it("settles selected threads in a folder that was collapsed after selection", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const activeProject = project("active");
+    const threads = [0, 1].map((i) => threadShell(activeProject.id, i));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[activeProject.environmentId, {} as EnvironmentServerConfig]]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    const dispatch = vi.fn().mockResolvedValue({ _tag: "Success" });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Select threads" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 0" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 1" }));
+    await userEvent.click(
+      screen.getByTestId("sidebar-project-folder").getByRole("button", { expanded: true }),
+    );
+    await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Settle (2)" }));
+    expect(dispatch.mock.calls.map(([command]) => command.input.threadId)).toEqual([
+      threads[0]!.id,
+      threads[1]!.id,
+    ]);
+  });
+
   it("counts only the selected threads Settle will settle", async () => {
     const activeProject = project("active");
     const activeThread = threadShell(activeProject.id, 0);
