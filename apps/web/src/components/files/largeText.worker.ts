@@ -1,5 +1,4 @@
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import type { FILE_PREVIEW_ENCODINGS } from "@t3tools/shared/filePreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -17,9 +16,9 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
-// Row and field boundaries (\n, \r, \t, ",", ";", '"') are below 0x40, which GB18030 never uses
-// inside a character, so pages decode alone.
-let encoding: (typeof FILE_PREVIEW_ENCODINGS)[number] = "utf-8";
+// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030
+// character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
+let encoding: "utf-8" | "gb18030" = "utf-8";
 const utf8Pages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
@@ -42,7 +41,7 @@ function set(index: number, value: number) {
   offsets[index >>> 16] ??= new Uint32Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
-async function read(start: number, end: number) {
+async function read(start: number, end: number, as = encoding) {
   let low = 0;
   let high = chunks.length;
   while (low + 1 < high) {
@@ -57,13 +56,15 @@ async function read(start: number, end: number) {
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
   const bytes = await new Blob(parts).arrayBuffer();
-  return new TextDecoder(encoding, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
 }
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
   const end = Math.min(entries - 1, start + PREVIEW_PAGE_ROWS);
   if (start >= end) return;
-  const text = await read(at(start), at(end));
+  const as = encoding;
+  const text = await read(at(start), at(end), as);
+  if (as !== encoding) return page(index);
   const rows = delimiter
     ? parseDelimitedPreview(text, delimiter, {
         maxRows: PREVIEW_PAGE_ROWS,

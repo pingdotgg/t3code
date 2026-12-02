@@ -196,7 +196,7 @@ export function officePreviewKind(file: {
 
 // GB18030 (a superset of GBK) covers Chinese sources that are not UTF-8. Hermes lacks it, so mobile
 // installs a TextDecoder polyfill; any other runtime without it keeps the UTF-8-only error.
-export const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
+const FILE_PREVIEW_ENCODINGS = ["utf-8", "gb18030"] as const;
 
 function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   for (const encoding of FILE_PREVIEW_ENCODINGS) {
