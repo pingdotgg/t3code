@@ -428,13 +428,21 @@ describe("Windows paths in native Markdown", () => {
   it("keeps backslashes in Windows image and link destinations", async () => {
     const image = String.raw`C:\work\.t3\_build\shot.png`;
     const link = String.raw`\\server\share\.t3\notes.md`;
+    const ampLeaf = String.raw`C:\work\&report.pdf`;
+    const htmlAmpLeaf = String.raw`C:\work\&report.png`;
+    const htmlQuery = String.raw`https://example.com/search?q=\&page=2`;
+    const posixImage = String.raw`/tmp/a\&b.png`;
     const markdown = [
       `![shot](${image} "Shot")`,
       String.raw`![paren](C:\a\)b.png)`,
       `[notes](<${link}>)`,
+      `[Report](${ampLeaf})`,
+      String.raw`<a href="https://example.com/search?q=\&amp;page=2">Search</a>`,
+      String.raw`<img src="/tmp/a\&amp;b.png">`,
       `<img src="${image}">`,
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
+      String.raw`<img src="C:\work\&amp;report.png">`,
       "> ![quoted](\n> " + image + ")",
     ].join("\n\n");
 
@@ -450,8 +458,31 @@ describe("Windows paths in native Markdown", () => {
     const paren = String.raw`C:\a\)b.png`;
     const amp = String.raw`C:\R&D\.t3\a&b.png`;
     const htmlAmp = String.raw`C:\R&D\.t3\b.png`;
-    expect(urls).toEqual([image, paren, link, image, amp, htmlAmp, image]);
-    expect(markdownImageSources(markdown)).toEqual([image, paren, amp, htmlAmp]);
+    expect(urls).toEqual([
+      image,
+      paren,
+      link,
+      ampLeaf,
+      htmlQuery,
+      posixImage,
+      image,
+      amp,
+      htmlAmp,
+      htmlAmpLeaf,
+      image,
+    ]);
+    expect(resolveMarkdownLinkPresentation(urls[3]!)).toMatchObject({
+      kind: "file",
+      path: ampLeaf,
+    });
+    expect(markdownImageSources(markdown)).toEqual([
+      image,
+      paren,
+      posixImage,
+      amp,
+      htmlAmp,
+      htmlAmpLeaf,
+    ]);
   });
 });
 
