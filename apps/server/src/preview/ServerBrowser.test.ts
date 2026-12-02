@@ -2797,9 +2797,13 @@ it.effect("a busy embedded frame does not hold a copy key back from the page", (
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([false, true])(
-  "a page download is saved, offered to the controller, and listed for the agent (delete fails: %s)",
-  (deleteFails) =>
+it.effect.each([
+  { name: "surrogate pair", suggested: `${"a".repeat(254)}😀.csv`, fileName: "a".repeat(254) },
+  { name: "joined emoji", suggested: `${"a".repeat(253)}👩‍💻.csv`, fileName: "a".repeat(253) },
+  { name: "failed delete", suggested: "report.csv", fileName: "report.csv", deleteFails: true },
+])(
+  "a page download is saved, offered to the controller, and listed for the agent ($name)",
+  ({ suggested, fileName, deleteFails = false }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, broker, tabId } = yield* ready;
@@ -2822,12 +2826,12 @@ it.effect.each([false, true])(
             }
           },
           saveAs: (path: string) => NodeFSP.copyFile(original, path),
-          suggestedFilename: () => "report.csv",
+          suggestedFilename: () => suggested,
           url: () => 'data:text/csv;charset="a,b",a b\'c',
         });
         let offered = yield* Queue.take(viewer.output);
         while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
-        expect(offered).toMatchObject({ _tag: "download", fileName: "report.csv", sizeBytes: 3 });
+        expect(offered).toMatchObject({ _tag: "download", fileName, sizeBytes: 3 });
         yield* Effect.promise(() => released.promise);
         expect(yield* fs.exists(original)).toBe(deleteFails);
         const file = yield* browser.openDownload({
@@ -2835,7 +2839,7 @@ it.effect.each([false, true])(
           tabId,
           downloadId: offered.id,
         });
-        expect(Option.isSome(file) && file.value.fileName).toBe("report.csv");
+        expect(Option.isSome(file) && file.value.fileName).toBe(fileName);
         expect(yield* fs.readFileString(Option.getOrThrow(file).path)).toBe("a,b");
         if ((yield* HostProcess.Platform) !== "win32") {
           expect((yield* fs.stat(Option.getOrThrow(file).path)).mode & 0o777).toBe(0o600);
@@ -2848,7 +2852,7 @@ it.effect.each([false, true])(
         });
         expect(status.downloads).toEqual([
           expect.objectContaining({
-            fileName: "report.csv",
+            fileName,
             sizeBytes: 3,
             url: "data:text/csv,…",
           }),
