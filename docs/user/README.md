@@ -96,6 +96,7 @@ RuCode is an open-source control plane for coding agents. It gives the coding ag
 ### Remote, mobile & integrations
 
 - [Remote access](./remote-access.md) — T3 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
+- [Keep SSH machines linked](./ssh-link-routes.md) — Keeping SSH machines and this Mac linked both ways in the desktop app, so moves work without Tailscale.
 - [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
 - [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).

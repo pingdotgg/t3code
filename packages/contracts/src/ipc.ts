@@ -22,6 +22,7 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
+import type { SshLinkRoutesBridge } from "./sshLinkRoutes.ts";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -1281,6 +1282,7 @@ export interface DesktopBridge {
     complete: (response: DesktopAppActivationResponse) => Promise<void>;
     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
   };
+  sshLinkRoutes?: SshLinkRoutesBridge;
   preview: DesktopPreviewBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
   appleSpeech?: {
