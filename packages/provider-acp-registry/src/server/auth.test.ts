@@ -381,24 +381,7 @@ it.effect("surfaces what the login command printed when it exits non-zero", () =
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("keeps the end of long terminal login output intact when it exits non-zero", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness(terminalMethod);
-    yield* h.controller.start("owner", Effect.void, "terminal");
-    yield* h.phase("waiting");
-    const suffix = "Login failed: token expired.";
-    h.data(`${"x".repeat(520)}${suffix}\r\n`);
-    h.exit(1);
-    const failed = yield* h.phase("failed");
-    assert.strictEqual(
-      failed.message,
-      `The provider login command did not finish successfully. …${"x".repeat(499 - suffix.length)}${suffix}`,
-    );
-    assert.deepEqual(h.changed, []);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("does not leave a lone surrogate when truncating long terminal login output", () =>
+it.effect("keeps the end of long terminal login output without splitting a surrogate pair", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(terminalMethod);
     yield* h.controller.start("owner", Effect.void, "terminal");
@@ -411,7 +394,6 @@ it.effect("does not leave a lone surrogate when truncating long terminal login o
       failed.message,
       `The provider login command did not finish successfully. …${"y".repeat(498)}`,
     );
-    assert.isTrue(failed.message?.isWellFormed());
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
