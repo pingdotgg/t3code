@@ -687,9 +687,11 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    const continuedSize =
+      regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE);
     if (
       canContinue &&
-      regrown.length === 0 &&
+      continuedSize === pageSize &&
       samePullRequestListCursors(nextCursors, sentCursors)
     ) {
       listQuery.refresh(listTargets);
@@ -698,7 +700,7 @@ export function PullRequestsPage() {
     if (canContinue) {
       setPage({
         key: filterKey,
-        size: regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE),
+        size: continuedSize,
         cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
