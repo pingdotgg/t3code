@@ -43,9 +43,11 @@ describe("splitMessageQuoteBlocks", () => {
     ]);
   });
 
-  it("leaves a quote written inside code as text", () => {
-    const quote = serializeAssistantCitation(citation);
-    const text = `\`${quote}\`\n\n\`\`\`md\n${quote}\n\`\`\``;
+  it.each([
+    ["inside code", (quote: string) => `\`${quote}\`\n\n\`\`\`md\n${quote}\n\`\`\``],
+    ["inside bold or italic", (quote: string) => `**before ${quote} after** and *${quote}*`],
+  ])("leaves a quote written %s as text", (_, write) => {
+    const text = write(serializeAssistantCitation(citation));
 
     expect(splitMessageQuoteBlocks(text, [reply])).toEqual([{ kind: "text", text }]);
   });

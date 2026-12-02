@@ -29,7 +29,10 @@ function responseRecord(href: string, records: ContextRecords | undefined) {
   return record?.kind === "response" && "citation" in record ? record : undefined;
 }
 
-/** Where the message has real links, so a link written inside code stays text. */
+/**
+ * Where the message has links a card can replace. A link inside code stays text, and so does one
+ * inside bold, italic or strikethrough, since splitting there would orphan the delimiters.
+ */
 function linkRanges(text: string) {
   const ranges = new Set<string>();
   const visit = (node: MarkdownNode) => {
@@ -37,6 +40,7 @@ function linkRanges(text: string) {
       ranges.add(`${node.position?.start.offset}:${node.position?.end.offset}`);
       return;
     }
+    if (node.type === "emphasis" || node.type === "strong" || node.type === "delete") return;
     if ("children" in node) node.children.forEach(visit);
   };
   visit(parseMarkdownSource(text));
