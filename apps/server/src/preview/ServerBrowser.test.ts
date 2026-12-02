@@ -3149,6 +3149,10 @@ it.live("a long paste into the streamed browser never ends in half an emoji", ()
       yield* viewer.input({ type: "text", text: `${"a".repeat(9_999)}😀` });
       const typed = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
       expect(typed).toBe("a".repeat(9_999));
+      yield* evaluate(`document.querySelector("textarea").value = ""`);
+      yield* viewer.input({ type: "text", text: `${"a".repeat(9_998)}🇺🇸` });
+      const flagged = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
+      expect(flagged).toBe("a".repeat(9_998));
     }),
   ).pipe(Effect.provide(layer)),
 );

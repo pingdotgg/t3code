@@ -89,7 +89,7 @@ export function ThreadDetailsBlocks(props: {
       ),
     });
   };
-  const groupTitles = { workspace: gt("Workspace"), versionControl: gt("Version Control") };
+  const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
   const sortableIds = sameIdsAsBefore(
     shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
   );
@@ -103,31 +103,23 @@ export function ThreadDetailsBlocks(props: {
       sensors={sensors}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt(
-            "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
-          ),
+          draggable: gt`To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.`,
         },
         announcements: {
-          onDragStart: ({ active }) => gt("Picked up {item}.", { item: blockName(active.id) }),
+          onDragStart: ({ active }) => gt`Picked up ${{ item: blockName(active.id) }}.`,
           // dnd-kit calls this only when the target changes, so moving within one stays quiet.
           onDragOver: ({ active, over }) =>
             over === null
               ? undefined
               : over.id === active.id
-                ? gt("{item} is back in its place.", { item: blockName(active.id) })
-                : gt("{item} is over {target}.", {
-                    item: blockName(active.id),
-                    target: blockName(over.id),
-                  }),
+                ? gt`${{ item: blockName(active.id) }} is back in its place.`
+                : gt`${{ item: blockName(active.id) }} is over ${{ target: blockName(over.id) }}.`,
           onDragMove: () => undefined,
           onDragEnd: ({ active, over }) =>
             over === null || over.id === active.id
-              ? gt("Put {item} back.", { item: blockName(active.id) })
-              : gt("Dropped {item} at {target}.", {
-                  item: blockName(active.id),
-                  target: blockName(over.id),
-                }),
-          onDragCancel: ({ active }) => gt("Put {item} back.", { item: blockName(active.id) }),
+              ? gt`Put ${{ item: blockName(active.id) }} back.`
+              : gt`Dropped ${{ item: blockName(active.id) }} at ${{ target: blockName(over.id) }}.`,
+          onDragCancel: ({ active }) => gt`Put ${{ item: blockName(active.id) }} back.`,
         },
       }}
       collisionDetection={closestCenter}
@@ -268,7 +260,7 @@ const BlockGrip = memo(function BlockGrip(props: {
         style={{ position: "absolute" }}
         {...attributes}
         {...listeners}
-        aria-label={gt("Move {name}", { name: m(props.block.label) })}
+        aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
           "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           props.inset === "section" ? "start-0 top-2" : "-start-2 top-0",
