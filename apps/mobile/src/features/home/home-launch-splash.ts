@@ -204,10 +204,8 @@ const postSplashGate = createPostSplashGate({
   onReady: () => appAtomRegistry.set(postSplashReadyAtom, true),
 });
 
-export const isPostSplashReady = postSplashGate.isReady;
 export const markPostSplashReady = postSplashGate.markReady;
 export const onPostSplashReady = postSplashGate.onReady;
-export const subscribePostSplashReady = postSplashGate.subscribe;
 
 export function usePostSplashReady(): boolean {
   return useSyncExternalStore(postSplashGate.subscribe, postSplashGate.isReady);
@@ -230,6 +228,7 @@ const postLaunchIdleGate = createPostSplashGate({
 export const isPostLaunchIdleReady = postLaunchIdleGate.isReady;
 export const markPostLaunchIdleReady = postLaunchIdleGate.markReady;
 export const onPostLaunchIdleReady = postLaunchIdleGate.onReady;
+export const subscribePostLaunchIdleReady = postLaunchIdleGate.subscribe;
 
 export function usePostLaunchIdleReady(): boolean {
   return useSyncExternalStore(postLaunchIdleGate.subscribe, postLaunchIdleGate.isReady);

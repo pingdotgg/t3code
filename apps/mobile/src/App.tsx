@@ -47,7 +47,6 @@ import { perfProbe } from "./features/development/perf-probe-hooks";
 import { connectHomeFirstPaintSignal } from "./features/home/home-first-paint-gate";
 import {
   isPostLaunchIdleReady,
-  isPostSplashReady,
   launchSplashHomeRowsPending,
   markLaunchNonHomeRoutePainted,
   markPostLaunchIdleReady,
@@ -56,7 +55,7 @@ import {
   onPostSplashReady,
   settleLaunchSplashHomeRows,
   splashCanHide,
-  subscribePostSplashReady,
+  subscribePostLaunchIdleReady,
   useLaunchNonHomeRoutePainted,
   useLaunchSplashHomeBootSnapshotRowsRendered,
   useLaunchSplashHomeRowsPending,
@@ -234,12 +233,14 @@ const POST_LAUNCH_IDLE_FALLBACK_MS = 1_500;
 const anyEnvironmentShellLiveAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   if (!catalog.isReady) return false;
+  let hasEnabled = false;
   for (const environmentId of enabledEnvironmentIds(catalog)) {
+    hasEnabled = true;
     if (get(environmentShell.stateValueAtom(environmentId)).status === "live") {
       return true;
     }
   }
-  return false;
+  return !hasEnabled;
 }).pipe(Atom.withLabel("mobile:any-environment-shell-live"));
 
 function installPostLaunchIdleTrigger(): () => void {
@@ -309,8 +310,8 @@ const appServiceDisposers: Array<() => void> = [
   installAppShortcuts(linkToAppPath),
   installShowcaseCapture(rootPathnameFromState),
   connectHomeFirstPaintSignal({
-    getSnapshot: isPostSplashReady,
-    subscribe: subscribePostSplashReady,
+    getSnapshot: isPostLaunchIdleReady,
+    subscribe: subscribePostLaunchIdleReady,
     mode: "idle",
   }),
   installPostLaunchIdleTrigger(),

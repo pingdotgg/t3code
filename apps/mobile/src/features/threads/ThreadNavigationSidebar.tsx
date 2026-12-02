@@ -130,7 +130,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 
 const SIDEBAR_INITIAL_DRAW_DISTANCE = 120;
 const SIDEBAR_DRAW_DISTANCE = 500;
-const FIRST_PAINT_SAFETY_TIMEOUT_MS = 350;
+const FIRST_PAINT_SAFETY_TIMEOUT_MS = 2_000;
 const LAYOUT_ANIMATIONS_IDLE_SETTLE_MS = 150;
 const EMPTY_ROW_PERMISSIONS_ATOM = Atom.make<ReadonlyMap<EnvironmentId, ThreadRowPermissions>>(
   new Map(),
@@ -170,11 +170,9 @@ interface ThreadNavigationSidebarProps {
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
   return (
-    <ThreadPrDemandProvider visible={props.visible}>
-      <WorkspaceSidebarColumn width={props.width}>
-        <ThreadNavigationSidebarPane {...props} />
-      </WorkspaceSidebarColumn>
-    </ThreadPrDemandProvider>
+    <WorkspaceSidebarColumn width={props.width}>
+      <ThreadNavigationSidebarPane {...props} />
+    </WorkspaceSidebarColumn>
   );
 }
 
@@ -878,58 +876,62 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       <>
         {header}
         <View className="flex-1">
-          <HomeFirstPaintReadyContext value={firstPaintReady}>
-            <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
-              <GestureDetector gesture={sidebarScrollGesture}>
-                <AnimatedLegendList
-                  ref={listRef}
-                  renderScrollComponent={NativeScrollView}
-                  itemLayoutAnimation={layoutAnimationsEnabled ? THREAD_LIST_ROW_LAYOUT : undefined}
-                  onLoad={handleListLoad}
-                  onTouchStart={(event) => trackListTouches(event, true)}
-                  onTouchEnd={(event) => trackListTouches(event, false)}
-                  onTouchCancel={(event) => trackListTouches(event, false)}
-                  data={visibleListItems}
-                  drawDistance={
-                    firstPaintReady ? SIDEBAR_DRAW_DISTANCE : SIDEBAR_INITIAL_DRAW_DISTANCE
-                  }
-                  showImmediately
-                  estimatedItemSize={64}
-                  {...(estimatedListWidth > 0 && estimatedListHeight > 0
-                    ? {
-                        estimatedListSize: {
-                          width: estimatedListWidth,
-                          height: estimatedListHeight,
-                        },
-                      }
-                    : {})}
-                  extraData={listExtraData}
-                  getItemType={(item) => item.type}
-                  itemsAreEqual={sidebarItemsAreEqual}
-                  keyExtractor={(item) => item.key}
-                  renderItem={renderListItem}
-                  automaticallyAdjustsScrollIndicatorInsets
-                  // The column lays the list under its bar, glass or solid; UIKit insets it past both.
-                  contentInsetAdjustmentBehavior="automatic"
-                  contentContainerStyle={[
-                    styles.threadListContent,
-                    {
-                      paddingBottom: Math.max(insets.bottom, 16) + 16,
-                      paddingTop: 6,
-                    },
-                  ]}
-                  keyboardDismissMode="on-drag"
-                  keyboardShouldPersistTaps="handled"
-                  {...scrollGateHandlers}
-                  recycleItems
-                  scrollEventThrottle={16}
-                  showsVerticalScrollIndicator={false}
-                  style={styles.threadList}
-                  ListEmptyComponent={listEmpty}
-                />
-              </GestureDetector>
-            </SwipeableScrollGateProvider>
-          </HomeFirstPaintReadyContext>
+          <ThreadPrDemandProvider visible={props.visible && firstPaintReady}>
+            <HomeFirstPaintReadyContext value={firstPaintReady}>
+              <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
+                <GestureDetector gesture={sidebarScrollGesture}>
+                  <AnimatedLegendList
+                    ref={listRef}
+                    renderScrollComponent={NativeScrollView}
+                    itemLayoutAnimation={
+                      layoutAnimationsEnabled ? THREAD_LIST_ROW_LAYOUT : undefined
+                    }
+                    onLoad={handleListLoad}
+                    onTouchStart={(event) => trackListTouches(event, true)}
+                    onTouchEnd={(event) => trackListTouches(event, false)}
+                    onTouchCancel={(event) => trackListTouches(event, false)}
+                    data={visibleListItems}
+                    drawDistance={
+                      firstPaintReady ? SIDEBAR_DRAW_DISTANCE : SIDEBAR_INITIAL_DRAW_DISTANCE
+                    }
+                    showImmediately
+                    estimatedItemSize={64}
+                    {...(estimatedListWidth > 0 && estimatedListHeight > 0
+                      ? {
+                          estimatedListSize: {
+                            width: estimatedListWidth,
+                            height: estimatedListHeight,
+                          },
+                        }
+                      : {})}
+                    extraData={listExtraData}
+                    getItemType={(item) => item.type}
+                    itemsAreEqual={sidebarItemsAreEqual}
+                    keyExtractor={(item) => item.key}
+                    renderItem={renderListItem}
+                    automaticallyAdjustsScrollIndicatorInsets
+                    // The column lays the list under its bar, glass or solid; UIKit insets it past both.
+                    contentInsetAdjustmentBehavior="automatic"
+                    contentContainerStyle={[
+                      styles.threadListContent,
+                      {
+                        paddingBottom: Math.max(insets.bottom, 16) + 16,
+                        paddingTop: 6,
+                      },
+                    ]}
+                    keyboardDismissMode="on-drag"
+                    keyboardShouldPersistTaps="handled"
+                    {...scrollGateHandlers}
+                    recycleItems
+                    scrollEventThrottle={16}
+                    showsVerticalScrollIndicator={false}
+                    style={styles.threadList}
+                    ListEmptyComponent={listEmpty}
+                  />
+                </GestureDetector>
+              </SwipeableScrollGateProvider>
+            </HomeFirstPaintReadyContext>
+          </ThreadPrDemandProvider>
           <ThreadUndoNotice visible={props.visible} onOpenThread={props.onOpenThread} />
         </View>
       </>
@@ -953,54 +955,58 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {listItems.length === 0 ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
-          <HomeFirstPaintReadyContext value={firstPaintReady}>
-            <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
-              <GestureDetector gesture={sidebarScrollGesture}>
-                {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
-                <AnimatedLegendList
-                  ref={listRef}
-                  itemLayoutAnimation={layoutAnimationsEnabled ? THREAD_LIST_ROW_LAYOUT : undefined}
-                  onLoad={handleListLoad}
-                  onTouchStart={(event) => trackListTouches(event, true)}
-                  onTouchEnd={(event) => trackListTouches(event, false)}
-                  onTouchCancel={(event) => trackListTouches(event, false)}
-                  data={visibleListItems}
-                  drawDistance={
-                    firstPaintReady ? SIDEBAR_DRAW_DISTANCE : SIDEBAR_INITIAL_DRAW_DISTANCE
-                  }
-                  showImmediately
-                  estimatedItemSize={64}
-                  {...(estimatedListWidth > 0 && estimatedListHeight > 0
-                    ? {
-                        estimatedListSize: {
-                          width: estimatedListWidth,
-                          height: estimatedListHeight,
-                        },
-                      }
-                    : {})}
-                  extraData={listExtraData}
-                  getItemType={(item) => item.type}
-                  itemsAreEqual={sidebarItemsAreEqual}
-                  keyExtractor={(item) => item.key}
-                  renderItem={renderListItem}
-                  contentContainerStyle={{
-                    paddingBottom: floatingTabsEnabled
-                      ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-                      : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
-                    paddingTop: 6,
-                  }}
-                  keyboardDismissMode="on-drag"
-                  keyboardShouldPersistTaps="handled"
-                  {...scrollGateHandlers}
-                  recycleItems
-                  scrollEventThrottle={16}
-                  showsVerticalScrollIndicator={false}
-                  style={styles.threadList}
-                  ListEmptyComponent={listEmpty}
-                />
-              </GestureDetector>
-            </SwipeableScrollGateProvider>
-          </HomeFirstPaintReadyContext>
+          <ThreadPrDemandProvider visible={props.visible && firstPaintReady}>
+            <HomeFirstPaintReadyContext value={firstPaintReady}>
+              <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
+                <GestureDetector gesture={sidebarScrollGesture}>
+                  {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
+                  <AnimatedLegendList
+                    ref={listRef}
+                    itemLayoutAnimation={
+                      layoutAnimationsEnabled ? THREAD_LIST_ROW_LAYOUT : undefined
+                    }
+                    onLoad={handleListLoad}
+                    onTouchStart={(event) => trackListTouches(event, true)}
+                    onTouchEnd={(event) => trackListTouches(event, false)}
+                    onTouchCancel={(event) => trackListTouches(event, false)}
+                    data={visibleListItems}
+                    drawDistance={
+                      firstPaintReady ? SIDEBAR_DRAW_DISTANCE : SIDEBAR_INITIAL_DRAW_DISTANCE
+                    }
+                    showImmediately
+                    estimatedItemSize={64}
+                    {...(estimatedListWidth > 0 && estimatedListHeight > 0
+                      ? {
+                          estimatedListSize: {
+                            width: estimatedListWidth,
+                            height: estimatedListHeight,
+                          },
+                        }
+                      : {})}
+                    extraData={listExtraData}
+                    getItemType={(item) => item.type}
+                    itemsAreEqual={sidebarItemsAreEqual}
+                    keyExtractor={(item) => item.key}
+                    renderItem={renderListItem}
+                    contentContainerStyle={{
+                      paddingBottom: floatingTabsEnabled
+                        ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+                        : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
+                      paddingTop: 6,
+                    }}
+                    keyboardDismissMode="on-drag"
+                    keyboardShouldPersistTaps="handled"
+                    {...scrollGateHandlers}
+                    recycleItems
+                    scrollEventThrottle={16}
+                    showsVerticalScrollIndicator={false}
+                    style={styles.threadList}
+                    ListEmptyComponent={listEmpty}
+                  />
+                </GestureDetector>
+              </SwipeableScrollGateProvider>
+            </HomeFirstPaintReadyContext>
+          </ThreadPrDemandProvider>
         )}
       </View>
       {header}
