@@ -25,12 +25,12 @@ export async function copyThreadMarkdown(threadRef: ScopedThreadRef): Promise<vo
       return threadTranscriptMarkdown(result.value);
     }, namedClipboardTarget("Markdown"));
     toastManager.add(
-      stackedThreadToast({ type: "success", title: m(msg("Thread copied as Markdown")) }),
+      stackedThreadToast({ type: "success", title: m(msg`Thread copied as Markdown`) }),
     );
   } catch (error) {
     console.error(error);
     toastManager.add(
-      stackedThreadToast({ type: "error", title: m(msg("Failed to copy thread as Markdown")) }),
+      stackedThreadToast({ type: "error", title: m(msg`Failed to copy thread as Markdown`) }),
     );
   }
 }

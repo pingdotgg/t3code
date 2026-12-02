@@ -319,7 +319,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       dir="ltr"
       render={<button type="button" />}
       onClick={() => actions.openMention(path)}
-      aria-label={gt("Preview {path}", { path })}
+      aria-label={gt`Preview ${{ path }}`}
       contentEditable={false}
       spellCheck={false}
       data-composer-mention-chip="true"
@@ -515,6 +515,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     if (!current || current.type.name !== "composer-citation") return false;
     const currentCitation = current.attrs.citation as AssistantCitation;
     const next = withAssistantCitationComment(currentCitation, comment);
+    // An unchanged comment would still record an undo step that does nothing.
+    if (next.comment === currentCitation.comment) return true;
     const tr = editor.state.tr.setNodeMarkup(pos, undefined, {
       ...current.attrs,
       citation: next,
@@ -785,7 +787,7 @@ function isInCodeBlock(view: EditorView): boolean {
   return view.state.selection.$from.parent.type.spec.code === true;
 }
 
-/** Pasted links stay literal in code, including inline code shown as its Markdown source. */
+/** Pasted links and completion triggers stay literal in code, including inline code shown as its Markdown source. */
 function isInCode(view: EditorView): boolean {
   if (isInCodeBlock(view)) return true;
   const {
@@ -1186,10 +1188,9 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor: nextExpandedCursor,
       contextIds,
     };
-    const inCodeBlock = updated.state.selection.$from.parent.type.spec.code === true;
     const suppressTrigger =
       literalText ||
-      inCodeBlock ||
+      isInCode(updated.view) ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
       );
@@ -1599,7 +1600,7 @@ function ComposerPromptEditorTiptapInner(
           return handled;
         },
         handleTextInput: (view, from, to, text) => {
-          if (literalText || view.composing || text.length !== 1) return false;
+          if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
           // Compose preedit updates replace a range even without a user selection.

@@ -29,7 +29,7 @@ export function WorkflowRunsAbout({
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
   return (
     <section className="mt-3 space-y-1">
-      <h3 className="text-xs font-medium text-muted-foreground">{gt("Workflow runs")}</h3>
+      <h3 className="text-xs font-medium text-muted-foreground">{gt`Workflow runs`}</h3>
       <ul className="space-y-0.5">
         {nodes.map((node) => {
           const question = node.questions[0];

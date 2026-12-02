@@ -26,10 +26,10 @@ export async function copyThreadMarkdown(threadRef: ScopedThreadRef): Promise<vo
         target: "thread Markdown",
       }))
     ) {
-      Dialog.alert(m(msg("Failed to copy thread as Markdown")), m(msg("Try again.")));
+      Dialog.alert(m(msg`Failed to copy thread as Markdown`), m(msg("Try again.")));
     }
   } catch (error) {
     console.error(error);
-    Dialog.alert(m(msg("Failed to copy thread as Markdown")), m(msg("Try again.")));
+    Dialog.alert(m(msg`Failed to copy thread as Markdown`), m(msg("Try again.")));
   }
 }
