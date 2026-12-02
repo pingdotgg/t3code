@@ -22,6 +22,8 @@
 # apps/mobile/app.config.ts also gets a structural edit; see scripts/lib/kinBrandMobileConfig.ts.
 # A few functions get a guard statement put first; see scripts/lib/kinBrandGuards.ts.
 # Assets: every file under assets/ next to this file replaces the same path in the copy.
+# addAssets: asset files the checkout has no path for; they are copied in and scanned like its own.
+#   An entry whose path the checkout gains fails the run, so upstream's new file gets reviewed.
 # sourceAssets: the upstream sha256 of each file an asset replaces, required for source files (.ts,
 #   .tsx) and optional for others. The run fails when upstream's file changes, so the copied asset
 #   gets reviewed against the change.

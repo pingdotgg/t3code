@@ -204,9 +204,11 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   target: string,
   write = true,
   inScope: (file: string) => boolean = () => true,
+  checkoutFiles: ReadonlyArray<string> = [],
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const tracked = new Set(checkoutFiles);
   const entries = (yield* fs.readDirectory(assetsRoot, { recursive: true })).filter(
     (entry) => entry !== "README.md" && !entry.endsWith(".DS_Store"),
   );
@@ -221,9 +223,9 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
     if (!inScope(file)) continue;
     const destination = path.join(target, file);
     yield* assertNoSymlink(target, file);
-    const exists = yield* fs.exists(destination);
     if (added.has(file)) {
-      if (exists) {
+      // The checkout's own files, not the disk: an in-place run leaves its added file behind.
+      if (tracked.has(file)) {
         problems.push(
           `addAssets names ${file}, but the copy now has that file; review it, then drop the entry`,
         );
@@ -236,7 +238,7 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
       copied.push(file);
       continue;
     }
-    if (!exists) {
+    if (!(yield* fs.exists(destination))) {
       problems.push(`asset replaces nothing: ${file} (the copy has no such file)`);
       continue;
     }
@@ -498,7 +500,7 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
   const guards = (options.guards ?? GUARDS).filter((guard) => inScope(guard.file));
   const removal = yield* removeFiles(rules, copiedFiles, root, !scan);
   const files = copiedFiles.filter((file) => !removal.removed.has(file));
-  const assets = yield* copyAssets(rules, assetsDir, root, !scan, inScope);
+  const assets = yield* copyAssets(rules, assetsDir, root, !scan, inScope, checkoutFiles);
   const replaced = new Set(assets.copied);
 
   const matches = new Map<number, number>();
@@ -522,7 +524,11 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
 
   // Ignored files take no rules and add no drift, but still get guards and the leak scan.
   const unbranded: BrandRules = { ...rules, text: [] };
-  const scanned = files.filter((file) => !isTestPath(file));
+  // Files `addAssets` put in are scanned like the checkout's own.
+  const present = new Set(files);
+  const scanned = [...files, ...assets.copied.filter((file) => !present.has(file))].filter(
+    (file) => !isTestPath(file),
+  );
   yield* Effect.forEach(
     scanned,
     // Runs once per file, thousands of times; a span each would swamp the run's trace.

@@ -59,7 +59,9 @@ export function CompactBrandTitle(
       <Text
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-t3-medium text-foreground-muted"
+        // A branded name is longer than "Code": it shortens on a narrow header rather than wrap.
+        numberOfLines={1}
+        className="shrink font-t3-medium text-foreground-muted"
         style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
       >
         {WORDMARK_SUFFIX}

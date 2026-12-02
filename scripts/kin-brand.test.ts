@@ -180,17 +180,24 @@ describe("kin-brand", () => {
       const message = yield* failure(brand(repo, path.join(root, "kin")));
       assert.include(message, "asset replaces nothing: app/missing.png");
 
-      // Named in addAssets, a new file is copied in; once the copy has that path it must be reviewed.
+      // Named in addAssets, a new file is copied in and scanned; once the checkout has that path
+      // it must be reviewed.
       const fs = yield* FileSystem.FileSystem;
-      const addRules = RULES.replace("leaks:", "addAssets: [app/layer.svg, app/name.ts]\nleaks:");
       const added = yield* makeRepo({
         assets: { "app/layer.svg": "<svg/>", "app/name.ts": "x" },
-        rules: addRules,
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg, app/name.ts]\nleaks:"),
       });
-      const target = path.join(added.root, "kin");
       assert.include(
-        yield* failure(brand(added.repo, target)),
+        yield* failure(brand(added.repo, path.join(added.root, "kin"))),
         "addAssets names app/name.ts, but the copy now has that file",
+      );
+      const leaky = yield* makeRepo({
+        assets: { "app/layer.svg": '<svg><a href="https://t3.codes"/></svg>' },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg]\nleaks:"),
+      });
+      assert.include(
+        yield* failure(brand(leaky.repo, path.join(leaky.root, "kin"))),
+        'app/layer.svg:1 [t3-domain] "https://t3.codes"',
       );
       const fresh = yield* makeRepo({
         assets: { "app/layer.svg": "<svg/>" },
