@@ -2,7 +2,6 @@ import { type WorklogDayHeaderDescriptor } from "@t3tools/client-runtime/state/w
 import {
   getLocalDateTimeParts,
   type DailyWorklogDurationSummary,
-  type MergedWorklogCoreBlock,
   type WorklogDaySlice,
 } from "@t3tools/shared/worklogGrouping.core";
 import { type WorklogLayoutItem } from "@t3tools/shared/worklogLayout.core";
@@ -104,13 +103,12 @@ export interface WorklogCalendarGridProps {
   readonly days: ReadonlyArray<WorklogDayHeaderDescriptor>;
   readonly dailySummaries: ReadonlyArray<DailyWorklogDurationSummary>;
   readonly dayLayouts: Readonly<Record<string, ReadonlyArray<WorklogLayoutItem<WorklogDaySlice>>>>;
-  readonly blocksById: ReadonlyMap<string, MergedWorklogCoreBlock>;
   readonly timeZone: string;
   readonly nowMs: number;
   readonly selectedBlockId: string | null;
   readonly selectedDayKey: string | null;
   readonly onSelectDay: (dayKey: string) => void;
-  readonly onSelectSlice: (slice: WorklogDaySlice, block: MergedWorklogCoreBlock | null) => void;
+  readonly onSelectSlice: (slice: WorklogDaySlice, opener: HTMLButtonElement) => void;
   readonly onShiftRange: (direction: -1 | 1) => void;
 }
 
@@ -303,7 +301,6 @@ export function WorklogCalendarGrid(props: WorklogCalendarGridProps) {
 
                     {layoutItems.map((item) => {
                       const palette = getProviderPalette(item.slice.provider);
-                      const block = props.blocksById.get(item.slice.blockId) ?? null;
                       const isSelected = props.selectedBlockId === item.slice.blockId;
                       const startLabel = formatSliceStartTime(
                         item.slice.sliceStartMs,
@@ -326,7 +323,7 @@ export function WorklogCalendarGrid(props: WorklogCalendarGridProps) {
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => props.onSelectSlice(item.slice, block)}
+                          onClick={(event) => props.onSelectSlice(item.slice, event.currentTarget)}
                           style={blockStyle}
                           aria-label={`${item.badgeLabel} ${startLabel} ${item.slice.title}`}
                           className={cn(

@@ -21,7 +21,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -85,6 +85,7 @@ function triggerIcsDownload(filename: string, content: string): void {
 }
 
 export interface WorklogBlockDetailProps {
+  readonly ref?: Ref<HTMLElement>;
   readonly slice: WorklogDaySlice | null;
   readonly block: MergedWorklogCoreBlock | null;
   readonly timeZone: string;
@@ -92,7 +93,7 @@ export interface WorklogBlockDetailProps {
   readonly onClose: () => void;
 }
 
-export function WorklogBlockDetail(props: WorklogBlockDetailProps) {
+export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
   const gt = useGT();
   const locale = useLocale() || "en-US";
   const navigate = useNavigate();
@@ -117,6 +118,8 @@ export function WorklogBlockDetail(props: WorklogBlockDetailProps) {
 
   return (
     <section
+      ref={ref}
+      tabIndex={-1}
       className="min-h-0 flex-1 overflow-y-auto border-t border-border"
       aria-label={target.title}
     >

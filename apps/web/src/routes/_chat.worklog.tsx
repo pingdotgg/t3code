@@ -20,7 +20,7 @@ import {
   FilterIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -124,6 +124,16 @@ function WorklogCalendarPage() {
   const [statsOpen, setStatsOpen] = useState(false);
   const [icalOpen, setIcalOpen] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const openerRef = useRef<{ element: HTMLButtonElement; scrollTop: number } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Move DOM focus and scroll to the selected detail after it mounts, including stacked layouts.
+  useLayoutEffect(() => {
+    if (!selection?.detailOpen) return;
+    detailRef.current?.focus({ preventScroll: true });
+    detailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selection]);
 
   const windowRange = buildWorklogWindowRange({
     anchorMs,
@@ -187,13 +197,21 @@ function WorklogCalendarPage() {
       : undefined;
   const selectedSlice = selectedItem?.slice ?? null;
   const selectedBlock = selectedSlice ? (blocksById.get(selectedSlice.blockId) ?? null) : null;
-  const selectSlice = (slice: WorklogDaySlice) => {
+  const selectSlice = (slice: WorklogDaySlice, opener: HTMLButtonElement) => {
+    openerRef.current = { element: opener, scrollTop: pageRef.current?.scrollTop ?? 0 };
     setSelection({
       range: rangeKey,
       dayKey: slice.dayKey,
       sliceId: slice.sliceId,
       detailOpen: true,
     });
+  };
+  const closeDetail = () => {
+    setSelection(selection ? { ...selection, detailOpen: false } : null);
+    const opener = openerRef.current;
+    if (!opener?.element.isConnected) return;
+    if (pageRef.current) pageRef.current.scrollTop = opener.scrollTop;
+    opener.element.focus({ preventScroll: true });
   };
 
   const activeFilterCount =
@@ -212,7 +230,10 @@ function WorklogCalendarPage() {
   };
 
   return (
-    <div className="@container/worklog flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 max-md:pb-20 sm:p-4">
+    <div
+      ref={pageRef}
+      className="@container/worklog flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 max-md:pb-20 sm:p-4"
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
@@ -437,7 +458,6 @@ function WorklogCalendarPage() {
       <div className="flex min-h-0 flex-none flex-col gap-3 @min-[67rem]/worklog:flex-1 @min-[67rem]/worklog:flex-row">
         <div className="flex h-[28rem] min-w-0 flex-col @min-[67rem]/worklog:h-auto @min-[67rem]/worklog:flex-1">
           <WorklogCalendarGrid
-            blocksById={blocksById}
             dailySummaries={worklog.merged.dailySummaries}
             dayLayouts={worklog.merged.dayLayouts}
             days={windowRange.days}
@@ -473,7 +493,7 @@ function WorklogCalendarPage() {
                     <button
                       type="button"
                       aria-pressed={selectedSlice?.sliceId === item.slice.sliceId}
-                      onClick={() => selectSlice(item.slice)}
+                      onClick={(event) => selectSlice(item.slice, event.currentTarget)}
                       className={cn(
                         "flex w-full cursor-pointer flex-col gap-1 rounded-md border border-transparent p-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
                         selectedSlice?.sliceId === item.slice.sliceId && "border-ring bg-accent",
@@ -497,11 +517,12 @@ function WorklogCalendarPage() {
           {selectedSlice && selection?.detailOpen ? (
             <WorklogBlockDetail
               key={selectedSlice.sliceId}
+              ref={detailRef}
               block={selectedBlock}
               environmentLabels={environmentLabels}
               slice={selectedSlice}
               timeZone={timeZone}
-              onClose={() => setSelection(selection ? { ...selection, detailOpen: false } : null)}
+              onClose={closeDetail}
             />
           ) : null}
         </aside>
