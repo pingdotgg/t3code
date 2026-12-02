@@ -7,6 +7,8 @@ export const CANVAS_ZOOM_PROPERTY = "--canvas-zoom";
 const VIEWPORT_MARGIN = 160;
 const FIT_PADDING = 24;
 const MAX_LIVE_FRAMES = 6;
+// Below this zoom the default gap between stacked frames is shorter than a full frame header.
+const COMPACT_LABEL_ZOOM = 0.3;
 const MOVING_SETTLE_MS = 200;
 const EMPTY_FILES: ReadonlySet<string> = new Set();
 
@@ -107,6 +109,7 @@ export function attachCanvasCamera(input: {
     if (paintedZoom !== zoom) {
       paintedZoom = zoom;
       layer.style.setProperty(CANVAS_ZOOM_PROPERTY, String(zoom));
+      layer.toggleAttribute("data-compact", zoom < COMPACT_LABEL_ZOOM);
       zoomLabel.textContent = formatZoom.format(zoom);
     }
     const previous = liveFiles ?? EMPTY_FILES;

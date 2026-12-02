@@ -298,7 +298,7 @@ function CanvasBoardView(
         ref={viewport}
         className="relative min-h-0 flex-1 touch-none cursor-grab overflow-clip bg-muted/25 select-none [background-image:radial-gradient(var(--border)_1px,transparent_1px)] [background-size:16px_16px] data-panning:cursor-grabbing"
       >
-        <div ref={layer} className="absolute inset-0 origin-top-left">
+        <div ref={layer} className="group/board absolute inset-0 origin-top-left">
           {frames.map((frame) => (
             <CanvasFrameView
               key={frame.file}
@@ -337,7 +337,7 @@ function CanvasFrameView(props: {
       style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
     >
       <div
-        className="@container absolute bottom-full left-0 flex origin-bottom-left items-center gap-1.5 ps-1 text-sm"
+        className="group/header @container absolute bottom-full left-0 flex origin-bottom-left items-center gap-1.5 ps-1 text-sm group-data-compact/board:items-end group-data-compact/board:leading-4"
         style={{
           height: FRAME_HEADER_HEIGHT,
           width: `calc(${frame.width}px * var(${CANVAS_ZOOM_PROPERTY}, 1))`,
@@ -348,7 +348,7 @@ function CanvasFrameView(props: {
         <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
           {size}
         </span>
-        <div className="ms-auto flex shrink-0 items-center @max-[8rem]:hidden">
+        <div className="ms-auto flex shrink-0 items-center group-data-compact/board:opacity-0 group-data-compact/board:group-hover/header:opacity-100 group-data-compact/board:focus-within:opacity-100 @max-[8rem]:hidden">
           <FileSurfaceAction
             label={gt("Open {name} in a file tab", { name: frame.name })}
             onPress={() => props.onOpenFile(path)}
