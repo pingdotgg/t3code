@@ -13,6 +13,7 @@ import {
 } from "./pullRequestMarkdown.ts";
 import {
   changeRequestReferenceAutolinker,
+  referenceRepositoryUrl,
   resolveChangeRequestMediaUrl,
 } from "./pullRequestReferences.ts";
 
@@ -789,6 +790,45 @@ describe("change request reference autolinks", () => {
       "https://gitlab.example/group/sub/Web/-/issues/12",
     ]);
     expect(urls("linear", "https://linear.app/acme/issue/ENG-1", "See #7")).toBeNull();
+  });
+
+  it("derives repository URLs from host issue URLs and omits project-scoped work items", () => {
+    expect(
+      referenceRepositoryUrl({
+        provider: "tanstack-source",
+        url: "https://source.tanstack.com/@TanStack/ai/issues/12",
+      }),
+    ).toBe("https://source.tanstack.com/@TanStack/ai");
+    expect(
+      referenceRepositoryUrl({
+        provider: "tanstack-source",
+        url: "https://source.tanstack.com/%40TanStack/ai/issues/12",
+      }),
+    ).toBe("https://source.tanstack.com/@TanStack/ai");
+    expect(
+      referenceRepositoryUrl({
+        provider: "azure-devops",
+        url: "https://dev.azure.com/Acme/My%20Project/_workitems/edit/9",
+      }),
+    ).toBeUndefined();
+    expect(
+      referenceRepositoryUrl({
+        provider: "azure-devops",
+        url: "https://acme.visualstudio.com/Web%20App/_workitems/edit/9",
+      }),
+    ).toBeUndefined();
+    expect(
+      referenceRepositoryUrl({
+        provider: "forgejo",
+        url: "https://codeberg.org/Acme/Web/issues/3",
+      }),
+    ).toBe("https://codeberg.org/Acme/Web");
+    expect(
+      referenceRepositoryUrl({
+        provider: "jira",
+        url: "https://example.atlassian.net/browse/SUP-12",
+      }),
+    ).toBeUndefined();
   });
 });
 

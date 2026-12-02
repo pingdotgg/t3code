@@ -25,27 +25,55 @@ it.each([
 });
 
 it.each([
-  ["https://github.com/Acme/Web/issues/42", "github", "github.com", "acme/web", "42"],
+  [
+    "https://github.com/Acme/Web/issues/42",
+    "github",
+    "github.com",
+    "acme/web",
+    "42",
+    "https://github.com/Acme/Web",
+  ],
   [
     "https://gitlab.acme.test/group/sub/web/-/issues/7",
     "gitlab",
     "gitlab.acme.test",
     "group/sub/web",
     "7",
+    "https://gitlab.acme.test/group/sub/web",
   ],
-  ["https://gitlab.com/acme/web/-/issues/incident/12", "gitlab", "gitlab.com", "acme/web", "12"],
-  ["https://codeberg.org/acme/web/issues/3", "forgejo", "codeberg.org", "acme/web", "3"],
+  [
+    "https://gitlab.com/acme/web/-/issues/incident/12",
+    "gitlab",
+    "gitlab.com",
+    "acme/web",
+    "12",
+    "https://gitlab.com/acme/web",
+  ],
+  [
+    "https://codeberg.org/acme/web/issues/3",
+    "forgejo",
+    "codeberg.org",
+    "acme/web",
+    "3",
+    "https://codeberg.org/acme/web",
+  ],
   [
     "https://dev.azure.com/acme/Web%20App/_workitems/edit/9",
     "azure-devops",
     "dev.azure.com",
     "acme/web app",
     "9",
+    undefined,
   ],
-] as const)("reads %s as an issue on its host", (url, kind, host, scope, key) => {
+] as const)("reads %s as an issue on its host", (url, kind, host, scope, key, repositoryUrl) => {
   const parsed = sourceControlDefinitions.parseIssueUrl(url);
   expect(parsed?.definition.kind).toBe(kind);
-  expect(parsed?.link).toEqual({ host, scope, key });
+  expect(parsed?.link).toEqual({
+    host,
+    scope,
+    key,
+    ...(repositoryUrl === undefined ? {} : { repositoryUrl }),
+  });
 });
 
 it.each([

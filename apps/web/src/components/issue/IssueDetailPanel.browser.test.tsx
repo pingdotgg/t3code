@@ -101,6 +101,24 @@ vi.mock(import("~/state/issues"), async (original) => {
       url: "https://example.atlassian.net/browse/SUP-13",
     }),
   );
+  const jiraReferencesAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      key: "SUP-14",
+      displayKey: "SUP-14",
+      url: "https://example.atlassian.net/browse/SUP-14",
+      body: "Fix opened in #38661.",
+      comments: [
+        {
+          id: "jira-1",
+          author: null,
+          body: "Also see #41322 and abcdef1.",
+          createdAt: "2026-01-02T00:00:00.000Z",
+          url: "https://example.atlassian.net/browse/SUP-14?focusedCommentId=1",
+        },
+      ],
+    }),
+  );
   const candidatesAtom = Atom.make(
     AsyncResult.success({
       labels: [
@@ -124,7 +142,9 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : detailAtom) as never,
+            : input.key === "SUP-14"
+              ? jiraReferencesAtom
+              : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -234,6 +254,22 @@ describe("IssueDetailPanel", () => {
       .element(commitLink)
       .toHaveAttribute("href", "https://github.com/owner/repo/commit/abcdef1");
     await expect.element(commitLink).toHaveAttribute("data-pull-request-autolink", "commit");
+  });
+
+  it("leaves shorthand references as plain text on standalone trackers like Jira", async () => {
+    await using screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
+      />,
+    );
+
+    await expect.element(screen.getByText("Fix opened in #38661.")).toBeInTheDocument();
+    await expect.element(screen.getByText("Also see #41322 and abcdef1.")).toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "#38661" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "#41322" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "abcdef1" })).not.toBeInTheDocument();
+    expect(screen.container.querySelectorAll("a[data-pull-request-autolink]")).toHaveLength(0);
   });
 
   it("Escape cancels the title edit without closing the right panel sheet", async () => {

@@ -41,6 +41,13 @@ function parseChangeRequestUrl(url: URL) {
     : { ...link, repositoryUrl: `${url.origin}/@${CHANGE_REQUEST_PATH.exec(url.pathname)![1]}` };
 }
 
+function parseIssueUrl(url: URL) {
+  const link = isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null;
+  return link === null
+    ? null
+    : { ...link, repositoryUrl: `${url.origin}/@${ISSUE_PATH.exec(url.pathname)![1]}` };
+}
+
 /**
  * `owner/name` as the API names it. The web spells it `@owner/name`, and a client without this
  * definition percent-encodes that as `%40owner/name`.
@@ -134,8 +141,7 @@ export const definition = defineSourceControl({
         : { ...input, webUrl: `https://${input.host}/@${withoutOwnerMark(input.repository)}` },
       "commit",
     ),
-  parseIssueUrl: (url) =>
-    isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
+  parseIssueUrl,
   parseCommitUrl: (url) =>
     isTanStackSourceHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
   repositoryUrlFromPage: (url) => {

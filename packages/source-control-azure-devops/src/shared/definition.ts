@@ -127,10 +127,12 @@ export const definition = defineSourceControl({
   // A project named with spaces arrives percent-encoded; the binding it is matched against is not.
   parseIssueUrl: (url) => {
     const legacy = url.hostname.toLowerCase().endsWith(".visualstudio.com");
-    const link =
+    const parsed =
       parseIssuePath(url, WORK_ITEM_PATH) ??
       (legacy ? parseIssuePath(url, LEGACY_WORK_ITEM_PATH) : null);
-    if (link === null) return null;
+    if (parsed === null) return null;
+    // Work items belong to the project, not a repository.
+    const { repositoryUrl: _repositoryUrl, ...link } = parsed;
     const scope = link.scope.split("/").map(decodeUrlPathSegment).join("/").toLowerCase();
     if (!legacy) return { ...link, scope };
     // On legacy hosts the default collection is optional in a work item URL.

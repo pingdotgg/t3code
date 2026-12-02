@@ -9,18 +9,7 @@ export function referenceRepositoryUrl(
   if (changeRequestRepo !== undefined) return changeRequestRepo;
   const client = sourceControlClients.find(subject.provider);
   if (client === undefined) return undefined;
-  const issue = sourceControlClients.parseIssueUrl(subject.url, client.kind);
-  if (issue === null) return undefined;
-  try {
-    const parsed = new URL(subject.url);
-    const prefix = `/${issue.link.scope}`;
-    const repoPath = parsed.pathname.toLowerCase().startsWith(`${prefix.toLowerCase()}/`)
-      ? parsed.pathname.slice(0, prefix.length)
-      : prefix;
-    return `${parsed.origin}${repoPath}`;
-  } catch {
-    return undefined;
-  }
+  return sourceControlClients.parseIssueUrl(subject.url, client.kind)?.link.repositoryUrl;
 }
 
 /**

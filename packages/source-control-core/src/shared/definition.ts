@@ -43,6 +43,8 @@ export interface IssueLink {
   /** An equivalent binding scope when the provider allows another spelling in URLs. */
   readonly scopeAlias?: string;
   readonly key: string;
+  /** The repository's browser URL when the issue lives inside a repository, without query or hash. */
+  readonly repositoryUrl?: string;
 }
 
 export interface ParsedChangeRequestUrl extends ChangeRequestLink {
@@ -473,7 +475,12 @@ export function parseIssuePath(url: URL, route: RegExp): IssueLink | null {
   const scope = match?.[1];
   const number = Number(match?.[2]);
   return scope && Number.isSafeInteger(number) && number > 0
-    ? { host: url.hostname.toLowerCase(), scope: scope.toLowerCase(), key: String(number) }
+    ? {
+        host: url.hostname.toLowerCase(),
+        scope: scope.toLowerCase(),
+        key: String(number),
+        repositoryUrl: `${url.origin}/${scope}`,
+      }
     : null;
 }
 

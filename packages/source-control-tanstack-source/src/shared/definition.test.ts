@@ -20,7 +20,12 @@ describe("TanStack Source definition", () => {
     // Some clients send the owner's `@` percent-encoded.
     expect(
       definition.parseIssueUrl?.(new URL("https://source.tanstack.com/%40TanStack/ai/issues/12")),
-    ).toEqual({ host: "source.tanstack.com", scope: "tanstack/ai", key: "12" });
+    ).toEqual({
+      host: "source.tanstack.com",
+      scope: "tanstack/ai",
+      key: "12",
+      repositoryUrl: "https://source.tanstack.com/@TanStack/ai",
+    });
   });
 
   it("builds links with the owner's @ and reads src's checkout command", () => {
