@@ -27,6 +27,7 @@ import {
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
+  DEFAULT_VIRTUAL_FILE_METRICS,
   VirtualizedFile,
   type File as FileInstance,
   type FileContents,
@@ -879,6 +880,16 @@ function useFileLineReveal(
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
+const FILE_PREVIEW_VIRTUALIZER_CONFIG = {
+  overscrollSize: 160,
+  intersectionObserverMargin: 1200,
+} as const;
+// Wrapped rows are measured after mounting. Smaller hunks limit that work on each scroll update.
+const FILE_PREVIEW_VIRTUALIZER_METRICS = {
+  ...DEFAULT_VIRTUAL_FILE_METRICS,
+  hunkLineCount: 16,
+} as const;
+
 const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   editorType,
   options,
@@ -1131,13 +1142,11 @@ function EditableFileSurface({
       <div ref={surfaceRef} className="flex min-h-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
-          config={{
-            overscrollSize: 600,
-            intersectionObserverMargin: 1200,
-          }}
+          config={FILE_PREVIEW_VIRTUALIZER_CONFIG}
         >
           <File<FileCommentAnnotationGroup>
             file={externalFile}
+            metrics={FILE_PREVIEW_VIRTUALIZER_METRICS}
             edit={editable}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
