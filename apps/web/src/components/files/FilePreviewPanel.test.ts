@@ -240,6 +240,11 @@ describe("document preview contents", () => {
       "FirstSame",
       "Second",
     ]);
+    const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
+    if (footnote.type !== "document") throw new Error("Expected document");
+    expect(footnote.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>AB</p><hr><p data-rtf-whitespace>Note<br>More</p>",
+    ]);
   });
 
   it("shows RTF footnotes after the page text", () => {
