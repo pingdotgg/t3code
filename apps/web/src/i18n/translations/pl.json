@@ -3421,6 +3421,11 @@
   "1519e7e4a83d00bb": "Nie udało się połączyć. Ponowne łączenie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne w tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
+  "de07f73d99b69975": [
+    "Ten adres prowadzi do ",
+    ["host"],
+    ", z którym ta aplikacja jest już połączona."
+  ],
   "d1e6755c9ba29266": [
     "Ten adres podaje się za ",
     ["host"],
@@ -16571,8 +16576,16 @@
   "1ccb63be368ad475": ["Środowisko ", ["environment"], " ma teraz inny sposób połączenia."],
   "51b74d20061e5f02": "PAIRCODE",
   "4a3e39e3a6861334": "Nie udało się dodać trasy.",
-  "151bdbc3fd1566aa": "Dodaj środowisko",
+  "0bdf573b0b5d1bb7": ["Łączenie z ", ["host"], "…"],
+  "0c8d32ceadf58fea": [
+    "Uruchamianie T3 Code na ",
+    ["host"],
+    " i otwieranie tunelu SSH. To może potrwać minutę."
+  ],
+  "dc486b69da86fd69": ["Parowanie z ", ["host"], "…"],
+  "27c265ca6f4bc467": "Połącz i dodaj",
   "f4a7346fa861118f": "Szukaj hostów albo wpisz devbox",
+  "151bdbc3fd1566aa": "Dodaj środowisko",
   "c1870c996d00a8f9": ["Dodaj trasę do ", ["environment"]],
   "5cfe84c84ebab779": ["Połącz z ", ["environment"]],
   "92d06a062c5b5236": "Dodaj środowisko",

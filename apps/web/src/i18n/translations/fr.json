@@ -2798,6 +2798,7 @@
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
+  "de07f73d99b69975": ["Cette adresse mène à ", ["host"], ", auquel cette app est déjà connectée."],
   "d1e6755c9ba29266": [
     "Cette adresse prétend être ",
     ["host"],
@@ -15324,8 +15325,16 @@
   "1ccb63be368ad475": [["environment"], " dispose maintenant d’un autre moyen de connexion."],
   "51b74d20061e5f02": "CODEAPPAIRAGE",
   "4a3e39e3a6861334": "Impossible d’ajouter la route.",
-  "151bdbc3fd1566aa": "Ajouter un environnement",
+  "0bdf573b0b5d1bb7": ["Connexion à ", ["host"], "…"],
+  "0c8d32ceadf58fea": [
+    "Démarrage de T3 Code sur ",
+    ["host"],
+    " et ouverture d’un tunnel SSH. Cela peut prendre une minute."
+  ],
+  "dc486b69da86fd69": ["Appairage avec ", ["host"], "…"],
+  "27c265ca6f4bc467": "Connecter et ajouter",
   "f4a7346fa861118f": "Rechercher des hôtes ou saisir devbox",
+  "151bdbc3fd1566aa": "Ajouter un environnement",
   "c1870c996d00a8f9": ["Ajouter une route vers ", ["environment"]],
   "5cfe84c84ebab779": ["Se connecter à ", ["environment"]],
   "92d06a062c5b5236": "Ajouter un environnement",

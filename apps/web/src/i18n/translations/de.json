@@ -2807,6 +2807,11 @@
   "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
+  "de07f73d99b69975": [
+    "Diese Adresse führt zu ",
+    ["host"],
+    ", mit dem diese App bereits verbunden ist."
+  ],
   "d1e6755c9ba29266": [
     "Diese Adresse gibt sich als ",
     ["host"],
@@ -15307,8 +15312,16 @@
   "1ccb63be368ad475": [["environment"], " hat jetzt eine weitere Verbindungsmöglichkeit."],
   "51b74d20061e5f02": "KOPPLUNGSCODE",
   "4a3e39e3a6861334": "Die Route konnte nicht hinzugefügt werden.",
-  "151bdbc3fd1566aa": "Umgebung hinzufügen",
+  "0bdf573b0b5d1bb7": ["Verbindung zu ", ["host"], " wird hergestellt…"],
+  "0c8d32ceadf58fea": [
+    "T3 Code wird auf ",
+    ["host"],
+    " gestartet und ein SSH-Tunnel geöffnet. Das kann eine Minute dauern."
+  ],
+  "dc486b69da86fd69": ["Kopplung mit ", ["host"], "…"],
+  "27c265ca6f4bc467": "Verbinden & hinzufügen",
   "f4a7346fa861118f": "Hosts durchsuchen oder devbox eingeben",
+  "151bdbc3fd1566aa": "Umgebung hinzufügen",
   "c1870c996d00a8f9": ["Route zu ", ["environment"], " hinzufügen"],
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
   "92d06a062c5b5236": "Umgebung hinzufügen",

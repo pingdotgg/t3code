@@ -2739,6 +2739,11 @@
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
+  "de07f73d99b69975": [
+    "That address reaches ",
+    ["host"],
+    ", which this app is already connected to."
+  ],
   "d1e6755c9ba29266": [
     "That address claims to be ",
     ["host"],
@@ -15063,8 +15068,16 @@
   "1ccb63be368ad475": [["environment"], " now has another way to connect."],
   "51b74d20061e5f02": "PAIRCODE",
   "4a3e39e3a6861334": "Could not add the route.",
-  "151bdbc3fd1566aa": "Add environment",
+  "0bdf573b0b5d1bb7": ["Connecting to ", ["host"], "…"],
+  "0c8d32ceadf58fea": [
+    "Starting T3 Code on ",
+    ["host"],
+    " and opening an SSH tunnel. This can take a minute."
+  ],
+  "dc486b69da86fd69": ["Pairing with ", ["host"], "…"],
+  "27c265ca6f4bc467": "Connect & add",
   "f4a7346fa861118f": "Search hosts or type devbox",
+  "151bdbc3fd1566aa": "Add environment",
   "c1870c996d00a8f9": ["Add a route to ", ["environment"]],
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
   "92d06a062c5b5236": "Add Environment",

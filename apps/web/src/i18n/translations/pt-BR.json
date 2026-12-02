@@ -2779,6 +2779,7 @@
   "1519e7e4a83d00bb": "Falha ao conectar. Reconectando...",
   "279a88b41264b2ee": "As preferências de roteamento de pull requests não estão disponíveis neste cliente.",
   "6321741d2a855181": "Este ambiente não tem um endpoint de conexão salvo.",
+  "de07f73d99b69975": ["Esse endereço leva a ", ["host"], ", ao qual este app já está conectado."],
   "d1e6755c9ba29266": [
     "Esse endereço afirma ser ",
     ["host"],
@@ -15287,8 +15288,16 @@
   "1ccb63be368ad475": [["environment"], " agora tem outra forma de conexão."],
   "51b74d20061e5f02": "CODIGO",
   "4a3e39e3a6861334": "Não foi possível adicionar a rota.",
-  "151bdbc3fd1566aa": "Adicionar ambiente",
+  "0bdf573b0b5d1bb7": ["Conectando a ", ["host"], "…"],
+  "0c8d32ceadf58fea": [
+    "Iniciando o T3 Code em ",
+    ["host"],
+    " e abrindo um túnel SSH. Isso pode levar um minuto."
+  ],
+  "dc486b69da86fd69": ["Pareando com ", ["host"], "…"],
+  "27c265ca6f4bc467": "Conectar e adicionar",
   "f4a7346fa861118f": "Pesquise hosts ou digite devbox",
+  "151bdbc3fd1566aa": "Adicionar ambiente",
   "c1870c996d00a8f9": ["Adicionar uma rota para ", ["environment"]],
   "5cfe84c84ebab779": ["Conectar a ", ["environment"]],
   "92d06a062c5b5236": "Adicionar ambiente",

@@ -2798,6 +2798,7 @@
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
+  "de07f73d99b69975": ["Cette adresse mène à ", ["host"], ", auquel cette app est déjà connectée."],
   "d1e6755c9ba29266": [
     "Cette adresse prétend être ",
     ["host"],

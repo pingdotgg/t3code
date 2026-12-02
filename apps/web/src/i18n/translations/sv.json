@@ -2790,6 +2790,11 @@
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
+  "de07f73d99b69975": [
+    "Den adressen leder till ",
+    ["host"],
+    ", som den här appen redan är ansluten till."
+  ],
   "d1e6755c9ba29266": [
     "Den adressen påstår sig vara ",
     ["host"],
@@ -15188,8 +15193,16 @@
   "1ccb63be368ad475": [["environment"], " har nu ytterligare ett sätt att ansluta."],
   "51b74d20061e5f02": "PARKOPPLINGSKOD",
   "4a3e39e3a6861334": "Kunde inte lägga till rutten.",
-  "151bdbc3fd1566aa": "Lägg till miljö",
+  "0bdf573b0b5d1bb7": ["Ansluter till ", ["host"], "…"],
+  "0c8d32ceadf58fea": [
+    "Startar T3 Code på ",
+    ["host"],
+    " och öppnar en SSH-tunnel. Det kan ta en minut."
+  ],
+  "dc486b69da86fd69": ["Parkopplar med ", ["host"], "…"],
+  "27c265ca6f4bc467": "Anslut och lägg till",
   "f4a7346fa861118f": "Sök värdar eller skriv devbox",
+  "151bdbc3fd1566aa": "Lägg till miljö",
   "c1870c996d00a8f9": ["Lägg till en rutt till ", ["environment"]],
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
   "92d06a062c5b5236": "Lägg till miljö",

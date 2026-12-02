@@ -2779,6 +2779,7 @@
   "1519e7e4a83d00bb": "Falha ao conectar. Reconectando...",
   "279a88b41264b2ee": "As preferências de roteamento de pull requests não estão disponíveis neste cliente.",
   "6321741d2a855181": "Este ambiente não tem um endpoint de conexão salvo.",
+  "de07f73d99b69975": ["Esse endereço leva a ", ["host"], ", ao qual este app já está conectado."],
   "d1e6755c9ba29266": [
     "Esse endereço afirma ser ",
     ["host"],

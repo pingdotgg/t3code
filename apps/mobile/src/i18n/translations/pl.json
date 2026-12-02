@@ -3370,6 +3370,11 @@
   "1519e7e4a83d00bb": "Nie udało się połączyć. Łączenie ponownie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne na tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
+  "de07f73d99b69975": [
+    "Ten adres prowadzi do ",
+    ["host"],
+    ", z którym ta aplikacja jest już połączona."
+  ],
   "d1e6755c9ba29266": [
     "Ten adres podaje się za ",
     ["host"],
