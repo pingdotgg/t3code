@@ -63,6 +63,16 @@ export function startHostPressureAutoMove(): void {
     for (const stamp of stamps) local.add(stamp);
     writeMoved([...new Set([...readMoved(), ...stamps])]);
   };
+  // Open tabs each run this, so the check and the mark happen under one lock across them.
+  const claim = (stamps: ReadonlyArray<string>, move: () => void) => {
+    const attempt = () => {
+      if (handled(stamps)) return;
+      markHandled(stamps);
+      move();
+    };
+    if (typeof navigator.locks === "undefined") attempt();
+    else void navigator.locks.request("t3code:host-pressure-auto-move", attempt);
+  };
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -92,23 +102,26 @@ export function startHostPressureAutoMove(): void {
         );
       const threadId = autoMoveCandidate(pressure, shellOf);
       if (threadId === null) continue;
-      markHandled(stamps);
-      void moveThread(environmentId, threadId, {
-        source: config.environment.label,
-        thread: shellOf(threadId)?.title ?? "",
-        weights: settings.loadBalancingWeights,
-        // The overload can clear, or auto move turn off, while the machines are asked.
-        current: () => {
-          const now = appAtomRegistry
-            .get(environmentPresentations.serverConfigsAtom)
-            .get(environmentId)?.hostPressure;
-          return (
-            now !== undefined &&
-            severe(now) &&
-            overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp))
-          );
-        },
-      });
+      claim(
+        stamps,
+        () =>
+          void moveThread(environmentId, threadId, {
+            source: config.environment.label,
+            thread: shellOf(threadId)?.title ?? "",
+            weights: settings.loadBalancingWeights,
+            // The overload can clear, or auto move turn off, while the machines are asked.
+            current: () => {
+              const now = appAtomRegistry
+                .get(environmentPresentations.serverConfigsAtom)
+                .get(environmentId)?.hostPressure;
+              return (
+                now !== undefined &&
+                severe(now) &&
+                overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp))
+              );
+            },
+          }),
+      );
     }
   };
   // Also re-check when a heavy thread becomes idle while the pressure reading stays the same.
