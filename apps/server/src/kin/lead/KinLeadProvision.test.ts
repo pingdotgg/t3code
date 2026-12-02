@@ -183,6 +183,72 @@ describe("KinLeadProvision", () => {
       }).pipe(Effect.provide(paired)),
   );
 
+  it.effect.each([
+    { name: "placeholder catalog", complete: false, listedModel: "default", refused: false },
+    {
+      name: "complete catalog without the model",
+      complete: true,
+      listedModel: "script-b",
+      refused: true,
+    },
+    {
+      name: "complete catalog with the model",
+      complete: true,
+      listedModel: "script",
+      refused: false,
+    },
+  ])("checks agent creation against a $name", ({ complete, listedModel, refused }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("kinVerifyScript");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const provider = yield* decodeProvider({
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "unknown" },
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        models: [{ slug: listedModel, name: listedModel, isCustom: false, capabilities: null }],
+        ...(complete
+          ? {
+              nativeSessions: { canList: false, canLoad: true, canResume: false, canDelete: false },
+            }
+          : {}),
+      });
+      const model = { instanceId, model: "script" };
+      const create = Provision.create({ ...input(owner, []), model }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+            Layer.effect(
+              ServerConfig,
+              Effect.map(ServerConfig, (config) => ({
+                ...config,
+                devUrl: new URL("http://localhost"),
+              })),
+            ).pipe(
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kin-acp-catalog-" })),
+              Layer.provide(NodeServices.layer),
+            ),
+            ServerSettings.layerTest({ providerInstances: { [instanceId]: { driver } } }),
+          ),
+        ),
+      );
+      if (refused) {
+        assert.strictEqual(
+          (yield* Effect.flip(create)).message,
+          'Model "script" is not listed for provider instance "kinVerifyScript". Open Kin Settings and use the agent model picker to see its models.',
+        );
+      } else {
+        const result = yield* create;
+        assert.strictEqual(result._tag, "created");
+        assert.deepStrictEqual(result.lead.model, model);
+      }
+    }).pipe(Effect.provide(paired)),
+  );
+
   it.effect("creates a second and third lead per domain, each with its own chat, owner-only", () =>
     Effect.gen(function* () {
       const repo = yield* Repository.KinChatRepository;

@@ -70,7 +70,10 @@ import {
   modelLabel,
 } from "./leadModels.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "./orgLeads.ts";
-import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import {
+  ProviderRegistry,
+  shouldRetainMissingProviderModels,
+} from "../../provider/ProviderRegistry.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   readProviderStatusCache,
@@ -440,6 +443,7 @@ const checkModel = Effect.fn("KinLeadProvision.checkModel")(function* (model: Mo
     provider.status !== "error" &&
     provider.availability !== "unavailable" &&
     provider.models.length > 0 &&
+    !shouldRetainMissingProviderModels(provider) &&
     findProviderModel(provider.models, model.model) === undefined
   )
     return yield* refuse(
