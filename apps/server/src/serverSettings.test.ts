@@ -293,7 +293,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("drops a removed provider instance's per-project override", () =>
+  it.effect("drops a removed custom instance's per-project overrides only", () =>
     Effect.sync(() => {
       const gone = ProviderInstanceId.make("codex_work");
       const kept = ProviderInstanceId.make("codex_home");
@@ -312,6 +312,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.deepEqual(next.projectSettingsOverrides[project]?.providerInstances, {
         [kept]: { enabled: false },
+      });
+
+      const builtIn = ProviderInstanceId.make("codex");
+      const reset = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [builtIn]: { driver: ProviderDriverKind.make("codex") } },
+          projectSettingsOverrides: {
+            [project]: { providerInstances: { [builtIn]: { enabled: false } } },
+          },
+        },
+        { operation: "remove", instanceId: builtIn },
+      );
+      assert.deepEqual(reset.projectSettingsOverrides[project]?.providerInstances, {
+        [builtIn]: { enabled: false },
       });
     }),
   );

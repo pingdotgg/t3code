@@ -235,12 +235,12 @@ export function applyProviderInstanceMutation(
     return { ...settings, providerInstances };
   }
   // A new instance given the same id must not inherit the removed one's per-project switch.
-  const projectSettingsOverrides = Object.fromEntries(
-    Object.entries(settings.projectSettingsOverrides).map(([projectId, entry]) => {
-      const { [mutation.instanceId]: _removed, ...others } = entry?.providerInstances ?? {};
-      return [projectId, entry && { ...entry, providerInstances: others }];
-    }),
-  ) as ServerSettings["projectSettingsOverrides"];
+  const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
+  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
+    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
+    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
+    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+  }
   return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
