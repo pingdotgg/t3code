@@ -22345,5 +22345,15 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "2853b3f94573cd25": ["Exécutée une fois, ", ["time"]],
+  "9cb82b2b67c2e9a6": "En pause",
+  "c755cc548032f1fd": "Terminées",
+  "4cb546c7fcd2ea84": [
+    "Dernière exécution ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ]
 }

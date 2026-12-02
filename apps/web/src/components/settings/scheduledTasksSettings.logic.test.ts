@@ -22,6 +22,7 @@ import {
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
+  orderScheduledTasks,
   scheduleFromDraft,
   scheduleLabel,
   taskToDraft,
@@ -262,6 +263,47 @@ describe("one-time scheduled tasks", () => {
       type: "once",
       runAt: "2026-11-01T09:35:00.000Z",
     });
+  });
+});
+
+describe("ordering the scheduled task list", () => {
+  it("lists upcoming runs soonest first, then paused, then one-time tasks that already ran", () => {
+    const row = (
+      id: string,
+      overrides: Partial<Parameters<typeof orderScheduledTasks>[0][number]> = {},
+    ) => ({
+      id,
+      enabled: true,
+      schedule: { type: "interval", everyMs: 600_000 } as const,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never" as const,
+      ...overrides,
+    });
+    const ordered = orderScheduledTasks([
+      row("ran", {
+        schedule: { type: "once", runAt: "2026-11-17T15:00:00.000Z" },
+        lastRunAt: "2026-11-17T15:00:00.000Z",
+        lastRunStatus: "succeeded",
+      }),
+      row("paused", { enabled: false, nextRunAt: "2026-12-02T14:10:00.000Z" }),
+      row("webhook", { schedule: { type: "webhook", signature: null } }),
+      row("later", { nextRunAt: "2026-12-07T14:00:00.000Z" }),
+      row("sooner", { nextRunAt: "2026-12-02T14:00:00.000Z" }),
+      row("running once", {
+        schedule: { type: "once", runAt: "2026-12-02T13:00:00.000Z" },
+        lastRunAt: "2026-12-02T13:00:00.000Z",
+        lastRunStatus: "running",
+      }),
+    ]);
+    expect(ordered.map((task) => task.id)).toEqual([
+      "sooner",
+      "later",
+      "webhook",
+      "running once",
+      "paused",
+      "ran",
+    ]);
   });
 });
 
