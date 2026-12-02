@@ -95,7 +95,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
       label: macOS arm64
-      runner: macos-14
+      runner: macos-latest
       platform: mac
       target: dmg
       arch: arm64
