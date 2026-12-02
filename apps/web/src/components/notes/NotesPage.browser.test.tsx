@@ -331,6 +331,22 @@ describe("NotesPage list", () => {
       .toBeInTheDocument();
   });
 
+  it("draws open, in progress and done with three different glyphs", async () => {
+    await using notes = await setup();
+    notes.show(notesPage([doneToday, flakyTest, shipRelease]));
+    await using screen = await notes.render();
+
+    const glyphOf = (name: string) =>
+      [...screen.getByRole("img", { name }).element().classList].filter((token) =>
+        token.startsWith("lucide-"),
+      );
+    await screen.getByRole("button", { name: "Done · 1" }).click();
+    await expect.element(screen.getByRole("img", { name: "Done" })).toBeInTheDocument();
+    expect(glyphOf("Open")).toEqual(["lucide-circle"]);
+    expect(glyphOf("In progress")).toEqual(["lucide-circle-dot"]);
+    expect(glyphOf("Done")).toEqual(["lucide-circle-check"]);
+  });
+
   it("shows the image count and the most recent open thread a note is linked to", async () => {
     await using notes = await setup();
     const withFiles = note("2026-12-01-files", "Sketch the settings layout", at(1, 11, 9), {

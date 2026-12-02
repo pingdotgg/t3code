@@ -15,13 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { groupBy } from "effect/Array";
 import { Atom } from "effect/reactivity";
-import {
-  CircleCheckIcon,
-  CircleDotIcon,
-  CircleIcon,
-  ImageIcon,
-  MessageSquareIcon,
-} from "lucide-react";
+import { CircleCheckIcon, ImageIcon, MessageSquareIcon } from "lucide-react";
 import { msg, useGT } from "gt-react";
 import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -223,20 +217,12 @@ function NoteStateGlyph({
   readonly state: IssueState;
   readonly className?: string | undefined;
 }) {
-  const inProgress = state.category === "open" && state.name !== "Open";
-  const Icon =
-    state.category === "closed" ? CircleCheckIcon : inProgress ? CircleDotIcon : CircleIcon;
+  const presentation = issueStatePresentation(state, "notes");
   return (
-    <Icon
+    <presentation.Icon
       role="img"
       aria-label={state.name}
-      className={cn(
-        "size-4 shrink-0",
-        inProgress || state.category === "closed"
-          ? issueStatePresentation(state).toneClassName
-          : "text-muted-foreground",
-        className,
-      )}
+      className={cn("size-4 shrink-0", presentation.toneClassName, className)}
     />
   );
 }

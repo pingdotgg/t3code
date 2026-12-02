@@ -47,7 +47,7 @@ function LinkedNoteRow({
     detailFailed,
   );
   const detail = failed ? null : cachedDetail;
-  const state = detail ? issueStatePresentation(noteIssueState(detail.state.name)) : null;
+  const state = detail ? issueStatePresentation(noteIssueState(detail.state.name), "notes") : null;
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const content = (
     <>

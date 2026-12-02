@@ -169,8 +169,32 @@ it("counts two note links and lists their live titles and states", async () => {
   expect(done?.textContent).toMatch(/^Tighten the release checklist\s*Done$/);
   expect(open?.textContent).toMatch(/^Review widget examples\s*Open$/);
   expect(done?.querySelector("svg")).toHaveClass("lucide-circle-check", "text-violet-600");
-  expect(open?.querySelector("svg")).toHaveClass("lucide-circle-dot", "text-emerald-600");
+  expect(open?.querySelector("svg")).toHaveClass("lucide-circle", "text-muted-foreground");
+  expect(open?.querySelector("svg")).not.toHaveClass("lucide-circle-dot");
   expect(screen.getByText(issue.title, { exact: true }).query()).toBeNull();
+});
+
+it("draws done, in progress and open notes with three different glyphs", async () => {
+  setup();
+  const inProgress = {
+    title: "Review widget examples",
+    state: { category: "open", name: "In progress" },
+  } satisfies NoteDetail;
+  const untouched: ThreadIssueLink = { ...examples, key: "125", displayKey: "125" };
+  readDetail.mockImplementation((_environmentId, link) =>
+    link === checklist ? completedChecklist : link === examples ? inProgress : openExamples,
+  );
+
+  await using screen = await render(
+    <ThreadDetailsNoteRows links={[checklist, examples, untouched]} threadRef={threadRef} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Notes 3", exact: true })).toBeVisible();
+  const rows = [...screen.container.querySelector("[data-thread-details-issue-list]")!.children];
+  expect(
+    rows.map((row) =>
+      [...row.querySelector("svg")!.classList].filter((token) => token.startsWith("lucide-")),
+    ),
+  ).toEqual([["lucide-circle-check"], ["lucide-circle-dot"], ["lucide-circle"]]);
 });
 
 it("lists each mixed panel link only in its own section", async () => {

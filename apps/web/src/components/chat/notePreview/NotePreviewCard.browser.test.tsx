@@ -86,6 +86,27 @@ it("shows the note title, state glyph and name, repository, plain body, images a
   }
 });
 
+it("draws open, in progress and done with three different glyphs", async () => {
+  const glyphs: Record<string, string[]> = {};
+  for (const state of [
+    { category: "open", name: "Open" },
+    { category: "open", name: "In progress" },
+    { category: "closed", name: "Done" },
+  ] as const) {
+    await using screen = await render(<NotePreviewCard note={{ ...NOTE, state }} />);
+    const label = screen.getByText(state.name, { exact: true });
+    await expect.element(label).toBeVisible();
+    glyphs[state.name] = [...label.element().parentElement!.querySelector("svg")!.classList].filter(
+      (token) => token.startsWith("lucide-"),
+    );
+  }
+  expect(glyphs).toEqual({
+    Open: ["lucide-circle"],
+    "In progress": ["lucide-circle-dot"],
+    Done: ["lucide-circle-check"],
+  });
+});
+
 it("ends a long or truncated body with a single ellipsis", async () => {
   const body = "x".repeat(48_000);
   await using screen = await render(<NotePreviewCard note={{ ...NOTE, body, truncated: true }} />);

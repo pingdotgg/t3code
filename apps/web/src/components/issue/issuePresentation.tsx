@@ -3,6 +3,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import {
   CircleCheckIcon,
   CircleDotIcon,
+  CircleIcon,
   CircleSlashIcon,
   NotebookPenIcon,
   TicketIcon,
@@ -35,13 +36,20 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
 }
 
 /**
- * Open and completed borrow the ink the pull-request states use for open and merged, so green
- * and violet mean the same thing on both pages; closed any other way than completed wears a
- * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
- * so a workflow tracker's "In Review" reads as itself.
+ * Open and completed borrow the pull-request ink so green and violet mean the same on both pages;
+ * other closes wear a draft's grey, because stopped work must not look finished. The state name is
+ * the label. A note's untouched "Open" wears an empty circle so it never reads as "In progress".
  */
-export function issueStatePresentation(state: IssueState) {
+export function issueStatePresentation(state: IssueState, tracker?: string) {
   if (state.category === "open") {
+    if (tracker === "notes" && state.name === "Open") {
+      return {
+        ...PULL_REQUEST_STATE_PRESENTATION.open,
+        label: state.name,
+        toneClassName: "text-muted-foreground",
+        Icon: CircleIcon,
+      };
+    }
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
       label: state.name,
@@ -62,8 +70,16 @@ export function issueStatePresentation(state: IssueState) {
   };
 }
 
-export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {
-  const presentation = issueStatePresentation(state);
+export function IssueStateGlyph({
+  state,
+  tracker,
+  className,
+}: {
+  state: IssueState;
+  tracker?: string;
+  className?: string;
+}) {
+  const presentation = issueStatePresentation(state, tracker);
   return (
     <Tooltip>
       {/* The list row is itself a button, so the trigger stays a span. */}

@@ -52,10 +52,10 @@ function NoticeRow() {
   );
 }
 
-function DefaultWidthFooter() {
+function DefaultWidthFooter({ width = 256 }: { width?: number }) {
   return (
     <SidebarProvider>
-      <div className="w-64">
+      <div style={{ width }}>
         <SidebarChromeFooter />
       </div>
     </SidebarProvider>
@@ -72,6 +72,49 @@ const utilityButtons = () => [
 
 const overlaps = (a: DOMRect, b: DOMRect) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+it.each([256, 320, 400])(
+  "keeps all seven utility items on one evenly spaced row at %s px",
+  async (width) => {
+    await using _screen = await render(<DefaultWidthFooter width={width} />);
+    await expect.element(page.getByRole("button", { name: "Usage" })).toBeVisible();
+
+    const footerRect = document
+      .querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!
+      .getBoundingClientRect();
+    const rects = utilityButtons().map((button) => button.getBoundingClientRect());
+    expect(rects).toHaveLength(UTILITY_LABELS.length);
+    expect(footerRect.width).toBe(width);
+    for (const rect of rects) {
+      expect(Math.abs(rect.bottom - rects[0]!.bottom)).toBeLessThanOrEqual(1);
+      expect(rect.width).toBeGreaterThanOrEqual(28);
+      expect(rect.left).toBeGreaterThanOrEqual(footerRect.left);
+      expect(rect.right).toBeLessThanOrEqual(footerRect.right);
+    }
+    const gaps = rects.slice(1).map((rect, index) => rect.left - rects[index]!.right);
+    for (const gap of gaps) {
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(gap - gaps[0]!)).toBeLessThanOrEqual(1);
+    }
+  },
+);
+
+it("wraps the utility items onto more rows on a narrow sidebar without clipping or overlap", async () => {
+  await using _screen = await render(<DefaultWidthFooter width={160} />);
+  await expect.element(page.getByRole("button", { name: "Usage" })).toBeVisible();
+
+  const footerRect = document
+    .querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!
+    .getBoundingClientRect();
+  const rects = utilityButtons().map((button) => button.getBoundingClientRect());
+  expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBeGreaterThan(1);
+  for (const [index, rect] of rects.entries()) {
+    expect(rect.width).toBeGreaterThanOrEqual(28);
+    expect(rect.left).toBeGreaterThanOrEqual(footerRect.left);
+    expect(rect.right).toBeLessThanOrEqual(footerRect.right);
+    for (const other of rects.slice(index + 1)) expect(overlaps(rect, other)).toBe(false);
+  }
+});
 
 it("gives the settle summary with notes the whole footer width, unclipped, beside Undo", async () => {
   await using screen = await render(<DefaultWidthFooter />);

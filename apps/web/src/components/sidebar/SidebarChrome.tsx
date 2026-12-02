@@ -235,7 +235,7 @@ function SidebarUtilityItem({
   indicator?: { accessibleLabel: string } | undefined;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className="-me-0.5 shrink-0">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton

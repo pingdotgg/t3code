@@ -56,7 +56,7 @@ function IssueRowImpl({
         onClick={() => onSelect(entry)}
         className={cn(PULL_REQUEST_ROW_CLASS, "@container/issue-row-meta px-3 py-2.5")}
       >
-        <IssueStateGlyph state={entry.state} />
+        <IssueStateGlyph state={entry.state} tracker={entry.tracker} />
         <PullRequestRowLines
           number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{entry.displayKey}</span>}
           title={entry.title}

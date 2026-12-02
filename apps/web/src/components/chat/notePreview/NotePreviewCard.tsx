@@ -60,7 +60,7 @@ export function NotePreviewCard({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const time = note.sentAt ? formatDateTimeTimestamp(note.sentAt, timestampFormat) : "";
   const excerpt = noteExcerpt(note);
-  const state = note.state === null ? null : issueStatePresentation(note.state);
+  const state = note.state === null ? null : issueStatePresentation(note.state, "notes");
   const repository = note.repository;
   const hasAction = action != null && typeof action !== "boolean";
 

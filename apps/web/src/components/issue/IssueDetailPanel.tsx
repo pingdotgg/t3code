@@ -661,7 +661,7 @@ export function IssueDetailPanel({
   const canReact = access.react;
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
-  const currentState = issueStatePresentation(detail.state);
+  const currentState = issueStatePresentation(detail.state, detail.tracker);
   const note = noteChipRefFromEntry({
     environmentId,
     projectId: reference.projectId,
@@ -784,7 +784,7 @@ export function IssueDetailPanel({
         </MenuTrigger>
         <MenuPopup align="end">
           {stateChoices.map(({ state, reopen }) => {
-            const presentation = issueStatePresentation(state);
+            const presentation = issueStatePresentation(state, detail.tracker);
             return (
               <MenuItem key={state.name} onClick={() => void moveTo(state.name)}>
                 <presentation.Icon

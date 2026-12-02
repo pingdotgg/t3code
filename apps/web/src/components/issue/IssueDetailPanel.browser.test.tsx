@@ -346,6 +346,36 @@ describe("IssueDetailPanel notes", () => {
     expect(page.getByRole("menuitem", { name: "Reopen" }).query()).toBeNull();
   });
 
+  it("draws Open, In progress and Done with three different glyphs", async () => {
+    const glyphOf = (element: Element) =>
+      [...element.querySelector("svg")!.classList].filter((token) => token.startsWith("lucide-"));
+    await using open = await renderNote("open-note");
+    const trigger = open.getByRole("button", { name: "Issue state, Open" });
+    expect(glyphOf(trigger.element())).toEqual(["lucide-circle"]);
+    await trigger.click();
+    expect(glyphOf(page.getByRole("menuitem", { name: "In progress" }).element())).toEqual([
+      "lucide-circle-dot",
+    ]);
+    expect(glyphOf(page.getByRole("menuitem", { name: "Done" }).element())).toEqual([
+      "lucide-circle-check",
+    ]);
+  });
+
+  it("draws Reopen with the Open glyph, apart from In progress", async () => {
+    const glyphOf = (element: Element) =>
+      [...element.querySelector("svg")!.classList].filter((token) => token.startsWith("lucide-"));
+    await using done = await renderNote("done-note");
+    const trigger = done.getByRole("button", { name: "Issue state, Done" });
+    expect(glyphOf(trigger.element())).toEqual(["lucide-circle-check"]);
+    await trigger.click();
+    expect(glyphOf(page.getByRole("menuitem", { name: "Reopen" }).element())).toEqual([
+      "lucide-circle",
+    ]);
+    expect(glyphOf(page.getByRole("menuitem", { name: "In progress" }).element())).toEqual([
+      "lucide-circle-dot",
+    ]);
+  });
+
   it("reopens a done note into Open", async () => {
     state.setState.mockClear();
     await using screen = await renderNote("done-note");

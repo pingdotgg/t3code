@@ -856,7 +856,7 @@ function IssueSurfaceIcon({
         }),
   ).data;
   if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
-  const presentation = issueStatePresentation(detail.state);
+  const presentation = issueStatePresentation(detail.state, detail.tracker);
   return (
     <presentation.Icon
       role="img"

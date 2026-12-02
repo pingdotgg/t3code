@@ -340,6 +340,7 @@ function NoteEditor({
     issueStatePresentation(
       detail.states.find((state) => state.name === name) ??
         (name === detail.state.name ? detail.state : { name, category: "open" }),
+      detail.tracker,
     );
 
   const moveTo = async (name: string) => {
@@ -661,7 +662,7 @@ function NoteEditor({
                 </SelectTrigger>
                 <SelectPopup align="start" alignItemWithTrigger={false} matchTriggerWidth={false}>
                   {detail.states.map((state) => {
-                    const presentation = issueStatePresentation(state);
+                    const presentation = issueStatePresentation(state, detail.tracker);
                     return (
                       <SelectItem key={state.name} hideIndicator value={state.name}>
                         <span className="inline-flex items-center gap-1.5">

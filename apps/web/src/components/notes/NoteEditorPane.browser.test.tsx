@@ -581,6 +581,39 @@ describe("NoteEditorPane metadata", () => {
     );
   });
 
+  it("draws Reopen, In progress and Done with three different glyphs", async () => {
+    using pane = setup(
+      AsyncResult.success(detail({ state: { category: "closed", name: "Done" } })),
+    );
+    await using screen = await pane.render();
+
+    await screen.getByRole("combobox", { name: "State: Done" }).click();
+    const glyphOf = (name: string) =>
+      [...page.getByRole("option", { name }).element().querySelector("svg")!.classList].filter(
+        (token) => token.startsWith("lucide-"),
+      );
+    expect(glyphOf("Reopen")).toEqual(["lucide-circle"]);
+    expect(glyphOf("In progress")).toEqual(["lucide-circle-dot"]);
+    expect(glyphOf("Done")).toEqual(["lucide-circle-check"]);
+  });
+
+  it.each([
+    ["Open", { category: "open", name: "Open" }, "lucide-circle"],
+    ["In progress", { category: "open", name: "In progress" }, "lucide-circle-dot"],
+    ["Done", { category: "closed", name: "Done" }, "lucide-circle-check"],
+  ] as const)(
+    "draws the state trigger of a %s note with its own glyph",
+    async (name, state, glyph) => {
+      using pane = setup(AsyncResult.success(detail({ state })));
+      await using screen = await pane.render();
+
+      const trigger = screen.getByRole("combobox", { name: `State: ${name}` }).element();
+      expect(
+        [...trigger.querySelector("svg")!.classList].filter((token) => token.startsWith("lucide-")),
+      ).toEqual([glyph]);
+    },
+  );
+
   it("saves a picked repository at once", async () => {
     using pane = setup(AsyncResult.success(detail()));
     await using screen = await pane.render();
