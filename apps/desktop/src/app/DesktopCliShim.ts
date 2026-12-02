@@ -88,6 +88,10 @@ export const renderCliShim = (input: {
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
+    "if ! env --default-signal=INT true 2>/dev/null; then",
+    '  echo "The AppImage t3 command requires GNU env with --default-signal=INT support." >&2',
+    "  exit 127",
+    "fi",
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
@@ -123,7 +127,11 @@ export const renderCliShim = (input: {
     "cli=",
     "pending=",
     "launch=",
-    `on_signal() { pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
+    "ready=",
+    "interrupted=",
+    'release() { if [ -n "$cli" ] && [ -n "$ready" ] && [ -z "$launch" ]; then printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; trap \'\' INT; fi; }',
+    "trap 'interrupted=1; ready=1; release' USR1",
+    `on_signal() { interrupted=1; pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
     "trap 'on_signal TERM' TERM",
     "trap 'on_signal HUP' HUP",
     "trap 'on_signal INT' INT",
@@ -131,21 +139,19 @@ export const renderCliShim = (input: {
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
     '[ -z "$pending" ] || exit 130',
-    // The child cannot exec the CLI until the parent knows its PID and hands off pending cancellation.
-    `(IFS= read -r launch <&8; exec 8>&-; [ "$launch" = run ] || exit 130; exec ${run("$mount")}) <&9 9<&- &`,
+    // Ready runs after env restores SIGINT; wait still completes if the child exits before notifying us.
+    `env --default-signal=INT sh -c ${shellWord('exec 7<"$2"; exec 8>&-; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; exec "$@"')} _ "$$" "$work/start" ${run("$mount")} <&9 9<&- &`,
     "cli=$!",
     "exec 9<&-",
-    "printf '%s\\n' \"${launch:=${pending:-run}}\" >&8",
-    "exec 8>&-",
-    "trap '' INT",
-    "status=0",
-    'wait "$cli" || status=$?',
-    // A trapped signal interrupts wait; wait again for the CLI's own exit status.
-    'while kill -0 "$cli" 2>/dev/null; do',
+    "release",
+    // A trapped signal interrupts wait even when the child exits before the next command runs.
+    "while :; do",
+    "  interrupted=",
     "  status=0",
     '  wait "$cli" || status=$?',
+    '  [ -n "$interrupted" ] && [ "$status" -gt 128 ] || break',
     "done",
-    '[ "$launch" = run ] || status=130',
+    '[ -z "$pending" ] || [ "$launch" = run ] || status=130',
     'exit "$status"',
     "",
   ].join("\n");

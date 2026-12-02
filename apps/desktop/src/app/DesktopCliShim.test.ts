@@ -66,26 +66,55 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   return { root, image, appImage, shim };
 };
 
+const fakeNodeAppImage = () => {
+  const fixture = fakeAppImage();
+  const { image } = fixture;
+  const executable = NodePath.join(image, "t3code");
+  NodeFS.unlinkSync(executable);
+  NodeFS.symlinkSync(process.execPath, executable);
+  const entry = NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs");
+  NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
+  NodeFS.writeFileSync(entry, 'console.log("launched"); process.exit(3);');
+  return fixture;
+};
+
 // Stays up after a signal until the test lets it finish, like a server shutting down.
 const SLOW_SERVER = [
   "#!/bin/sh",
-  "trap 'echo stopping >&3; read go; echo \"stopped $go\" >&3; exit 7' TERM HUP",
+  "trap 'echo stopping >&3; read go; echo \"stopped $go\" >&3; exit 7' TERM HUP INT",
   "echo ready",
   "while :; do sleep 0.05; done",
   "",
 ].join("\n");
 
 // Blocks the launcher at `targetLine` until the test writes to the FIFO, ignoring INT/TERM/HUP.
-const insertGate = (shim: string, gateFifo: string, matchLine: (line: string) => boolean) => {
+const insertGate = (
+  shim: string,
+  gateFifo: string,
+  matchLine: (line: string) => boolean,
+  childBoundary?: "before-reset" | "before-ready" | "after-ready" | "after-token",
+) => {
   NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
   const script = NodeFS.readFileSync(shim, "utf8").split("\n");
   const index = script.flatMap((line, i) => (matchLine(line) ? [i] : []));
   expect(index).toHaveLength(1);
-  script.splice(
-    index[0]! + 1,
-    0,
-    `sh -c 'trap "" INT TERM HUP; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`,
-  );
+  const gate = `sh -c 'trap "" INT TERM HUP; if ( : </dev/tty ) 2>/dev/null; then echo tty >&3; else echo no-tty >&3; fi; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`;
+  if (childBoundary === "before-reset") {
+    const line = script[index[0]!]!;
+    const suffix = " <&9 9<&- &";
+    script[index[0]!] = `(${gate}; exec ${line.slice(0, -suffix.length)})${suffix}`;
+  } else if (childBoundary !== undefined) {
+    const target =
+      childBoundary === "before-ready"
+        ? 'kill -USR1 "$1"'
+        : childBoundary === "after-ready"
+          ? "shift 2"
+          : 'exec "$@"';
+    const quotedGate = gate.replaceAll("'", `'"'"'`);
+    script[index[0]!] = script[index[0]!]!.replace(target, `${quotedGate}; ${target}`);
+  } else {
+    script.splice(index[0]! + 1, 0, gate);
+  }
   NodeFS.writeFileSync(shim, script.join("\n"));
 };
 
@@ -121,6 +150,7 @@ describe("renderCliShim", () => {
   it.skipIf(!hasSetsid).each([
     ["SIGTERM", "the process group"],
     ["SIGHUP", "the process group"],
+    ["SIGINT", "the process group"],
     ["SIGTERM", "every process"],
     ["SIGTERM", "the launcher"],
   ] as const)(
@@ -174,23 +204,30 @@ describe("renderCliShim", () => {
     ["SIGINT", "before-pid"],
     ["SIGTERM", "before-pid"],
     ["SIGHUP", "before-pid"],
+    ["SIGINT", "after-token"],
+    ["SIGINT", "before-reset"],
+    ["SIGINT", "before-ready"],
+    ["SIGINT", "after-ready"],
   ] as const)(
     "exits 130 and unmounts without launching the server if %s lands %s",
     async (signal, phase) => {
-      const { root, image, shim } = fakeAppImage();
-      const executable = NodePath.join(image, "t3code");
-      NodeFS.unlinkSync(executable);
-      NodeFS.symlinkSync(process.execPath, executable);
-      const entry = NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs");
-      NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
-      NodeFS.writeFileSync(entry, 'console.log("launched"); process.exit(3);');
+      const { root, shim } = fakeNodeAppImage();
       const gateFifo = NodePath.join(root, "gate");
-      insertGate(shim, gateFifo, (line) =>
-        phase === "before-check"
-          ? line === "trap 'on_signal INT' INT"
-          : phase === "after-check"
-            ? line === '[ -z "$pending" ] || exit 130'
-            : line.endsWith(" <&9 9<&- &"),
+      insertGate(
+        shim,
+        gateFifo,
+        (line) =>
+          phase === "before-check"
+            ? line === "trap 'on_signal INT' INT"
+            : phase === "after-check"
+              ? line === '[ -z "$pending" ] || exit 130'
+              : line.endsWith(" <&9 9<&- &"),
+        phase === "after-token" ||
+          phase === "before-reset" ||
+          phase === "before-ready" ||
+          phase === "after-ready"
+          ? phase
+          : undefined,
       );
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
@@ -212,7 +249,7 @@ describe("renderCliShim", () => {
         NodeFS.writeFileSync(gateFifo, "go\n");
         expect(await exited).toBe(130);
         expect(stdout.seen).toEqual([]);
-        expect(events.seen).toEqual(["gate", "unmounted"]);
+        expect(events.seen).toEqual(["no-tty", "gate", "unmounted"]);
       } finally {
         for (const pid of [-child.pid!, mounter]) {
           if (pid === undefined) continue;
@@ -223,6 +260,54 @@ describe("renderCliShim", () => {
       }
     },
   );
+
+  it.skipIf(!hasSetsid).each(["before-ready", "after-ready", "token-eof"] as const)(
+    "cleans up without launching the CLI when the child fails %s",
+    async (phase) => {
+      const { root, shim } = fakeNodeAppImage();
+      const script = NodeFS.readFileSync(shim, "utf8");
+      NodeFS.writeFileSync(
+        shim,
+        phase === "before-ready"
+          ? script.replace('kill -USR1 "$1"', 'exit 42; kill -USR1 "$1"')
+          : phase === "after-ready"
+            ? script.replace('kill -USR1 "$1"', 'kill -USR1 "$1"; exit 42')
+            : script.replace(/^release\(\).*$/m, 'release() { [ -z "$ready" ] || exec 8>&-; }'),
+      );
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        expect(await exited).toBe(phase === "token-eof" ? 130 : 42);
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        expect(stdout.seen).toEqual([]);
+        expect(events.seen).toEqual(["unmounted"]);
+      } finally {
+        for (const pid of [-child.pid!, mounter]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it.skipIf(!hasSetsid)("rejects GNU env without SIGINT reset support before mounting", () => {
+    const { root, shim } = fakeAppImage();
+    const tools = NodePath.join(root, "tools");
+    writeExecutable(NodePath.join(tools, "env"), "#!/bin/sh\nexit 1\n");
+    const result = run(shim, [], { PATH: `${tools}:${process.env.PATH}` });
+    expect(result.status).toBe(127);
+    expect(result.stderr).toContain("requires GNU env with --default-signal=INT support");
+    expect(NodeFS.existsSync(NodePath.join(root, "mounter.pid"))).toBe(false);
+  });
 
   it("extracts the AppImage where it cannot be mounted", () => {
     const { shim } = fakeAppImage(false);
