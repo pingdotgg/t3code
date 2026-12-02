@@ -357,6 +357,7 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       const f = yield* fixture;
       yield* f.adopt;
       const remoteHeads = yield* f.git(["ls-remote", "fork"]);
+      yield* f.git(["remote", "set-url", "fork", f.path.join(f.root, "missing")]);
       yield* f.commit("local.txt", "local change\n");
       const hooks: string[] = [];
       const updates: GitWorkflowProgressUpdate[] = [];
@@ -378,6 +379,7 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       }
       expect(yield* f.git(["show", "c:local.txt"])).toBe("local change");
       expect(yield* f.git(["branch", "--show-current"])).toBe("b");
+      yield* f.git(["remote", "set-url", "fork", f.path.join(f.root, "fork")]);
       expect(yield* f.git(["ls-remote", "fork"])).toBe(remoteHeads);
       expect(hooks).toEqual([]);
       expect(update.operation).toBeNull();
