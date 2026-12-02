@@ -371,6 +371,7 @@ const TranscriptLine = Schema.Struct({
   thinking: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
@@ -1173,6 +1174,7 @@ const decodeChildMessage = Schema.decodeUnknownOption(
       content: Schema.optional(Schema.String),
       sourceMetadata: Schema.optional(
         Schema.Struct({
+          conversationId: Schema.optional(Schema.String),
           tool: Schema.optional(
             Schema.Struct({
               conversationId: Schema.optional(Schema.String),
@@ -1269,6 +1271,7 @@ const decodeSwarmRoster = Schema.decodeUnknownOption(
           Schema.Struct({
             conversation_id: Schema.optional(Schema.String),
             role: Schema.optional(Schema.String),
+            killed: Schema.optional(Schema.Boolean),
             desired_state: Schema.optional(Schema.String),
             phase: Schema.optional(Schema.String),
             wake_mode: Schema.optional(Schema.String),
@@ -1284,6 +1287,7 @@ interface DiskSwarmMember {
   readonly role: string;
   readonly killed: boolean;
   readonly parked: boolean;
+  readonly stopped: boolean;
 }
 
 async function readDiskSwarmMembersByConversationId(
@@ -1307,9 +1311,11 @@ async function readDiskSwarmMembersByConversationId(
     if (convId === undefined || !NATIVE_ID.test(convId)) continue;
     const role = member.role ?? "worker";
     if (role === "coordinator") continue;
-    const killed = member.desired_state === "KILLED" || member.phase === "KILLED";
+    const killed =
+      member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
+    const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
     const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
-    byConversation.set(convId, { name, role, killed, parked });
+    byConversation.set(convId, { name, role, killed, parked, stopped });
   }
   return byConversation;
 }
@@ -1504,6 +1510,59 @@ async function readLastTranscriptLine(
 }
 
 /**
+ * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
+ * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
+ */
+export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+    if (!NATIVE_ID.test(input.sessionId)) return undefined;
+    const read = async (): Promise<string | undefined> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return undefined;
+      const transcript = await antigravityManagedPath(
+        profileRoot,
+        [
+          "antigravity-acp",
+          "brain",
+          input.sessionId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ],
+        "file",
+      );
+      if (transcript === undefined) return undefined;
+      const handle = await NodeFSP.open(
+        transcript.path,
+        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+      );
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) return undefined;
+        const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+        const buffer = Buffer.alloc(stat.size - start);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+        const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+        for (let index = lines.length - 1; index >= 0; index -= 1) {
+          const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+          if (step === undefined) continue;
+          if (step.type === "USER_INPUT") return undefined;
+          const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
+          if (model) return model;
+        }
+        return undefined;
+      } finally {
+        await handle.close();
+      }
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
+
+/**
  * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
  * Fails closed when records are missing, linked, or unreadable.
@@ -1532,8 +1591,8 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message is in the parent's inbox or its record
- * says it was killed. Returns the launching tool call ids of children with neither; none when the
+ * a child is done, or waits for guidance, once its message or idle notice is in the parent's
+ * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
  * records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
@@ -1541,35 +1600,93 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly profileDirectory: string;
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
+    readonly childSessionIds?: ReadonlyMap<string, string>;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      const childIds =
-        profileRoot === undefined
-          ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) => message.sender),
-      );
+      if (profileRoot === undefined) return [];
+      const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
       );
+      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+      const childIds = new Set<string>();
+      let swarmCount = 0;
+      for (const [convId, member] of swarmMembers) {
+        if (member.killed || member.parked || member.stopped) continue;
+        if (swarmCount >= MAX_DETACHED_CHILDREN) break;
+        swarmCount += 1;
+        childIds.add(convId);
+      }
+      let detachedCount = 0;
+      for (const convId of detachedChildIds ?? []) {
+        if (detachedCount >= MAX_DETACHED_CHILDREN) break;
+        detachedCount += 1;
+        childIds.add(convId);
+      }
+      let reported: ReadonlySet<string | undefined> | null | undefined;
+      const getReported = async (): Promise<ReadonlySet<string | undefined> | null> => {
+        if (reported === undefined) {
+          try {
+            reported = new Set(
+              (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
+                // A child that ends its turn without send_message is reported by the runtime's
+                // "has gone idle" notice, which names the child only in its metadata.
+                message.sender === "system"
+                  ? message.sourceMetadata?.conversationId
+                  : message.sender,
+              ),
+            );
+          } catch {
+            // Fail closed for classic children without discarding confirmed roster matches.
+            reported = null;
+          }
+        }
+        return reported;
+      };
+      const taskIdsByChildSessionId = new Map<string, Array<string>>();
+      if (input.childSessionIds !== undefined) {
+        for (const [taskId, childSessionId] of input.childSessionIds) {
+          if (!input.toolCallIds.includes(taskId)) continue;
+          const list = taskIdsByChildSessionId.get(childSessionId);
+          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+          else list.push(taskId);
+        }
+      }
       const atWork = new Set<string>();
       for (const childId of childIds) {
-        if (reported.has(childId)) continue;
         const swarmMember = swarmMembers.get(childId);
-        if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+        if (swarmMember !== undefined) {
+          // Swarm workers report board notices into the coordinator inbox while still active;
+          // live roster state in members.json takes precedence over historical inbox entries.
+          if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
+        } else {
+          const reportedIds = await getReported();
+          if (reportedIds === null || reportedIds.has(childId)) continue;
+        }
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+        let matchedDirectly = false;
         const directTaskId = `swarm:${childId}`;
         if (input.toolCallIds.includes(directTaskId)) {
           atWork.add(directTaskId);
+          matchedDirectly = true;
         }
-        for (const message of await readInbox(profileRoot, childId)) {
+        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+          atWork.add(taskId);
+          matchedDirectly = true;
+        }
+        if (swarmMember !== undefined && matchedDirectly) continue;
+        let childMessages: ReadonlyArray<ChildMessage>;
+        try {
+          childMessages = await readInbox(profileRoot, childId);
+        } catch {
+          continue;
+        }
+        for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
             atWork.add(launch.id);

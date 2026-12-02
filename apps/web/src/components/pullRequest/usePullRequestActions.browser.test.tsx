@@ -1,4 +1,4 @@
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { expect, it, vi } from "vite-plus/test";
@@ -108,7 +108,7 @@ it("keeps pending merges with their pull request when navigating between threads
 });
 
 function FixChecksButton() {
-  const { startHandoff } = usePullRequestHandoffs({
+  const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),
     detail: {
       projectId: ProjectId.make("project"),
@@ -117,56 +117,81 @@ function FixChecksButton() {
     },
   });
   return (
-    <button type="button" onClick={() => void startHandoff("fix", { prompt: "Fix the checks" })}>
+    <button
+      type="button"
+      disabled={handoff !== null}
+      onClick={() => void startHandoff("fix", { prompt: "Fix the checks" })}
+    >
       Fix
     </button>
   );
 }
 
-it("stops a pull request handoff when its loading toast is dismissed", async () => {
-  setup();
-  const prepared = deferred<{
-    _tag: "Success";
-    value: {
-      branch: string;
-      worktreePath: string;
-      isOnPullRequestHead: boolean;
-      pullRequest: { url: string };
-    };
-  }>();
-  state.newThread
-    .mockResolvedValueOnce({ draftId: "draft-1", threadId: ThreadId.make("thread-1") })
-    .mockResolvedValueOnce({ draftId: "draft-2", threadId: ThreadId.make("thread-1") });
-  state.prepareThread.mockReturnValueOnce(prepared.promise);
-  await using screen = await render(
-    <ToastProvider>
-      <FixChecksButton />
-    </ToastProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Fix" }));
-  const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
-  await expect.element(toast).toBeVisible();
-  await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
-  await expect.element(toast).not.toBeInTheDocument();
-  await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
+it.each(["button", "escape"] as const)(
+  "stops a pull request handoff when its loading toast is dismissed via %s",
+  async (dismissVia) => {
+    setup();
+    const draftId = DraftId.make(`draft-dismiss-${dismissVia}`);
+    const threadId = ThreadId.make(`thread-dismiss-${dismissVia}`);
+    const prepared = deferred<{
+      _tag: "Success";
       value: {
-        branch: "pr-1",
-        worktreePath: "/repo-worktrees/pr-1",
-        isOnPullRequestHead: true,
-        pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      },
+        branch: string;
+        worktreePath: string;
+        isOnPullRequestHead: boolean;
+        pullRequest: { url: string };
+      };
+    }>();
+    state.newThread.mockImplementation(async (projectRef) => {
+      useComposerDraftStore
+        .getState()
+        .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+          threadId,
+        });
+      return { draftId, threadId };
     });
-    await prepared.promise;
-  });
+    state.prepareThread.mockReturnValueOnce(prepared.promise);
+    await using screen = await render(
+      <ToastProvider>
+        <FixChecksButton />
+      </ToastProvider>,
+    );
 
-  expect(state.newThread).toHaveBeenCalledTimes(1);
-  expect(useComposerDraftStore.getState().getComposerDraft("draft-2" as never)?.prompt ?? "").toBe(
-    "",
-  );
-});
+    const fixButton = screen.getByRole("button", { name: "Fix" });
+    await userEvent.click(fixButton);
+    const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+    await expect.element(toast).toBeVisible();
+    await vi.waitFor(() => {
+      expect(state.prepareThread).toHaveBeenCalledTimes(1);
+    });
+    if (dismissVia === "button") {
+      await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
+    } else {
+      await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+      await expect.element(toast).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+    }
+    await expect.element(toast).not.toBeInTheDocument();
+    await act(async () => {
+      prepared.resolve({
+        _tag: "Success",
+        value: {
+          branch: "pr-1",
+          worktreePath: "/repo-worktrees/pr-1",
+          isOnPullRequestHead: true,
+          pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+        },
+      });
+      await prepared.promise;
+    });
+
+    await expect.element(fixButton).toBeEnabled();
+    await vi.waitFor(() => {
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
+    });
+  },
+);
 
 function CheckOutButton({
   number = 1,
@@ -305,4 +330,66 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     worktreePath: "/repo-worktrees/pr-1",
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
+});
+
+it("keeps the destination branch and skips the task when checkout succeeds after a move", async () => {
+  setup();
+  const draftId = DraftId.make("draft-moved-during-checkout");
+  const threadId = ThreadId.make("thread-moved-during-checkout");
+  const store = useComposerDraftStore.getState();
+  const prepared = Promise.withResolvers<{
+    _tag: "Success";
+    value: {
+      branch: string;
+      worktreePath: string;
+      isOnPullRequestHead: boolean;
+      pullRequest: { url: string };
+    };
+  }>();
+  state.newThread.mockImplementation(async (projectRef) => {
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+      threadId,
+    });
+    return { draftId, threadId };
+  });
+  state.prepareThread.mockReturnValueOnce(prepared.promise);
+  await using screen = await render(
+    <ToastProvider>
+      <FixChecksButton />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Fix" }));
+  await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
+  store.setPrompt(draftId, "My draft");
+  const waitingSend = readPendingWorkspaceDefault(draftId);
+
+  const destination = scopeProjectRef(EnvironmentId.make("environment"), ProjectId.make("other"));
+  store.setLogicalProjectDraftThreadId(scopedProjectKey(destination), destination, draftId, {
+    branch: "destination",
+  });
+  // A waiting send is released as soon as the draft moves, before the checkout finishes.
+  await expect(waitingSend).resolves.toBe("moved");
+
+  await act(async () => {
+    prepared.resolve({
+      _tag: "Success",
+      value: {
+        branch: "pr-1",
+        worktreePath: "/repo-worktrees/pr-1",
+        isOnPullRequestHead: true,
+        pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+      },
+    });
+    await prepared.promise;
+  });
+  await expect
+    .element(screen.getByRole("dialog", { name: "Preparing the pull request checkout..." }))
+    .not.toBeInTheDocument();
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("My draft");
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    projectId: destination.projectId,
+    branch: "destination",
+    worktreePath: null,
+  });
 });
