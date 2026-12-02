@@ -360,6 +360,19 @@ describe("thread links", () => {
     },
   );
 
+  it.each([
+    ['<span title="`">note</span>', "`code`"],
+    [
+      '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
+      "`[Hidden](t3-thread://v2/env/code)`",
+    ],
+  ])("rewrites links after HTML attribute backticks (%s)", (html, code) => {
+    const markdown = `${html} [Thread](t3-thread://v2/env/id) ${code}`;
+    expect(replaceThreadLinks(markdown, (link, label) => `{${link.threadId}: ${label}}`)).toBe(
+      `${html} {id: Thread} ${code}`,
+    );
+  });
+
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
       "Live [old](t3-thread://v1/t1), literal `[old](t3-thread://v1/t1)`.",

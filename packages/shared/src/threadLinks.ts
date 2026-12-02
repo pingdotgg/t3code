@@ -383,9 +383,11 @@ function parseMarkdown(markdown: string) {
 }
 
 function parsedLinkSource(markdown: string) {
+  const scanHtml = markdown.includes("`") && /<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
+  // or when a definition, complex label, or HTML attribute can fool the scanner.
   const scanCode =
+    scanHtml ||
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
@@ -406,6 +408,7 @@ function parsedLinkSource(markdown: string) {
     if (
       node.type === "code" ||
       node.type === "inlineCode" ||
+      (scanHtml && node.type === "html") ||
       node.type === "definition" ||
       node.type === "linkReference" ||
       node.type === "imageReference"
