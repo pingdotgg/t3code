@@ -61,10 +61,21 @@ vi.mock(import("~/state/session"), async (original) => ({
   useEnvironmentScope: () => true,
   useEnvironmentCanConfigureRelay: () => true,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("~/cloud/cloudAuth"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: async () => null, isSignedIn: true })) as never,
-  useClerk: (() => ({})) as never,
+  useCloudAuth: (() => ({
+    provider: "clerk",
+    isLoaded: true,
+    isSignedIn: true,
+    userId: "account-1",
+    accountLabel: null,
+    getToken: async () => null,
+    signIn: () => {},
+    signOut: async () => {},
+    hasSession: true,
+    loadFailed: false,
+    openAccount: null,
+  })) as never,
 }));
 vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
   ...(await original()),
