@@ -428,7 +428,14 @@ const make = Effect.gen(function* () {
         { role: "paste", enabled: params.editFlags.canPaste },
         { role: "selectAll", enabled: params.editFlags.canSelectAll },
       );
-      void runPromise(electronMenu.popupTemplate({ window, template }));
+      void runPromise(
+        electronMenu.popupTemplate({
+          window,
+          template,
+          ...(params.frame ? { frame: params.frame } : {}),
+          source: Option.some(params.menuSourceType),
+        }),
+      );
     });
   };
 

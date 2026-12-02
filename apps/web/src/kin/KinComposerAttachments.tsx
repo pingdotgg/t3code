@@ -225,7 +225,7 @@ export function useKinComposerAttachments(input: {
     }
     setError(refusal);
     const storedFiles = new Set(
-      store().addFiles(target, acceptedFiles, { appendReference: false }),
+      store().addFiles(target, acceptedFiles, { appendReference: false }).addedIds,
     );
     for (const file of acceptedFiles) {
       if (storedFiles.has(file.id))

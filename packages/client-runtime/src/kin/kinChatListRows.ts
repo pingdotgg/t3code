@@ -226,7 +226,7 @@ export const KIN_CHATS_SETTLE_OPTIONS: ReadonlyArray<{
 
 /** Settings copy for when a read chat moves under Settled, shared by web and phone. */
 export const KIN_CHATS_SETTLE = {
-  section: msg("Chats", { $context: "settings section for chat list preferences" }),
+  section: msg({ context: "settings section for chat list preferences" })`Chats`,
   label: msg("Move read chats to Settled"),
   hint: msg("Unread chats and chats that need you always stay up."),
   failed: msg("Couldn't save that."),

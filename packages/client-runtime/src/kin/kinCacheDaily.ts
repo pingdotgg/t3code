@@ -1,7 +1,7 @@
 import type { KinCacheDailyResult } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as MFunctionType } from "gt-i18n";
 
 /** The Usage page's cache line for Kin: one set of words on web and phone. */
 export const KIN_CACHE_DAILY_COPY = {
