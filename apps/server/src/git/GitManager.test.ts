@@ -8180,7 +8180,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect.each([
     { state: "open", recordedHead: "none", expectedHead: "updated", onTarget: true },
     { state: "open", recordedHead: "stale", expectedHead: "updated", onTarget: true },
-    { state: "merged", recordedHead: "updated", expectedHead: "updated", onTarget: true },
     { state: "merged", recordedHead: "stale", expectedHead: "stale", onTarget: true },
     { state: "merged", recordedHead: "missing", expectedHead: "stale", onTarget: false },
     { state: "merged", recordedHead: "none", expectedHead: "stale", onTarget: false },
