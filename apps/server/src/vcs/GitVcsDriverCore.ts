@@ -323,12 +323,14 @@ function filterBranchesForListQuery(
   }
 
   const normalizedQuery = query.toLowerCase();
-  const matches = refs.filter((refName) => refName.name.toLowerCase().includes(normalizedQuery));
+  const exact: VcsRef[] = [];
+  const partial: VcsRef[] = [];
+  for (const ref of refs) {
+    if (ref.name === query) exact.push(ref);
+    else if (ref.name.toLowerCase().includes(normalizedQuery)) partial.push(ref);
+  }
   // Clients look up a named ref with a small limit, so its exact match must lead the page.
-  return [
-    ...matches.filter((refName) => refName.name === query),
-    ...matches.filter((refName) => refName.name !== query),
-  ];
+  return exact.length === 0 ? partial : [...exact, ...partial];
 }
 
 function paginateBranches(input: {
