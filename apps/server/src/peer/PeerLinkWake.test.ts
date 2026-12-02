@@ -3,7 +3,9 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -49,6 +51,7 @@ const setup = (run: (script: string) => Effect.Effect<ProcessRunner.ProcessRunOu
     yield* linkTo(links, b);
     return {
       b,
+      sql: Context.get(linking, SqlClient.SqlClient),
       links,
       ran,
       settings: Context.get(linking, ServerSettings.ServerSettingsService),
@@ -95,6 +98,59 @@ it.effect("runs the link's wake command once for readers who open together", () 
       expect(yield* Ref.get(a.ran)).toEqual(["fleetctl resume box"]);
       // A wake adds no address: only those the link was made at are asked afterwards.
       expect((yield* a.links.list).map((link) => link.urls)).toEqual([[a.b.url]]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+// regression: #47265 a resumed machine comes back at a new address
+it.effect("finds a woken machine at the new address its wake command printed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // The same machine after a resume: its identity kept, on another socket.
+      const resumed = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+        Effect.flatMap((server) =>
+          servePeer(stopped, Layer.empty).pipe(Effect.provideContext(server)),
+        ),
+      );
+      const a = yield* setup(() =>
+        Ref.set(resumed.descriptor, box).pipe(
+          Effect.as(output(0, `resumed box\naddress: ${resumed.url}\n`)),
+        ),
+      );
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      // Nothing answers as the box at the address it was linked at, before or after the wake.
+      yield* Ref.set(a.b.descriptor, stopped);
+
+      expect(yield* a.wake).toEqual({ type: "woken" });
+      expect((yield* a.links.list).map((link) => link.urls)).toEqual([[a.b.url, resumed.url]]);
+      // The next read goes to the new address, with the link's own token.
+      expect((yield* a.links.resolve(box.environmentId)).url).toBe(resumed.url);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("keeps a reported address only when it answers as the linked machine", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const other = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+        Effect.flatMap((server) =>
+          servePeer(stopped, Layer.empty).pipe(Effect.provideContext(server)),
+        ),
+      );
+      const a = yield* setup(() => Effect.succeed(output(0)));
+      // Another environment's address, and words that are no address at all.
+      expect(
+        yield* a.links.addRoutes(box.environmentId, [other.url, "ftp://box", "not an address"]),
+      ).toEqual([]);
+      expect((yield* a.links.list).map((link) => link.urls)).toEqual([[a.b.url]]);
+
+      // A link paired over https never gains a plain http address, even one that answers as it.
+      yield* a.sql`UPDATE peer_environment_links SET urls_json = ${'["https://box.invalid"]'}`;
+      yield* Ref.set(other.descriptor, box);
+      expect(yield* a.links.addRoutes(box.environmentId, [other.url])).toEqual([]);
+      expect((yield* a.links.get(box.environmentId)).pipe(Option.map((link) => link.urls))).toEqual(
+        Option.some(["https://box.invalid"]),
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

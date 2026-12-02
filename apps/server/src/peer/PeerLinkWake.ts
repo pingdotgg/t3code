@@ -17,6 +17,7 @@ const COMMAND_TIMEOUT = Duration.minutes(2);
 const ANSWER_TIMEOUT = Duration.minutes(3);
 const ANSWER_INTERVAL = Duration.seconds(3);
 const LAST_LINE_MAX_LENGTH = 300;
+const MAX_REPORTED_ROUTES = 8;
 
 /**
  * Starts the machine of a linked environment that does not answer, by running the command its
@@ -40,6 +41,16 @@ const lastLine = (output: ProcessRunner.ProcessRunOutput) => {
     .filter((line) => line !== "");
   return lines.at(-1)?.slice(0, LAST_LINE_MAX_LENGTH);
 };
+
+/**
+ * The addresses a wake command printed for the machine it started: its http and https words.
+ * The last few only, since a command prints the address it ends on.
+ */
+const reportedRoutes = (stdout: string) =>
+  stdout
+    .split(/\s+/)
+    .filter((word) => word.startsWith("http://") || word.startsWith("https://"))
+    .slice(-MAX_REPORTED_ROUTES);
 
 const failed = (message: string): PeerLinkWakeResult => ({ type: "failed", message });
 
@@ -106,11 +117,16 @@ const make = Effect.gen(function* () {
           : `The wake command for ${label} failed (exit ${output.success.code}): ${line}`,
       );
     }
-    // Only the link's own addresses are asked: nothing the command prints becomes a route.
-    const answered = yield* answers(environmentId).pipe(
-      Effect.repeat({ schedule: Schedule.spaced(ANSWER_INTERVAL), until: (up) => up }),
-      Effect.timeoutOption(ANSWER_TIMEOUT),
-    );
+    // A resumed machine can come back at a new address, which the command prints. The link
+    // keeps one only once it answers there as this peer, so it is offered again until it does.
+    const reported = reportedRoutes(output.success.stdout);
+    const answered = yield* links
+      .addRoutes(environmentId, reported)
+      .pipe(
+        Effect.andThen(answers(environmentId)),
+        Effect.repeat({ schedule: Schedule.spaced(ANSWER_INTERVAL), until: (up) => up }),
+        Effect.timeoutOption(ANSWER_TIMEOUT),
+      );
     return Option.isSome(answered)
       ? { type: "woken" }
       : failed(

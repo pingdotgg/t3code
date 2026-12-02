@@ -57,6 +57,9 @@ export const probeTimeout = (origin: string) =>
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 
+/** A machine that restarts at a new address each time must not grow its link without end. */
+const MAX_LINK_ROUTES = 8;
+
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 export const certificateErrorCode = (error: unknown) => {
   let current = error;
@@ -133,6 +136,15 @@ export class PeerLinks extends Context.Service<
       environmentId: EnvironmentId,
       command: string | null,
     ) => Effect.Effect<boolean, PeerLinkError>;
+    /**
+     * Saves addresses a wake reported for the linked machine, and returns those it kept. Each is
+     * a hint: it is kept only when it answers as this peer, and a link paired over https never
+     * gains a plain http address.
+     */
+    readonly addRoutes: (
+      environmentId: EnvironmentId,
+      urls: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<string>, PeerLinkError>;
     /** Records the outcome of a call, so listing shows whether the peer answered last time. */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
@@ -814,6 +826,45 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows.length > 0),
     );
 
+  const addRoutes: PeerLinks["Service"]["addRoutes"] = Effect.fn("PeerLinks.addRoutes")(
+    function* (environmentId, urls) {
+      const row = yield* readRow(environmentId);
+      if (Option.isNone(row)) return [];
+      const link = yield* toLink(row.value);
+      // The first address is the one the pairing code and token were sent to.
+      const pairedOverHttp = link.urls[0]?.startsWith("http:") === true;
+      const origins = yield* Effect.forEach([...new Set(urls)].slice(0, MAX_LINK_ROUTES), (url) =>
+        peerOrigin(url).pipe(Effect.option),
+      );
+      const candidates = [...new Set(origins.flatMap(Option.toArray))].filter(
+        (origin) =>
+          (pairedOverHttp || origin.startsWith("https:")) &&
+          !link.urls.includes(origin) &&
+          // Loopback is this machine, where anything may answer as the linked one.
+          !isOwnLoopback(new URL(origin).hostname),
+      );
+      const checked = yield* Effect.forEach(
+        candidates,
+        (origin) => answersAs(origin, environmentId).pipe(Effect.map(Option.as(origin))),
+        { concurrency: "unbounded" },
+      );
+      const added = checked.flatMap(Option.toArray);
+      if (added.length === 0) return [];
+      // The paired address stays first; the newest follow it, and the oldest give way.
+      const [paired, ...rest] = link.urls;
+      const routes = [...(paired === undefined ? [] : [paired]), ...added, ...rest].slice(
+        0,
+        MAX_LINK_ROUTES,
+      );
+      const urlsJson = yield* encodeUrls(routes).pipe(Effect.catch(failStorage));
+      yield* sql`
+        UPDATE peer_environment_links SET urls_json = ${urlsJson}
+        WHERE environment_id = ${environmentId} AND secret_name = ${row.value.secret_name}
+      `.pipe(Effect.catch(failStorage));
+      return added;
+    },
+  );
+
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
     DateTime.now.pipe(
       Effect.flatMap((now) =>
@@ -849,6 +900,7 @@ const make = Effect.gen(function* () {
     resolve,
     wakeCommand,
     setWakeCommand,
+    addRoutes,
     recordOutcome,
     recordExpiry,
   });
