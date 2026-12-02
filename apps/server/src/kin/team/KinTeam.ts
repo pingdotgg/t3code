@@ -57,6 +57,7 @@ import { stakeholders } from "./stakes.ts";
 import { TEAM_ROOM_MUTED, TEAM_ROOM_TITLE, namedAgents, teamRoomOf } from "./teamRoom.ts";
 import * as Turns from "./turns.ts";
 import { keySentSql } from "../chat/keySent.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 const Name = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const Intent = Schema.Literals(["answer", "evidence", "objection", "decision", "question"]);
@@ -1190,10 +1191,11 @@ const make = Effect.gen(function* () {
           d.org_id AS "orgId", a.owner_person_id AS owner FROM kin_discussions d
         JOIN kin_agents a ON a.org_id = d.org_id AND a.agent_id = d.opened_by_agent_id
         WHERE d.final = 1 AND d.told_at IS NULL AND d.origin = 'agent'
-          AND NOT EXISTS (SELECT 1 FROM kin_schedules s JOIN scheduled_tasks t ON t.task_id = s.task_id
-            JOIN kin_agents o ON o.org_id = s.org_id AND o.agent_id = s.agent_id
-            WHERE s.org_id = d.org_id AND o.owner_person_id = a.owner_person_id AND s.check_in = 1
-              AND s.deleted_at IS NULL AND t.enabled = 1)
+          AND NOT EXISTS (SELECT 1 FROM kin_org_state o WHERE o.org_id = d.org_id AND o.paused = 1)
+          AND NOT EXISTS (SELECT 1 FROM (${scheduleState(sql)}) s
+            WHERE s.org_id = d.org_id AND s.owner_person_id = a.owner_person_id
+              AND s.check_in = 1 AND s.live
+              AND (s.next_run_at IS NOT NULL OR s.pending_enabled = 1))
         ORDER BY d.org_id`;
       for (const { orgId, owner } of held)
         if ((yield* personQuietUntil(orgId, owner, now).pipe(access)) === undefined)

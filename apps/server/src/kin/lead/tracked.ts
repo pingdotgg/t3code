@@ -19,6 +19,7 @@ import { toPersistenceDecodeError, toPersistenceSqlError } from "../../persisten
 import { historyFloor } from "../chat/sharing.ts";
 import { inOwnerTime } from "../pulse/checkInSeeds.ts";
 import { ownerZone } from "../work/recordRows.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 const TrackedRow = Schema.Struct({
   kind: KinLeadTracking.fields.kind,
@@ -95,14 +96,13 @@ export const tracked = Effect.fn("KinTracked.tracked")(function* (
     WHERE t.org_id = ${orgId} AND t.state = 'active' AND t.paused = 0
       ${alarmChatId === undefined ? sql`` : sql`AND w.chat_id = ${alarmChatId}`}
     UNION ALL
-    SELECT 'scheduled', n.title, NULL, COALESCE(w.chat_id, s.chat_id), s.agent_id, 3, s.updated_at,
+    SELECT 'scheduled', s.title, NULL, COALESCE(w.chat_id, s.chat_id), s.agent_id, 3, s.updated_at,
       NULL, NULL, 0, NULL, NULL, (SELECT m.seq FROM kin_messages m WHERE m.org_id = w.org_id AND m.message_id = w.message_id), s.schedule_id, json_extract(w.state_json, '$.askedBy'), json_extract(w.state_json, '$.every'),
       1, s.owner_time_json
-    FROM kin_schedules s
-    JOIN scheduled_tasks n ON n.task_id = s.task_id AND n.enabled = 1
+    FROM (${scheduleState(sql)}) s
     LEFT JOIN kin_widgets w ON w.org_id = s.org_id
       AND w.widget_id = 'scheduled:' || s.org_id || ':' || s.schedule_id
-    WHERE s.org_id = ${orgId} AND s.deleted_at IS NULL AND COALESCE(s.pending_enabled, 1) = 1
+    WHERE s.org_id = ${orgId} AND s.live
       AND ${alarmChatId === undefined}
     ORDER BY rank, at, title`.pipe(
     Effect.mapError(toPersistenceSqlError("KinLeadProvision.tracked")),

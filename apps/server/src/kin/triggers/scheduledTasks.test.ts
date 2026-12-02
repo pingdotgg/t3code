@@ -609,6 +609,7 @@ it.effect("a native run skips while Kin is paused, as Kin's own schedules did", 
       VALUES (${orgId}, 1, 0, 'owner-a')`;
     yield* runNow();
     assert.lengthOf(yield* nativeRuns(), 0);
+    assert.isNull((yield* nativeCard()).state.nextRunAt);
     const notes = yield* sql<{ body: string }>`SELECT body FROM kin_messages
       WHERE org_id = ${orgId} AND kind = 'system' ORDER BY seq`;
     assert.include(
@@ -618,6 +619,7 @@ it.effect("a native run skips while Kin is paused, as Kin's own schedules did", 
     yield* sql`DELETE FROM kin_org_state`;
     yield* runNow();
     assert.lengthOf(yield* nativeRuns(), 1);
+    assert.isString((yield* nativeCard()).state.nextRunAt);
   }).pipe(Effect.provide(layer));
 });
 

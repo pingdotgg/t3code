@@ -17,6 +17,7 @@ import {
   retiredQuestionText,
 } from "../questions/openQuestions.ts";
 import * as KinWatches from "../watches/KinWatches.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 /**
  * What retiring an agent does to everything it has in flight, inside the transaction that sets
@@ -129,9 +130,8 @@ export const retire = Effect.fn("KinRetirement.retire")(function* (
   // Its native schedules, paused as the card's Pause does; one already paused stays the owner's.
   yield* sql`INSERT INTO kin_retirement_holds (org_id, agent_id, kind, target_id, held_at)
     SELECT s.org_id, s.agent_id, 'schedule', s.task_id, ${now}
-    FROM kin_schedules s JOIN scheduled_tasks n ON n.task_id = s.task_id
-    WHERE s.org_id = ${orgId} AND s.agent_id = ${agentId} AND s.deleted_at IS NULL
-      AND COALESCE(s.pending_enabled, n.enabled) = 1
+    FROM (${scheduleState(sql)}) s
+    WHERE s.org_id = ${orgId} AND s.agent_id = ${agentId} AND s.configured_on
     ON CONFLICT DO NOTHING`;
   yield* sql`UPDATE kin_schedules SET pending_enabled = 0, updated_at = ${now}
     WHERE org_id = ${orgId} AND task_id IN (SELECT target_id FROM kin_retirement_holds

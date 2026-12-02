@@ -1113,6 +1113,13 @@ describe("KinLeadProvision", () => {
         });
         assert.deepInclude(other, { working: false, tracking: [] });
 
+        yield* sql`UPDATE kin_schedules SET pending_enabled = 1 WHERE schedule_id = 'sch-off'`;
+        assert.deepInclude((yield* Provision.profiles(person))[0]!.tracking, {
+          kind: "scheduled",
+          title: "Native sch-off",
+          chatId,
+        });
+
         // A teammate has no leads; a retired lead leaves the list.
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
           VALUES ('teammate', ${orgId}, 'teammate', 'Teammate', '2026-11-09T00:00:00.000Z')`;

@@ -6,7 +6,6 @@ import {
   KinChatError,
   KinLead,
   type KinMemoryItemId,
-  KinPersonId,
   type KinOrgId,
   type MemoryItemEvery,
   ProjectId,
@@ -31,8 +30,10 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import { leadProjectId } from "../lead/leadProject.ts";
-import { ownerLevel } from "../people/KinAccess.ts";
+import { type NativeTask, readNativeTask, scheduleState } from "./scheduleLive.ts";
 import { isStrayKinTask, KIN_COMMAND_PREFIX, KIN_TASK_PREFIX } from "./taskIds.ts";
+
+export { type NativeTask, readNativeTask, runnable } from "./scheduleLive.ts";
 
 const commandIdOf = (orgId: KinOrgId, scheduleId: string) =>
   CommandId.make(`${KIN_COMMAND_PREFIX}schedule:${orgId}:${scheduleId}`);
@@ -128,26 +129,36 @@ export const listSchedules = (sql: SqlClient.SqlClient, orgId: KinOrgId) =>
   sql<KinSchedule>`SELECT ${sql.literal(COLUMNS)} FROM kin_schedules
     WHERE org_id = ${orgId} ORDER BY task_id`;
 
-export interface NativeTask {
-  readonly title: string;
-  readonly prompt: string;
-  readonly enabled: number;
-  readonly projectId: string;
-  readonly threadId: string | null;
-  readonly threadMode: string | null;
-  readonly scheduleType: string | null;
-  readonly timeOfDay: string | null;
-  readonly weekdays: string | null;
-  readonly nextRunAt: string | null;
-}
-/** The fields of the native row Kin reads; the contract test pins these columns. */
-export const readNativeTask = (sql: SqlClient.SqlClient, taskId: string) =>
-  sql<NativeTask>`SELECT title, prompt, enabled, project_id AS "projectId",
-      thread_id AS "threadId", thread_mode AS "threadMode",
-      json_extract(schedule_json, '$.type') AS "scheduleType",
-      json_extract(schedule_json, '$.timeOfDay') AS "timeOfDay",
-      json_extract(schedule_json, '$.weekdays') AS weekdays, next_run_at AS "nextRunAt"
-    FROM scheduled_tasks WHERE task_id = ${taskId}`.pipe(Effect.map((rows) => rows[0]));
+export const listScheduleStates = Effect.fn("KinScheduleLive.list")(function* (
+  sql: SqlClient.SqlClient,
+  orgId: KinOrgId,
+  scheduleId?: string,
+) {
+  const rows = yield* sql<
+    KinSchedule &
+      ({ hasNativeTask: 0 } | (NativeTask & { hasNativeTask: 1 })) & {
+        configuredOn: number;
+        live: number;
+        ownerPersonId: string | null;
+        nextRunAt: string | null;
+      }
+  >`SELECT ${sql.literal(COLUMNS)}, has_native_task AS "hasNativeTask",
+      configured_on AS "configuredOn", live, owner_person_id AS "ownerPersonId",
+      title, prompt, native_enabled AS enabled, project_id AS "projectId", thread_id AS "threadId",
+      thread_mode AS "threadMode", schedule_type AS "scheduleType", time_of_day AS "timeOfDay",
+      weekdays, next_run_at AS "nextRunAt"
+      FROM (${scheduleState(sql)}) WHERE org_id = ${orgId}
+      ${scheduleId === undefined ? sql`` : sql`AND schedule_id = ${scheduleId}`}
+      ORDER BY task_id`;
+  return rows.map((row) => ({
+    row,
+    task: row.hasNativeTask === 1 ? row : undefined,
+    on: row.configuredOn === 1,
+    live: row.live === 1,
+    nextRunAt: row.nextRunAt,
+    ownerPersonId: row.ownerPersonId,
+  }));
+});
 
 /** Still loose: changed on T3's screen since, it is exact again at the time shown there. */
 export const isAround = (task: NativeTask, looseAt: string | null) =>
@@ -424,22 +435,3 @@ function asChatError(cause: unknown) {
 }
 
 export const layer = Layer.effect(KinSchedules, make);
-
-/**
- * Whether a run of `schedule` may still go on: not paused (a Run now included), and a room's own
- * still has its setter in the company, owner or co-owner. Read at the fire and again at the claim.
- */
-export const runnable = Effect.fn("KinSchedules.runnable")(function* (
-  sql: SqlClient.SqlClient,
-  schedule: KinSchedule,
-  task: NativeTask,
-) {
-  if ((schedule.pendingEnabled ?? task.enabled) !== 1) return false;
-  if (schedule.audience !== "shared") return true;
-  const [setter] = yield* sql<{ removed: number }>`SELECT removed_at IS NOT NULL AS removed
-    FROM kin_people WHERE org_id = ${schedule.orgId} AND person_id = ${schedule.saidBy}`;
-  if (setter === undefined || setter.removed === 1) return false;
-  return yield* ownerLevel(schedule.orgId, KinPersonId.make(schedule.saidBy)).pipe(
-    Effect.provideService(SqlClient.SqlClient, sql),
-  );
-});

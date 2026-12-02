@@ -1835,6 +1835,13 @@ it.effect(
           feed: { source: "PostHog", every: "day", at: "08:00" },
           base: "invented",
         })}, 0, NULL, 0, 0)`;
+      yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
+          project_id, workspace_strategy_json, model_selection_json, runtime_mode,
+          interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status,
+          run_count)
+        VALUES ('task-feed', 'Invented feed', 'PostHog', 1,
+          '{"type":"fixed_time","timeOfDay":"08:00"}', 'project', '{}', '{}', 'approval-required',
+          'plan', 'system', 'server', ${timestamp}, ${timestamp}, 'never', 0)`;
       yield* sql`INSERT INTO kin_schedules (task_id, org_id, schedule_id, agent_id, chat_id,
           source_event, said_by, audience, content_sha256, inbox_thread_id, created_at, updated_at)
         VALUES ('task-feed', ${orgId}, 'feed-invented', ${agentId}, 'chat', 'kin-numbers:nw_feed',
@@ -2956,7 +2963,7 @@ it.effect.each([
   },
   {
     read: "feed binding",
-    query: "c.patch_json AS patch, COALESCE(s.pending_enabled",
+    query: "JOIN kin_profile_changes c ON",
     line: "Kin couldn't check this turn whether this scheduled run feeds a watched number, so don't run it; send one line with kin_send saying this run was skipped.",
     turn: "feed",
   },
