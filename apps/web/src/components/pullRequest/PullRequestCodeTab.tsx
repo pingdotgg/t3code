@@ -692,12 +692,14 @@ function PullRequestCodeTab({
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
 
-  const loadDiffFiles = createPullRequestDiffFileContentsLoader(getDiffFileContents, {
-    environmentId,
-    reference,
-    commit,
-    cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
-  });
+  const loadDiffFiles = codeViewReveal.loadDiffFiles(
+    createPullRequestDiffFileContentsLoader(getDiffFileContents, {
+      environmentId,
+      reference,
+      commit,
+      cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
+    }),
+  );
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
   const hostReview = detail.capabilities.review;
   const review = {
