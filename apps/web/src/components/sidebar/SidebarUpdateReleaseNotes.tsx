@@ -1,5 +1,5 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import {
@@ -30,7 +30,7 @@ function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string 
   const days = Math.round(
     (today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / 86_400_000,
   );
-  return days <= 0 ? resolve(msg("today")) : resolve(msg("{days}d ago", { days }));
+  return days <= 0 ? resolve(msg("today")) : resolve(msg`${{ days }}d ago`);
 }
 
 function ReleaseLink({
@@ -102,11 +102,14 @@ export function SidebarUpdateReleaseNotes({
           const linkLabel =
             releaseNote.stats ??
             (omittedItemCount === 0
-              ? gt("View release on GitHub")
-              : gt(
-                  "{count, plural, one {{count} more change on GitHub} other {{count} more changes on GitHub}}",
+              ? gt`View release on GitHub`
+              : gt`${plural(
                   { count: omittedItemCount },
-                ));
+                  {
+                    one: part`${{ count: omittedItemCount }} more change on GitHub`,
+                    other: part`${{ count: omittedItemCount }} more changes on GitHub`,
+                  },
+                )}`);
 
           const generated = releaseNote.stats !== undefined || releaseNote.intro !== undefined;
           return (
@@ -166,10 +169,13 @@ export function SidebarUpdateReleaseNotes({
         {state.omittedReleaseCount > 0 ? (
           <div className="mt-3">
             <ReleaseLink releaseUrl={getDesktopUpdateReleaseHistoryUrl()} shell={shell}>
-              {gt(
-                "{count, plural, one {{count} older release on GitHub} other {{count} older releases on GitHub}}",
+              {gt`${plural(
                 { count: state.omittedReleaseCount },
-              )}
+                {
+                  one: part`${{ count: state.omittedReleaseCount }} older release on GitHub`,
+                  other: part`${{ count: state.omittedReleaseCount }} older releases on GitHub`,
+                },
+              )}`}
             </ReleaseLink>
           </div>
         ) : null}
