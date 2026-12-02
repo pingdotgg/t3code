@@ -253,16 +253,12 @@ export interface CheckpointServiceV2Shape {
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
-   * restored: a rewind changes all of them or none.
+   * restored: a rewind changes all of them or none. `whileRestored` runs once every folder is
+   * restored, and its failure puts them back too.
    */
-  readonly restore: (input: {
-    readonly targets: ReadonlyArray<{
-      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
-      readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
-    }>;
-    /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
-    readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
-  }) => Effect.Effect<void, CheckpointServiceV2Error>;
+  readonly restore: <A, E>(
+    input: CheckpointRestoreInput<A, E>,
+  ) => Effect.Effect<A, CheckpointServiceV2Error | E>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -277,6 +273,16 @@ export interface CheckpointServiceV2Shape {
     readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
     readonly ordinals: ReadonlyArray<number>;
   }) => Effect.Effect<void>;
+}
+
+interface CheckpointRestoreInput<A, E> {
+  readonly targets: ReadonlyArray<{
+    readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+    readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
+  }>;
+  /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
+  readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+  readonly whileRestored: Effect.Effect<A, E>;
 }
 
 export class CheckpointServiceV2 extends Context.Service<
@@ -878,7 +884,7 @@ export const layer: Layer.Layer<
       );
 
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
-      function* (input) {
+      function* <A, E>(input: CheckpointRestoreInput<A, E>) {
         type Target = (typeof input.targets)[number];
         const failed = (target: Target, cause: unknown) =>
           isCheckpointRestoreError(cause)
@@ -890,7 +896,7 @@ export const layer: Layer.Layer<
                 }),
                 (checkpointId) =>
                   new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
-              );
+              ).pipe(Effect.orDie);
         for (const target of input.targets) {
           if (target.checkpoint.status !== "ready") {
             return yield* Effect.flip(
@@ -906,7 +912,7 @@ export const layer: Layer.Layer<
         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
-        yield* Effect.forEach(
+        return yield* Effect.forEach(
           input.targets,
           (target) =>
             withWorkspaceLock(
@@ -944,6 +950,7 @@ export const layer: Layer.Layer<
             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
           { discard: true },
         ).pipe(
+          Effect.andThen(input.whileRestored),
           Effect.onError(() =>
             Effect.forEach(
               snapshots.toReversed(),

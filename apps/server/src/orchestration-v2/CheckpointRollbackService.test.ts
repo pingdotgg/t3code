@@ -283,12 +283,13 @@ it.effect.each([
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
-            restore: () =>
+            restore: ({ whileRestored }) =>
               Effect.gen(function* () {
                 assert.isTrue(
                   yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
                 );
                 calls.push("files");
+                return yield* whileRestored;
               }),
           }),
           Layer.mock(EventSink.EventSinkV2)({
@@ -524,10 +525,11 @@ it.effect.each([
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               discardRepositorySnapshots: () => Effect.void,
-              restore: () =>
+              restore: ({ whileRestored }) =>
                 Deferred.succeed(restoreEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseRestore)),
                   Effect.andThen(Effect.sync(() => calls.push("files"))),
+                  Effect.andThen(whileRestored),
                 ),
             }),
             Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
@@ -860,12 +862,12 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
-          restore: ({ targets }) =>
+          restore: ({ targets, whileRestored }) =>
             Effect.sync(() => {
               restored.push(
                 ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
               );
-            }),
+            }).pipe(Effect.andThen(whileRestored)),
           deleteStaleRefs: ({ checkpoints }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(
               Effect.andThen(
