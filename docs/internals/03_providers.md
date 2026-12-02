@@ -86,7 +86,9 @@ approvals instead. The chat displays this fallback, and each approved action req
 decision. This fallback does not use an operating-system sandbox. Other startup errors, explicit
 managed approval or sandbox policies, and an existing Seatbelt Auto thread never trigger fallback.
 Use the thread's original mode and workspace to restore it. Start a new thread to switch between
-ordinary Codey and Auto. An Auto thread created with the Supervised fallback retains that policy
+ordinary Codey and Auto. Structured questions reuse the existing input card after the native
+connection opts in; older Codey builds keep their original behavior. This does not enable Plan
+mode or change approval policy. An Auto thread created with the Supervised fallback retains that policy
 after restart, including if Seatbelt becomes available. Pi and the other Codey permission modes
 keep their existing behavior.
 

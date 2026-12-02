@@ -57,6 +57,7 @@ const workspace = NodePath.join(home, "project");
 const platform = Effect.runSync(HostProcess.Platform);
 const native = platform === "darwin";
 const verifyReview = native && fixture === "--review";
+const verifyQuestions = native && fixture === "--questions";
 const requests: Array<Record<string, unknown>> = [];
 const destinations: Array<{ path: string | undefined; authorization: string | undefined }> = [];
 const server = NodeHttp.createServer(async (req, res) => {
@@ -77,6 +78,7 @@ const server = NodeHttp.createServer(async (req, res) => {
     (message: { role: string }) => message.role === "user",
   );
   const taskPrompt = JSON.stringify(body.messages[lastUser]).includes("CODEY_TASKS");
+  const questionPrompt = JSON.stringify(body.messages[lastUser]).includes("CODEY_QUESTION");
   const taskCount = body.messages
     .slice(lastUser + 1)
     .filter((message: { role: string }) => message.role === "tool").length;
@@ -92,6 +94,51 @@ const server = NodeHttp.createServer(async (req, res) => {
     );
   };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (questionPrompt) {
+    if (taskCount === 0) {
+      NodeAssert.ok(
+        body.tools.some(
+          (tool: { function: { name: string } }) => tool.function.name === "ask_user",
+        ),
+      );
+      const question = {
+        id: "format",
+        question: "Which output format?",
+        options: [
+          { id: "markdown", title: "Markdown", description: "Readable", recommended: true },
+          { id: "json", title: "JSON", description: "Structured" },
+        ],
+      };
+      send(
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: `question-${requests.length}`,
+              type: "function",
+              function: { name: "ask_user", arguments: JSON.stringify(question) },
+            },
+          ],
+        },
+        null,
+      );
+      send({}, "tool_calls");
+    } else {
+      const answer = JSON.parse(body.messages.at(-1).content);
+      NodeAssert.deepEqual(answer, {
+        status: "answered",
+        questionId: "format",
+        answer: JSON.stringify(body.messages[lastUser]).includes("custom")
+          ? { kind: "custom", text: "CSV please" }
+          : { kind: "option", optionId: "markdown" },
+      });
+      send({ role: "assistant", content: "Y3_CODEY_STREAM_OK" }, null);
+      send({}, "stop");
+    }
+    res.end("data: [DONE]\n\n");
+    return;
+  }
   if (taskPrompt && taskCount < taskPlans.length) {
     NodeAssert.ok(
       body.tools.some(
@@ -280,6 +327,9 @@ const program = Effect.gen(function* () {
     const reviewEvents: string[] = [];
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
+    const questionFixture = text.includes("CODEY_QUESTION");
+    let questionId: typeof approvalId;
+    let questionSettled = false;
     const plans: Array<{ id: string; steps: readonly string[] }> = [];
     const items: Array<{ id: string; planId: string }> = [];
     const events = yield* runtime.events.pipe(
@@ -316,6 +366,24 @@ const program = Effect.gen(function* () {
             visible = true;
           }
           if (event.type === "runtime_request.updated") {
+            if (questionFixture && event.runtimeRequest.kind === "user_input") {
+              if (event.runtimeRequest.status === "pending") {
+                NodeAssert.equal(questionId, undefined);
+                NodeAssert.deepEqual(event.runtimeRequest.responseCapability, {
+                  type: "live",
+                  providerSessionId,
+                  shortAnswer: { maxLength: 240 },
+                });
+                questionId = event.runtimeRequest.id;
+              } else if (event.runtimeRequest.id === questionId) {
+                NodeAssert.equal(
+                  event.runtimeRequest.status,
+                  text.includes("cancel") ? "cancelled" : "resolved",
+                );
+                questionSettled = true;
+              }
+              return true;
+            }
             if (event.runtimeRequest.status === "pending") {
               NodeAssert.ok(expectApproval && !native && providerTurnId);
               approvalId = event.runtimeRequest.id;
@@ -344,7 +412,44 @@ const program = Effect.gen(function* () {
             NodeAssert.equal(persistent._tag, "Failure");
             yield* runtime.interruptTurn({ providerTurnId, providerThread });
           }
+          if (
+            questionFixture &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "user_input_request" &&
+            event.turnItem.status === "waiting"
+          ) {
+            NodeAssert.ok(questionId);
+            NodeAssert.equal(event.turnItem.requestId, questionId);
+            NodeAssert.equal(event.turnItem.providerTurnId, providerTurnId);
+            const [question] = event.turnItem.questions ?? [];
+            NodeAssert.equal(question?.question, "Which output format?");
+            NodeAssert.equal(question.allowCustomAnswer, true);
+            NodeAssert.deepEqual(
+              question.options.map(({ label }) => label),
+              ["Markdown", "JSON"],
+            );
+            yield* runtime.respondToRuntimeRequest({
+              requestId: questionId,
+              ...(text.includes("cancel")
+                ? { decision: "cancel" }
+                : {
+                    answers: {
+                      [question.id]: text.includes("custom")
+                        ? "CSV please"
+                        : question.options[0]!.value,
+                    },
+                  }),
+            });
+          }
           if (event.type !== "turn.terminal") return true;
+          if (questionFixture) {
+            NodeAssert.ok(questionSettled);
+            if (text.includes("cancel")) {
+              NodeAssert.equal(event.status, "completed");
+              NodeAssert.equal(visible, false);
+              return false;
+            }
+          }
           if (expectApproval) {
             NodeAssert.ok(approvalId && approvalSettled);
             NodeAssert.equal(event.status, "interrupted");
@@ -514,6 +619,11 @@ const program = Effect.gen(function* () {
         NodeAssert.doesNotMatch(JSON.stringify(review?.messages), /CODEY_FIRST/);
       }
       if (verifyTasks && native) yield* turn(runtime, thread, 2, "CODEY_TASKS");
+      if (verifyQuestions) {
+        const count = requests.length;
+        yield* turn(runtime, thread, 2, "CODEY_QUESTION option");
+        NodeAssert.equal(requests.length, count + 2);
+      }
       yield* turn(runtime, thread, 3, "CODEY_WRITE", false, !native);
       yield* turn(runtime, thread, 4, "CODEY_BASH", false, !native);
       return thread;
@@ -550,6 +660,16 @@ const program = Effect.gen(function* () {
       yield* turn(runtime, thread, 5, "CODEY_RESUMED");
       if (verifyTasks && native) yield* turn(runtime, thread, 6, "CODEY_TASKS after resume");
       yield* turn(runtime, thread, 7, "CODEY_CANCEL", true);
+      if (verifyQuestions) {
+        const count = requests.length;
+        yield* turn(runtime, thread, 8, "CODEY_QUESTION custom");
+        yield* turn(runtime, thread, 9, "CODEY_QUESTION cancel");
+        NodeAssert.equal(requests.length, count + 3);
+        yield* turn(runtime, thread, 10, "CODEY_AFTER_QUESTION_CANCEL");
+        console.log(
+          "PASS: Native Codey Auto renders an answerable Y3 question, including after resume; cancel clears the card and leaves the session usable.",
+        );
+      }
     }),
   );
   NodeAssert.ok(

@@ -585,7 +585,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const auto = family === "codey" && input.runtimePolicy.runtimeMode === "auto";
-      const nativeQuestions = family === "codey" && !auto;
+      const ordinaryCodeyQuestions = family === "codey" && !auto;
       const mcpSession = auto ? undefined : yield* mcpSessions.read(input.threadId);
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs, family);
       if (!resolvedLaunchArgs.ok) return yield* protocolError(resolvedLaunchArgs.message);
@@ -783,7 +783,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             family,
-            nativeQuestions,
+            nativeQuestions: ordinaryCodeyQuestions,
             runtimeMode:
               lane === "fallback" ? "approval-required" : input.runtimePolicy.runtimeMode,
           });
@@ -822,6 +822,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             env: launch.env,
             ...(lane === "native" ? { probeCodeyNativeAuto: true } : {}),
           });
+          let autoQuestions = false;
           if (lane === "native") {
             const state = yield* connection.request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS);
             const capability = recordField(state, "codeyNativeAuto");
@@ -836,6 +837,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return yield* protocolError(
                 "The Codey binary did not confirm native Auto for this workspace. Update Codey or choose Supervised.",
               );
+            if (recordNumber(state, "codeyQuestionVersion") === 1) {
+              const response = yield* connection.request(
+                { type: "enable_codey_question_ui", version: 1 },
+                PI_SESSION_TIMEOUT_MS,
+              );
+              if (recordNumber(response, "version") !== 1) {
+                return yield* protocolError("Codey did not confirm structured questions v1.");
+              }
+              autoQuestions = true;
+            }
           } else if (lane === "fallback") {
             const commands = recordField(
               yield* connection.request({ type: "get_commands" }),
@@ -863,7 +874,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.forkIn(connectionScope),
             );
           }
-          return { connection, scope: connectionScope, lane, worktreeTrust };
+          return { connection, scope: connectionScope, lane, worktreeTrust, autoQuestions };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onExit((exit) =>
@@ -2305,9 +2316,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const nodeId = idAllocator.derive.approvalNode({ requestId });
         const rawTitle = recordString(event, "title") ?? method;
         const nativeQuestion =
-          nativeQuestions && method === "select" && rawTitle.startsWith(CODEY_QUESTION_PREFIX);
+          (ordinaryCodeyQuestions || started.lane === "native") &&
+          method === "select" &&
+          rawTitle.startsWith(CODEY_QUESTION_PREFIX);
         const question =
-          nativeQuestion && turn !== null && !turn.interrupted
+          nativeQuestion &&
+          (ordinaryCodeyQuestions || started.autoQuestions) &&
+          turn !== null &&
+          !turn.interrupted
             ? codeyQuestion(nativeRequestId, rawTitle, event["options"])
             : undefined;
         if (nativeQuestion && turn?.codeyQuestionIds.has(nativeRequestId)) return;
@@ -3133,7 +3149,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
           case "entry_appended": {
             const entry = event["entry"];
             if (
-              !nativeQuestions ||
+              !ordinaryCodeyQuestions ||
               turn == null ||
               turn.interrupted ||
               recordString(entry, "type") !== "custom" ||
