@@ -423,7 +423,8 @@ export function WorkflowsPage() {
                   !connectedIds.includes(on) &&
                   shown !== null &&
                   "thread" in shown &&
-                  shown.thread === thread.threadId
+                  shown.thread === thread.threadId &&
+                  shown.env === thread.environmentId
                 ) {
                   wakeLinkedThreadEnvironment({
                     viaEnvironmentId: environmentId,
