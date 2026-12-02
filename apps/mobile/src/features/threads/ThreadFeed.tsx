@@ -262,6 +262,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
+  originalResponseGroupId,
   threadFeedEntryMatchesSource,
 } from "../../lib/threadActivity";
 import {
@@ -3957,7 +3958,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { jumpToMessageId } = props;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
-    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
+    setInteractionState((current) => ({
+      ...current,
+      revealedMessageId: jumpToMessageId,
+      expandedWorkGroups: {
+        ...current.expandedWorkGroups,
+        [originalResponseGroupId(jumpToMessageId)]: true,
+      },
+    }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(

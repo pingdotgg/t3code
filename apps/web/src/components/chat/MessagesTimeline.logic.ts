@@ -2391,9 +2391,7 @@ export function deriveMessagesTimelineRows(
 
     if (originalResponseEntryIds.has(timelineEntry.id)) {
       const groupId = originalResponseGroupId(timelineEntry.message.id);
-      const expanded =
-        input.expandedWorkGroupIds?.has(groupId) === true ||
-        timelineEntry.message.id === input.revealedMessageId;
+      const expanded = input.expandedWorkGroupIds?.has(groupId) === true;
       nextRows.push({
         kind: "original-response",
         id: groupId,

@@ -667,6 +667,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       })
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
+    if (citedEntry.kind === "message") {
+      const citedGroupId = originalResponseGroupId(citedEntry.message.id);
+      setExpandedWorkGroupIds((previous) =>
+        previous.has(citedGroupId) ? previous : new Set(previous).add(citedGroupId),
+      );
+    }
     if (citedRunId) {
       setExpandedRunIds((previous) =>
         previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),

@@ -1260,6 +1260,10 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     : null;
 }
 
+export function originalResponseGroupId(messageId: MessageId): string {
+  return `original-response:${messageId}`;
+}
+
 function stopHookOriginalResponseIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
   const ids = new Set<MessageId>();
   for (let index = 0; index + 1 < feed.length; index += 1) {
@@ -2055,9 +2059,8 @@ export function deriveThreadFeedPresentation(
         continue;
       }
       if (entry.type === "message" && originalResponseIds.has(entry.message.id)) {
-        const groupId = `original-response:${entry.message.id}`;
-        const expanded =
-          expandedWorkGroupIds.has(groupId) || entry.message.id === revealedMessageId;
+        const groupId = originalResponseGroupId(entry.message.id);
+        const expanded = expandedWorkGroupIds.has(groupId);
         result.push({
           type: "original-response",
           id: groupId,

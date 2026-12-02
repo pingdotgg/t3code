@@ -2258,6 +2258,34 @@ describe("MessagesTimeline citations", () => {
     );
   });
 
+  it("opens a cited original response once and lets the user fold it again", async () => {
+    const summary = "Stop hook asked Claude to continue";
+    await using screen = await renderTimeline(
+      [
+        message("A question", {}, "question"),
+        message("the cited answer", { role: "assistant" }, "cited"),
+        work("stop-hook", {
+          label: summary,
+          tone: "info",
+          itemType: "notification",
+          projectedItem: { item: { type: "notification", source: { kind: "system" }, summary } },
+        }),
+        message("Short rewrite", { role: "assistant" }, "rewrite"),
+      ],
+      { citationRequest: CITATION_REQUEST, citationHistory: { _tag: "found" } },
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+        "the cited answer",
+      ),
+    );
+
+    await click(screen.button(/Original response/));
+    await vi.waitFor(() =>
+      expect(screen.getByText("the cited answer", { exact: true }).query()).toBeNull(),
+    );
+  });
+
   it("waits for cited history to load before giving up on a response outside the window", async () => {
     using toast = vi.spyOn(toastManager, "add");
     const props = baseProps();
