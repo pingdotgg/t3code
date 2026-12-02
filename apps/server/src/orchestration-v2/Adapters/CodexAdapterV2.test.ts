@@ -16088,7 +16088,7 @@ describe("CodexAdapterV2 app-server process", () => {
     "stops an app-server that ignores SIGTERM within its kill deadline",
     () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "/bin/sh",
           args: ["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"],
         });
