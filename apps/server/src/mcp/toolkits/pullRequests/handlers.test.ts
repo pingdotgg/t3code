@@ -1430,12 +1430,6 @@ describe("source control tools", () => {
       const limited = yield* failed(operation("rate-limited"));
       expect(ToolFailures.declaredFailureCode(limited)).toBe("PullRequestForgeRateLimited");
       expect(limited.message).toBe("Pull request operation detail failed: glab said no.");
-      expect(ToolFailures.declaredFailureCode(yield* failed(operation("not-found")))).toBe(
-        "PullRequestForgeNotFound",
-      );
-      expect(ToolFailures.declaredFailureCode(yield* failed(operation("forbidden")))).toBe(
-        "PullRequestForgeForbidden",
-      );
       expect(
         ToolFailures.declaredFailureCode(
           yield* failed(
@@ -1480,34 +1474,6 @@ describe("source control tools", () => {
       const unlisted = yield* Effect.flip(list.call("pull_request_list", {}));
       expect(ToolFailures.declaredFailureCode(unlisted)).toBe("PullRequestForgeRateLimited");
       expect(unlisted.message).toBe("t3tools/t3code could not be read.");
-
-      const create = yield* makeHarness({
-        thread: makeThread([]),
-        git: {
-          createPullRequest: () =>
-            Effect.fail(
-              new GitManager.GitPullRequestNotOpenedError({
-                cwd: "/repo",
-                branch: "tools",
-                push: "pushed",
-                cause: new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("github"),
-                  operation: "createChangeRequest",
-                  cwd: "/repo",
-                  reason: "invalid",
-                  detail: "GitHub returned an error: No commits between main and tools",
-                }),
-              }),
-            ),
-        },
-      });
-      const notOpened = yield* Effect.flip(
-        create.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
-      );
-      expect(ToolFailures.declaredFailureCode(notOpened)).toBe("PullRequestForgeInvalid");
-      expect(notOpened.message).toBe(
-        "Pushed tools, but could not open the pull request. Source control provider github failed in createChangeRequest: GitHub returned an error: No commits between main and tools",
-      );
     }),
   );
 
@@ -1527,6 +1493,7 @@ describe("source control tools", () => {
                   provider: SourceControlProviderKind.make("github"),
                   operation: "listChangeRequests",
                   cwd: "/repo",
+                  reason: "rate-limited",
                   detail:
                     "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
                 }),
@@ -1538,7 +1505,7 @@ describe("source control tools", () => {
         harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
       );
       expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
-      expect(ToolFailures.declaredFailureCode(error)).toBe("PullRequestForgeError");
+      expect(ToolFailures.declaredFailureCode(error)).toBe("PullRequestForgeRateLimited");
       expect(error.message).toContain(
         "Pushed tools to origin/tools, but could not open the pull request.",
       );

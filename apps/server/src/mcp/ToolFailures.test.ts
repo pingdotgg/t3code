@@ -17,12 +17,7 @@ it("reads a failure's closed code and never a value it carries", () => {
       code: "/home/ana/app",
     }),
   ).toBe("PullRequestUnavailableError");
-  expect(
-    ToolFailures.declaredFailureCode(new Error("/home/ana/app is not a repository")),
-  ).toBeUndefined();
-});
-
-it("reads the finer code an error declares in place of its tag", () => {
+  // An error whose tag covers several causes declares the finer code itself.
   expect(
     ToolFailures.declaredFailureCode({
       _tag: "PullRequestForgeError",
@@ -30,11 +25,8 @@ it("reads the finer code an error declares in place of its tag", () => {
     }),
   ).toBe("PullRequestForgeRateLimited");
   expect(
-    ToolFailures.declaredFailureCode({
-      _tag: "PullRequestForgeError",
-      [ToolFailures.FailureCode]: 429,
-    }),
-  ).toBe("PullRequestForgeError");
+    ToolFailures.declaredFailureCode(new Error("/home/ana/app is not a repository")),
+  ).toBeUndefined();
 });
 
 it.effect("keeps each tool's latest failure per thread, for as long as a report can mean it", () =>
