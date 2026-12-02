@@ -257,7 +257,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
-        const validatedOptions =
+        const options =
           provider === undefined
             ? modelSelection.options
             : yield* OrchestrationMcp.validateModelOptions(
@@ -266,9 +266,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 modelSelection.options,
               );
         const validatedModelSelection =
-          validatedOptions === undefined || validatedOptions === modelSelection.options
+          options === undefined || options === modelSelection.options
             ? modelSelection
-            : { ...modelSelection, options: validatedOptions };
+            : { ...modelSelection, options };
         const type = modelSelectionCommandType(thread.providerInstanceId, validatedModelSelection);
         const result = yield* threads
           .dispatch({

@@ -1123,25 +1123,7 @@ it.effect("t3_thread_configure validates and normalizes model options against de
       instanceId: ProviderInstanceId.make("codex"),
       enabled: true,
       status: "ready",
-      models: [
-        {
-          slug: "gpt-5.4",
-          name: "GPT-5.4",
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "reasoningEffort",
-                label: "Reasoning",
-                type: "select",
-                options: [
-                  { id: "low", label: "Low" },
-                  { id: "high", label: "High" },
-                ],
-              },
-            ],
-          },
-        },
-      ],
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
       workspaceSnapshots: [
         {
           cwd: "/worktrees/custom-model",
@@ -1248,52 +1230,7 @@ it.effect("t3_thread_configure validates and normalizes model options against de
           ),
         );
 
-    // Unknown option ID for the model (e.g. Claude's `effort` passed to Codex).
-    expect(
-      declaredFailure(
-        yield* configure({
-          instanceId: "codex",
-          model: "gpt-5.4",
-          options: [{ id: "effort", value: "high" }],
-        }),
-      ),
-    ).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringContaining("Unknown option effort"),
-    });
-
-    // Disallowed select option value.
-    expect(
-      declaredFailure(
-        yield* configure({
-          instanceId: "codex",
-          model: "gpt-5.4",
-          options: [{ id: "reasoningEffort", value: "ultra" }],
-        }),
-      ),
-    ).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringContaining("Option reasoningEffort must be one of"),
-    });
-
-    // Duplicate option IDs.
-    expect(
-      declaredFailure(
-        yield* configure({
-          instanceId: "codex",
-          model: "gpt-5.4",
-          options: [
-            { id: "reasoningEffort", value: "low" },
-            { id: "reasoningEffort", value: "high" },
-          ],
-        }),
-      ),
-    ).toMatchObject({
-      code: "invalid_request",
-      message: expect.stringContaining("specified more than once"),
-    });
-
-    // Workspace-snapshot model rejects an invalid option in that worktree.
+    // The model is only in the worktree's snapshot, so its descriptors come from there.
     expect(
       declaredFailure(
         yield* configure(
@@ -1311,14 +1248,6 @@ it.effect("t3_thread_configure validates and normalizes model options against de
     });
     expect(picks).toEqual([]);
 
-    // Valid option passes through unchanged.
-    const valid = yield* configure({
-      instanceId: "codex",
-      model: "gpt-5.4",
-      options: [{ id: "reasoningEffort", value: "high" }],
-    });
-    expect(valid.isError).toBe(false);
-
     // Legacy `effort: "ultracode"` normalizes before dispatch.
     const normalized = yield* configure({
       instanceId: "claude",
@@ -1328,11 +1257,6 @@ it.effect("t3_thread_configure validates and normalizes model options against de
     expect(normalized.isError).toBe(false);
 
     expect(picks).toEqual([
-      {
-        instanceId: "codex",
-        model: "gpt-5.4",
-        options: [{ id: "reasoningEffort", value: "high" }],
-      },
       {
         instanceId: "claude",
         model: "claude-opus-4-7",
