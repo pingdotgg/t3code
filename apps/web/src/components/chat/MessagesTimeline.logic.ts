@@ -2396,13 +2396,26 @@ export function deriveMessagesTimelineRows(
       snapshot: input.worktreeSetup,
       embedded: setupHandedOff,
     } as const;
-    const firstUserRowIndex = nextRows.findIndex(
-      (row) => row.kind === "message" && row.message.role === "user",
+    const userRows = nextRows.flatMap((row, index) =>
+      row.kind === "message" && row.message.role === "user"
+        ? [{ index, sentAt: Date.parse(row.createdAt) }]
+        : [],
     );
+    const firstUserRowIndex = userRows[0]?.index ?? -1;
     const workingRowIndex = setupOwnsWorkingSlot
       ? nextRows.findIndex((row) => row.kind === "working")
       : -1;
-    if (workingRowIndex >= 0) {
+    // A background setup that settles after a follow-up belongs at the end of that turn.
+    const setupEndedAt = setupHandedOff ? input.worktreeSetup.endedAt : null;
+    const lateTurn =
+      setupEndedAt === null
+        ? -1
+        : userRows.findLastIndex(
+            (row, turn) => turn > 0 && row.sentAt < Date.parse(setupEndedAt),
+          );
+    if (lateTurn > 0) {
+      nextRows.splice(userRows[lateTurn + 1]?.index ?? nextRows.length, 0, setupRow);
+    } else if (workingRowIndex >= 0) {
       nextRows.splice(workingRowIndex + 1, 0, setupRow);
     } else {
       const insertAt = firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length;
