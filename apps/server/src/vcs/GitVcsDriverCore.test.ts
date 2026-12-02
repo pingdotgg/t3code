@@ -2084,7 +2084,7 @@ describe("pullCurrentBranch", () => {
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
   // half-updated working tree. The automatic pulls and pull request refresh use these defaults.
-  it.effect.each(["pull", "merge"] as const)(
+  it.effect.each(["pull", "read-tree"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
     (subcommand) =>
       Effect.gen(function* () {
@@ -2121,6 +2121,64 @@ describe("pullCurrentBranch", () => {
 
         yield* Fiber.join(moving);
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Another branch at the same commit must keep its tip whether it is switched in before or during the move.
+  it.effect.each(["before", "during"] as const)(
+    "moves only the expected branch when another is switched in %s the refresh",
+    (when) =>
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* git(cwd, ["fetch", "origin"]);
+        const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["branch", "separate-work"]);
+        const moveStarted = yield* Deferred.make<void>();
+        const releaseMove = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "read-tree") {
+              return handle;
+            }
+            yield* Deferred.succeed(moveStarted, undefined);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: Deferred.await(releaseMove).pipe(Effect.andThen(handle.exitCode)),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const external = yield* GitVcsDriver.GitVcsDriver;
+        const switchToSeparateWork = external.execute({
+          operation: "GitVcsDriver.test.switch",
+          cwd,
+          args: ["switch", "separate-work"],
+          allowNonZeroExit: true,
+          timeoutMs: 10_000,
+        });
+
+        if (when === "before") yield* switchToSeparateWork;
+        const moving = yield* driver
+          .refreshCheckedOutBranch({ cwd, branch: initialBranch, targetCommit: remoteHead })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        if (when === "during") {
+          yield* Deferred.await(moveStarted);
+          assert.notEqual((yield* switchToSeparateWork).exitCode, 0);
+        }
+        yield* Deferred.succeed(releaseMove, undefined);
+        const refreshed = yield* Fiber.join(moving);
+
+        assert.equal(yield* git(cwd, ["rev-parse", "separate-work"]), originalHead);
+        assert.equal(refreshed.moved, when === "during");
+        assert.equal(
+          yield* git(cwd, ["rev-parse", initialBranch]),
+          when === "during" ? remoteHead : originalHead,
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(Effect.provide(layerTest)),
   );
 });
@@ -9849,6 +9907,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(status, "?? b.txt");
           assert.notInclude(status, "a.txt");
         }),
+    );
+
+    it.effect("commits nothing when the checkout moves while the commit stages", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["branch", "feature"]);
+        yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+        yield* writeTextFile(cwd, "notes.txt", "notes\n");
+        // Switch once staging writes the real index, as a concurrent terminal checkout would.
+        yield* (yield* FileSystem.FileSystem).writeFileString(
+          (yield* Path.Path).join(cwd, ".git", "hooks", "post-index-change"),
+          '#!/bin/sh\n[ -z "$GIT_INDEX_FILE" ] || exit 0\ngit diff --cached --quiet -- notes.txt && exit 0\nrm .git/hooks/post-index-change\ngit switch --quiet feature\n',
+          { mode: 0o755 },
+        );
+
+        const error = yield* driver
+          .commit(cwd, "Add notes", "", {
+            stage: { filePaths: ["notes.txt"] },
+            expectedBranch: initialBranch,
+          })
+          .pipe(Effect.flip);
+
+        assert.include(error.detail, `${initialBranch} is no longer checked out`);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "feature");
+        for (const branch of [initialBranch, "feature"]) {
+          assert.equal(yield* git(cwd, ["rev-parse", branch]), head);
+        }
+      }),
     );
 
     it.effect("stops a selected-file commit when another process holds the index lock", () =>

@@ -413,6 +413,29 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toContain("VS Code remote support");
   });
 
+  it("matches quoted phrases across decomposed accents before whitespace", () => {
+    const query = foldSearchQuery('"café install"');
+    const composed = scoreThreadSearch(query, { title: "Café install", activityAt: null }, 0);
+    expect(composed).toMatchObject({ wholeWords: true, ranges: [{ start: 0, end: 12 }] });
+    expect(scoreThreadSearch(query, { title: "Cafe\u0301 install", activityAt: null }, 0)).toEqual({
+      ...composed,
+      ranges: [{ start: 0, end: 13 }],
+    });
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u0301install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"кафе install"'),
+        { title: "кафе\u0301 install", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
+  });
+
   it("matches a query in double quotes only as whole words together, as typed", () => {
     const threads = [
       thread("Fix sidebar lag"),
