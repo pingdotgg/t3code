@@ -433,6 +433,8 @@ export class WorkflowStore extends Context.Service<
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
     /** Whether a run was started under `key`, including a skipped one the sweep has deleted. */
     readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
+    /** Whether the run started under `key` was a skipped one the sweep has deleted. */
+    readonly runPruned: (workflow: string, key: string) => Effect.Effect<boolean>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -1511,6 +1513,13 @@ export const make = Effect.gen(function* () {
         SELECT 1 FROM workflow_opened_run_receipts
         WHERE workflow = ${workflow} AND idempotency_key = ${key}
         LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    runPruned: Effect.fn("WorkflowStore.runPruned")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),

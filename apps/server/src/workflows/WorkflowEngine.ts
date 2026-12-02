@@ -342,8 +342,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      // Only a top-level skipped run is pruned to a receipt, so it never answers an invoke.
-      if (earlier === undefined && (yield* store.runSeen(name, options.idempotencyKey))) {
+      // Only a top-level skipped run is pruned to a receipt, so it never answers an invoke. A live
+      // row another start just wrote is not one: that row goes on to the holder check below.
+      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
         if (options.parent !== undefined) {
           return yield* new WorkflowInputError({
             problem: `A run of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
