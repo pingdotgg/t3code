@@ -55,6 +55,16 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("bot memory markdown editor setting", () => {
+  it("defaults botMemoryMarkdownEditorEnabled to false and accepts patches", () => {
+    const decoded = decodeClientSettings({});
+    expect(decoded.botMemoryMarkdownEditorEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ botMemoryMarkdownEditorEnabled: true })).toEqual({
+      botMemoryMarkdownEditorEnabled: true,
+    });
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

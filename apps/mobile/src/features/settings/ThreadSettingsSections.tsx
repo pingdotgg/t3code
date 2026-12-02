@@ -35,6 +35,10 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -54,6 +58,19 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="doc.text"
+            label={gt("Markdown memory editor")}
+            subtitle={gt(
+              "Edit bot MEMORY.md as structured Markdown with a preview. Off uses the plain text field.",
+            )}
+            value={memoryEditorEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ botMemoryMarkdownEditorEnabled: value });
+            }}
+          />
+        </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"

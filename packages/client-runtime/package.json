@@ -666,6 +666,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./markdown-memory-doc": {
+      "types": "./src/markdownMemoryDoc.ts",
+      "default": "./src/markdownMemoryDoc.ts"
     }
   },
   "scripts": {

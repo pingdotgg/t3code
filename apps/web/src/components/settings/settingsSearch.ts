@@ -514,6 +514,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "bot-memory-markdown-editor",
+    title: msg("Markdown memory editor"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta labs bot memory markdown editor blocks preview source memory.md")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

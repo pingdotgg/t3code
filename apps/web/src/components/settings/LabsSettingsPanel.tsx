@@ -28,6 +28,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <BotMemoryMarkdownEditorRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -80,6 +81,30 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function BotMemoryMarkdownEditorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("bot-memory-markdown-editor")}
+      description={gt(
+        "Edit bot MEMORY.md as structured Markdown with block and preview modes. Off uses the plain text field.",
+      )}
+      control={
+        <Switch
+          checked={settings.botMemoryMarkdownEditorEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botMemoryMarkdownEditorEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Markdown memory editor")}
         />
       }
     />
