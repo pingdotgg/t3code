@@ -2734,7 +2734,7 @@ export const make = Effect.gen(function* () {
           ? resolved
           : { baseBranch: candidate, baseRef: candidate };
       }
-      const parent = yield* gitCore
+      const parent: string | null = yield* gitCore
         .readBranchBase(cwd, candidate)
         .pipe(Effect.orElseSucceed(() => null));
       candidate =
