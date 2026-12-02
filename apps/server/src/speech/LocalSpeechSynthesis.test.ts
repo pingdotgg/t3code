@@ -100,7 +100,7 @@ it.effect("links a model file already on this machine instead of downloading it"
       (service) =>
         Effect.gen(function* () {
           expect(yield* Effect.flip(service.link("~/elsewhere"))).toMatchObject({
-            reason: "not-found",
+            _tag: "LocalSynthesisModelNotFound",
           });
           const { models } = yield* service.link("~/models");
           expect(models[0]?.install).toMatchObject({
@@ -179,9 +179,11 @@ it.effect("refuses a download or link while a removal deletes the shared runtime
           const removal = yield* Effect.forkChild(service.remove("supertonic-3"));
           yield* Deferred.await(removing);
           expect(yield* Effect.flip(service.download("supertonic-3"))).toMatchObject({
-            reason: "busy",
+            _tag: "LocalSynthesisBusy",
           });
-          expect(yield* Effect.flip(service.link("~/models"))).toMatchObject({ reason: "busy" });
+          expect(yield* Effect.flip(service.link("~/models"))).toMatchObject({
+            _tag: "LocalSynthesisBusy",
+          });
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(removal);
           expect(download).not.toHaveBeenCalled();

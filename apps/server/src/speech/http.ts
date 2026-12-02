@@ -152,18 +152,12 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     ) =>
       effect.pipe(
         Effect.catchTags({
-          // Untraced: it runs inside each handler's own span.
-          LocalSynthesisInstallError: Effect.fnUntraced(function* (error) {
-            if (error.reason === "failed")
-              return yield* failEnvironmentInternal("internal_error", error);
-            return yield* failEnvironmentInvalidRequest(
-              error.reason === "unknown-model" || error.reason === "not-found"
-                ? "invalid_command"
-                : error.reason === "busy"
-                  ? "speech_busy"
-                  : "speech_unavailable",
-            );
-          }),
+          LocalSynthesisUnknownModel: () => failEnvironmentInvalidRequest("invalid_command"),
+          LocalSynthesisModelNotFound: () => failEnvironmentInvalidRequest("invalid_command"),
+          LocalSynthesisBusy: () => failEnvironmentInvalidRequest("speech_busy"),
+          LocalSynthesisUnsupportedPlatform: () =>
+            failEnvironmentInvalidRequest("speech_unavailable"),
+          LocalSynthesisInstallFailed: (error) => failEnvironmentInternal("internal_error", error),
         }),
       );
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
