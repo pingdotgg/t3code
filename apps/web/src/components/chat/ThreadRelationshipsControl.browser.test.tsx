@@ -967,8 +967,7 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   state.family = { snapshotSequence: 2, threads: [switchedChildShell("completed")] };
   await screen.rerender(panel());
   await screen.getByRole("button", { name: /Previous agents/ }).click();
-  // Layer 1 lists previous agents in a menu.
-  const previousRow = screen.getByRole("menuitem", { name: new RegExp(title) });
+  const previousRow = screen.getByRole("button", { name: new RegExp(title) });
   await expect.element(previousRow).toBeVisible();
   expect(previousRow.element().textContent).toContain("G2");
   expect(previousRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();

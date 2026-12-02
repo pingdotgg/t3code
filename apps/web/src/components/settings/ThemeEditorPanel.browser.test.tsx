@@ -243,7 +243,8 @@ describe("ThemeEditorPanel", () => {
       }),
     );
     using _source = { [Symbol.dispose]: () => removeCustomTheme(source.id) };
-    await using screen = await render(
+    // Layer 6 renders the editor as a floating panel in a portal, outside the render container.
+    await using _screen = await render(
       <ThemeEditorPanel
         open
         onOpenChange={() => {}}
@@ -254,8 +255,8 @@ describe("ThemeEditorPanel", () => {
       />,
     );
 
-    await userEvent.fill(screen.getByRole("textbox", { name: "Theme name" }), target.label);
-    await userEvent.click(screen.getByRole("button", { name: /Merge into/ }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Theme name" }), target.label);
+    await userEvent.click(page.getByRole("button", { name: /Merge into/ }));
 
     expect(getCustomThemes().find((theme) => theme.id === target.id)?.syntax).toEqual({
       light: { keyword: { color: "#111111" } },

@@ -522,7 +522,8 @@ it("leaves the right panel and terminal alone while a dialog is open", async () 
   await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}j{/Control}");
   await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
-  await vi.waitFor(() => expect(ran).toEqual(["stop"]));
+  // Layer 6 holds every chat shortcut while a modal dialog is open, Stop included.
+  await vi.waitFor(() => expect(ran).toEqual([]));
 
   await screen.rerender(view(false));
   await expect
@@ -530,7 +531,7 @@ it("leaves the right panel and terminal alone while a dialog is open", async () 
     .not.toBeInTheDocument();
   await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}j{/Control}");
-  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "terminal"]));
+  await vi.waitFor(() => expect(ran).toEqual(["toggle", "close", "terminal"]));
 });
 
 it.each(["video", "audio"] as const)(

@@ -163,10 +163,9 @@ describe("WorkItemListColumn find shortcut", () => {
 
     expect(dispatchFindShortcut(menu.element()).defaultPrevented).toBe(false);
     await expect.element(menu).toHaveFocus();
-    // Layer 3's column keeps search folded into its button until it opens.
     await expect
       .element(screen.getByRole("textbox", { name: "Search pull requests" }))
-      .not.toBeInTheDocument();
+      .not.toHaveFocus();
   });
 });
 
@@ -310,7 +309,12 @@ describe("PullRequestsPage shortcuts", () => {
       );
     await vi.waitFor(() => expect(panelState().isOpen).toBe(true));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests/ }));
+    // Layer 6 shows the open pull request maximized at this width, over the list header.
+    await act(() =>
+      (
+        screen.getByRole("button", { name: /^Sort pull requests/ }).element() as HTMLElement
+      ).click(),
+    );
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
 

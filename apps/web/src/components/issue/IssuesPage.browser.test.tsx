@@ -167,7 +167,10 @@ describe("IssuesPage shortcuts", () => {
     await using screen = await render(<IssuesPage />);
     await vi.waitFor(() => expect(panelSurfaces()).toHaveLength(1));
 
-    await userEvent.click(screen.getByRole("button", { name: /^Sort issues:/ }));
+    // Without the app's CSS, layer 6's open issue panel covers the list header here.
+    await act(() =>
+      (screen.getByRole("button", { name: /^Sort issues:/ }).element() as HTMLElement).click(),
+    );
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
 
@@ -346,7 +349,10 @@ describe("IssuesPage selection", () => {
     using _timers = fakeTimers({ now: 0 });
     const rowReads = () => state.detailReads.filter((read) => read.includes('"key":"8"'));
 
-    await userEvent.hover(row);
+    // Without the app's CSS, layer 6's split row covers the list; rest on the row directly.
+    await act(() => {
+      row.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    });
     await act(() => vi.advanceTimersByTime(150));
     const prefetched = new Set(rowReads());
     expect(prefetched.size).toBe(1);
