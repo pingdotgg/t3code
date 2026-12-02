@@ -118,7 +118,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
       label: Linux x64
-      runner: ubuntu-latest
+      runner: ubuntu-24.04
       platform: linux
       target: AppImage
       arch: x64
@@ -164,7 +164,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
       label: Windows x64
-      runner: ubuntu-latest
+      runner: ubuntu-24.04
       verify_runner: windows-latest
       platform: win
       target: nsis
