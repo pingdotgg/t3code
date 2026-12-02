@@ -245,8 +245,7 @@ export function restoreDiffReviewCommentRange(
   const [header, ...excerpt] = comment.diff.split("\n");
   if (!header?.startsWith("@@") || excerpt.length === 0) return range;
 
-  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
-  const matchesAt = (index: number) =>
+  const matches = (rows: ReadonlyArray<DiffReviewLine>, index = 0) =>
     excerpt.every((line, offset) => {
       const row = rows[index + offset];
       return row !== undefined && formatDiffReviewLine(row) === line;
@@ -254,15 +253,20 @@ export function restoreDiffReviewCommentRange(
   if (range) {
     const startIndex = findDiffReviewLineIndex(fileDiff, range.start, range.side);
     const endIndex = findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side);
-    if (startIndex >= 0 && endIndex - startIndex + 1 === excerpt.length && matchesAt(startIndex)) {
+    if (
+      startIndex >= 0 &&
+      endIndex - startIndex + 1 === excerpt.length &&
+      matches(buildDiffReviewLines(fileDiff, !fileDiff.isPartial, { startIndex, endIndex }))
+    ) {
       return range;
     }
   }
 
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
   let matchIndex = -1;
   for (let index = 0; index + excerpt.length <= rows.length; index += 1) {
     if (
-      matchesAt(index) &&
+      matches(rows, index) &&
       (matchIndex < 0 ||
         Math.abs(index - comment.startIndex) < Math.abs(matchIndex - comment.startIndex))
     ) {
