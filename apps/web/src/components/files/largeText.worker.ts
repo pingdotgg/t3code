@@ -1,4 +1,5 @@
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import type { FILE_PREVIEW_ENCODINGS } from "@t3tools/shared/filePreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -16,6 +17,8 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
+// Row offsets sit on ASCII bytes, which GB18030 never uses inside a character, so pages decode alone.
+let encoding: (typeof FILE_PREVIEW_ENCODINGS)[number] = "utf-8";
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
@@ -51,7 +54,7 @@ async function read(start: number, end: number) {
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 }).decode(
+  return new TextDecoder(encoding, { fatal: true, ignoreBOM: start > 0 }).decode(
     await new Blob(parts).arrayBuffer(),
   );
 }
@@ -103,6 +106,15 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let cr = false;
   let rowColumns = 1;
   let first = false;
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const checkUtf8 = (value?: Uint8Array) => {
+    if (encoding !== "utf-8") return;
+    try {
+      utf8.decode(value, { stream: value !== undefined });
+    } catch {
+      encoding = "gb18030";
+    }
+  };
   try {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
@@ -131,6 +143,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (size + value.length > LARGE_TEXT_MAX_BYTES)
         throw new PreviewError({ code: "text-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
+      checkUtf8(value);
       for (let i = 0; i < value.length; i++) {
         const byte = value[i]!;
         const pos = size + i;
@@ -195,6 +208,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         first = true;
       }
     }
+    checkUtf8();
     if (total > 0 && size !== total) throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)

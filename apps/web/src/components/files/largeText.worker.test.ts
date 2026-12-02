@@ -17,7 +17,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
-        if (result.type === "error") loaded.reject(new Error(result.code));
+        if (result.type === "error") loaded.reject(new Error(result.code ?? result.message));
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
           if (complete) loaded.resolve();
@@ -98,6 +98,18 @@ it.each([
     } else {
       expect((await (await opened)(0))[0]![0]).toHaveLength(length);
     }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("pages a GBK CSV the same way as a small GBK preview", async () => {
+  const gbk = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+  const body = new Blob(["Name,Status\n", gbk, ",Done\n", "Other,x\n".repeat(PREVIEW_PAGE_ROWS)]);
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    const page = await openWorker({ src: "/export.csv", delimiter: "," });
+    expect((await page(0))[1]).toEqual(["中文", "Done"]);
   } finally {
     vi.unstubAllGlobals();
   }
