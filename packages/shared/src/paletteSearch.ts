@@ -158,8 +158,8 @@ function prepareSearchField(source: string): SearchField {
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
-const LATIN_LETTER = /\p{Script=Latin}/u;
-const COMBINING_ACCENT = /(?=\p{Diacritic})[\u0300-\u036f]/u;
+// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
+const COMBINING_ACCENT = /[\u0300-\u036f]/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
@@ -467,9 +467,7 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     let end = start + first.length;
     for (let word = 1; word < words.length && end !== -1; word++) {
       let separator = end;
-      if (LATIN_LETTER.test(text[separator - 1]!)) {
-        while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
-      }
+      while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
       let next = separator;
       while (next < text.length && WHITESPACE.test(text[next]!)) next++;
       end =
