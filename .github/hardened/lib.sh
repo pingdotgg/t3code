@@ -12,9 +12,10 @@ DELETE="Bash(rm *)"
 fail() { echo "::error::$1"; exit 1; }
 
 # run_agent: Claude Code reads the prompt on stdin, edits the working tree, and prints its report.
+# --safe-mode instead of --bare: --bare ignores CLAUDE_CODE_OAUTH_TOKEN.
 run_agent() {
-  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p --bare --restricted --strict-mcp-config \
-    --no-session-persistence --model claude-opus-5-5 --effort high --max-budget-usd 25 \
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p --safe-mode --restricted --strict-mcp-config \
+    --no-session-persistence --model claude-opus-5-5 --effort high \
     --tools "Read,Edit,Write,Glob,Grep,Bash" \
     --allowedTools "Read,Edit,Write,Glob,Grep,$READ_ONLY_GIT,$CHECKS,$DELETE"
 }

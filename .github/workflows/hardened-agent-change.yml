@@ -31,7 +31,7 @@ on:
         default: false
         type: boolean
     secrets:
-      ANTHROPIC_API_KEY:
+      CLAUDE_CODE_OAUTH_TOKEN:
         required: true
       SYNC_APP_CLIENT_ID:
         required: true
@@ -92,7 +92,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
-      # Claude Code needs bubblewrap and socat to keep the API key out of the agent's commands.
+      # Claude Code needs bubblewrap and socat to keep the auth token out of the agent's commands.
       # Ubuntu 24.04 blocks the user namespaces that bubblewrap needs.
       - name: Install Claude Code
         run: |
@@ -110,7 +110,7 @@ jobs:
       - id: change
         name: Run the agent
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TASK: ${{ inputs.task }}
           REPAIR_BRANCH: ${{ inputs.repair_branch }}
           FAILED_LOG: ${{ runner.temp }}/failed.log
