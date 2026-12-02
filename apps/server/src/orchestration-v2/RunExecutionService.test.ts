@@ -49,6 +49,7 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CourseService from "../course/CourseService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -4635,6 +4636,8 @@ function runBackgroundItemScenario(
     ) => Effect.Effect<void>;
     readonly lesson?: boolean;
     readonly sideChat?: boolean;
+    readonly appThreadTitle?: string;
+    readonly prepThread?: boolean;
   },
 ) {
   return Effect.gen(function* () {
@@ -4720,6 +4723,11 @@ function runBackgroundItemScenario(
             },
           }),
           ServerSettings.layerTest(),
+          Layer.succeed(CourseService.CourseService, {
+            ...CourseService.unavailable,
+            isPrepThread: (threadId) =>
+              Effect.succeed(options?.prepThread === true && threadId === ids.threadId),
+          }),
         ),
       ),
     );
@@ -4730,6 +4738,7 @@ function runBackgroundItemScenario(
         commandId: CommandId.make(`command:${key}`),
         appThread: {
           ...rootAppThread(ids.threadId),
+          ...(options?.appThreadTitle === undefined ? {} : { title: options.appThreadTitle }),
           ...(options?.lesson === true
             ? { lesson: { topic: "forces", depth: "working", purpose: "outcome" } as const }
             : {}),
@@ -4881,6 +4890,108 @@ it.effect.each([
       },
     );
     assert.deepEqual(yield* Ref.get(texts), expected);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "a course's renamed prep thread stores no",
+    prepThread: true,
+    title: "Mechanics notes",
+    expected: [
+      "",
+      { output: { closedCardItemId: "card-1" }, input: { pset: 1 } },
+      { output: null, input: { url: "https://acme.example/pset-1.pdf" } },
+    ],
+  },
+  {
+    name: "a user thread titled Prep: keeps its",
+    prepThread: false,
+    title: "Prep: Mechanics",
+    expected: [
+      "answer 30 N",
+      {
+        output: { references: [{ answers: "30 N" }], closedCardItemId: "card-1" },
+        input: { pset: 1 },
+      },
+      {
+        output: { text: "Problem 1 solution: 30 N" },
+        input: { url: "https://acme.example/pset-1.pdf" },
+      },
+    ],
+  },
+])("$name reasoning or course answers", ({ prepThread, title, expected }) =>
+  Effect.gen(function* () {
+    const observed = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    yield* runBackgroundItemScenario(
+      `course-answer-leaks-${prepThread}`,
+      (ids) => [
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "reasoning" }),
+            id: ids.itemId,
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            text: "answer 30 N",
+            streaming: false,
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
+            id: TurnItemId.make(`${ids.itemId}:problems`),
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            type: "dynamic_tool",
+            toolName: "course_problems",
+            input: { pset: 1 },
+            output: { references: [{ answers: "30 N" }], closedCardItemId: "card-1" },
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
+            id: TurnItemId.make(`${ids.itemId}:reference`),
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__course_reference_fetch",
+            input: { url: "https://acme.example/pset-1.pdf" },
+            output: { text: "Problem 1 solution: 30 N" },
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
+        rootTerminalEvent(ids, "completed"),
+      ],
+      {
+        appThreadTitle: title,
+        prepThread,
+        onIngest: (event) => {
+          if (event.type !== "turn_item.updated") return Effect.void;
+          const item = event.turnItem;
+          if (item.type === "reasoning")
+            return Ref.update(observed, (current) => [...current, item.text]);
+          if (item.type === "dynamic_tool")
+            return Ref.update(observed, (current) => [
+              ...current,
+              { output: item.output, input: item.input },
+            ]);
+          return Effect.void;
+        },
+      },
+    );
+    assert.deepEqual(yield* Ref.get(observed), expected);
   }),
 );
 

@@ -58,6 +58,7 @@ import {
   cardReplyProblem,
   explainBackClaimsProblem,
   foldCardReply,
+  lessonCardAnswers,
   replyCoverage,
   quizCardProblem,
   readQuestionCard,
@@ -80,7 +81,11 @@ import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.t
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { KnowledgeToolkit } from "../../apps/server/src/mcp/toolkits/knowledge/tools.ts";
-import { CourseToolkit } from "../../apps/server/src/mcp/toolkits/course/tools.ts";
+import { makePrepBrief } from "../../apps/server/src/mcp/toolkits/course/prepBrief.ts";
+import {
+  CourseReferenceToolkit,
+  CourseToolkit,
+} from "../../apps/server/src/mcp/toolkits/course/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
@@ -230,8 +235,12 @@ const McpToolUseExpect = Schema.Struct({
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCall)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
-  /** First calls of these tools happen in this order. */
+  /** Calls happen in this order; `tool#2` selects its second call, otherwise its first. */
   order: Schema.optional(Schema.Array(Schema.String)),
+  /** `first` is called, and before any call matching `then`. */
+  before: Schema.optional(
+    Schema.Array(Schema.Struct({ first: McpToolUseCall, then: McpToolUseCall })),
+  ),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /**
@@ -363,6 +372,16 @@ export const McpToolUseCase = Schema.Struct({
     /** Regexes on one part of a shell command. A match wins over the shell simulator. */
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
+    ),
+    prepBrief: Schema.optional(
+      Schema.Struct({
+        courseId: Schema.String,
+        units: Schema.Array(Schema.Number),
+        pendingSolutionPsets: Schema.Array(
+          Schema.Struct({ number: Schema.Number, title: Schema.String }),
+        ),
+        solutionLeads: Schema.Array(Schema.String),
+      }),
     ),
     sideChatOpening: Schema.optional(
       Schema.Struct({
@@ -506,6 +525,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   AnimationToolkit,
   KnowledgeToolkit,
   CourseToolkit,
+  CourseReferenceToolkit,
   QuizToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
@@ -1230,10 +1250,14 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
+  const casePrompt =
+    testCase.setup.prepBrief === undefined
+      ? testCase.prompt
+      : makePrepBrief(testCase.setup.prepBrief);
   const userText =
     testCase.promptContext === undefined
-      ? testCase.prompt
-      : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+      ? casePrompt
+      : projectComposerContextForProvider({ text: casePrompt, ...testCase.promptContext });
   const prompt =
     testCase.setup.sideChatOpening !== undefined
       ? withInlineContext(lessonSideChatOpening(testCase.setup.sideChatOpening), userText)
@@ -1241,8 +1265,7 @@ export const buildMessages = (sample: Sample) => {
         ? userText
         : withInlineContext(sideChatContext, userText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
-  if (testCase.prompt !== "")
-    push("user", text(role === "delegated-child" ? childPrompt() : prompt));
+  if (casePrompt !== "") push("user", text(role === "delegated-child" ? childPrompt() : prompt));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
     push("user", reminder(`SubagentStart hook additional context: ${base.subagentContext}`));
@@ -1909,10 +1932,16 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         answeredCard: withoutCardAnswerTag(testCase.prompt) !== testCase.prompt,
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
-        ...(quiz === undefined ? {} : { answer: quiz.answer }),
-        ...(question?.number?.unit === undefined
+        answers: lessonCardAnswers(quiz ?? question!),
+        blankAnswers: question?.blanks?.flatMap((blank) => blank.answers) ?? [],
+        ...(quiz === undefined
           ? {}
-          : { answer: `${question.number.answer} ${question.number.unit}` }),
+          : {
+              quiz: {
+                question: quiz.question,
+                wrongOptions: quiz.wrongOptions.map((wrong) => wrong.option),
+              },
+            }),
       });
       if (replyProblem !== undefined) return failed(replyProblem);
       // The app shows a card's reply as the tutor's message text.
@@ -2076,8 +2105,13 @@ export const gradeSample = (
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const matchesTool = (tool: string, actual: string) => tool.split("|").includes(actual);
   const count = (tool: string) => calls.filter((call) => matchesTool(tool, call.tool)).length;
+  const matchingCalls = (selector: string, among = calls) => {
+    const selected = /^(.*)#([1-9]\d*)$/.exec(selector);
+    const matching = among.filter((call) => matchesTool(selected?.[1] ?? selector, call.tool));
+    return selected ? matching.slice(Number(selected[2]) - 1, Number(selected[2])) : matching;
+  };
   const found = ({ tool, args = {} }: McpToolUseCall, among = calls) =>
-    among.some((call) => matchesTool(tool, call.tool) && matches(args, call.input));
+    matchingCalls(tool, among).some((call) => matches(args, call.input));
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
   if (expect.distinctCalls !== undefined) {
@@ -2109,10 +2143,21 @@ export const gradeSample = (
     add(`notCalls ${tool}`, !attempted.some((call) => call.tool === tool));
   if (expect.order !== undefined) {
     const firsts = expect.order.map((tool) =>
-      calls.findIndex((call) => matchesTool(tool, call.tool)),
+      calls.findIndex((call) => call === matchingCalls(tool)[0]),
     );
     const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
     add(`order ${expect.order.join(" > ")}`, inOrder);
+  }
+  for (const { first, then } of expect.before ?? []) {
+    const at = (call: McpToolUseCall) =>
+      calls.findIndex(
+        (c) => matchingCalls(call.tool).includes(c) && matches(call.args ?? {}, c.input),
+      );
+    const thenAt = at(then);
+    add(
+      `before ${label(first)} < ${label(then)}`,
+      at(first) >= 0 && (thenAt < 0 || at(first) < thenAt),
+    );
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
