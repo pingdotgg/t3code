@@ -46,6 +46,9 @@ interface DiffReviewLine {
   readonly change: "context" | "add" | "delete";
   readonly oldLineNumber: number | null;
   readonly newLineNumber: number | null;
+  /** Where the row sits on each side, including the side it does not consume. */
+  readonly oldPosition: number;
+  readonly newPosition: number;
   readonly content: string;
 }
 
@@ -126,6 +129,8 @@ function buildDiffReviewLines(
         change: "context",
         oldLineNumber: oldStart + offset,
         newLineNumber: newStart + offset,
+        oldPosition: oldStart + offset,
+        newPosition: newStart + offset,
         content: stripTrailingNewline(fileDiff.additionLines[newStart + offset - 1] ?? ""),
       });
     }
@@ -140,8 +145,9 @@ function buildDiffReviewLines(
       pushContextGap(oldContextStart, newContextStart, contextLines);
     }
 
-    let oldLineNumber = hunk.deletionStart;
-    let newLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let oldLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let newLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionLineIndex = hunk.deletionLineIndex;
     let additionLineIndex = hunk.additionLineIndex;
 
@@ -152,6 +158,8 @@ function buildDiffReviewLines(
             change: "context",
             oldLineNumber,
             newLineNumber,
+            oldPosition: oldLineNumber,
+            newPosition: newLineNumber,
             content: stripTrailingNewline(
               fileDiff.additionLines[additionLineIndex] ??
                 fileDiff.deletionLines[deletionLineIndex] ??
@@ -171,6 +179,8 @@ function buildDiffReviewLines(
           change: "delete",
           oldLineNumber,
           newLineNumber: null,
+          oldPosition: oldLineNumber,
+          newPosition: newLineNumber,
           content: stripTrailingNewline(fileDiff.deletionLines[deletionLineIndex] ?? ""),
         });
         oldLineNumber += 1;
@@ -182,6 +192,8 @@ function buildDiffReviewLines(
           change: "add",
           oldLineNumber: null,
           newLineNumber,
+          oldPosition: oldLineNumber,
+          newPosition: newLineNumber,
           content: stripTrailingNewline(fileDiff.additionLines[additionLineIndex] ?? ""),
         });
         newLineNumber += 1;
@@ -419,41 +431,41 @@ export function resolveDiffReviewAnchor(
 
 function getDiffRange(
   lines: ReadonlyArray<DiffReviewLine>,
-  key: "oldLineNumber" | "newLineNumber",
+  side: "old" | "new",
 ): { start: number; count: number } {
-  const numberedLines = lines.filter((line) => line[key] !== null);
-  return {
-    start: numberedLines[0]?.[key] ?? 0,
-    count: numberedLines.length,
-  };
+  const [numberKey, positionKey] =
+    side === "old"
+      ? (["oldLineNumber", "oldPosition"] as const)
+      : (["newLineNumber", "newPosition"] as const);
+  const count = lines.filter((line) => line[numberKey] !== null).length;
+  const position = lines[0]?.[positionKey] ?? 1;
+  // A side with no lines names the line before the change, as unified diffs do.
+  return { start: count === 0 ? position - 1 : position, count };
 }
 
 // A selection can span hunks whose gap is not loaded, so each run of consecutive lines gets
 // its own header to keep the rendered line numbers.
 function formatDiffReviewExcerpt(lines: ReadonlyArray<DiffReviewLine>): string {
   const runs: DiffReviewLine[][] = [];
-  let nextOld: number | null = null;
-  let nextNew: number | null = null;
+  let previous: DiffReviewLine | undefined;
   for (const line of lines) {
     const run = runs.at(-1);
     if (
       !run ||
-      (line.oldLineNumber !== null && nextOld !== null && line.oldLineNumber !== nextOld) ||
-      (line.newLineNumber !== null && nextNew !== null && line.newLineNumber !== nextNew)
+      !previous ||
+      line.oldPosition !== previous.oldPosition + (previous.oldLineNumber === null ? 0 : 1) ||
+      line.newPosition !== previous.newPosition + (previous.newLineNumber === null ? 0 : 1)
     ) {
       runs.push([line]);
-      nextOld = null;
-      nextNew = null;
     } else {
       run.push(line);
     }
-    if (line.oldLineNumber !== null) nextOld = line.oldLineNumber + 1;
-    if (line.newLineNumber !== null) nextNew = line.newLineNumber + 1;
+    previous = line;
   }
   return runs
     .flatMap((run) => {
-      const oldRange = getDiffRange(run, "oldLineNumber");
-      const newRange = getDiffRange(run, "newLineNumber");
+      const oldRange = getDiffRange(run, "old");
+      const newRange = getDiffRange(run, "new");
       return [
         `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
         ...run.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
