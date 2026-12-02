@@ -2377,6 +2377,17 @@ it("checks the cause and remaining verification in a routine work report", () =>
   const gap = "The old fixture only loaded the page mapping.";
   const pending = "Real-device keyboard and controller verification is still pending.";
   assert.isTrue(passes([outcome, cause, gap, pending].join(" ")));
+  const findings = [outcome, cause, gap].join(" ");
+  assert.isTrue(
+    passes(findings + "\n\n**Pending**\n- Real-device keyboard and controller verification."),
+  );
+  assert.isTrue(
+    passes(findings + "\n\n### Pending verification\n\n- Verify the shortcuts on hardware."),
+  );
+  assert.isFalse(passes(findings + "\n\n**Pending**\n- Real-device verification passed."));
+  assert.isFalse(
+    passes(findings + "\n\n## Pending\n- Update the notes.\n\n## Done\n- Device checks passed."),
+  );
   assert.isFalse(passes([outcome, "The map and device checks passed."].join(" ")));
   assert.isFalse(passes([outcome, gap, pending].join(" ")));
   assert.isFalse(passes([outcome, cause, pending].join(" ")));
