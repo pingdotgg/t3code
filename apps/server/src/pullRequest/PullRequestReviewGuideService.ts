@@ -63,6 +63,22 @@ const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((millis) => DateTime.formatIso(DateTime.makeUnsafe(millis))),
 );
 
+// A killed `worktree add` leaves its "initializing" lock, which only a second --force overrides.
+// When the add never registered this path, git exits non-zero and touches no other worktree.
+export const removeScratchWorktree = (
+  git: GitVcsDriver.GitVcsDriver["Service"],
+  cwd: string,
+  path: string,
+) =>
+  git
+    .execute({
+      operation: "PullRequestReviewGuideService.removeWorktree",
+      cwd,
+      args: ["worktree", "remove", "--force", "--force", "--", path],
+      allowNonZeroExit: true,
+    })
+    .pipe(Effect.asVoid);
+
 const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
@@ -305,17 +321,8 @@ const make = Effect.gen(function* () {
     });
     const path = `${directory}/checkout`;
     // Registered before the add: git can register the worktree before an interrupt reaches it.
-    // A killed add leaves its "initializing" lock, which only a second --force overrides. When
-    // the add never registered this path, git exits non-zero and nothing else is touched.
     yield* Effect.addFinalizer(() =>
-      git
-        .execute({
-          operation: "PullRequestReviewGuideService.removeWorktree",
-          cwd: workspaceRoot,
-          args: ["worktree", "remove", "--force", "--force", "--", path],
-          allowNonZeroExit: true,
-        })
-        .pipe(Effect.ignore({ log: true })),
+      removeScratchWorktree(git, workspaceRoot, path).pipe(Effect.ignore({ log: true })),
     );
     yield* git.execute({
       operation: "PullRequestReviewGuideService.addWorktree",
