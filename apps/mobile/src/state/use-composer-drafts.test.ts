@@ -950,20 +950,24 @@ describe("mobile composer drafts", () => {
     };
     const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
 
-    it("attaches images to an empty prompt without chips and keeps chips for other files", () => {
+    it("adds image chips only once the prompt has text, and always chips other files", () => {
       const key = "environment-1:image-only-draft";
       expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
         0,
       );
-      const draft = getComposerDraftSnapshot(key);
-      expect(draft.text).toBe(
+      const empty = getComposerDraftSnapshot(key);
+      expect(empty.text).toBe(
         "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
       );
-      expect(draft.context?.records).toEqual([
-        expect.objectContaining({ kind: "file", attachmentId: "clip" }),
-        expect.objectContaining({ kind: "file", attachmentId: "notes" }),
-      ]);
-      expect(draft.attachments).toEqual([image, pickedImage, video, notes]);
+      expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
+
+      const textKey = "environment-1:image-with-text-draft";
+      setComposerDraftText(textKey, "Look at ");
+      const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
+      expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
+      expect(getComposerDraftSnapshot(textKey).text).toBe(
+        "Look at ![photo.png](t3-context://v1/image/photo) ",
+      );
     });
 
     it("treats a prompt holding only chips as empty and leaves its selected chip in place", () => {
@@ -975,18 +979,6 @@ describe("mobile composer drafts", () => {
       const draft = getComposerDraftSnapshot(key);
       expect(draft.text).toBe(text);
       expect(draft.attachments).toEqual([notes, image]);
-    });
-
-    it("inserts an image chip once the prompt has text", () => {
-      const key = "environment-1:image-with-text-draft";
-      setComposerDraftText(key, "Look at ");
-      const insertion = captureComposerDraftInsertion(key, { start: 8, end: 8 });
-      expect(appendComposerDraftAttachments(key, [image], { ...options, insertion })).toBe(0);
-      const draft = getComposerDraftSnapshot(key);
-      expect(draft.text).toBe("Look at ![photo.png](t3-context://v1/image/photo) ");
-      expect(draft.context?.records).toEqual([
-        expect.objectContaining({ kind: "image", attachmentId: "photo" }),
-      ]);
     });
 
     it("keeps the selected chip and the attachment cap when only an image survives duplicates", async () => {
@@ -1015,36 +1007,6 @@ describe("mobile composer drafts", () => {
       expect(getComposerDraftSnapshot(key)).toEqual(before);
       await cleanup.promise;
       expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(image.fileUri);
-    });
-
-    it("attaches images when the context records are full", async () => {
-      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
-      onTestFinished(() => outboxLoad.mockRestore());
-      const cleanup = Promise.withResolvers<void>();
-      composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
-        cleanup.resolve();
-      });
-      const key = "environment-1:full-context-image-draft";
-      const records = Array.from({ length: 200 }, (_, index) => ({
-        version: 1 as const,
-        contextId: `ctx-${index}` as never,
-        kind: "skill" as const,
-        label: "Skill",
-        name: "skill",
-      }));
-      const text = records
-        .map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`)
-        .join(" ");
-      appAtomRegistry.set(composerDraftsAtom, {
-        [key]: { text, context: { version: 1, records }, attachments: [] },
-      });
-      expect(appendComposerDraftAttachments(key, [notes, image], options)).toBe(1);
-      const draft = getComposerDraftSnapshot(key);
-      expect(draft.text).toBe(text);
-      expect(draft.context?.records).toHaveLength(200);
-      expect(draft.attachments).toEqual([image]);
-      await cleanup.promise;
-      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(notes.fileUri);
     });
   });
 

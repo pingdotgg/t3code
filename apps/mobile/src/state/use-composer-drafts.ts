@@ -641,7 +641,7 @@ function attachmentContextRecord(
     sizeBytes: attachment.sizeBytes,
   };
   // Document pickers label images as files; promote the record so every client can open them as images.
-  return attachment.type === "image" || imageMimeType(attachment) !== null
+  return isImageDraftAttachment(attachment)
     ? { ...common, kind: "image" as const }
     : { ...common, kind: "file" as const };
 }
