@@ -53,6 +53,18 @@ describe("t3code/no-global-process-runtime", () => {
   );
 
   rule.invalid(
+    "reports destructured platform reads",
+    `
+      const { platform } = process;
+
+      export const currentPlatform = platform;
+    `,
+    (output) => {
+      assert.match(output, /Use HostProcess\.Platform/);
+    },
+  );
+
+  rule.invalid(
     "reports globalThis process platform reads",
     `
       export const terminalName = globalThis.process.platform === "win32" ? "xterm-color" : "xterm-256color";
