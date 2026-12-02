@@ -24,7 +24,10 @@ export function diffReviewExcerptLines(diff: string): ReadonlyArray<string> | nu
 }
 
 /** Start indexes of every occurrence of `needle` in `rows`, in linear time (KMP). */
-function findOccurrences(rows: ReadonlyArray<string>, needle: ReadonlyArray<string>): number[] {
+export function findDiffReviewExcerptOccurrences(
+  rows: ReadonlyArray<string>,
+  needle: ReadonlyArray<string>,
+): number[] {
   const fallback = Array.from({ length: needle.length }, () => 0);
   for (let index = 1, length = 0; index < needle.length;) {
     if (needle[index] === needle[length]) {
@@ -70,7 +73,7 @@ function locateRows(
   let best = -1;
   let bestScore = -1;
   let tied = false;
-  for (const index of findOccurrences(rows, needle)) {
+  for (const index of findDiffReviewExcerptOccurrences(rows, needle)) {
     let beforeScore = 0;
     while (
       beforeScore < before.length &&
@@ -127,7 +130,7 @@ export function locateDiffReviewExcerpt(
 ): { readonly startIndex: number; readonly endIndex: number } | null {
   const startIndex = locateRows(rows, excerpt, before, after, preferredStart);
   if (startIndex >= 0) return { startIndex, endIndex: startIndex + excerpt.length - 1 };
-  if (excerpt.length < 2 || findOccurrences(rows, excerpt).length > 0) return null;
+  if (excerpt.length < 2 || findDiffReviewExcerptOccurrences(rows, excerpt).length > 0) return null;
   // Lines inserted inside the range: each end is found by its outer neighbours.
   const splitStart = locateRows(rows, excerpt.slice(0, 1), before, [], preferredStart);
   const splitEnd = locateRows(rows, excerpt.slice(-1), [], after, preferredEnd);

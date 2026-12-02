@@ -15,8 +15,11 @@ import {
   type ReviewRenderableLineRow,
 } from "./reviewModel";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
-import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
-import { diffReviewExcerptLines, locateDiffReviewExcerpt } from "@t3tools/shared/diffReviewExcerpt";
+import { diffChangeMarker, formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
+import {
+  diffReviewExcerptLines,
+  findDiffReviewExcerptOccurrences,
+} from "@t3tools/shared/diffReviewExcerpt";
 import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
@@ -174,7 +177,7 @@ interface CachedNativeReviewDiffData {
 interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
-  readonly lineCount: number;
+  readonly lineRows: ReadonlyArray<ReviewRenderableLineRow>;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -494,7 +497,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
-    lineCount: lineRows.length,
+    lineRows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -518,12 +521,10 @@ function insertFileComments(
     return file.commentedRows.rows;
   }
 
-  const formattedLines = file.rows.flatMap((row) =>
-    row.kind === "line" ? [`${diffChangeMarker(row.change ?? "context")}${row.content ?? ""}`] : [],
-  );
+  const formatted = file.lineRows.map((row) => `${diffChangeMarker(row.change)}${row.content}`);
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    const endIndex = commentEndIndex(comment, formattedLines);
+    const endIndex = commentEndIndex(comment, file.lineRows, formatted);
     if (endIndex === null) continue;
     const existing = commentsByEndIndex.get(endIndex);
     if (existing) {
@@ -554,24 +555,36 @@ function insertFileComments(
   return rows;
 }
 
-/** The line a comment shows under: its quoted excerpt's last row, wherever a refresh moved it. */
+/** The old-side ranges of an excerpt's `@@` headers, which a working-tree refresh leaves alone. */
+function excerptOldSide(diff: string): string {
+  return diff
+    .split("\n")
+    .flatMap((line) => (line.startsWith("@@") ? [line.split(" ")[1] ?? ""] : []))
+    .join(" ");
+}
+
+/**
+ * The line a comment shows under: the last row of the copy of its quoted excerpt that still sits
+ * where the excerpt's header says on the old side, wherever a refresh moved the new side.
+ */
 function commentEndIndex(
   comment: ReviewInlineComment,
-  formattedLines: ReadonlyArray<string>,
+  lineRows: ReadonlyArray<ReviewRenderableLineRow>,
+  formatted: ReadonlyArray<string>,
 ): number | null {
   const excerpt =
     (comment.fenceLanguage ?? "diff") === "diff" ? diffReviewExcerptLines(comment.diff) : null;
   if (excerpt) {
-    const located = locateDiffReviewExcerpt(formattedLines, excerpt, {
-      before: [],
-      after: [],
-      preferredStart: comment.startIndex,
-      preferredEnd: comment.endIndex,
-    });
-    return located?.endIndex ?? null;
+    const oldSide = excerptOldSide(comment.diff);
+    const startIndex = findDiffReviewExcerptOccurrences(formatted, excerpt).find(
+      (index) =>
+        excerptOldSide(formatDiffExcerpt(lineRows.slice(index, index + excerpt.length))) ===
+        oldSide,
+    );
+    return startIndex === undefined ? null : startIndex + excerpt.length - 1;
   }
-  if (comment.startIndex >= formattedLines.length) return null;
-  const endIndex = Math.min(comment.endIndex, formattedLines.length - 1);
+  if (comment.startIndex >= lineRows.length) return null;
+  const endIndex = Math.min(comment.endIndex, lineRows.length - 1);
   return endIndex < 0 ? null : endIndex;
 }
 

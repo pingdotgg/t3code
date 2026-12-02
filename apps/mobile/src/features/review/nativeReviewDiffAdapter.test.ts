@@ -13,6 +13,7 @@ import {
   getCachedNativeReviewDiffData,
   reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
+import { formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
@@ -362,6 +363,52 @@ describe("getCachedNativeReviewDiffData", () => {
       "comment: On THREE",
     ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
+
+    const notes = (...hunk: string[]) =>
+      buildReviewParsedDiff(
+        ["diff --git a/n b/n", "--- a/n", "+++ b/n", ...hunk].join("\n"),
+        "git:working-tree",
+      );
+    const original = notes(
+      "@@ -1,3 +1,3 @@",
+      " First line",
+      "-Old text",
+      "+Revised text",
+      " Last line",
+    );
+    if (original.kind !== "files") throw new Error("expected files");
+    const revised = original.files[0]!.rows.filter((row) => row.kind === "line")[2]!;
+    const onRevised: ReviewInlineComment = {
+      ...comment,
+      filePath: "n",
+      text: "On Revised",
+      diff: formatDiffExcerpt([revised]),
+    };
+    const commentedLine = (parsedDiff: ReviewParsedDiff) =>
+      getCachedNativeReviewDiffData({ parsedDiff, comments: [onRevised] }).rows.flatMap(
+        (row, index, rows) =>
+          rows[index + 1]?.kind === "comment" && row.kind === "line" ? [row.newLineNumber] : [],
+      );
+    const body = [" First line", "-Old text", "+Revised text", " Last line"];
+    expect(commentedLine(notes("@@ -1,3 +1,4 @@", "+Inserted line", ...body))).toEqual([3]);
+    // Of two copies, the one still after the base's old line 2 is the quoted one.
+    expect(commentedLine(notes("@@ -1,3 +1,5 @@", "+Revised text", "+Unrelated", ...body))).toEqual(
+      [4],
+    );
+    // The quoted line is gone; a copy at another place in the base is not it.
+    expect(
+      commentedLine(
+        notes(
+          "@@ -1,3 +1,5 @@",
+          " First line",
+          "-Old text",
+          "+Other",
+          " Last line",
+          "+Unrelated",
+          "+Revised text",
+        ),
+      ),
+    ).toEqual([]);
   });
 });
 
