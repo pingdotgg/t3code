@@ -2190,6 +2190,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             projectSettingsOverrides: {
               [projectId]: {
                 providerInstances: { [projectDisabledInstanceId]: { enabled: false } },
+                childAgentModelGuidance: "Codex for everything.",
               },
             },
           }),
@@ -2214,6 +2215,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const capabilities = yield* service.capabilities(scope);
+          assert.equal(capabilities.modelGuidance, "Codex for everything.");
           const byId = new Map(
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
@@ -3473,6 +3475,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.equal(before.messages.length, 1);
+          assert.isOk(before.thread.titleRegeneration);
           const empty = yield* service.createThreads(scope, {
             ...request,
             clientRequestId: "empty",

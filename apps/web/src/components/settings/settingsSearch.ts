@@ -968,6 +968,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
+    id: "child-agent-model-guidance",
+    title: msg("Agent model guidance"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("subagent child delegate provider model choice claude codex orchestration")],
+  },
+  {
     id: "app-version",
     title: msg("Version"),
     to: "/settings/about",

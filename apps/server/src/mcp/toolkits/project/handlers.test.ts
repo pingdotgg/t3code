@@ -264,6 +264,7 @@ it.effect(
         link: `[Fix](t3-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
+      expect(belowCeiling.launched[0]?.generateTitle).toBe(true);
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
 
       const aboveCeiling = yield* launchWith("auto-accept-edits", "full-access", {

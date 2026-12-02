@@ -397,6 +397,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           threadId,
           projectId,
           title: input.title,
+          generateTitle: true,
           modelSelection,
           runtimeMode: startedRuntimeMode,
           interactionMode,

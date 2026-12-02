@@ -7492,8 +7492,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             mapDispatchError(command),
           )
       : Effect.succeed(false);
-    // A thread named before its first message (for example by an MCP launch that tracks an issue)
-    // keeps that name instead of a title generated from a terse prompt such as "work on this".
+    // A thread named before its first message keeps that name instead of a title generated from a
+    // terse prompt such as "work on this". Agent-made threads pass their name as the seed.
     const seedsUntitledThread =
       command.titleSeed !== undefined &&
       (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
@@ -10124,6 +10124,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: childMessageId,
         text: command.task,
         attachments: [],
+        titleSeed: childThread.title,
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined

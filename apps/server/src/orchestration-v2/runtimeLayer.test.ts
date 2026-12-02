@@ -8514,7 +8514,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
 
       const childThreadId = task.childThreadId!;
-      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const childProjection = yield* orchestrator.getThreadProjection(childThreadId);
+      // The agent's name for the child only seeds a generated title.
+      assert.isOk(childProjection.thread.titleRegeneration);
+      const childRun = childProjection.runs[0]!;
       yield* sink.write({
         events: [
           {
