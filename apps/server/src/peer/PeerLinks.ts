@@ -529,11 +529,13 @@ const make = Effect.gen(function* () {
           );
     return yield* linkLocks.withLock(
       discovered.peer.environmentId,
-      Effect.gen(() => linkDiscovered(input, keepLinked, discovered)),
+      linkDiscovered(input, keepLinked, discovered),
     );
   });
 
-  function* linkDiscovered(
+  // Held per environment so a batch naming one machine twice reuses the
+  // first link instead of redeeming the same one-time code again.
+  const linkDiscovered = Effect.fnUntraced(function* (
     input: PeerLinkCreateInput,
     keepLinked: boolean,
     { primary, peer, origins }: Effect.Success<ReturnType<typeof answeringAt>>,
@@ -620,7 +622,7 @@ const make = Effect.gen(function* () {
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
     }
     return { link: linked, alreadyLinked: false };
-  }
+  });
 
   const link: PeerLinks["Service"]["link"] = (input) =>
     linkWith(input, false).pipe(Effect.map((result) => result.link));
