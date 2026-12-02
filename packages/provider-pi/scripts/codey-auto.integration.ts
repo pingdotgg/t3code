@@ -776,10 +776,7 @@ const program = Effect.gen(function* () {
         );
         NodeAssert.ok(names.includes("write"));
         NodeAssert.ok(!names.includes("https_read"));
-        NodeAssert.match(
-          JSON.stringify(sent.messages),
-          /Read the project, then verify the result/,
-        );
+        NodeAssert.match(JSON.stringify(sent.messages), /Read the project, then verify the result/);
       }),
     );
     console.log(
