@@ -8598,15 +8598,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
-    it.effect("resumes a submodule clone that stopped before checkout, keeping edits", () =>
+    it.effect("resumes submodule clones that stopped before checkout, keeping edits", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const pathService = yield* Path.Path;
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const inner = yield* makeTmpDir("git-submodule-inner-");
+        yield* initRepoWithCommit(inner);
         for (const name of ["stopped", "edited"]) {
           const repo = yield* makeTmpDir(`git-submodule-${name}-`);
           yield* initRepoWithCommit(repo);
+          if (name === "edited") {
+            yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(inner).href, "inner"]);
+            yield* git(repo, ["commit", "-m", "add nested submodule"]);
+          }
           yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(repo).href, name]);
         }
         yield* git(cwd, ["commit", "-m", "add submodules"]);
@@ -8618,19 +8624,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           refName: initialBranch,
           newRefName: "feature/resume-submodules",
         });
-        const stopped = pathService.join(worktreePath, "stopped");
-        const readme = pathService.join(stopped, "README.md");
         // What a clone stopped before checkout leaves: HEAD at the gitlink, no index, no files.
-        yield* fileSystem.remove(
-          pathService.resolve(stopped, yield* git(stopped, ["rev-parse", "--git-path", "index"])),
-        );
-        yield* fileSystem.remove(readme);
+        const stopBeforeCheckout = (submoduleDir: string) =>
+          Effect.gen(function* () {
+            const index = yield* git(submoduleDir, ["rev-parse", "--git-path", "index"]);
+            yield* fileSystem.remove(pathService.resolve(submoduleDir, index));
+            yield* fileSystem.remove(pathService.join(submoduleDir, "README.md"));
+          });
+        const stopped = pathService.join(worktreePath, "stopped");
+        const nested = pathService.join(worktreePath, "edited", "inner");
+        yield* stopBeforeCheckout(stopped);
+        yield* stopBeforeCheckout(nested);
         const edit = pathService.join(worktreePath, "edited", "README.md");
         yield* fileSystem.writeFileString(edit, "local edit\n");
 
         yield* driver.updateWorktreeSubmodules(worktreePath);
 
-        assert.equal(yield* fileSystem.exists(readme), true);
+        assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
+        assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
         assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
       }).pipe(withGitFileProtocol),
     );

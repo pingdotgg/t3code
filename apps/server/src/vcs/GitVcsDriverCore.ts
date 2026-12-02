@@ -6745,10 +6745,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* progress.onSubmodulesStarted();
       }
       const onSubmoduleLine = progress?.onSubmoduleLine;
-      const updateSubmodules = (paths: readonly string[]) =>
+      const updateSubmodules = (paths: readonly string[], cwd = worktreePath) =>
         runGit(
           "GitVcsDriver.createWorktree.updateSubmodules",
-          worktreePath,
+          cwd,
           [
             "submodule",
             "update",
@@ -6776,10 +6776,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Git clones a submodule before checking it out, and a failed clone elsewhere or a stopped
       // update can leave a clone that was never checked out. Its HEAD already matches the gitlink,
       // so Git skips it unless forced; a clone with no index has no checkout whose edits to lose.
-      const checkOutUncheckedSubmodules = Effect.gen(function* () {
+      // Recursive mode looks inside checked-out submodules too, where the same can happen.
+      const checkOutUncheckedSubmodules: (
+        repositoryPath: string,
+      ) => Effect.Effect<void, GitCommandError> = Effect.fn(
+        "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
+      )(function* (repositoryPath) {
         // Records are "submodule.<name>.path\n<path>".
         const submodulePaths = splitNullSeparatedPaths(
-          yield* runGitStdout("GitVcsDriver.createWorktree.listSubmodules", worktreePath, [
+          yield* runGitStdout("GitVcsDriver.createWorktree.listSubmodules", repositoryPath, [
             "config",
             "-z",
             // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
@@ -6787,14 +6792,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "HEAD:.gitmodules",
             "--get-regexp",
             "^submodule\\..*\\.path$",
-          ]),
+          ]).pipe(Effect.orElseSucceed(() => "")),
           false,
         ).flatMap((record) => {
           const newline = record.indexOf("\n");
           return newline === -1 ? [] : [record.slice(newline + 1)];
         });
-        const uncheckedPaths = yield* Effect.filter(submodulePaths, (submodulePath) => {
-          const submoduleDir = path.join(worktreePath, submodulePath);
+        const states = yield* Effect.forEach(submodulePaths, (submodulePath) => {
+          const submoduleDir = path.join(repositoryPath, submodulePath);
           return fileSystem.exists(path.join(submoduleDir, ".git")).pipe(
             Effect.flatMap((cloned) =>
               cloned
@@ -6806,15 +6811,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     Effect.flatMap((index) =>
                       fileSystem.exists(path.resolve(submoduleDir, index.trim())),
                     ),
-                    Effect.map((hasIndex) => !hasIndex),
+                    Effect.map((hasIndex) => (hasIndex ? "checkedOut" : "unchecked")),
                   )
-                : Effect.succeed(false),
+                : Effect.succeed("absent" as const),
             ),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed(() => "absent" as const),
+            Effect.map((state) => ({ submodulePath, submoduleDir, state })),
           );
         });
+        const uncheckedPaths = states
+          .filter(({ state }) => state === "unchecked")
+          .map(({ submodulePath }) => submodulePath);
         if (uncheckedPaths.length > 0) {
-          yield* updateSubmodules(uncheckedPaths);
+          yield* updateSubmodules(uncheckedPaths, repositoryPath);
+        }
+        if (submoduleMode.value === "recursive") {
+          yield* Effect.forEach(
+            states.filter(({ state }) => state === "checkedOut"),
+            ({ submoduleDir }) => checkOutUncheckedSubmodules(submoduleDir),
+            { discard: true },
+          );
         }
       });
       // Registering submodule URLs writes the shared config; the clones that follow do not.
@@ -6824,7 +6840,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["submodule", "init"],
         { writesSharedConfig: true },
       ).pipe(
-        Effect.andThen(checkOutUncheckedSubmodules),
+        Effect.andThen(checkOutUncheckedSubmodules(worktreePath)),
         Effect.andThen(updateSubmodules([])),
         Effect.matchEffect({
           onFailure: (cause) =>
@@ -6833,7 +6849,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               cause,
             }).pipe(
               Effect.andThen(
-                checkOutUncheckedSubmodules.pipe(
+                checkOutUncheckedSubmodules(worktreePath).pipe(
                   Effect.catch((retryCause) =>
                     Effect.logWarning("could not check out the submodules that did clone", {
                       worktreePath,
