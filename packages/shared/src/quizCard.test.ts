@@ -239,7 +239,7 @@ describe("quiz cards", () => {
         answeredCard: true,
         visibleSinceAnswer: true,
       }),
-    ).toMatch(/verdict is already visible; do not repeat it/u);
+    ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
   });
   it("refuses a reply that points back when nothing was taught visibly this turn", () => {
@@ -483,11 +483,18 @@ describe("quiz cards", () => {
         visibleSinceAnswer,
       });
       expect(problem).toMatch(/own answer/u);
-      if (visibleSinceAnswer) {
-        expect(problem).toMatch(/verdict is already visible; do not repeat it/u);
-        expect(problem).not.toContain("or verdict");
-      }
+      if (visibleSinceAnswer) expect(problem).not.toContain("or verdict");
     }
+    // Once text is visible the card's verdict is dropped, so it can't carry the worked answer.
+    expect(
+      cardReplyProblem({
+        reply: "Try another.",
+        shownBefore: 0,
+        unknownNumber,
+        visibleSinceAnswer: true,
+        verdict: "60.27 / 3 = 20.09",
+      }),
+    ).toMatch(/own answer/u);
     expect(
       cardReplyProblem({
         reply: "20.09 times: divide 60.27 by 3.",

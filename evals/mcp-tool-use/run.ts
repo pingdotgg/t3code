@@ -2696,7 +2696,8 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
       sample.heldLessonText.length = 0;
     }
     said.push(...texts);
-    if (texts.some((text) => text.trim() !== "")) sample.visibleSinceAnswer = true;
+    if (sample.verdictPending && texts.some((text) => text.trim() !== ""))
+      sample.visibleSinceAnswer = true;
     const shownTexts = [...texts];
     if (sample.verdictPending && shownTexts.length > 0) {
       shownTexts[0] = shownTexts[0]!.slice(cardAnswerVerdictLength(shownTexts[0]!));
