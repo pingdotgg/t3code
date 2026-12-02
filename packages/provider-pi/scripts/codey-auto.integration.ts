@@ -546,7 +546,7 @@ const program = Effect.gen(function* () {
             NodeAssert.equal(event.status, "interrupted");
             return false;
           }
-          NodeAssert.ok(visible);
+          NodeAssert.ok(visible, `${text}: ${event.status} ${event.failure?.message ?? ""}`);
           if (reviewScope !== undefined) {
             NodeAssert.deepEqual(reviewEvents, [
               `>> Code review started: ${reviewScope} <<`,
