@@ -548,6 +548,40 @@ export function visibleBody(body: string): string | null {
   return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
 }
 
+export interface PullRequestThreadPathParts {
+  readonly dir: string;
+  readonly fileHead: string;
+  readonly fileTail: string;
+  readonly lineSuffix: string;
+}
+
+/**
+ * Split a thread file path into directory, middle-truncatable filename parts, and line suffix
+ * so narrow rows drop the directory first and elide the filename middle while keeping `:line`.
+ */
+export function splitPullRequestThreadPath(
+  path: string,
+  line: number | null | undefined,
+): PullRequestThreadPathParts {
+  const slash = path.lastIndexOf("/");
+  const dir = slash < 0 ? "" : path.slice(0, slash + 1);
+  const file = slash < 0 ? path : path.slice(slash + 1);
+  const lineSuffix = line ? `:${line}` : "";
+  if (file.length <= 8) {
+    return { dir, fileHead: file, fileTail: "", lineSuffix };
+  }
+  const dot = file.lastIndexOf(".");
+  const extLength = dot > 0 ? file.length - dot : 0;
+  const tailLength = Math.min(Math.max(extLength + 3, 6), Math.floor(file.length / 2));
+  const splitAt = file.length - tailLength;
+  return {
+    dir,
+    fileHead: file.slice(0, splitAt),
+    fileTail: file.slice(splitAt),
+    lineSuffix,
+  };
+}
+
 /** A body flattened to one plain line, for the quiet peek under a collapsed entry. */
 export function pullRequestBodyPreview(body: string): string {
   return body

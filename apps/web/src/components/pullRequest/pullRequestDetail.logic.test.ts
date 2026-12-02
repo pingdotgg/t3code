@@ -42,6 +42,7 @@ import {
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   pullRequestOpenThreadReviewUrls,
+  splitPullRequestThreadPath,
   summarizePullRequestConversationFold,
   appendHandoff,
   isPullRequestVerdictStale,
@@ -808,6 +809,23 @@ describe("review thread conversations", () => {
         "<!-- auto -->\n**Actionable comments posted: 2**\n\n<details>\n<summary>Review details</summary>\nHidden\n</details>",
       ),
     ).toBe("Actionable comments posted: 2");
+    expect(
+      splitPullRequestThreadPath(
+        "packages/client-runtime/src/connection/environmentRegistry.ts",
+        57,
+      ),
+    ).toEqual({
+      dir: "packages/client-runtime/src/connection/",
+      fileHead: "environmentRegis",
+      fileTail: "try.ts",
+      lineSuffix: ":57",
+    });
+    expect(splitPullRequestThreadPath("index.ts", 12)).toEqual({
+      dir: "",
+      fileHead: "index.ts",
+      fileTail: "",
+      lineSuffix: ":12",
+    });
   });
 });
 

@@ -20,10 +20,14 @@ import { InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
+import {
+  splitPullRequestThreadPath,
+  type PullRequestReviewOutcome,
+} from "./pullRequestDetail.logic";
 import {
   PullRequestActorLabel,
   PullRequestReviewOutcomeIcon,
+  pullRequestReviewOutcomeLabel,
   pullRequestReviewOutcomeVerb,
 } from "./pullRequestPresentation";
 
@@ -72,18 +76,13 @@ export function PullRequestCommentTime({
   );
 }
 
+const ALIGNED_TIME_COLUMN_CLASS = "flex w-13 shrink-0 justify-end whitespace-nowrap tabular-nums";
+
 function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
   return cn(
     "flex shrink-0 items-center justify-end",
     actionSlotCount === 2 ? "w-14 sm:w-12" : "w-7 sm:w-6",
   );
-}
-
-function splitPathForThreadRow(path: string, line: number | null | undefined) {
-  const slash = path.lastIndexOf("/");
-  const suffix = line ? `:${line}` : "";
-  if (slash < 0) return { dir: "", file: `${path}${suffix}` };
-  return { dir: path.slice(0, slash + 1), file: `${path.slice(slash + 1)}${suffix}` };
 }
 
 /**
@@ -190,8 +189,28 @@ export function PullRequestReviewEntry({
   const [open, setOpen] = useState(defaultOpen);
   const expandable = children !== null && children !== false;
   const aligned = actionSlotCount !== undefined;
+  const verbNode =
+    aligned && outcome === "dismissed" ? (
+      <>
+        <span className="hidden @[400px]:inline">
+          {pullRequestReviewOutcomeVerb(outcome, messages)}
+        </span>
+        <span className="@[400px]:hidden">
+          {pullRequestReviewOutcomeLabel(outcome, messages).toLowerCase()}
+        </span>
+      </>
+    ) : outcome ? (
+      pullRequestReviewOutcomeVerb(outcome, messages)
+    ) : (
+      stateLabel
+    );
   const verdict = (
-    <span className="inline-flex min-w-0 items-center gap-1">
+    <span
+      className={cn(
+        "inline-flex items-center gap-1",
+        aligned ? "shrink-0 whitespace-nowrap" : "min-w-0",
+      )}
+    >
       {outcome ? (
         <PullRequestReviewOutcomeIcon outcome={outcome} />
       ) : (
@@ -199,9 +218,7 @@ export function PullRequestReviewEntry({
           <MessageSquareIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
         ))
       )}
-      <span className="truncate">
-        {outcome ? pullRequestReviewOutcomeVerb(outcome, messages) : stateLabel}
-      </span>
+      <span className={aligned ? "whitespace-nowrap" : "truncate"}>{verbNode}</span>
     </span>
   );
   return (
@@ -212,21 +229,16 @@ export function PullRequestReviewEntry({
             actor={actor}
             profileUrl={profileUrl}
             threadRef={threadRef}
-            className="max-w-[42%] shrink-0"
+            className="min-w-4 shrink @[520px]:max-w-[42%]"
           />
           {expandable ? (
             <CollapsibleTrigger
               variant="muted"
               aria-label={open ? gt("Hide review text") : gt("Show review text")}
-              className="min-w-0 flex-1 shrink gap-1 px-0.5 text-left @[400px]:px-1"
+              className="flex-auto shrink-0 gap-1 px-1 text-left @[520px]:min-w-0 @[520px]:flex-1"
             >
               {verdict}
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  hideNarrowPreview && "hidden @[520px]:block",
-                )}
-              >
+              <span className="hidden min-w-0 flex-1 truncate @[520px]:block">
                 {open ? null : preview}
               </span>
               <ChevronDownIcon
@@ -238,14 +250,14 @@ export function PullRequestReviewEntry({
               />
             </CollapsibleTrigger>
           ) : (
-            <span className="flex min-w-0 flex-1 items-center gap-1 px-0.5 @[400px]:px-1">
+            <span className="flex flex-auto shrink-0 items-center gap-1 px-1 @[520px]:min-w-0 @[520px]:flex-1">
               {verdict}
             </span>
           )}
           {actionSlotCount > 0 ? (
             <span className={trailingActionSlotClass(actionSlotCount)}>{action}</span>
           ) : null}
-          <span className="w-11 shrink-0 text-right whitespace-nowrap tabular-nums">
+          <span className={ALIGNED_TIME_COLUMN_CLASS}>
             <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
           </span>
         </div>
@@ -330,7 +342,7 @@ export function PullRequestResolvedThreadRow({
     path === null
       ? gt("Overview", { $context: "pull request conversation, not tied to a file" })
       : `${path}${line ? `:${line}` : ""}`;
-  const split = path === null ? null : splitPathForThreadRow(path, line);
+  const split = path === null ? null : splitPullRequestThreadPath(path, line);
   const comments = gt("{count, plural, one {{count} comment} other {{count} comments}}", {
     count: commentCount,
   });
@@ -350,34 +362,45 @@ export function PullRequestResolvedThreadRow({
               ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
               : gt("Resolved thread on {location}, {comments}", { location: label, comments })
           }
-          className={cn(
-            "min-w-0 flex-1 shrink text-left",
-            aligned ? "gap-1 px-0.5 @[400px]:gap-1.5 @[400px]:px-1" : "gap-2 px-3",
-          )}
+          className={cn("min-w-0 flex-1 shrink text-left", aligned ? "gap-1.5 px-1" : "gap-2 px-3")}
         >
           {dismissed || (outdated && !path) ? (
-            <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
+            <CircleDashedIcon
+              aria-hidden
+              className={cn("shrink-0 text-dim-foreground", aligned ? "size-4" : "size-3.5")}
+            />
           ) : (
-            <CircleCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
+            <CircleCheckIcon
+              aria-hidden
+              className={cn("shrink-0 text-success-foreground", aligned ? "size-4" : "size-3.5")}
+            />
           )}
           {split === null ? (
             <span className="min-w-0 flex-1 truncate">{label}</span>
           ) : (
             <SharedTooltipTrigger
-              render={<span className="flex min-w-0 flex-1 items-baseline font-mono" />}
+              render={
+                <span className="flex min-w-0 flex-1 items-baseline overflow-hidden font-mono" />
+              }
               label={label}
               variant="code"
             >
               {split.dir ? (
                 <span
                   dir="rtl"
-                  className="hidden min-w-0 shrink overflow-hidden text-ellipsis whitespace-nowrap text-left text-muted-foreground @[380px]:inline"
+                  className="hidden min-w-0 max-w-fit flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left text-muted-foreground @[380px]:inline"
                 >
                   <bdi>{split.dir}</bdi>
                 </span>
               ) : null}
-              <span className="min-w-0 max-w-full shrink-0 truncate text-foreground">
-                {split.file}
+              <span className="inline-flex min-w-0 max-w-full shrink items-baseline text-foreground">
+                <span className="min-w-0 shrink truncate">{split.fileHead}</span>
+                {split.fileTail ? (
+                  <span className="shrink-0 whitespace-nowrap">{split.fileTail}</span>
+                ) : null}
+                {split.lineSuffix ? (
+                  <span className="shrink-0 whitespace-nowrap">{split.lineSuffix}</span>
+                ) : null}
               </span>
             </SharedTooltipTrigger>
           )}
@@ -402,7 +425,7 @@ export function PullRequestResolvedThreadRow({
           action
         ) : null}
         {aligned ? (
-          <span className="w-11 shrink-0 text-right whitespace-nowrap tabular-nums">
+          <span className={ALIGNED_TIME_COLUMN_CLASS}>
             {createdAt ? (
               <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
             ) : null}
