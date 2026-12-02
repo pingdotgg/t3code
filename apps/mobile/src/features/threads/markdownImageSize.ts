@@ -10,7 +10,10 @@ export interface MarkdownImageDisplaySize {
 export function resolveSvgImageSize(props: Readonly<Record<string, unknown>>) {
   const dimension = (value: unknown) => {
     if (typeof value === "number") return value;
-    if (typeof value !== "string" || !/^\s*\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:px)?\s*$/.test(value))
+    if (
+      typeof value !== "string" ||
+      !/^\s*\+?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?:px)?\s*$/.test(value)
+    )
       return NaN;
     return Number.parseFloat(value);
   };

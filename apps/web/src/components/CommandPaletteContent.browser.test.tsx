@@ -15,6 +15,7 @@ import {
   ComboboxTrigger,
 } from "./ui/combobox";
 import { CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./ui/command";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 
 function LongPalette() {
   const items = Array.from({ length: 40 }, (_, index) => `Project ${index}`);
@@ -157,7 +158,54 @@ function PaletteOverOpenCombobox() {
   );
 }
 
+function PaletteOverOpenSelect() {
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  return (
+    <>
+      <Select defaultValue="off">
+        <SelectTrigger aria-label="Thread notifications">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup
+          onKeyDown={(event) => {
+            if (event.key === "k" && event.ctrlKey) setPaletteOpen(true);
+          }}
+        >
+          <SelectItem value="off">Off</SelectItem>
+          <SelectItem value="always">Always</SelectItem>
+        </SelectPopup>
+      </Select>
+      <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen}>
+        <CommandDialogPopup aria-label="Command palette">
+          <CommandPaletteContent items={["Project A"]} inputProps={{ placeholder: "Search" }}>
+            <CommandList>
+              {(item: string) => (
+                <CommandItem key={item} value={item}>
+                  {item}
+                </CommandItem>
+              )}
+            </CommandList>
+          </CommandPaletteContent>
+        </CommandDialogPopup>
+      </CommandDialog>
+    </>
+  );
+}
+
 describe("CommandPaletteContent", () => {
+  it("returns focus to the closed popup's trigger when the palette closes with Escape", async () => {
+    await using _screen = await render(<PaletteOverOpenSelect />);
+    const trigger = page.getByRole("combobox", { name: "Thread notifications" });
+    await userEvent.click(trigger);
+    await expect.element(page.getByRole("option", { name: "Off" })).toHaveFocus();
+
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await expect.element(page.getByPlaceholder("Search")).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveFocus();
+  });
+
   it("closes a popup whose search field had focus when the palette opened from the keyboard", async () => {
     await using _screen = await render(<PaletteOverOpenCombobox />);
     await userEvent.click(page.getByText("Branch"));
