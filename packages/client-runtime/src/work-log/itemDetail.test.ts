@@ -221,6 +221,16 @@ describe("tool image output parsing", () => {
 });
 
 describe("tool text output formatting", () => {
+  it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
+    const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
+    const output = {
+      content: JSON.stringify(payload),
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      structuredContent: payload,
+    };
+    expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
+  });
+
   it.each([
     '{"id":1234567890123456789,"name":"x"}',
     '{"id":1}\n{"id":-9007199254740993}',
@@ -234,7 +244,16 @@ describe("tool text output formatting", () => {
   });
 
   it.each([
+    '{"port":80,"port":443}',
+    '{"server":{"port":80,"p\\u006frt":443}}',
+    '{"id":1}\n{"id":2,"id":3}',
+  ])("keeps %j as returned when an object repeats a key", (text) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+  });
+
+  it.each([
     '{"id":42,"note":"12345678901234567890"}',
+    '[{"port":80},{"port":443,"note":"port"}]',
     '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
   ])("still pretty-prints %j", (text) => {

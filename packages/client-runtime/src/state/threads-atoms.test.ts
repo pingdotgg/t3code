@@ -235,6 +235,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     subscriptions,
     olderLoads,
     replaceSession: SubscriptionRef.set(supervisor.session, Option.some({ ...session })),
+    entries: environmentRegistry.entries,
     loadEarlier: () => historyController.loadEarlier(TARGET.environmentId, THREAD_ID),
     counts: () => ({ httpLoads, diskLoads, opened, active }),
   };
@@ -293,6 +294,25 @@ describe("createEnvironmentThreadStateAtoms", () => {
       expect(h.counts()).toEqual({ httpLoads: 0, diskLoads: 1, opened: 2, active: 1 });
       remount();
       yield* Deferred.await(next.closed);
+    }),
+  );
+
+  it.effect("drops an open thread's detail once its environment is removed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* SubscriptionRef.set(
+        h.entries,
+        new Map([[TARGET.environmentId, {} as ConnectionCatalogEntry]]),
+      );
+      const unmount = h.registry.mount(h.stateAtom);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "live");
+
+      yield* SubscriptionRef.set(h.entries, new Map());
+
+      yield* observeState(h.registry, h.stateAtom, (state) => Option.isNone(state.data));
+      unmount();
     }),
   );
 
