@@ -6800,10 +6800,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).flatMap((record) => {
           const newline = record.indexOf("\n");
           if (newline === -1) return [];
-          const declared = path.posix.normalize(record.slice(newline + 1));
-          return declared === "." || declared.startsWith("../") || path.posix.isAbsolute(declared)
-            ? []
-            : [declared];
+          // .gitmodules paths use "/"; keep only those that resolve strictly inside the repository.
+          const declared = record.slice(newline + 1);
+          const segments: string[] = [];
+          for (const segment of declared.split("/")) {
+            if (segment === "" || segment === ".") continue;
+            if (segment !== "..") segments.push(segment);
+            else if (segments.pop() === undefined) return [];
+          }
+          return declared.startsWith("/") || segments.length === 0 ? [] : [segments.join("/")];
         });
         // .gitmodules is only a declaration; a path that is not a gitlink in HEAD (the repository
         // itself, a folder, a symlink) would recurse into what is already being checked.
