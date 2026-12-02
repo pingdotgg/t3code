@@ -79,6 +79,29 @@ describe("mobile overview review status", () => {
       ).title,
     ).toBe("Changes requested");
   });
+  it("uses current GitLab review state over historical approvals and shows active reviews", () => {
+    const oldApproval = review("APPROVED", "2026-10-10T09:00:00Z");
+    expect(
+      pullRequestReviewSummary(
+        { reviewers: [{ ...author, state: "requested" }] },
+        activity([oldApproval]),
+      ).reviews,
+    ).toEqual([]);
+    expect(
+      pullRequestReviewSummary({ reviewers: [{ ...author, state: "approved" }] }, activity([]))
+        .title,
+    ).toBe("Approved by julius");
+    expect(
+      pullRequestReviewSummary(
+        { reviewers: [{ ...author, state: "reviewing" }] },
+        activity([oldApproval]),
+      ).title,
+    ).toBe("Review in progress");
+    expect(
+      pullRequestReviewSummary({ reviewers: [{ ...author, state: "reviewed" }] }, activity([]))
+        .title,
+    ).toBe("Reviews");
+  });
 });
 
 describe("mobile review state spelling", () => {

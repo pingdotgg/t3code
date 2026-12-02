@@ -18,6 +18,7 @@ import type {
   PullRequestReactionContent,
   PullRequestReferenceCandidate,
   PullRequestReviewDecision,
+  PullRequestReviewer,
   PullRequestConversationThread,
   PullRequestReviewerCandidate,
   PullRequestState,
@@ -236,7 +237,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly changedFiles: number;
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
-  readonly reviewers: ReadonlyArray<PullRequestActor>;
+  readonly reviewers: ReadonlyArray<PullRequestReviewer>;
   readonly checks: ReadonlyArray<ProviderCheck>;
   readonly viewerCanMerge: boolean;
   /** Read only for a closed or merged merge request; absent on an open one. */
@@ -1995,6 +1996,76 @@ export function decodeMergeRequestStatsJson(
   return Result.succeed(stats);
 }
 
+const REVIEWER_GRAPHQL_FIELDS = `id username name avatarUrl bot mergeRequestInteraction { reviewState }`;
+const REVIEW_STATE_GRAPHQL_FIELDS = `reviewers(first: 100) { nodes { ${REVIEWER_GRAPHQL_FIELDS} } }
+  approvedBy(first: 100) { nodes { id username name avatarUrl bot } }`;
+
+const RawGraphqlReviewer = Schema.Struct({
+  id: Schema.optional(Schema.String),
+  username: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  bot: Schema.optional(Schema.Boolean),
+  mergeRequestInteraction: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        reviewState: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+const RawReviewerConnection = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      nodes: Schema.Array(Schema.NullOr(RawGraphqlReviewer)),
+    }),
+  ),
+);
+const RawReviewFields = { reviewers: RawReviewerConnection, approvedBy: RawReviewerConnection };
+
+const REVIEW_STATES: Record<string, PullRequestReviewer["state"]> = {
+  UNREVIEWED: "requested",
+  UNAPPROVED: "requested",
+  REVIEW_STARTED: "reviewing",
+  REVIEWED: "reviewed",
+  APPROVED: "approved",
+  REQUESTED_CHANGES: "changes-requested",
+};
+
+function currentReviewers(
+  raw: Schema.Schema.Type<typeof RawReviewFields.reviewers>,
+  approved: Schema.Schema.Type<typeof RawReviewFields.approvedBy>,
+): ReadonlyArray<PullRequestReviewer> | undefined {
+  if (raw == null && approved == null) return undefined;
+  const reviewers = new Map<string, PullRequestReviewer>();
+  for (const [connection, isApproval] of [
+    [raw, false],
+    [approved, true],
+  ] as const) {
+    for (const user of connection?.nodes ?? []) {
+      const login = trimmed(user?.username);
+      if (user == null || login === null) continue;
+      const key = login.toLowerCase();
+      const state = isApproval ? "APPROVED" : user.mergeRequestInteraction?.reviewState;
+      const id = user.id?.match(/^gid:\/\/gitlab\/User\/([1-9][0-9]*)$/)?.[1];
+      reviewers.set(key, {
+        login,
+        isRequested: !isApproval,
+        name: trimmed(user.name),
+        avatarUrl: trimmed(user.avatarUrl),
+        ...(user.bot === undefined ? {} : { isBot: user.bot }),
+        ...(id === undefined ? {} : { id }),
+        ...(state != null && REVIEW_STATES[state] !== undefined
+          ? { state: REVIEW_STATES[state] }
+          : {}),
+        ...reviewers.get(key),
+        ...(isApproval ? { state: "approved" as const } : {}),
+      });
+    }
+  }
+  return [...reviewers.values()];
+}
+
 /**
  * GitLab lets whoever may change a merge request's metadata set its labels. The labels ride along
  * because GET /merge_requests/:iid ignores `with_labels_details` and so carries no colours.
@@ -2004,6 +2075,7 @@ export const LABEL_PERMISSION_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: Strin
     mergeRequest(iid: $iid) {
       userPermissions { adminMergeRequest }
       labels(first: 100) { nodes { title color description } }
+      ${REVIEW_STATE_GRAPHQL_FIELDS}
     }
   }
 }`;
@@ -2016,6 +2088,7 @@ const decodeLabelPermission = decodeJsonResult(
           mergeRequest: Schema.NullOr(
             Schema.Struct({
               userPermissions: Schema.Struct({ adminMergeRequest: Schema.Boolean }),
+              ...RawReviewFields,
               labels: Schema.optional(
                 Schema.NullOr(
                   Schema.Struct({
@@ -2046,6 +2119,7 @@ const decodeLabelPermission = decodeJsonResult(
 export interface GitLabLabelPermission {
   readonly viewerCanEditLabels: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel> | null;
+  readonly reviewers?: ReadonlyArray<PullRequestReviewer> | undefined;
 }
 
 export function decodeLabelPermissionJson(
@@ -2058,6 +2132,7 @@ export function decodeLabelPermissionJson(
   const mergeRequest = decoded.success.data.project?.mergeRequest;
   return Result.succeed({
     viewerCanEditLabels: mergeRequest?.userPermissions.adminMergeRequest === true,
+    reviewers: currentReviewers(mergeRequest?.reviewers, mergeRequest?.approvedBy),
     labels:
       mergeRequest?.labels == null
         ? null
@@ -2196,6 +2271,7 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       state mergeStatusEnum detailedMergeStatus conflicts diffHeadSha
+      ${REVIEW_STATE_GRAPHQL_FIELDS}
       userPermissions { updateMergeRequest }
       headPipeline {
         id status
@@ -2227,6 +2303,7 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
         Schema.Struct({
           mergeRequest: Schema.NullOr(
             Schema.Struct({
+              ...RawReviewFields,
               state: Schema.String,
               mergeStatusEnum: Schema.NullOr(Schema.String),
               detailedMergeStatus: Schema.optional(Schema.NullOr(Schema.String)),
@@ -2311,6 +2388,11 @@ export function decodeMergeRequestWatchFingerprintJson(
     )
     .toSorted()
     .join(",");
+  const reviews = JSON.stringify(
+    currentReviewers(mr.reviewers, mr.approvedBy)
+      ?.map(({ id, login, state, isRequested }) => [id, login, state, isRequested])
+      .toSorted((a, b) => String(a[1]).localeCompare(String(b[1]))) ?? [],
+  );
   return Result.succeed({
     status: [
       mr.state,
@@ -2322,8 +2404,11 @@ export function decodeMergeRequestWatchFingerprintJson(
       pipeline?.status ?? "",
       jobCounts.map((count) => count ?? "").join("/"),
       bridges,
+      reviews,
     ].join(" "),
-    remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
+    remarks: [mr.userNotesCount ?? "", newestEdit, ...(reviews === "[]" ? [] : [reviews])].join(
+      " ",
+    ),
     // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
     // viewers who can update the merge request, so only they keep detail reads going until it settles.
     coversDetail:

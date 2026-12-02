@@ -1,20 +1,24 @@
+import { pullRequestReviewerStateLabel } from "@t3tools/client-runtime/pull-request-reviewers";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type PullRequestComment,
   type PullRequestDetailView,
   type PullRequestRef,
+  type PullRequestReviewer,
   type PullRequestConversationThread,
   type ScopedThreadRef,
   pullRequestConversationThreads,
 } from "@t3tools/contracts";
 import {
   ArrowDownUpIcon,
+  RotateCwIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   HammerIcon,
@@ -83,6 +87,7 @@ import {
   pullRequestConversationItems,
   pullRequestFindingKey,
   pullRequestReviewOutcome,
+  readableFailure,
   visibleBody,
   type PullRequestChatSubject,
   type PullRequestConversationItem,
@@ -623,6 +628,48 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         )}`}
       </Button>
     ) : null;
+  const requestReviewers = useAtomCommand(pullRequestEnvironment.requestReviewers);
+  const canRequestReviewers = useAtomValue(
+    pullRequestEnvironment.requestReviewers.permissionAtom(environmentId),
+  );
+  const [rerequesting, setRerequesting] = useState<string | null>(null);
+  const rerequestPending = useRef(false);
+  const rerequestReview = async (reviewer: PullRequestReviewer) => {
+    if (
+      rerequestPending.current ||
+      !reviewer.id ||
+      reviewer.isRequested !== true ||
+      !canRequestReviewers ||
+      !detail.viewerPermissions.requestReviewers ||
+      detail.state !== "open"
+    )
+      return;
+    rerequestPending.current = true;
+    setRerequesting(reviewer.login);
+    const result = await requestReviewers({
+      environmentId,
+      input: { ...reference, reviewers: [{ id: reviewer.id, kind: "user" }], requested: true },
+    }).finally(() => {
+      rerequestPending.current = false;
+      setRerequesting(null);
+    });
+    if (result._tag === "Success") {
+      onRefresh();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: m(msg`Could not ask ${{ logins: reviewer.login }} for a review`),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(
+            msg(
+              "The host refused it. Check that you have write access on this repository, and that they still have access to it.",
+            ),
+          ),
+        ),
+      });
+    }
+  };
   // Verdicts outside the visible comment window still count.
   const reviewOutcomes = latestPullRequestReviewOutcomes(detail.comments, detail.commits);
   // Host login casing varies; normalize to preserve verdicts and deduplicate reviewers.
@@ -636,8 +683,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     ...detail.reviewers.map((actor) => ({
       key: actor.login,
       actor,
-      outcome: outcomeByLogin.get(reviewerKey(actor.login))?.outcome ?? null,
-      stale: outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false,
+      outcome:
+        actor.state === undefined
+          ? (outcomeByLogin.get(reviewerKey(actor.login))?.outcome ?? null)
+          : pullRequestReviewOutcome(actor.state),
+      stale:
+        actor.state === undefined && (outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false),
+      state: actor.state,
+      reviewer: actor,
     })),
     ...reviewOutcomes
       .filter(
@@ -652,6 +705,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         actor: entry.actor,
         outcome: entry.outcome,
         stale: entry.stale,
+        state: undefined,
+        reviewer: null,
       })),
   ];
 
@@ -971,7 +1026,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   <T context="no reviewers">None</T>
                 </span>
               ) : (
-                <span className="flex items-center -space-x-1">
+                <span
+                  className={cn(
+                    "flex items-center",
+                    detail.reviewers.some((reviewer) => reviewer.state !== undefined)
+                      ? "flex-wrap gap-2"
+                      : "-space-x-1",
+                  )}
+                >
                   {reviewerEntries.map((entry) => {
                     const login = entry.actor?.login ?? "ghost";
                     const named =
@@ -979,48 +1041,86 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                         ? `${entry.actor.name} (@${login})`
                         : login;
                     return (
-                      <SharedTooltipTrigger
-                        key={entry.key}
-                        render={
-                          <span
-                            className={cn(
-                              "relative rounded-full hover:z-10",
-                              entry.outcome
-                                ? pullRequestReviewOutcomeRingClassName(entry.outcome, entry.stale)
-                                : undefined,
-                            )}
-                          />
-                        }
-                        label={
-                          entry.outcome
-                            ? `${named}: ${
-                                entry.stale
-                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                  : pullRequestReviewOutcomeLabel(entry.outcome, resolve)
-                              }`
-                            : named
-                        }
-                        side="bottom"
-                      >
-                        <PullRequestActorLabel
-                          actor={entry.actor}
-                          tooltip={false}
-                          variant="avatar"
-                        />
-                        {entry.outcome ? (
-                          <>
-                            <PullRequestReviewOutcomeAvatarBadge
-                              outcome={entry.outcome}
-                              stale={entry.stale}
+                      <span key={entry.key} className="inline-flex items-center gap-1.5">
+                        <SharedTooltipTrigger
+                          render={
+                            <span
+                              className={cn(
+                                "relative rounded-full hover:z-10",
+                                entry.outcome
+                                  ? pullRequestReviewOutcomeRingClassName(
+                                      entry.outcome,
+                                      entry.stale,
+                                    )
+                                  : undefined,
+                              )}
                             />
-                            <span className="sr-only">
-                              {entry.stale
-                                ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                : pullRequestReviewOutcomeLabel(entry.outcome, resolve)}
+                          }
+                          label={
+                            entry.outcome
+                              ? `${named}: ${
+                                  entry.stale
+                                    ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
+                                    : pullRequestReviewOutcomeLabel(entry.outcome, resolve)
+                                }`
+                              : named
+                          }
+                          side="bottom"
+                        >
+                          <PullRequestActorLabel
+                            actor={entry.actor}
+                            tooltip={false}
+                            variant="avatar"
+                          />
+                          {entry.outcome ? (
+                            <>
+                              <PullRequestReviewOutcomeAvatarBadge
+                                outcome={entry.outcome}
+                                stale={entry.stale}
+                              />
+                              <span className="sr-only">
+                                {entry.stale
+                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
+                                  : pullRequestReviewOutcomeLabel(entry.outcome, resolve)}
+                              </span>
+                            </>
+                          ) : null}
+                        </SharedTooltipTrigger>
+                        {entry.state !== undefined ? (
+                          <span className="text-xs">
+                            <span className="font-medium">{login}</span>
+                            {" · "}
+                            <span
+                              className={
+                                entry.state === "reviewing"
+                                  ? "text-primary"
+                                  : "text-muted-foreground"
+                              }
+                            >
+                              {pullRequestReviewerStateLabel(entry.state, resolve)}
                             </span>
-                          </>
+                          </span>
                         ) : null}
-                      </SharedTooltipTrigger>
+                        {detail.capabilities.reviewers.rerequest === true &&
+                        entry.reviewer?.id &&
+                        entry.reviewer.isRequested === true &&
+                        canRequestReviewers &&
+                        detail.viewerPermissions.requestReviewers &&
+                        detail.state === "open" ? (
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={gt`Request review again from ${{ login }}`}
+                            title={gt`Request review again from ${{ login }}`}
+                            disabled={rerequesting !== null || entry.state === "reviewing"}
+                            onClick={() => {
+                              if (entry.reviewer) void rerequestReview(entry.reviewer);
+                            }}
+                          >
+                            <RotateCwIcon className="size-3.5" />
+                          </Button>
+                        ) : null}
+                      </span>
                     );
                   })}
                 </span>

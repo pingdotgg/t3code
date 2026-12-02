@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeAwardEmojiJson,
+  decodeLabelPermissionJson,
   decodeRepositoryBlobsJson,
   decodeCommitsJson,
   decodeDiscussionsJson,
@@ -1478,6 +1479,29 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
       notes: { nodes: [edit("2026-07-02T00:00:00Z"), edit("2026-07-03T00:00:00Z", true)] },
     });
 
+    const reviewing = read({
+      reviewers: {
+        nodes: [
+          {
+            id: "gid://gitlab/User/5",
+            username: "duo",
+            mergeRequestInteraction: { reviewState: "REVIEW_STARTED" },
+          },
+        ],
+      },
+    });
+    const approved = read({
+      approvedBy: { nodes: [{ id: "gid://gitlab/User/5", username: "duo" }] },
+    });
+    const assignedApprover = read({
+      reviewers: { nodes: [{ id: "gid://gitlab/User/5", username: "duo" }] },
+      approvedBy: { nodes: [{ id: "gid://gitlab/User/5", username: "duo" }] },
+    });
+    expect(reviewing?.status).not.toBe(base?.status);
+    expect(reviewing?.remarks).not.toBe(base?.remarks);
+    expect(approved?.status).not.toBe(base?.status);
+    expect(assignedApprover?.status).not.toBe(approved?.status);
+    expect(assignedApprover?.remarks).not.toBe(approved?.remarks);
     expect(base?.remarks).toBe("2 2026-07-02T00:00:00Z");
     expect(passed?.status).not.toBe(base?.status);
     expect(downstreamPassed?.status).not.toBe(passed?.status);
@@ -1516,4 +1540,53 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
       ),
     ).toBeNull();
   });
+});
+
+it("reads current approvals and active Duo reviews with stable reviewer identities", () => {
+  const result = expectSuccess(
+    decodeLabelPermissionJson(
+      JSON.stringify({
+        data: {
+          project: {
+            mergeRequest: {
+              userPermissions: { adminMergeRequest: true },
+              reviewers: {
+                nodes: [
+                  {
+                    id: "gid://gitlab/User/5",
+                    username: "duo",
+                    name: "GitLab Duo",
+                    bot: true,
+                    mergeRequestInteraction: { reviewState: "REVIEW_STARTED" },
+                  },
+                  {
+                    id: "gid://gitlab/User/6",
+                    username: "ada",
+                    mergeRequestInteraction: { reviewState: "APPROVED" },
+                  },
+                  {
+                    id: "gid://gitlab/User/7",
+                    username: "grace",
+                    mergeRequestInteraction: { reviewState: "REQUESTED_CHANGES" },
+                  },
+                ],
+              },
+              approvedBy: {
+                nodes: [
+                  { id: "gid://gitlab/User/6", username: "Ada" },
+                  { id: "gid://gitlab/User/8", username: "linus" },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ),
+  );
+  expect(result.reviewers).toMatchObject([
+    { id: "5", login: "duo", isBot: true, isRequested: true, state: "reviewing" },
+    { id: "6", login: "ada", isRequested: true, state: "approved" },
+    { id: "7", login: "grace", isRequested: true, state: "changes-requested" },
+    { id: "8", login: "linus", isRequested: false, state: "approved" },
+  ]);
 });

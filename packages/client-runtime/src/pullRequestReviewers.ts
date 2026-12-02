@@ -1,4 +1,6 @@
+import { mFallback, msg, type M } from "gt-i18n";
 import type {
+  PullRequestReviewer,
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
@@ -98,4 +100,22 @@ export function reviewerCandidateView(
     searchError,
     truncation,
   };
+}
+
+export function pullRequestReviewerStateLabel(
+  state: PullRequestReviewer["state"],
+  resolve: M = mFallback,
+): string {
+  switch (state) {
+    case "reviewing":
+      return resolve(msg("Review in progress"));
+    case "reviewed":
+      return resolve(msg({ context: "review state" })`Reviewed`);
+    case "approved":
+      return resolve(msg({ context: "review state" })`Approved`);
+    case "changes-requested":
+      return resolve(msg("Changes requested"));
+    default:
+      return resolve(msg("Review requested"));
+  }
 }

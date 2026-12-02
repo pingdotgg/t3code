@@ -233,7 +233,10 @@ export function normalizedReviewState(reviewState: string | null) {
 
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
+  activity:
+    | (Pick<PullRequestActivity, "comments" | "commits"> &
+        Pick<Partial<PullRequestActivity>, "reviewers">)
+    | null,
   resolve: MessageResolver = m,
 ) {
   const latest = new Map<string, PullRequestActivity["comments"][number]>();
@@ -257,13 +260,43 @@ export function pullRequestReviewSummary(
     0,
     ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
   );
-  const reviews = [
+  const reviewers = activity?.reviewers ?? pr.reviewers;
+  const historicalReviews = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
     ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
   ].map((review) => ({
     ...review,
     outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
   }));
+  const reviews = [
+    ...historicalReviews.filter(
+      (review) =>
+        !reviewers.some(
+          (reviewer) =>
+            reviewer.state !== undefined &&
+            reviewer.login.toLowerCase() === review.author?.login.toLowerCase(),
+        ),
+    ),
+    ...reviewers.flatMap((reviewer) =>
+      reviewer.state === "approved" ||
+      reviewer.state === "changes-requested" ||
+      reviewer.state === "reviewed"
+        ? [
+            {
+              id: `reviewer:${reviewer.login}`,
+              author: reviewer,
+              reviewState:
+                reviewer.state === "approved"
+                  ? "APPROVED"
+                  : reviewer.state === "changes-requested"
+                    ? "CHANGES_REQUESTED"
+                    : "COMMENTED",
+              outdated: false,
+            },
+          ]
+        : [],
+    ),
+  ];
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
@@ -282,6 +315,14 @@ export function pullRequestReviewSummary(
       ),
       icon: "xmark.circle.fill",
       tint: "accent-danger-foreground",
+      reviews,
+    } as const;
+  if (reviewers.some((reviewer) => reviewer.state === "reviewing"))
+    return {
+      title: resolve(msg("Review in progress")),
+      count: "",
+      icon: "clock",
+      tint: "accent-icon-muted",
       reviews,
     } as const;
   if (approved.length)
@@ -304,7 +345,10 @@ export function pullRequestReviewSummary(
       reviews,
     } as const;
   const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
-  if (commented.length && !pr.reviewers.length)
+  if (
+    commented.length &&
+    !reviewers.some((reviewer) => reviewer.state === undefined || reviewer.state === "requested")
+  )
     return {
       title: resolve(msg("Reviews")),
       count: resolve(

@@ -216,6 +216,18 @@ export type PullRequestConversationThread = PullRequestReviewThread | PullReques
 export const PullRequestReviewerKind = Schema.Literals(["user", "team"]);
 export type PullRequestReviewerKind = typeof PullRequestReviewerKind.Type;
 
+export const PullRequestReviewer = Schema.Struct({
+  ...PullRequestActor.fields,
+  id: Schema.optional(TrimmedNonEmptyString),
+  /** Approving does not necessarily assign the user as a reviewer. */
+  isRequested: Schema.optional(Schema.Boolean),
+  /** Current host state takes precedence over historical review comments. */
+  state: Schema.optional(
+    Schema.Literals(["requested", "reviewing", "reviewed", "approved", "changes-requested"]),
+  ),
+});
+export type PullRequestReviewer = typeof PullRequestReviewer.Type;
+
 export const PullRequestReviewerCandidate = Schema.Struct({
   ...PullRequestActor.fields,
   id: TrimmedNonEmptyString,
@@ -276,6 +288,7 @@ export type PullRequestEditCapabilities = typeof PullRequestEditCapabilities.Typ
 
 export const PullRequestReviewerCapabilities = Schema.Struct({
   request: Schema.Boolean,
+  rerequest: Schema.optional(Schema.Boolean),
   listCandidates: Schema.Boolean,
   /**
    * Reviewer candidates take a `query` the host matches past the first page. Absent, as from a
@@ -682,7 +695,7 @@ export const PullRequestDetail = Schema.Struct({
   mergeCommitSha: Schema.optional(TrimmedNonEmptyString),
   mergedBy: Schema.optional(PullRequestActor),
   closedAt: Schema.NullOr(IsoDateTime),
-  reviewers: Schema.Array(PullRequestActor),
+  reviewers: Schema.Array(PullRequestReviewer),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
   mergeCapabilities: PullRequestMergeCapabilities,
@@ -702,6 +715,7 @@ export const PullRequestDetail = Schema.Struct({
 export type PullRequestDetail = typeof PullRequestDetail.Type;
 
 export const PullRequestChecks = Schema.Struct({
+  reviewers: Schema.optional(Schema.Array(PullRequestReviewer)),
   observedAt: Schema.optional(Schema.Finite),
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
@@ -711,7 +725,7 @@ export type PullRequestChecks = typeof PullRequestChecks.Type;
 
 export const PullRequestActivity = Schema.Struct({
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
-  reviewers: Schema.optional(Schema.Array(PullRequestActor)),
+  reviewers: Schema.optional(Schema.Array(PullRequestReviewer)),
   comments: Schema.Array(PullRequestComment),
   commentCount: NonNegativeInt,
   commentsTruncated: Schema.Boolean,
@@ -735,7 +749,7 @@ export const PullRequestDetailView = Schema.Struct({
   ...PullRequestDetail.fields,
   ...PullRequestActivity.fields,
   author: Schema.NullOr(PullRequestActor),
-  reviewers: Schema.Array(PullRequestActor),
+  reviewers: Schema.Array(PullRequestReviewer),
 });
 export type PullRequestDetailView = typeof PullRequestDetailView.Type;
 

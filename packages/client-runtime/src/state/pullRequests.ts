@@ -14,7 +14,7 @@ import {
   PullRequestFilesViewedResult,
   PullRequestLinkedThreadsResult,
   type EnvironmentId,
-  type PullRequestActor,
+  type PullRequestReviewer,
   type PullRequestActionInput,
   type PullRequestListInput,
   type PullRequestListStatsInput,
@@ -1566,12 +1566,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             selected.map((candidate) => candidate.login.toLowerCase()),
           );
           const updateReviewers = (
-            actors: ReadonlyArray<PullRequestActor>,
-            keep = (_actor: PullRequestActor) => false,
+            actors: ReadonlyArray<PullRequestReviewer>,
+            keep = (_actor: PullRequestReviewer) => false,
           ) =>
             requested
               ? [
-                  ...actors,
+                  ...actors.map((actor) =>
+                    selectedLogins.has(actor.login.toLowerCase()) && actor.state !== undefined
+                      ? { ...actor, state: "requested" as const }
+                      : actor,
+                  ),
                   ...selected
                     .filter(
                       (candidate) =>
