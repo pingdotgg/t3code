@@ -463,6 +463,24 @@ describe("linkRequestTarget", () => {
     });
   });
 
+  it("links a known machine at the address the agent gave first, before its other addresses", () => {
+    // The box answers at its Connect address, listed last, and at a saved
+    // address behind a proxy that may not work for linking.
+    const target = linkRequestTarget({ url: "https://box.t3connect.example" }, [box], null);
+    expect(target).toMatchObject({ kind: "machine", environmentId: box.environmentId });
+    if (target.kind !== "machine") return;
+    const input = linkRequestAnswerInput(item, {
+      type: "link",
+      target,
+      access: "full-access",
+      pairingCode: "abc",
+    });
+    expect(input?.answer).toMatchObject({
+      type: "link",
+      urls: ["https://box.t3connect.example/", "http://10.0.0.2:3773"],
+    });
+  });
+
   it("links the machine the agent named or the user picked, at the addresses this app has", () => {
     expect(linkRequestTarget({ environmentId: box.environmentId }, [box], null)).toMatchObject({
       kind: "machine",
