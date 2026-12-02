@@ -39,16 +39,20 @@ function mount(
 }
 
 describe("createCodeViewScrollRestore", () => {
-  it("puts a remounted viewer back at its scope's position, not another scope's", () => {
-    const first = viewer(10_000);
-    mount("thread-a", first).onScroll(4000, first.instance);
-    const other = viewer(10_000);
-    mount("thread-b", other).onScroll(1200, other.instance);
+  // 9500 is the very end and 9469 sits within the last sticky header's height of it.
+  it.each([4000, 9469, 9500])(
+    "puts a remounted viewer back at its scope's position %i, not another scope's",
+    (scrollTop) => {
+      const first = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, first).onScroll(scrollTop, first.instance);
+      const other = viewer(10_000);
+      mount(`thread-b-${scrollTop}`, other).onScroll(1200, other.instance);
 
-    const again = viewer(10_000);
-    mount("thread-a", again);
-    expect(again.scrolls).toEqual([4000]);
-  });
+      const again = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, again);
+      expect(again.scrolls).toEqual([scrollTop]);
+    },
+  );
 
   it("loads more files until the position is reachable, then gives up once none remain", () => {
     const first = viewer(10_000);
@@ -75,15 +79,6 @@ describe("createCodeViewScrollRestore", () => {
     settling.update("thread-c", true, null);
     settling.flush();
     expect(shrunk.scrolls).toEqual([1500]);
-  });
-
-  it.each([9500, 9469])("puts a viewer left near the end back at %i", (scrollTop) => {
-    const first = viewer(10_000);
-    mount(`thread-e-${scrollTop}`, first).onScroll(scrollTop, first.instance);
-
-    const again = viewer(10_000);
-    mount(`thread-e-${scrollTop}`, again);
-    expect(again.scrolls).toEqual([scrollTop]);
   });
 
   it("forgets a position that a reveal or collapsing every file replaced", () => {
