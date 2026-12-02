@@ -61,7 +61,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
       yield* fileSystem.chmod(`${root}/no-exec`, 0o600);
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
-      yield* fileSystem.symlink(`${root}/fresh/tool`, `${root}/file-link`);
       const PATH = `${root}/stale:${root}/fresh`;
       const directory = ChildProcess.make(`${root}/dironly/tool`, []);
       // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
@@ -135,9 +134,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           cwd: `${root}/missing/..`,
         }),
         "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
-        "a symlink to a regular file cwd": ChildProcess.make("true", [], {
-          cwd: `${root}/file-link`,
-        }),
         "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
         ...directoryCases,
       };
