@@ -60,6 +60,8 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // The `, line 12` that a Python traceback puts after the quoted file name, and the ` line: 12`
 // that Gradle puts after `Build file '...'`.
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
+// The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
+const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -167,13 +169,15 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
-    const lineAfterQuote =
-      quotedPath !== undefined && !/:\d+(?:-\d+)?$/u.test(trimmed)
-        ? LINE_AFTER_QUOTE_PATTERN.exec(line.slice(start + trimmed.length))?.[1]
+    const lineAfterPath =
+      kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
+            line.slice(start + trimmed.length),
+          )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text: lineAfterQuote === undefined ? text : `${text}:${lineAfterQuote}`,
+      text: lineAfterPath === undefined ? text : `${text}:${lineAfterPath}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
