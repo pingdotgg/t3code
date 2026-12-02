@@ -32,15 +32,12 @@ export function createKeybindingsUpdateToastController(input: {
 
       const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
       const key = issue ? `invalid:${issue.message}` : "success";
-      if (event?.type === "snapshot") {
-        // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
-        const alreadyWarned = key === lastInvalidKey;
-        lastInvalidKey = issue ? key : null;
-        if (!issue || alreadyWarned) {
-          return null;
-        }
-      }
+      const alreadyWarned = key === lastInvalidKey;
       lastInvalidKey = issue ? key : null;
+      // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
+      if (event?.type === "snapshot" && (!issue || alreadyWarned)) {
+        return null;
+      }
 
       const decision: KeybindingsUpdateToastDecision = issue
         ? { _tag: "InvalidConfiguration", message: issue.message }
