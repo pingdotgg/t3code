@@ -6445,6 +6445,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
         });
 
+        /**
+         * The runtime leaves http servers out for an agent that does not advertise http.
+         * Said once per native session, and again when the skipped set changes.
+         */
+        const noticedSkippedMcpServers = new Map<string, string>();
+        const emitSkippedMcpServersNotice = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const setup = yield* Ref.get(activeSessionSetup);
+          if (setup === null || AcpSessionRuntime.acceptsHttpMcpServers(setup.initializeResult)) {
+            return;
+          }
+          const session = yield* mcpSessions.read(context.input.threadId);
+          const names = (session?.tools?.servers ?? [])
+            .filter((server) => server.transport.type === "http")
+            .map((server) => server.name);
+          const key = names.join("\n");
+          if (key === (noticedSkippedMcpServers.get(context.nativeThreadId) ?? "")) return;
+          noticedSkippedMcpServers.set(context.nativeThreadId, key);
+          if (names.length === 0) return;
+          yield* emitNotice(context, {
+            severity: "warning",
+            // The row shows one truncated line, so the names come first.
+            title: `MCP servers skipped: ${names.join(", ")}`,
+            description:
+              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. MCP servers that run as a local command still work.",
+          });
+        });
+
         const emitPlan = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           update: AcpPlanUpdate,
@@ -11340,6 +11367,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               createdAt: startedAt,
               updatedAt: startedAt,
             });
+            yield* emitSkippedMcpServersNotice(context);
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
             if (
