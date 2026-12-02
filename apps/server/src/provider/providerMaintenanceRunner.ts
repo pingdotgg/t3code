@@ -225,6 +225,20 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
+function installationTargetKey(
+  provider: ProviderDriverKind,
+  capabilities: ProviderMaintenanceCapabilities,
+): string | null {
+  const lockKey = updateLockKey(capabilities);
+  if (lockKey === null) {
+    return null;
+  }
+  const executable = capabilities.update?.executable ?? null;
+  return lockKey === `${provider}-native` && executable !== null
+    ? `installation:${provider}:${lockKey}:${executable}`
+    : `installation:${provider}:${lockKey}`;
+}
+
 const MANAGED_UPDATE_SUCCEEDED: ProviderMaintenanceCommandResult = {
   stdout: "",
   stderr: "",
@@ -324,22 +338,30 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
-  // Instances with other homes or accounts can still run the binary this update replaces. The
-  // lock key names the package manager location, so other drivers there keep their own package.
   const instancesSharingInstallation = Effect.fn(
     "ProviderMaintenanceRunner.instancesSharingInstallation",
-  )(function* (instanceId: ProviderInstanceId, provider: ProviderDriverKind, lockKey: string) {
+  )(function* (
+    instanceId: ProviderInstanceId,
+    provider: ProviderDriverKind,
+    targetKey: string,
+    options?: { readonly enabledOnly?: boolean },
+  ) {
     const providers = yield* providerRegistry.getProviders;
     const shared = yield* Effect.forEach(
       providers.filter(
-        (candidate) => candidate.instanceId !== instanceId && candidate.driver === provider,
+        (candidate) =>
+          candidate.instanceId !== instanceId &&
+          candidate.driver === provider &&
+          (options?.enabledOnly !== true || candidate.enabled),
       ),
       (candidate) =>
         providerRegistry
           .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
           .pipe(
             Effect.map((capabilities) =>
-              capabilities.update?.lockKey === lockKey ? [candidate.instanceId] : [],
+              installationTargetKey(provider, capabilities) === targetKey
+                ? [candidate.instanceId]
+                : [],
             ),
           ),
       { concurrency: "unbounded" },
@@ -420,24 +442,30 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
-    const targetKey = `instance:${instanceId}`;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
     );
     const lockKey = updateLockKey(capabilities);
-    if (lockKey === null) {
+    const targetKey = installationTargetKey(provider, capabilities);
+    if (lockKey === null || targetKey === null) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
       });
     }
+    const stateTargetInstanceIds = yield* instancesSharingInstallation(
+      instanceId,
+      provider,
+      targetKey,
+      { enabledOnly: true },
+    );
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
       providerRegistry.setProviderMaintenanceActionState({
-        instanceId,
+        instanceIds: stateTargetInstanceIds,
         action: "update",
         state,
         targetVersion,
@@ -482,7 +510,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               provider,
               { fresh: true },
             );
-            if (updateLockKey(fresh) !== lockKey) {
+            if (installationTargetKey(provider, fresh) !== targetKey) {
               return yield* finish(
                 makeUpdateState({
                   status: "failed",
@@ -573,7 +601,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
-                  Effect.andThen(instancesSharingInstallation(instanceId, provider, lockKey)),
+                  Effect.andThen(instancesSharingInstallation(instanceId, provider, targetKey)),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
                       sharingInstances,

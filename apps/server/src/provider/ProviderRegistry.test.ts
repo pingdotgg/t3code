@@ -4145,7 +4145,7 @@ it.layer(
               "Update command completed, but T3 Code still detects an outdated provider version.",
           } as const;
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: running,
           });
@@ -4167,7 +4167,7 @@ it.layer(
           yield* PubSub.publish(changes, verifyingProvider);
           yield* Deferred.await(writeStarted);
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: unchanged,
           });
@@ -4186,6 +4186,135 @@ it.layer(
           );
         }).pipe(Effect.provide(runtimeServices));
       }),
+    );
+
+    it.effect(
+      "publishes one snapshot change when updating maintenance state across sibling instances",
+      () =>
+        Effect.gen(function* () {
+          const antigravityDriver = ProviderDriverKind.make("antigravity");
+          const firstId = ProviderInstanceId.make("antigravity_1");
+          const secondId = ProviderInstanceId.make("antigravity_2");
+          const otherId = ProviderInstanceId.make("antigravity_custom");
+          const makeSnapshot = (instanceId: ProviderInstanceId): ServerProvider => ({
+            instanceId,
+            driver: antigravityDriver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-04-14T00:00:00.000Z",
+            version: "1.5.16",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          });
+          const makeInstance = (instanceId: ProviderInstanceId): ProviderInstance => {
+            const snapshot = makeSnapshot(instanceId);
+            return {
+              instanceId,
+              driverKind: antigravityDriver,
+              continuationIdentity: {
+                driverKind: antigravityDriver,
+                continuationKey: `antigravity:instance:${instanceId}`,
+              },
+              displayName: undefined,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: antigravityDriver,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Effect.succeed(snapshot),
+                refresh: Effect.succeed(snapshot),
+                streamChanges: Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            };
+          };
+          const instances = [makeInstance(firstId), makeInstance(secondId), makeInstance(otherId)];
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (instanceId) =>
+                Effect.succeed(instances.find((candidate) => candidate.instanceId === instanceId)),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), (pubsub) =>
+                PubSub.subscribe(pubsub),
+              ),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(layerInstanceRegistry),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), {
+                  prefix: "t3-provider-registry-batched-update-state-",
+                }),
+              ),
+              Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const running = {
+              status: "running",
+              startedAt: "2026-04-14T00:00:30.000Z",
+              finishedAt: null,
+              message: "Downloading Google's official Antigravity runtime.",
+              output: null,
+            } as const;
+            const done = {
+              ...running,
+              status: "succeeded",
+              finishedAt: "2026-04-14T00:01:00.000Z",
+              message: "Provider updated.",
+            } as const;
+
+            const emissions = yield* registry.streamChanges.pipe(
+              Stream.take(2),
+              Stream.runCollect,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+
+            yield* registry.setProviderMaintenanceActionState({
+              instanceIds: [firstId, secondId],
+              action: "update",
+              state: running,
+            });
+            yield* registry.setProviderMaintenanceActionState({
+              instanceIds: [firstId, secondId],
+              action: "update",
+              state: done,
+            });
+
+            const collected = yield* Fiber.join(emissions);
+            assert.strictEqual(collected.length, 2);
+            const [firstEmission, secondEmission] = collected;
+            const stateOf = (
+              providers: ReadonlyArray<ServerProvider> | undefined,
+              id: ProviderInstanceId,
+            ) => providers?.find((candidate) => candidate.instanceId === id)?.updateState;
+            assert.deepStrictEqual(stateOf(firstEmission, firstId), running);
+            assert.deepStrictEqual(stateOf(firstEmission, secondId), running);
+            assert.strictEqual(stateOf(firstEmission, otherId), undefined);
+            assert.deepStrictEqual(stateOf(secondEmission, firstId), done);
+            assert.deepStrictEqual(stateOf(secondEmission, secondId), done);
+            assert.strictEqual(stateOf(secondEmission, otherId), undefined);
+          }).pipe(Effect.provide(runtimeServices));
+        }),
     );
 
     it.effect(
@@ -4435,7 +4564,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               yield* registry.setProviderMaintenanceActionState({
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update",
                 state,
               });
@@ -4458,7 +4587,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               const input = {
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update" as const,
                 state,
                 targetVersion: "0.9.0",
