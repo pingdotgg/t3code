@@ -994,6 +994,7 @@ export function IssueDetailPanel({
                     </PullRequestMetaLine>
                   </h3>
                   <PullRequestCommentBody
+                    expandedKey={`${scrollKey}:${item.comment.id}`}
                     text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}
