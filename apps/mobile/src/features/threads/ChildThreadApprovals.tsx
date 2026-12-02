@@ -40,7 +40,7 @@ export function OtherThreadApproval({
         canOperateThread={canRespond}
         approval={approval}
         respondingApprovalId={responding ? approval.requestId : null}
-        {...(connected ? {} : { unavailableNotice: gt("Not connected") })}
+        {...(connected ? {} : { unavailableNotice: gt`Not connected` })}
         onRespond={async (requestId, decision) => {
           if (!canRespond || responding) return;
           setResponding(true);

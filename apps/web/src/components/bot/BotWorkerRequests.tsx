@@ -14,7 +14,7 @@ function WorkerApproval({ request }: { request: BotWorkerRequest }) {
     <Collapsible open={!collapsed} onOpenChange={(open) => setCollapsed(!open)}>
       <CollapsibleTrigger
         render={<ComposerBanner.Row render={<button type="button" />} />}
-        title={collapsed ? gt("Show the approval") : gt("Hide the approval")}
+        title={collapsed ? gt`Show the approval` : gt`Hide the approval`}
         className="px-4 py-1.5"
       >
         <ComposerBanner.Content>
@@ -54,7 +54,7 @@ function WorkerRequestCard({ request }: { request: BotWorkerRequest }) {
       detached
       variant="info"
       role="region"
-      aria-label={gt("Request from {title}", { title: request.title })}
+      aria-label={gt`Request from ${{ title: request.title }}`}
     >
       <WorkerApproval request={request} />
     </ComposerBanner.Root>

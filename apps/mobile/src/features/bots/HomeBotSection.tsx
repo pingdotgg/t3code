@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { memo } from "react";
 import { View } from "react-native";
 
@@ -35,15 +35,13 @@ const BotRow = memo(function BotRow(props: {
   const working = status.state === "working" || status.state === "thinking";
   const label =
     status.needsYou > 0
-      ? gt("{count, plural, one {Needs you} other {{count} need you}}", {
-          count: status.needsYou,
-        })
+      ? gt`${plural({ count: status.needsYou }, { "=1": "Needs you", other: part`${{ count: status.needsYou }} need you` })}`
       : status.state === "blocked"
-        ? gt("Stopped", { $context: "a Bot's status: it failed and stopped" })
+        ? gt({ context: "a Bot's status: it failed and stopped" })`Stopped`
         : working
-          ? gt("Working", { $context: "a Bot's status" })
+          ? gt({ context: "a Bot's status" })`Working`
           : null;
-  const spoken = [bot.title, label, status.unread ? gt("Unread") : null]
+  const spoken = [bot.title, label, status.unread ? gt`Unread` : null]
     .filter((part) => part !== null)
     .join(", ");
   return (
@@ -116,8 +114,8 @@ const PinnedBotTile = memo(function PinnedBotTile(props: {
   const { bot, status } = props.row;
   const spoken = [
     bot.title,
-    status.needsYou > 0 ? gt("Needs you") : null,
-    status.unread ? gt("Unread") : null,
+    status.needsYou > 0 ? gt`Needs you` : null,
+    status.unread ? gt`Unread` : null,
   ]
     .filter((part) => part !== null)
     .join(", ");
@@ -160,7 +158,7 @@ function NewBotRow(props: { readonly pane: Pane; readonly onPress: () => void })
       interactionClassName={appearance.interactionClassName}
       className={appearance.className}
       accessibilityRole="button"
-      accessibilityLabel={gt("New Bot")}
+      accessibilityLabel={gt`New Bot`}
       onPress={props.onPress}
     >
       <View
@@ -179,7 +177,7 @@ function NewBotRow(props: { readonly pane: Pane; readonly onPress: () => void })
           />
         </View>
         <Text className={cn("text-base", appearance.mutedForegroundClassName)} numberOfLines={1}>
-          {gt("New Bot")}
+          {gt`New Bot`}
         </Text>
       </View>
     </RowPressable>
@@ -214,7 +212,7 @@ export function HomeBotSection(props: {
   const rest = props.rows.filter((row) => row.bot.pinnedAt == null);
   return (
     <View>
-      <ThreadListV2SectionDivider label={gt("Bots")} pane={props.pane} />
+      <ThreadListV2SectionDivider label={gt`Bots`} pane={props.pane} />
       {pinned.length === 0 ? null : (
         <View className="flex-row flex-wrap justify-center gap-x-1 gap-y-2 px-2 pt-1 pb-2">
           {pinned.map((row) => (

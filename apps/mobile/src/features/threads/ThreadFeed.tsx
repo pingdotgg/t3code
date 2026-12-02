@@ -3280,9 +3280,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             botConfig?.greets === true
               ? {
                   threadId: props.threadId,
-                  text: gt(
-                    "Hi! What should I look after for you? Tell me the job and how you like things done, and I'll set myself up from there.",
-                  ),
+                  text: gt`Hi! What should I look after for you? Tell me the job and how you like things done, and I'll set myself up from there.`,
                   createdAt: threadShell.createdAt,
                 }
               : null,

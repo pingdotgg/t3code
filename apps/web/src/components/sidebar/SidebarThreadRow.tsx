@@ -1271,7 +1271,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       {thread.botConfig?.enabled ? (
         <BotIcon
           role="img"
-          aria-label={gt("Bot")}
+          aria-label={gt`Bot`}
           className="mr-1 inline size-3 align-[-1px] text-primary"
         />
       ) : null}

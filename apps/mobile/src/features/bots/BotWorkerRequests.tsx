@@ -18,13 +18,13 @@ function WorkerApproval({ request }: { request: BotWorkerRequest }) {
   const { approval } = request;
   return (
     <View
-      accessibilityLabel={gt("Request from {title}", { title: request.title })}
+      accessibilityLabel={gt`Request from ${{ title: request.title }}`}
       className="mx-3.5 my-1.5"
     >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: !collapsed }}
-        accessibilityHint={collapsed ? gt("Show the approval") : gt("Hide the approval")}
+        accessibilityHint={collapsed ? gt`Show the approval` : gt`Hide the approval`}
         hitSlop={4}
         className="min-h-9 flex-row items-center gap-1.5 py-1.5"
         onPress={() => {

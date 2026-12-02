@@ -46,7 +46,7 @@ function RoutineRow(props: { threadRef: ScopedThreadRef; task: ScheduledTask }) 
   const act = async (action: "toggle" | "run" | "delete") => {
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     if (action === "delete") {
-      const message = `${gt('Delete "{title}"?', { title: task.title })}\n${gt("This cannot be undone.")}`;
+      const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" })) ??
         window.confirm(message);
@@ -64,7 +64,7 @@ function RoutineRow(props: { threadRef: ScopedThreadRef; task: ScheduledTask }) 
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not update scheduled task"),
+          title: gt`Could not update scheduled task`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -85,7 +85,7 @@ function RoutineRow(props: { threadRef: ScopedThreadRef; task: ScheduledTask }) 
         <MenuTrigger
           disabled={!canOperate || busy}
           render={<ThreadDetailsControl multiline />}
-          aria-label={gt("{title}, {schedule}", { title: task.title, schedule: when })}
+          aria-label={gt`${{ title: task.title }}, ${{ schedule: when }}`}
         >
           <Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -98,19 +98,19 @@ function RoutineRow(props: { threadRef: ScopedThreadRef; task: ScheduledTask }) 
               {task.title}
             </span>
             <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
-              {task.enabled ? when : gt("Paused")}
+              {task.enabled ? when : gt`Paused`}
             </span>
           </span>
         </MenuTrigger>
         <MenuPopup align="end">
           <MenuItem onClick={() => void act("toggle")}>
-            {task.enabled ? gt("Pause") : gt("Resume")}
+            {task.enabled ? gt`Pause` : gt`Resume`}
           </MenuItem>
           {task.schedule.type === "webhook" ? null : (
-            <MenuItem onClick={() => void act("run")}>{gt("Run now")}</MenuItem>
+            <MenuItem onClick={() => void act("run")}>{gt`Run now`}</MenuItem>
           )}
           <MenuItem variant="destructive" onClick={() => void act("delete")}>
-            {gt("Delete")}
+            {gt`Delete`}
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -132,7 +132,7 @@ export function BotRoutines(props: {
 }) {
   const gt = useGT();
   return (
-    <ul aria-label={gt("Routines")} className="m-0 list-none p-0">
+    <ul aria-label={gt`Routines`} className="m-0 list-none p-0">
       {props.routines.map((task) => (
         <RoutineRow key={task.id} threadRef={props.threadRef} task={task} />
       ))}

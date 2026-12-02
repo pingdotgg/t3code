@@ -217,7 +217,7 @@ function PinSection(props: {
   return (
     <ListSection>
       <ListActionRow
-        label={pinned ? gt("Unpin Bot") : gt("Pin Bot")}
+        label={pinned ? gt`Unpin Bot` : gt`Pin Bot`}
         onPress={() => void (pinned ? unpin(input) : pin(input))}
       />
     </ListSection>
@@ -237,7 +237,7 @@ function MoveSection(props: {
   return (
     <ListSection>
       <ListActionRow
-        label={gt("Continue on another machine")}
+        label={gt`Continue on another machine`}
         disabled={!threadCanArchive(props.bot.runtime)}
         onPress={() => navigation.navigate("ThreadHandoff", props.botRef)}
       />
@@ -258,9 +258,9 @@ function AvatarPicker(props: {
     void setAvatar({
       environmentId: props.threadRef.environmentId,
       input: { threadId: props.threadRef.threadId, botAvatar: avatar },
-    }).then((result) => alertOnFailure(gt("Failed to update Bot"), result));
+    }).then((result) => alertOnFailure(gt`Failed to update Bot`, result));
   return (
-    <ListSection title={gt("Avatar")}>
+    <ListSection title={gt`Avatar`}>
       <View className={cn("gap-3 p-3", !props.canWrite && "opacity-45")}>
         <View className="flex-row flex-wrap gap-1">
           {BOT_AVATAR_GALLERY.map((avatar) => {
@@ -332,17 +332,17 @@ function InstructionsSection(props: {
       input: { threadId: props.threadRef.threadId, contents: text },
     });
     setSaving(false);
-    alertOnFailure(gt("Failed to save Bot instructions"), result);
+    alertOnFailure(gt`Failed to save Bot instructions`, result);
   };
   return (
     <ListSection
-      title={gt("Instructions")}
+      title={gt`Instructions`}
       trailing={
         props.canWrite && text !== props.preferences ? (
           <Button
             size="compact"
             tone="text"
-            label={gt("Save")}
+            label={gt`Save`}
             loading={saving}
             onPress={() => void save()}
           />
@@ -352,8 +352,8 @@ function InstructionsSection(props: {
       <TextInput
         multiline
         editable={props.canWrite && !saving}
-        accessibilityLabel={gt("Instructions")}
-        placeholder={gt("How you like the Bot to work.")}
+        accessibilityLabel={gt`Instructions`}
+        placeholder={gt`How you like the Bot to work.`}
         maxLength={BOT_FILE_MAX_CHARS}
         value={text}
         onChangeText={setText}
@@ -372,14 +372,14 @@ function NotesSection(props: {
   const gt = useGT();
   return (
     <ListSection
-      title={gt("Notes")}
+      title={gt`Notes`}
       trailing={
         props.canWrite ? (
           <Button
             size="compact"
             tone="text"
             icon="plus"
-            label={gt("New note")}
+            label={gt`New note`}
             onPress={() => props.onOpen({ kind: "new" })}
           />
         ) : undefined
@@ -447,13 +447,13 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
       },
     });
     setBusy(false);
-    alertOnFailure(gt("Could not change the Bot's tools"), result);
+    alertOnFailure(gt`Could not change the Bot's tools`, result);
   };
   const skillsOn = tools.skills.filter((skill) =>
     isOn("skills", skill.name, skill.settingsEnabled),
   ).length;
   return (
-    <ListSection title={gt("Tools")}>
+    <ListSection title={gt`Tools`}>
       {tools.mcpServers.map((server) => (
         <Fragment key={`server:${server.name}`}>
           <ListToggleRow
@@ -462,7 +462,7 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
               server.signIn?.status === "unavailable"
                 ? (server.signIn.detail ?? server.summary)
                 : server.signIn?.status === "signedIn"
-                  ? gt("Signed in · {summary}", { summary: server.summary })
+                  ? gt`Signed in · ${{ summary: server.summary }}`
                   : server.summary
             }
             value={isOn("mcpServers", server.name, server.settingsEnabled)}
@@ -474,7 +474,7 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
           {server.signIn?.status === "signedOut" ? (
             <ListActionRow
               icon="person.crop.circle"
-              label={gt("Sign in to {server}", { server: server.name })}
+              label={gt`Sign in to ${{ server: server.name }}`}
               onPress={() => setSigningIn(server.name)}
             />
           ) : null}
@@ -492,8 +492,8 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
           icon={skillsOpen ? "chevron.down" : "chevron.right"}
           label={
             skillsOpen
-              ? gt("Skills")
-              : gt("Skills · {on} of {total}", { on: skillsOn, total: tools.skills.length })
+              ? gt`Skills`
+              : gt`Skills · ${{ on: skillsOn }} of ${{ total: tools.skills.length }}`
           }
           onPress={() => setSkillsOpen(!skillsOpen)}
         />
@@ -549,11 +549,11 @@ function RoutinesSection(props: { readonly botRef: ScopedThreadRef }) {
           ? await setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } })
           : await remove({ environmentId, input: { id: task.id } });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(gt("Could not update task"), String(squashAtomCommandFailure(result)));
+      Dialog.alert(gt`Could not update task`, String(squashAtomCommandFailure(result)));
     }
   };
   return (
-    <ListSection title={gt("Routines")}>
+    <ListSection title={gt`Routines`}>
       {routines.map((task) => {
         const schedule = describeSchedule(task, query.data?.timeZone, messages, locale);
         return (
@@ -562,25 +562,25 @@ function RoutinesSection(props: { readonly botRef: ScopedThreadRef }) {
             actions={[
               {
                 id: "toggle",
-                title: task.enabled ? gt("Pause") : gt("Resume"),
+                title: task.enabled ? gt`Pause` : gt`Resume`,
                 attributes: { disabled: !canOperate },
               },
               ...(task.schedule.type === "webhook"
                 ? []
-                : [{ id: "run", title: gt("Run now"), attributes: { disabled: !canOperate } }]),
+                : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
               {
                 id: "delete",
-                title: gt("Delete"),
+                title: gt`Delete`,
                 attributes: { destructive: true, disabled: !canOperate },
               },
             ]}
             onPressAction={({ nativeEvent }) => {
               const action = nativeEvent.event;
               if (action === "delete") {
-                Dialog.alert(gt("Delete task?"), task.title, [
-                  { text: gt("Cancel"), style: "cancel" },
+                Dialog.alert(gt`Delete task?`, task.title, [
+                  { text: gt`Cancel`, style: "cancel" },
                   {
-                    text: gt("Delete"),
+                    text: gt`Delete`,
                     style: "destructive",
                     onPress: () => void act(task, "delete"),
                   },
@@ -593,13 +593,13 @@ function RoutinesSection(props: { readonly botRef: ScopedThreadRef }) {
             <View
               accessible
               accessibilityRole="button"
-              accessibilityLabel={gt("{title}, {schedule}", { title: task.title, schedule })}
+              accessibilityLabel={gt`${{ title: task.title }}, ${{ schedule }}`}
               className="bg-grouped-card"
             >
               <ListRowLayout
                 icon={task.schedule.type === "webhook" ? "link" : "clock"}
                 label={task.title}
-                detail={task.enabled ? schedule : gt("Paused")}
+                detail={task.enabled ? schedule : gt`Paused`}
                 accessory={null}
               />
             </View>
@@ -625,13 +625,13 @@ function WorkersSection(props: {
       <WorkerRow key={thread.id} thread={thread} status={status} onOpen={props.onOpen} />
     ));
   return (
-    <ListSection title={gt("Workers")}>
+    <ListSection title={gt`Workers`}>
       {rows("needsYou", needsYou)}
       {rows("working", working)}
       {done.length === 0 ? null : (
         <ListActionRow
           icon={doneOpen ? "chevron.down" : "chevron.right"}
-          label={doneOpen ? gt("Done") : gt("Done · {count}", { count: done.length })}
+          label={doneOpen ? gt`Done` : gt`Done · ${{ count: done.length }}`}
           onPress={() => setDoneOpen(!doneOpen)}
         />
       )}
@@ -682,7 +682,7 @@ function WorkerRow(props: {
         </View>
       }
       label={props.thread.title}
-      detail={props.status === "needsYou" ? gt("Needs you") : undefined}
+      detail={props.status === "needsYou" ? gt`Needs you` : undefined}
       onPress={() =>
         props.onOpen({ environmentId: props.thread.environmentId, threadId: props.thread.id })
       }
@@ -707,7 +707,7 @@ function NoteEditorPane(props: {
         })
       : null,
   );
-  const title = open.kind === "new" ? gt("New note") : gt("Edit note");
+  const title = open.kind === "new" ? gt`New note` : gt`Edit note`;
   if (open.kind === "note" && note.data === null) {
     return (
       <SheetPane surface="screen">
@@ -759,7 +759,7 @@ function NoteEditor(props: {
   const save = async () => {
     const trimmedTitle = title.trim();
     if (trimmedTitle === "") {
-      setError(gt("Give the note a title."));
+      setError(gt`Give the note a title.`);
       return;
     }
     setBusy(true);
@@ -778,8 +778,8 @@ function NoteEditor(props: {
   };
   const remove = (note: BotNote) =>
     Dialog.confirm({
-      title: gt('Delete note "{title}"?', { title: note.title }),
-      confirmText: gt("Delete"),
+      title: gt`Delete note "${{ title: note.title }}"?`,
+      confirmText: gt`Delete`,
       destructive: true,
       onConfirm: () => {
         setBusy(true);
@@ -799,13 +799,13 @@ function NoteEditor(props: {
         confirm={
           readOnly
             ? undefined
-            : { label: gt("Save"), loading: busy, disabled: busy, onPress: () => void save() }
+            : { label: gt`Save`, loading: busy, disabled: busy, onPress: () => void save() }
         }
       />
       <PaneScroll>
-        <ListSection title={gt("Title")}>
+        <ListSection title={gt`Title`}>
           <TextInput
-            accessibilityLabel={gt("Title")}
+            accessibilityLabel={gt`Title`}
             editable={!readOnly && !busy}
             autoFocus={props.note === null}
             maxLength={120}
@@ -814,21 +814,21 @@ function NoteEditor(props: {
             className={fieldClassName}
           />
         </ListSection>
-        <ListSection title={gt("Summary")}>
+        <ListSection title={gt`Summary`}>
           <TextInput
-            accessibilityLabel={gt("Summary")}
+            accessibilityLabel={gt`Summary`}
             editable={!readOnly && !busy}
             maxLength={300}
             value={summary}
             onChangeText={setSummary}
-            placeholder={gt("One line, so the Bot knows when to read it.")}
+            placeholder={gt`One line, so the Bot knows when to read it.`}
             className={fieldClassName}
           />
         </ListSection>
-        <ListSection title={gt("Note")}>
+        <ListSection title={gt`Note`}>
           <TextInput
             multiline
-            accessibilityLabel={gt("Note")}
+            accessibilityLabel={gt`Note`}
             editable={!readOnly && !busy}
             maxLength={BOT_FILE_MAX_CHARS}
             value={body}
@@ -847,7 +847,7 @@ function NoteEditor(props: {
             <ListActionRow
               icon="trash"
               tone="danger"
-              label={gt("Delete note")}
+              label={gt`Delete note`}
               disabled={busy}
               onPress={() => {
                 if (props.note !== null) remove(props.note);

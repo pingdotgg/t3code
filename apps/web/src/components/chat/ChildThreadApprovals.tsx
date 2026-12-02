@@ -55,7 +55,7 @@ export function OtherThreadApproval({
   const messages = useMessages();
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const notice = !connected ? gt("Not connected") : error;
+  const notice = !connected ? gt`Not connected` : error;
   return (
     <>
       {approval.pushHooks ? (

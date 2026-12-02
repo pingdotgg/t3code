@@ -121,7 +121,7 @@ function NewBotDialog({ initialEnvironmentId }: { readonly initialEnvironmentId:
     const result = await create({
       environmentId,
       // The Bot names itself once it knows its job.
-      input: { title: gt("New Bot"), instructions: "", modelSelection: selection },
+      input: { title: gt`New Bot`, instructions: "", modelSelection: selection },
     });
     setPending(false);
     if (result._tag === "Success") {
@@ -133,7 +133,7 @@ function NewBotDialog({ initialEnvironmentId }: { readonly initialEnvironmentId:
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      setError(thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."));
+      setError(thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`);
     }
   };
 
@@ -172,7 +172,7 @@ function NewBotDialog({ initialEnvironmentId }: { readonly initialEnvironmentId:
                     setPicked(null);
                   }}
                 >
-                  <SelectTrigger aria-label={gt("Machine")} className="w-full" size="sm">
+                  <SelectTrigger aria-label={gt`Machine`} className="w-full" size="sm">
                     <SelectValue>
                       <span className="flex min-w-0 items-center gap-1.5">
                         <EnvironmentMachineIcon
@@ -247,7 +247,7 @@ function NewBotDialog({ initialEnvironmentId }: { readonly initialEnvironmentId:
             <T>Cancel</T>
           </Button>
           <Button type="submit" form="new-bot" size="sm" disabled={!ready}>
-            {pending ? gt("Starting Bot…") : gt("Create Bot")}
+            {pending ? gt`Starting Bot…` : gt`Create Bot`}
           </Button>
         </DialogFooter>
       </DialogPopup>

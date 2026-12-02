@@ -7,7 +7,7 @@ import {
   visibleWorkers,
 } from "@t3tools/client-runtime/state/thread-grouping";
 import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -97,9 +97,7 @@ export const SidebarWorkersBlock = memo(function SidebarWorkersBlock(props: {
             className={cn("size-3 shrink-0", !props.folded && "rotate-90")}
           />
           <span>
-            {gt("{count, plural, one {{count} worker} other {{count} workers}}", {
-              count: summary.count,
-            })}
+            {gt`${plural({ count: summary.count }, { one: part`${{ count: summary.count }} worker`, other: part`${{ count: summary.count }} workers` })}`}
           </span>
           <span aria-hidden className="ml-auto flex items-center gap-0.5">
             {summary.statuses.slice(0, MAX_DOTS).map((status, index) => (

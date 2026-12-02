@@ -74,7 +74,7 @@ export function NewBotRouteScreen() {
       environmentId,
       // The Bot names itself once it knows its job.
       input: {
-        title: gt("New Bot"),
+        title: gt`New Bot`,
         instructions: "",
         modelSelection: withImplicitFastModeSelection(selection, config?.providers ?? []),
       },
@@ -88,9 +88,7 @@ export function NewBotRouteScreen() {
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      setError(
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
-      );
+      setError(errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`);
     }
   };
 
@@ -98,11 +96,11 @@ export function NewBotRouteScreen() {
     <FitSheet
       header={
         <SheetHeader
-          title={gt("New Bot")}
+          title={gt`New Bot`}
           onCancel={() => navigation.goBack()}
           dismissDisabled={pending}
           confirm={{
-            label: gt("Create", { $context: "verb, creates a Bot" }),
+            label: gt({ context: "verb, creates a Bot" })`Create`,
             onPress: () => void submit(),
             disabled: !ready,
             loading: pending,
@@ -112,12 +110,10 @@ export function NewBotRouteScreen() {
     >
       <View className="gap-6">
         <Text textRole="footnote" className="px-2 text-foreground-muted">
-          {gt(
-            "A Bot coordinates other threads for you. Pick where it runs and its model, then tell it in the chat what to look after.",
-          )}
+          {gt`A Bot coordinates other threads for you. Pick where it runs and its model, then tell it in the chat what to look after.`}
         </Text>
         {machines.length > 1 ? (
-          <ListSection title={gt("Machine")}>
+          <ListSection title={gt`Machine`}>
             {machines.map((machine, index) => (
               <ListChoiceRow
                 key={machine.environmentId}
@@ -144,12 +140,12 @@ export function NewBotRouteScreen() {
             ))}
           </ListSection>
         ) : null}
-        <ListSection title={gt("Model")}>
+        <ListSection title={gt`Model`}>
           <ListRow
             label={
               option?.label ??
               selection?.model ??
-              (options.length > 0 ? gt("Choose model") : gt("No models available"))
+              (options.length > 0 ? gt`Choose model` : gt`No models available`)
             }
             {...(option ? { description: option.providerLabel } : {})}
             disabled={pending || options.length === 0}

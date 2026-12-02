@@ -95,7 +95,7 @@ export function McpSignInAction({
           type="button"
           size="xs"
           variant={variant === "compact" ? "outline" : "default"}
-          aria-label={gt("Sign in to {server}", { server })}
+          aria-label={gt`Sign in to ${{ server }}`}
           onClick={() => void begin()}
         >
           <T>Sign in</T>

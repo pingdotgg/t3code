@@ -104,7 +104,7 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not change the Bot's tools"),
+          title: gt`Could not change the Bot's tools`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -119,7 +119,7 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
   return (
     <div>
       {mcpServers.length === 0 ? null : (
-        <ul aria-label={gt("MCP servers")} className="m-0 list-none p-0">
+        <ul aria-label={gt`MCP servers`} className="m-0 list-none p-0">
           {mcpServers.map((server) => (
             <ToolRow
               key={server.name}
@@ -136,7 +136,7 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
                     variant="compact"
                   />
                 ) : server.signIn?.status === "signedIn" ? (
-                  <span className="shrink-0 text-xs text-muted-foreground">{gt("Signed in")}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{gt`Signed in`}</span>
                 ) : null
               }
               checked={isOn("mcpServers", server.name, server.settingsEnabled)}
@@ -155,15 +155,14 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
             onClick={() => setSkillsOpen(!skillsOpen)}
           >
             <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-              {gt("Skills")}
+              {gt`Skills`}
             </span>
             {skillsOpen ? null : (
               <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-                {gt("{on} of {total}", {
+                {gt`${{
                   on: skills.filter((skill) => isOn("skills", skill.name, skill.settingsEnabled))
                     .length,
-                  total: skills.length,
-                })}
+                }} of ${{ total: skills.length }}`}
               </span>
             )}
             <ChevronDownIcon
@@ -176,10 +175,7 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
             />
           </ThreadDetailsControl>
           {skillsOpen ? (
-            <ul
-              aria-label={gt("Skills")}
-              className="m-0 max-h-[16rem] list-none overflow-y-auto p-0"
-            >
+            <ul aria-label={gt`Skills`} className="m-0 max-h-[16rem] list-none overflow-y-auto p-0">
               {skills.map((skill) => (
                 <ToolRow
                   key={skill.name}

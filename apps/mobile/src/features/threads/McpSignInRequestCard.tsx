@@ -52,7 +52,7 @@ export function McpSignInRequestCard(props: {
       <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
         <SymbolView name="checkmark" size={13} tintColor={props.iconColor} type="monochrome" />
         <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-          {gt("Signed in to {server}", { server })}
+          {gt`Signed in to ${{ server }}`}
         </Text>
       </View>
     );
@@ -61,9 +61,7 @@ export function McpSignInRequestCard(props: {
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
-          {unavailable
-            ? gt("Can't sign in to {server}", { server })
-            : gt("Sign in to {server}", { server })}
+          {unavailable ? gt`Can't sign in to ${{ server }}` : gt`Sign in to ${{ server }}`}
         </Text>
         {notice.message.trim() ? (
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
@@ -72,7 +70,7 @@ export function McpSignInRequestCard(props: {
         ) : null}
       </View>
       {unavailable || !canSignIn ? null : (
-        <Button label={gt("Sign in")} onPress={() => setOpen(true)} tone="primary" fullWidth />
+        <Button label={gt`Sign in`} onPress={() => setOpen(true)} tone="primary" fullWidth />
       )}
       {open ? (
         <McpSignInSheet

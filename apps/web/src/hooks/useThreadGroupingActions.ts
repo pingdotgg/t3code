@@ -121,7 +121,7 @@ export function useThreadGroupingActions() {
     const confirmed = await readLocalApi()
       ?.dialogs.confirm(
         [
-          m(msg('Start a Bot from "{title}"?', { title })),
+          m(msg`Start a Bot from "${{ title }}"?`),
           m(
             msg(
               "The thread becomes the new Bot's first worker. It keeps its work and moves from your thread list into the Bot.",

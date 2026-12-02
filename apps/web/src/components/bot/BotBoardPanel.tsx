@@ -68,7 +68,7 @@ function WorkerRow(props: {
         {props.status === "needsYou" ? (
           <span
             role="img"
-            aria-label={gt("Needs you")}
+            aria-label={gt`Needs you`}
             className="size-1.5 shrink-0 rounded-full bg-warning"
           />
         ) : null}
@@ -98,7 +98,7 @@ function BotWorkers(props: {
   return (
     <div>
       {needsYou.length + working.length === 0 ? null : (
-        <ul aria-label={gt("Active workers")} className="m-0 list-none p-0">
+        <ul aria-label={gt`Active workers`} className="m-0 list-none p-0">
           <WorkerRows status="needsYou" workers={needsYou} onOpen={props.onOpen} />
           <WorkerRows status="working" workers={working} onOpen={props.onOpen} />
         </ul>
@@ -108,7 +108,7 @@ function BotWorkers(props: {
           <ThreadDetailsControl aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
             <CheckIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
             <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-              {gt("Done")}
+              {gt`Done`}
             </span>
             {doneOpen ? null : (
               <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
@@ -126,7 +126,7 @@ function BotWorkers(props: {
           </ThreadDetailsControl>
           {doneOpen ? (
             <ul
-              aria-label={gt("Finished workers")}
+              aria-label={gt`Finished workers`}
               className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0"
             >
               <WorkerRows status="done" workers={done} onOpen={props.onOpen} />
@@ -161,21 +161,21 @@ export function BotBoardPanel(
     >
       {() => (
         <>
-          <ThreadDetailsSection headingId="bot-board-notes" title={gt("Instructions & notes")}>
+          <ThreadDetailsSection headingId="bot-board-notes" title={gt`Instructions & notes`}>
             <BotNotes threadRef={props.threadRef} />
           </ThreadDetailsSection>
           {routines.length === 0 ? null : (
-            <ThreadDetailsSection headingId="bot-board-routines" title={gt("Routines")}>
+            <ThreadDetailsSection headingId="bot-board-routines" title={gt`Routines`}>
               <BotRoutines threadRef={props.threadRef} routines={routines} />
             </ThreadDetailsSection>
           )}
           {tools === null || tools.mcpServers.length + tools.skills.length === 0 ? null : (
-            <ThreadDetailsSection headingId="bot-board-tools" title={gt("Tools")}>
+            <ThreadDetailsSection headingId="bot-board-tools" title={gt`Tools`}>
               <BotTools threadRef={props.threadRef} tools={tools} />
             </ThreadDetailsSection>
           )}
           {workerCount === 0 ? null : (
-            <ThreadDetailsSection headingId="bot-board-workers" title={gt("Workers")}>
+            <ThreadDetailsSection headingId="bot-board-workers" title={gt`Workers`}>
               <BotWorkers board={board} onOpen={open} />
             </ThreadDetailsSection>
           )}

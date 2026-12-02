@@ -7,7 +7,7 @@ import {
   botWorkersBoard,
 } from "@t3tools/client-runtime/state/thread-grouping";
 import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -142,14 +142,14 @@ function PinnedBotTile(props: BotEntryProps) {
           {status.needsYou > 0 ? (
             <span
               role="img"
-              aria-label={gt("Needs you")}
+              aria-label={gt`Needs you`}
               className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-warning ring-2 ring-sidebar"
             />
           ) : null}
           {status.unread ? (
             <span
               role="img"
-              aria-label={gt("Unread")}
+              aria-label={gt`Unread`}
               className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-primary ring-2 ring-sidebar"
             />
           ) : null}
@@ -213,9 +213,7 @@ function BotRow(props: BotEntryProps) {
         <span className="min-w-0 flex-1 truncate">{props.bot.title}</span>
         {status.needsYou > 0 ? (
           <Badge variant="warning" size="sm">
-            {gt("{count, plural, one {Needs you} other {{count} need you}}", {
-              count: status.needsYou,
-            })}
+            {gt`${plural({ count: status.needsYou }, { "=1": "Needs you", other: part`${{ count: status.needsYou }} need you` })}`}
           </Badge>
         ) : status.state === "blocked" ? (
           <span className="shrink-0 text-2xs text-destructive-foreground">
@@ -229,7 +227,7 @@ function BotRow(props: BotEntryProps) {
         {status.unread ? (
           <span
             role="img"
-            aria-label={gt("Unread")}
+            aria-label={gt`Unread`}
             className="size-2 shrink-0 rounded-full bg-primary"
           />
         ) : null}
@@ -299,7 +297,7 @@ export function SidebarBotBlock(props: {
     <div className="mb-2">
       {pinned.length === 0 ? null : (
         <ul
-          aria-label={gt("Pinned Bots")}
+          aria-label={gt`Pinned Bots`}
           className="mb-1 flex flex-wrap justify-center gap-x-1 gap-y-1.5 px-1"
         >
           {pinned.map((bot) => {
@@ -308,7 +306,7 @@ export function SidebarBotBlock(props: {
           })}
         </ul>
       )}
-      <ul aria-label={gt("Bots")} className="flex flex-col gap-px">
+      <ul aria-label={gt`Bots`} className="flex flex-col gap-px">
         {rest.map((bot) => {
           const { key, ...row } = entry(bot);
           return <BotRow key={key} {...row} />;

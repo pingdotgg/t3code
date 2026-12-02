@@ -2642,7 +2642,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? [
                   {
                     id: "group",
-                    label: gt("Group under {title}", { title: groupLeader.title }),
+                    label: gt`Group under ${{ title: groupLeader.title }}`,
                     disabled: !canOperateThreads(selectedThreads),
                   },
                 ]
