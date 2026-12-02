@@ -55,7 +55,7 @@ import {
 import { autoPullProjects } from "../serverRuntimeStartup.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { gitConfigEnv } from "./VcsProcess.ts";
+import { gitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -10590,6 +10590,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
         const concurrentExit = yield* Ref.make<number | null>(null);
+        const platform = yield* HostProcess.Platform;
+        const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
@@ -10598,7 +10600,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             const after =
               concurrent === "add"
                 ? ["--cached", "--name-only", head]
-                : ["rev-list", "--parents", "HEAD"];
+                : ["rev-list", "--parents", "-1"];
             if (!after.every((arg) => command.args.includes(arg))) return handle;
             return ChildProcessSpawner.makeHandle({
               ...handle,
@@ -10622,7 +10624,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                           ];
                     yield* Ref.set(
                       concurrentExit,
-                      NodeChildProcess.spawnSync("git", args, { cwd }).status,
+                      NodeChildProcess.spawnSync("git", args, { cwd, env }).status,
                     );
                   }).pipe(Effect.orDie),
                 ),
@@ -10683,6 +10685,54 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(cwd, ["show", ":a.txt"]), "concurrent edit");
         assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
         assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+      }),
+    );
+
+    it.effect("uses the partial commit's own parent when a hook moves HEAD", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "README.md", "saved in the index\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const savedTree = yield* git(cwd, ["write-tree"]);
+        const otherParent = yield* git(cwd, [
+          "commit-tree",
+          savedTree,
+          "-p",
+          "HEAD",
+          "-m",
+          "Other parent",
+        ]);
+        yield* writeTextFile(cwd, "README.md", "other commit\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const otherTree = yield* git(cwd, ["write-tree"]);
+        const otherHead = yield* git(cwd, [
+          "commit-tree",
+          otherTree,
+          "-p",
+          otherParent,
+          "-m",
+          "Other commit",
+        ]);
+        yield* git(cwd, ["reset", "--quiet", otherParent, "--", "README.md"]);
+        yield* writeTextFile(cwd, "a.txt", "selected\n");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-commit",
+          `#!/bin/sh\ngit update-ref HEAD ${otherHead}\n`,
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/post-commit"), 0o755);
+
+        const { commitSha } = yield* driver.commit(cwd, "Add a", "", {
+          stage: { filePaths: ["a.txt"] },
+        });
+
+        assert.equal(yield* git(cwd, ["rev-parse", "--verify", "HEAD"]), otherHead);
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        assert.equal(yield* git(cwd, ["show", `${commitSha}:a.txt`]), "selected");
       }),
     );
 
