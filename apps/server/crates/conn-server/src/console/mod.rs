@@ -27,7 +27,10 @@ pub struct GlobalStateDirArgs {
 
 impl GlobalStateDirArgs {
     pub fn resolve(&self) -> Result<PathBuf, String> {
-        home::resolve_state_dir(self.state_dir.last().cloned(), self.base_dir.last().cloned())
+        home::resolve_state_dir(
+            self.state_dir.last().cloned(),
+            self.base_dir.last().cloned(),
+        )
     }
 }
 

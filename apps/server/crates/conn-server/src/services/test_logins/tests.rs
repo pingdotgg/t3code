@@ -574,7 +574,10 @@ async fn corrupt_ciphertext_row_is_skipped_in_list_while_healthy_rows_succeed() 
         .await
         .expect("corrupt ciphertext row must be removable so it never stays stuck against the cap");
     assert!(
-        matches!(store.remove(&corrupt.id).await, Err(TestLoginError::NotFound(_))),
+        matches!(
+            store.remove(&corrupt.id).await,
+            Err(TestLoginError::NotFound(_))
+        ),
         "second remove of deleted corrupt row must return NotFound"
     );
 
@@ -790,7 +793,15 @@ async fn busy_wal_reader_retains_legacy_test_logins_file_until_checkpoint_succee
     reader.execute_batch("COMMIT;").expect("release reader");
     drop(reader);
     let reopened = TestLogins::new(app.clone(), &dir.0);
-    assert_eq!(reopened.list().await.expect("list after release").items.len(), 1);
+    assert_eq!(
+        reopened
+            .list()
+            .await
+            .expect("list after release")
+            .items
+            .len(),
+        1
+    );
     assert!(
         !legacy_file.exists(),
         "legacy file must retire once WAL checkpoint completes cleanly"

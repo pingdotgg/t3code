@@ -64,9 +64,7 @@ fn main() -> ExitCode {
                 }
             }
         };
-        if let Some(normalized) =
-            normalize_console_args(&raw_args, resolved_state_dir.as_deref())
-        {
+        if let Some(normalized) = normalize_console_args(&raw_args, resolved_state_dir.as_deref()) {
             return run_normalized_console(app, normalized);
         }
         return app.run();
@@ -563,15 +561,7 @@ mod tests {
         );
 
         let with_sep = normalize_console_args(
-            &s(&[
-                "--state-dir",
-                "/tmp/s",
-                "thread",
-                "send",
-                "t1",
-                "--",
-                "-h",
-            ]),
+            &s(&["--state-dir", "/tmp/s", "thread", "send", "t1", "--", "-h"]),
             Some(std::path::Path::new("/tmp/s")),
         )
         .expect("should normalize with separator");

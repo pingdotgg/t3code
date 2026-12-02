@@ -107,7 +107,8 @@ impl std::fmt::Debug for Process {
 }
 
 /// Embedded server encryption keys that must never leak to spawned provider child processes.
-pub const STRIPPED_SERVER_ENV: &[&str] = &["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"];
+pub const STRIPPED_SERVER_ENV: &[&str] =
+    &["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"];
 
 fn build_command(spec: &LaunchSpec) -> Command {
     let mut command = Command::new(&spec.program);
@@ -784,7 +785,12 @@ mod tests {
         let envs: std::collections::HashMap<_, _> = command
             .as_std()
             .get_envs()
-            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|s| s.to_string_lossy().into_owned())))
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
             .collect();
         assert_eq!(envs.get("CONN_LARAVEL_APP_KEY"), Some(&None));
         assert_eq!(envs.get("CONN_LARAVEL_APP_PREVIOUS_KEYS"), Some(&None));

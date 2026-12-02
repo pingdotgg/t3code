@@ -398,6 +398,8 @@ impl std::fmt::Debug for IssuedSession {
 pub enum AuthError {
     #[error("auth store unavailable: {0}")]
     StoreUnavailable(String),
+    #[error("websocket ticket capacity limit reached ({0} active tickets)")]
+    TicketCapacityReached(usize),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1332,10 +1334,17 @@ impl AuthStore {
                     break;
                 }
             }
-            // 3. Enforce global cap.
+            // 3. Enforce global cap fairly: when full of live tickets, evict the issuer's own
+            // oldest ticket first; if the issuer holds zero live tickets and all slots hold other
+            // sessions' live tickets, decline issuance cleanly instead of evicting another
+            // client's live ticket.
             while keys.len() >= MAX_TRACKED_TICKET_KEYS {
-                if let Some((oldest, _, _)) = keys.pop_front() {
-                    to_forget.push(oldest);
+                if let Some(pos) = keys.iter().position(|(_, sid, _)| sid == &session_id)
+                    && let Some((old_key, _, _)) = keys.remove(pos)
+                {
+                    to_forget.push(old_key);
+                } else {
+                    return Err(AuthError::TicketCapacityReached(MAX_TRACKED_TICKET_KEYS));
                 }
             }
             let cache_key_put = cache_key.clone();
@@ -5404,6 +5413,104 @@ mod tests {
             .map(|s| s.session_id)
             .collect();
         assert_eq!(ids, vec!["s-b".to_owned()]);
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saturated_ws_ticket_ring_evicts_own_oldest_or_declines_without_evicting_others() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-ticket-saturation-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let store = AuthStore::open(dir.join("auth.json")).expect("open store");
+
+        let sessions_needed = MAX_TRACKED_TICKET_KEYS / MAX_TRACKED_TICKETS_PER_SESSION;
+        assert_eq!(
+            sessions_needed * MAX_TRACKED_TICKETS_PER_SESSION,
+            MAX_TRACKED_TICKET_KEYS
+        );
+
+        let mut tokens = Vec::with_capacity(sessions_needed);
+        let mut first_tickets = Vec::with_capacity(sessions_needed);
+        for i in 0..sessions_needed {
+            let issued = store
+                .issue_session(SessionRequest {
+                    scopes: vec!["orchestration:read".into()],
+                    label: Some(format!("client-{i}")),
+                    subject: None,
+                    ttl_ms: SESSION_TTL_MS,
+                })
+                .expect("issue session");
+            let mut oldest = None;
+            for _ in 0..MAX_TRACKED_TICKETS_PER_SESSION {
+                let (ticket, _) = store
+                    .issue_ticket(&issued.token, Some("rpc"))
+                    .expect("issue ticket ok")
+                    .expect("ticket");
+                if oldest.is_none() {
+                    oldest = Some(ticket);
+                }
+            }
+            tokens.push(issued.token);
+            first_tickets.push(oldest.expect("at least one ticket"));
+        }
+        assert_eq!(store.tracked_ticket_count(), MAX_TRACKED_TICKET_KEYS);
+
+        // A new session with 0 tickets in the saturated ring MUST be declined cleanly instead of
+        // evicting another client's live unexpired ticket.
+        let newcomer = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("newcomer".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("issue newcomer");
+        assert_eq!(
+            store.issue_ticket(&newcomer.token, Some("rpc")),
+            Err(AuthError::TicketCapacityReached(MAX_TRACKED_TICKET_KEYS)),
+            "newcomer must be declined cleanly when all 1,024 slots hold other clients' live tickets"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[0], "rpc")
+                .expect("auth ok")
+                .is_some(),
+            "oldest live ticket of session 0 must NOT be evicted by newcomer"
+        );
+
+        // An existing session (session 1) that already holds live tickets in the saturated ring
+        // succeeds by evicting its OWN oldest ticket while leaving session 0's oldest ticket intact.
+        let (fresh_for_s1, _) = store
+            .issue_ticket(&tokens[1], Some("rpc"))
+            .expect("existing session reissue ok")
+            .expect("fresh ticket");
+        assert!(
+            store
+                .authenticate_ticket(&fresh_for_s1, "rpc")
+                .expect("fresh auth")
+                .is_some(),
+            "fresh ticket for session 1 must work"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[1], "rpc")
+                .expect("s1 oldest auth")
+                .is_none(),
+            "session 1's own oldest ticket should have been evicted"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[0], "rpc")
+                .expect("s0 oldest auth")
+                .is_some(),
+            "session 0's oldest live ticket must STILL remain valid"
+        );
+        assert_eq!(store.tracked_ticket_count(), MAX_TRACKED_TICKET_KEYS);
 
         drop(store);
         let _ = fs::remove_dir_all(&dir);

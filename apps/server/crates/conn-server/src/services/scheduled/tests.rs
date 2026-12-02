@@ -2757,7 +2757,7 @@ async fn stop_drains_inflight_follower_completion_write_before_shutdown() {
 
 #[tokio::test]
 async fn stop_returns_promptly_when_outcome_follower_waits_indefinitely_and_drains_inflight_webhook()
-{
+ {
     let env = Env::new("stop-prompt-and-drain-webhook", "2026-04-01T00:00:00.000Z");
     let (launch_entered_tx, launch_entered_rx) = tokio::sync::oneshot::channel::<()>();
     let (launch_release_tx, launch_release_rx) = tokio::sync::oneshot::channel::<()>();
@@ -3017,7 +3017,7 @@ async fn corrupt_legacy_scheduled_tasks_json_stays_in_place_and_imports_after_re
 
 #[tokio::test]
 async fn partial_legacy_scheduled_tasks_json_retains_file_withholds_marker_and_never_resurrects_deletes()
-{
+ {
     let env = Env::new("partial-legacy-json", "2026-04-01T00:00:00.000Z");
     std::fs::create_dir_all(&env.dir).expect("create dir");
     let legacy_path = env.dir.join("scheduled-tasks.json");
