@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
@@ -6,8 +7,14 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import {
+  collectComposerInlineTokens,
+  composerFileLinksToPlainText,
+  restoreTrailingTokenSpace,
+} from "@t3tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -24,7 +31,7 @@ import {
   sendQueuedRunNow,
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
-import { environmentThreadDetails } from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -32,6 +39,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { loadComposerDraft } from "./Composer.tsx";
+import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -60,6 +68,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const { target } = props;
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
+  const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
@@ -86,20 +96,30 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       if (editBlockedReason !== null) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
+      const originalText = restoreTrailingTokenSpace(
+        stripAttachmentOnlyBootstrapPrompt(entry.text),
+        (text) => [
+          ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+          ...collectComposerModelMentions(text).filter((mention) =>
+            /\s/u.test(text[mention.end] ?? ""),
+          ),
+        ],
+      );
       beginQueuedRunEdit(target, {
         runId,
         messageId: entry.messageId,
-        originalText: entry.text,
+        originalText,
         existingAttachments: entry.attachments,
         followsThreadSelection,
         modelSelection: followsThreadSelection
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
-      loadComposerDraft(target, entry.text);
+      loadComposerDraft(target, originalText);
       uikit().dismissSheet();
       return;
     }
+    if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -121,8 +141,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           </Text>
           <Button
             label={m(msg("Resume queue"))}
-            disabled={resuming || busyRunId !== null}
+            disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={() => {
+              if (workspaceMissing) return;
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
@@ -163,9 +184,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const isEditing = editing?.runId === run.id;
         const busy = busyRunId !== null;
         const canSteer =
+          !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
           (run.freshContext !== true || workflow?.promoteSkipsCompaction === true);
-        const canSend = !busy && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+        const canSend =
+          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
         const displayText = queuedDisplayText(text);

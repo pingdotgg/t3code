@@ -1,4 +1,6 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -68,6 +70,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { pickTriageEnvironment } from "../triage/triageTarget.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -112,6 +115,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   review: "doc.plaintext",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
+  moveWorkspace: "folder",
 };
 
 function itemIcon(item: CommandPaletteItem): string {
@@ -325,6 +329,7 @@ function CommandPaletteContent() {
   const shareWithGuestAllowed =
     activeThreadRef !== null &&
     canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
+  const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -455,6 +460,22 @@ function CommandPaletteContent() {
           run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
         });
       }
+      if (
+        canMoveWorkspace &&
+        activeThread != null &&
+        activeThread.lineage.relationshipToParent !== "subagent" &&
+        threadCanStartHandoff(activeThread.handoff) &&
+        threadRuntimeCanArchive(activeThread.runtime)
+      ) {
+        actions.push({
+          key: "moveWorkspace",
+          kind: "action",
+          title: m(msg("Move to project…")),
+          searchTerms: ["move", "project", "workspace", "folder"],
+          run: () =>
+            openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+        });
+      }
     }
 
     const projectItems: CommandPaletteItem[] = projects
@@ -522,6 +543,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,

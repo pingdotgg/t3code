@@ -16,6 +16,7 @@ import { IssueScreen } from "../features/issues/IssueScreen.tsx";
 import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
 import { NewChatRepositoriesScreen } from "../features/newChat/NewChatRepositoriesScreen.tsx";
 import { NewChatScreen } from "../features/newChat/NewChatScreen.tsx";
+import { ThreadWorkspaceFolderScreen } from "../features/projects/AddProjectScreens.tsx";
 import { addProjectScreens } from "../features/projects/addProjectStack.tsx";
 import { PullRequestDiffScreen } from "../features/pull-requests/PullRequestDiffScreen.tsx";
 import { PullRequestDiscussionScreen } from "../features/pull-requests/PullRequestDiscussionScreen.tsx";
@@ -46,6 +47,7 @@ import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScree
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
+import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
@@ -278,6 +280,26 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadHandoff"
         component={ThreadHandoffSheet}
         options={{ title: m(msg("Continue on another machine")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadWorkspace"
+        component={ThreadWorkspaceSheet}
+        options={({ route }) => ({
+          title:
+            route.params.mode === "scratch"
+              ? m(msg("Continue without project"))
+              : m(msg("Move thread to project")),
+        })}
+      />
+      <DetailStack.Screen
+        name="ThreadWorkspaceFolder"
+        component={ThreadWorkspaceFolderScreen}
+        options={({ route }) => ({
+          title:
+            route.params.mode === "project-directory"
+              ? m(msg("Change project folder"))
+              : m(msg("Choose a workspace folder")),
+        })}
       />
       <DetailStack.Screen
         name="NativeChildWork"

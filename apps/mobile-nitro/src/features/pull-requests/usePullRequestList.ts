@@ -35,7 +35,7 @@ import {
   nextPullRequestListInput,
   type PullRequestListPages,
   pullRequestListHead,
-  pullRequestStatKey,
+  readPullRequestStat,
   shownPullRequestListPages,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
@@ -255,7 +255,7 @@ export function usePullRequestList(
                   pages: {
                     ...pages,
                     entries: pages.entries.map((entry) => {
-                      const stat = stats.stats.get(pullRequestStatKey(entry));
+                      const stat = readPullRequestStat(stats.stats, entry);
                       return stat
                         ? { ...entry, additions: stat.additions, deletions: stat.deletions }
                         : entry;
@@ -280,7 +280,7 @@ export function usePullRequestList(
               (entry) =>
                 entry.environmentId === target.environmentId &&
                 entry.additions + entry.deletions === 0 &&
-                !stats.stats.has(pullRequestStatKey(entry)),
+                readPullRequestStat(stats.stats, entry) === undefined,
             )
             .slice(0, STATS_BATCH_SIZE)
             .map(({ projectId, host, repository, number }) => ({

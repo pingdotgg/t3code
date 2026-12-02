@@ -2,7 +2,11 @@ import {
   pullRequestListKey,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   ProjectId,
   type EnvironmentId,
@@ -26,8 +30,18 @@ export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry)
   `${entry.environmentId}:${pullRequestListKey(entry)}`;
 
 export const pullRequestStatKey = (
-  row: Pick<PullRequestDiffStat, "projectId" | "repository" | "number">,
-) => `${row.projectId}:${row.repository}:${row.number}`;
+  row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
+) =>
+  `${row.projectId}:${row.host?.toLowerCase() ?? ""}:${row.repository.toLowerCase()}:${row.number}`;
+
+/** Older servers send counts without a host; those stand for the repository on any host. */
+export const readPullRequestStat = <Stat>(
+  stats: ReadonlyMap<string, Stat>,
+  row: Parameters<typeof pullRequestStatKey>[0],
+  prefix = "",
+) =>
+  stats.get(prefix + pullRequestStatKey(row)) ??
+  stats.get(prefix + pullRequestStatKey({ ...row, host: undefined }));
 
 /**
  * Diff stats an environment has answered, the stats query that answered each, and each row's
@@ -52,7 +66,7 @@ export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
 export function withListedPullRequests(
   cache: PullRequestStatsCache,
   entries: ReadonlyArray<
-    Pick<PullRequestListEntry, "projectId" | "repository" | "number" | "updatedAt">
+    Pick<PullRequestListEntry, "projectId" | "host" | "repository" | "number" | "updatedAt">
   >,
 ): {
   readonly cache: PullRequestStatsCache;
@@ -68,10 +82,13 @@ export function withListedPullRequests(
   const refresh = new Set<PullRequestListStatsInput>();
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
-    const query = answeredBy.get(key);
+    const legacy = pullRequestStatKey({ ...entry, host: undefined });
+    const query = readPullRequestStat(answeredBy, entry);
     if (query) refresh.add(query);
     stats.delete(key);
+    stats.delete(legacy);
     answeredBy.delete(key);
+    answeredBy.delete(legacy);
     updatedAt.set(key, entry.updatedAt);
   }
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
@@ -112,7 +129,7 @@ export function withShownPullRequestStats(
   if (shown.size === 0) return entries;
   let changed = false;
   const next = entries.map((entry) => {
-    const stat = shown.get(`${entry.environmentId}:${pullRequestStatKey(entry)}`);
+    const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
@@ -186,7 +203,7 @@ export function pullRequestListInput(
   return {
     state: controls.state,
     involvement: controls.involvement,
-    filters: { ...controls.filters, ...parsed.filters },
+    filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),

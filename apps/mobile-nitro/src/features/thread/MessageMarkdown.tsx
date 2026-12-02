@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
   fileBasename,
@@ -125,9 +126,10 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
     () => (image: MarkdownImage) => <MessageImage threadRef={threadRef} image={image} />,
     [threadRef],
   );
+  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
   return (
     <Markdown
-      text={props.text}
+      text={text}
       streaming={props.streaming}
       onLinkPress={onLinkPress}
       renderImage={renderImage}

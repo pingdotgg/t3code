@@ -31,6 +31,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
+  isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -157,7 +158,8 @@ type Selection = { readonly start: number; readonly end: number };
 
 function triggerAt(text: string, selection: Selection | null): ComposerTrigger | null {
   if (selection === null || selection.start !== selection.end) return null;
-  return detectComposerTrigger(text, selection.end);
+  const trigger = detectComposerTrigger(text, selection.end);
+  return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
 }
 
 function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): boolean {
@@ -401,6 +403,8 @@ export function Composer(props: {
     context: OrchestrationMessageContext | undefined,
   ) => Promise<string | null>;
   readonly placeholder?: string;
+  /** True when the thread's workspace folder is missing; blocks sending new messages. */
+  readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
@@ -587,8 +591,10 @@ export function Composer(props: {
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
+  const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const canSend =
     hasContent &&
+    !workspaceBlocked &&
     attachmentBlock === null &&
     !operateDenied &&
     !modelUnavailable &&
@@ -619,7 +625,8 @@ export function Composer(props: {
   );
   const empty = !hasContent;
   const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
-  const showResume = empty && !showStop && queuedEdit === null && controls?.canResume === true;
+  const showResume =
+    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&

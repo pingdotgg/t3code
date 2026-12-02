@@ -1,3 +1,4 @@
+import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -169,7 +170,7 @@ function UploadBadge(props: {
       >
         <Icon name={failed ? "arrow.clockwise" : "arrow.up"} size={10} color={ON_OVERLAY} />
         <Text fontSize={10} color={ON_OVERLAY}>
-          {failed ? m(msg("Retry")) : `${Math.floor(status.progress * 100)}%`}
+          {failed ? m(msg("Retry")) : `${wholeUploadPercent(status.progress)}%`}
         </Text>
       </Pressable>
     </>

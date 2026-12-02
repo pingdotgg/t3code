@@ -44,12 +44,13 @@ export function GitConfirmScreen() {
         );
 
   const run = (featureBranch: boolean) => {
-    if (target === null || copy === null) return;
+    if (target === null || copy === null || branchName === null) return;
     void continueDefaultBranchAction(
       navigation,
       { target, status, canWrite: git.canWrite, canChangeBranch: git.canChangeBranch },
       action,
       featureBranch,
+      branchName,
     );
   };
 

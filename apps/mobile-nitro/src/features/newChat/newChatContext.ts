@@ -13,6 +13,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
@@ -58,27 +59,35 @@ function useDefaultProject(
 function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
   readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
   readonly tracksGitRepositories: boolean;
+  readonly refresh: () => void;
 } {
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const canReadFiles = useEnvironmentScope(project?.environmentId ?? null, AuthFilesystemReadScope);
-  const folders = AsyncResult.getOrElse(
-    useAtomValue(
-      project !== null && tracksFolders && canReadFiles
-        ? filesystemEnvironment.listFolders({
-            environmentId: project.environmentId,
-            input: { projectId: project.id },
-          })
-        : NO_RESULT,
-    ),
-    () => null,
-  );
-  if (project === null || !tracksFolders) return { choices: [], tracksGitRepositories: false };
-  if (folders === null) return { choices: null, tracksGitRepositories: true };
+  const foldersAtom =
+    project !== null && tracksFolders && canReadFiles
+      ? filesystemEnvironment.listFolders({
+          environmentId: project.environmentId,
+          input: { projectId: project.id },
+        })
+      : null;
+  const folders = AsyncResult.getOrElse(useAtomValue(foldersAtom ?? NO_RESULT), () => null);
+  const refresh = () => {
+    if (foldersAtom !== null) appAtomRegistry.refresh(foldersAtom);
+  };
+  if (project === null || !tracksFolders) {
+    return { choices: [], tracksGitRepositories: false, refresh };
+  }
+  if (folders === null) return { choices: null, tracksGitRepositories: true, refresh };
   const choices = worktreeRepositoryChoices({
     folders: folders.folders,
     projectRoot: project.workspaceRoot,
   });
-  return { choices, tracksGitRepositories: choices.length > 0 };
+  return {
+    choices,
+    // A repository with no commit yet is no choice, but the worktree is still the server's to plan.
+    tracksGitRepositories: folders.folders.some((folder) => folder.state === "git"),
+    refresh,
+  };
 }
 
 /** Where a new-thread draft runs, resolved against what the environment reports. */
@@ -170,6 +179,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     baseBranch,
     startFromOrigin,
     repositoryChoices: repositories.choices,
+    refreshRepositoryChoices: repositories.refresh,
     tracksGitRepositories: repositories.tracksGitRepositories,
     repositorySelection,
   };

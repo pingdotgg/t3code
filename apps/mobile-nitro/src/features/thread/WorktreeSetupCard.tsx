@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  type HeldWorktreeSetup,
   resolveVisibleWorktreeSetup,
   worktreeSetupAgentStarted,
 } from "@t3tools/client-runtime/worktree-setup";
@@ -27,7 +28,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { resolveWorktreeSetupSnapshot } from "./worktreeSetupState.ts";
+import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
 export interface WorktreeSetupCardProps {
   readonly snapshot: WorktreeSetupSnapshot;
@@ -44,28 +45,34 @@ export function useWorktreeSetup(input: {
   readonly threadId: ThreadId | null;
   readonly preparing: boolean;
   readonly hasWorktree: boolean;
+  readonly retryablePreparation: boolean;
   readonly runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
   readonly followUpSent: boolean;
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
   const [held, setHeld] = useState<{
     readonly key: string;
-    readonly snapshot: WorktreeSetupSnapshot;
+    readonly hold: HeldWorktreeSetup;
   } | null>(null);
-  const live = held?.key === key ? held.snapshot : null;
+  const current = held?.key === key ? held.hold : null;
+  const live = current?.snapshot ?? null;
   const query = useAtomValue(
     input.environmentId &&
       input.threadId &&
-      (input.preparing || live?.phase === "running" || (!live && input.hasWorktree))
+      (input.preparing ||
+        live?.phase === "running" ||
+        input.retryablePreparation ||
+        (!live && input.hasWorktree))
       ? vcsEnvironment.worktreeSetup({
           environmentId: input.environmentId,
           input: { threadId: input.threadId },
         })
       : NO_SETUP,
   );
-  const latest = AsyncResult.getOrElse(query, () => null);
-  const snapshot = resolveWorktreeSetupSnapshot(input.threadId, latest, live);
-  if (snapshot && snapshot !== live) setHeld({ key, snapshot });
+  const latest = AsyncResult.isSuccess(query) ? query.value : undefined;
+  const next = resolveWorktreeSetupSnapshot(input.threadId, latest, current);
+  if (next && next !== current) setHeld({ key, hold: next });
+  const snapshot = next?.snapshot ?? null;
   return {
     snapshot,
     visible: resolveVisibleWorktreeSetup({
@@ -116,15 +123,6 @@ const stageIcons: Record<WorktreeSetupStage["status"], string> = {
 /** True once the agent has the turn; the turn's fold row then carries the setup instead of the card. */
 export function worktreeSetupHandedOff(props: WorktreeSetupCardProps): boolean {
   return props.turnStarted && worktreeSetupAgentStarted(props.snapshot);
-}
-
-function setupWentWrong(snapshot: WorktreeSetupSnapshot): boolean {
-  return (
-    snapshot.phase === "failed" ||
-    snapshot.phase === "cancelled" ||
-    (snapshot.phase === "done" &&
-      snapshot.stages.some((stage) => stage.id === "setup-script" && stage.status === "failed"))
-  );
 }
 
 // Native details sheet for worktree setup, surviving card-to-chip transitions.
@@ -188,11 +186,16 @@ function WorktreeSetupDetailsHost() {
   return <SetupDetailsSheet {...state} onClose={() => closeWorktreeSetupDetails(state.session)} />;
 }
 
-export function WorktreeSetupCard(props: WorktreeSetupCardProps) {
-  if (worktreeSetupHandedOff(props)) {
-    return setupWentWrong(props.snapshot) ? <WorktreeSetupSummaryRow {...props} /> : null;
-  }
-  return <WorktreeSetupHeaderCard {...props} />;
+export function WorktreeSetupCard(
+  props: WorktreeSetupCardProps & { readonly chipCarried: boolean },
+) {
+  const mode = worktreeSetupCardMode(
+    props.snapshot,
+    worktreeSetupHandedOff(props),
+    props.chipCarried,
+  );
+  if (mode === "summary") return <WorktreeSetupSummaryRow {...props} />;
+  return mode === "card" ? <WorktreeSetupHeaderCard {...props} /> : null;
 }
 
 function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {

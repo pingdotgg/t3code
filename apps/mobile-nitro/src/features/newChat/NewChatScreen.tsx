@@ -281,7 +281,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               <InlineControl
                 icon="folder.badge.plus"
                 label={context.repositorySelection.label}
-                onPress={() => openPicker("NewChatRepositories")}
+                onPress={() => {
+                  context.refreshRepositoryChoices();
+                  openPicker("NewChatRepositories");
+                }}
                 chevron
               />
             ) : null}

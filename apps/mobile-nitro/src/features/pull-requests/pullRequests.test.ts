@@ -18,8 +18,10 @@ import {
   pullRequestListHead,
   pullRequestListInput,
   pullRequestStatKey,
+  readPullRequestStat,
   withAnsweredPullRequestStats,
   withListedPullRequests,
+  withShownPullRequestStats,
 } from "./pullRequestList.ts";
 import {
   canPerformPullRequestAction,
@@ -82,6 +84,23 @@ describe("pullRequestListInput", () => {
       filters: { author: "octo" },
       limit: 30,
       query: "flaky test",
+    });
+  });
+
+  it("applies picked labels alongside typed labels while bounding request qualifiers", () => {
+    expect(
+      pullRequestListInput(
+        {
+          state: "open",
+          involvement: "all",
+          filters: { labels: [["docs"]], excludedLabels: ["wip"] },
+          sort: "updated",
+        },
+        "label:bug -label:stale",
+      ).filters,
+    ).toEqual({
+      labels: [["docs"], ["bug"]],
+      excludedLabels: ["wip", "stale"],
     });
   });
 });
@@ -154,6 +173,53 @@ describe("pull request list pagination and stats cache", () => {
     const moved = withListedPullRequests(cached, [entry(1, "2026-11-02T00:00:00Z"), pr2]);
     expect(moved.cache.stats.has(pullRequestStatKey(pr1))).toBe(false);
     expect(moved.refresh).toEqual([statsInput]);
+  });
+
+  it("keeps diff stats separate across hosts and falls back to hostless stats", () => {
+    const githubEntry = { ...entry(7, "2026-11-01T00:00:00Z", "acme/web"), host: "github.com" };
+    const gitlabEntry = { ...entry(7, "2026-11-01T00:00:00Z", "acme/web"), host: "gitlab.com" };
+    const githubStat = {
+      projectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+      additions: 5,
+      deletions: 1,
+    };
+    const gitlabStat = {
+      projectId,
+      host: "gitlab.com",
+      repository: "acme/web",
+      number: 7,
+      additions: 40,
+      deletions: 9,
+    };
+    const legacyStat = {
+      projectId,
+      repository: "acme/web",
+      number: 7,
+      additions: 3,
+      deletions: 2,
+    };
+
+    const filled = withShownPullRequestStats(
+      [
+        { ...githubEntry, environmentId: first },
+        { ...gitlabEntry, environmentId: first },
+      ],
+      [{ environmentId: first, stats: [githubStat, gitlabStat] }],
+    );
+    expect(filled.map(({ host, additions, deletions }) => [host, additions, deletions])).toEqual([
+      ["github.com", 5, 1],
+      ["gitlab.com", 40, 9],
+    ]);
+
+    const withLegacy = withAnsweredPullRequestStats(
+      EMPTY_PULL_REQUEST_STATS_CACHE,
+      { refs: [{ projectId, host: "github.com", repository: "acme/web", number: 7 }] },
+      [legacyStat],
+    );
+    expect(readPullRequestStat(withLegacy.stats, githubEntry)).toEqual(legacyStat);
   });
 });
 

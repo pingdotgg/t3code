@@ -1,12 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type CodexFeedbackSubmission,
   submitCodexFeedback,
 } from "@t3tools/client-runtime/state/threads";
 import {
   type ChatAttachment,
+  CommandId,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -108,6 +113,13 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
   });
 }
 
+// A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+let unconfirmedSideChatFork: {
+  readonly source: ScopedThreadRef;
+  readonly targetThreadId: ThreadId;
+  readonly commandId: CommandId;
+} | null = null;
+
 /**
  * apps/mobile's useStartSideChat: forks `source` into a side chat and sends `prompt` there with the
  * composer's model and permissions. Resolves the new thread, or why it did not start.
@@ -124,13 +136,19 @@ export async function startSideChat(input: {
   | { readonly _tag: "Failed"; readonly message: string | null }
 > {
   const { environmentId } = input.source;
-  const targetThreadId = ThreadId.make(randomUUID());
+  const { targetThreadId, commandId } =
+    unconfirmedSideChatFork !== null &&
+    unconfirmedSideChatFork.source.environmentId === environmentId &&
+    unconfirmedSideChatFork.source.threadId === input.source.threadId
+      ? unconfirmedSideChatFork
+      : { targetThreadId: ThreadId.make(randomUUID()), commandId: CommandId.make(randomUUID()) };
   const fork = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.forkSideChat,
     {
       environmentId,
       input: {
+        commandId,
         sourceThreadId: input.source.threadId,
         targetThreadId,
         title: mNow(msg("Side chat")),
@@ -139,6 +157,9 @@ export async function startSideChat(input: {
     },
     { reportFailure: false },
   );
+  unconfirmedSideChatFork = isAtomCommandOutcomeUnknown(fork)
+    ? { source: input.source, targetThreadId, commandId }
+    : null;
   if (fork._tag === "Failure") {
     return {
       _tag: "Failed",

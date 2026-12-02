@@ -5,6 +5,7 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -44,20 +45,27 @@ export function ReactionPills(props: {
   // Keyed by what the host last reported, so a refresh that lands the change drops the overlay.
   const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(props.reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   if (shown.length === 0 && !props.canReact) return null;
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
-    if (await props.onReact(content, reacted)) return;
+    const saved = await props.onReact(content, reacted);
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
       const next = new Map(current.values);
-      next.delete(content);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
       return { signature: current.signature, values: next };
     });
-    showAlert(mNow(msg("Couldn't save the reaction")), mNow(msg("Try again in a moment.")));
+    if (!saved) {
+      showAlert(mNow(msg("Couldn't save the reaction")), mNow(msg("Try again in a moment.")));
+    }
   };
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>

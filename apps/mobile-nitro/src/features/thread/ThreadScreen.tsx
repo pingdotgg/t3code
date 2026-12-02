@@ -3,7 +3,10 @@ import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
-import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanStartHandoff,
+  threadHandoffClosesComposer,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveProviderSubagentStatus,
@@ -13,6 +16,7 @@ import {
   formatModelSelectionEffort,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -88,6 +92,8 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
+import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   LoadEarlier,
@@ -144,7 +150,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
-  worktreeSetup: { readonly setup: WorktreeSetupCardProps | null };
+  worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
 
@@ -176,7 +182,8 @@ const sameWorktreeSetupRow = (
   right: { readonly data: Rows["worktreeSetup"] },
 ) =>
   left.data.setup?.snapshot === right.data.setup?.snapshot &&
-  left.data.setup?.turnStarted === right.data.setup?.turnStarted;
+  left.data.setup?.turnStarted === right.data.setup?.turnStarted &&
+  left.data.chipCarried === right.data.chipCarried;
 
 const samePendingGuestRow = (
   left: { readonly data: Rows["pendingGuest"] },
@@ -195,7 +202,7 @@ const renderers = {
     item.data.setup === null ? (
       <WorktreePreparingHeader />
     ) : (
-      <WorktreeSetupCard {...item.data.setup} />
+      <WorktreeSetupCard {...item.data.setup} chipCarried={item.data.chipCarried} />
     ),
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
@@ -277,7 +284,9 @@ export function ThreadScreen() {
     if (runControls.interruptibleRunId !== null)
       void stopThread(threadRef, runControls.interruptibleRunId);
   };
+  const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
+    if (missingWorkspace !== null) return;
     await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
@@ -313,6 +322,12 @@ export function ThreadScreen() {
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
+  const canMoveWorkspace =
+    useCanMoveThreadWorkspace(environmentId) &&
+    shell !== null &&
+    shell.archivedAt === null &&
+    shell.lineage.relationshipToParent !== "subagent" &&
+    threadCanStartHandoff(shell.handoff);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
   const guestShare = useThreadGuestShare(threadRef);
   const pendingGuestMessages = useMemo(
@@ -357,6 +372,17 @@ export function ThreadScreen() {
             title: m(msg("Share with guest")),
             icon: "person.badge.plus",
             onPress: () => navigation.push("ThreadGuestShare", threadRef),
+          },
+        ]
+      : []),
+    ...(canMoveWorkspace
+      ? [
+          {
+            id: "thread-move-workspace",
+            title: m(msg("Move to project…")),
+            icon: "folder",
+            disabled: !threadRuntimeCanArchive(shell.runtime),
+            onPress: () => navigation.push("ThreadWorkspace", { ...threadRef, mode: "project" }),
           },
         ]
       : []),
@@ -445,11 +471,18 @@ export function ThreadScreen() {
     () => items.filter((row) => row.item.type === "user_message").length,
     [items],
   );
+  const retryablePreparation = useMemo(
+    () =>
+      projection !== null &&
+      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
+    [projection],
+  );
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
     preparing: latestRun?.status === "preparing" || shell?.runtime?.status === "preparing",
     hasWorktree: shell?.worktreePath != null,
+    retryablePreparation,
     runs: projection?.runs ?? [],
     followUpSent: userMessageCount + runControls.queuedCount > 1,
   });
@@ -554,7 +587,7 @@ export function ThreadScreen() {
         listed.push({
           type: "worktreeSetup",
           key: `worktree-setup:${threadId}`,
-          data: { setup: worktreeSetupProps },
+          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
         });
       }
     }
@@ -562,7 +595,7 @@ export function ThreadScreen() {
       listed.push({
         type: "worktreeSetup",
         key: `worktree-setup:${threadId}`,
-        data: { setup: worktreeSetupProps },
+        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
       });
     }
     if (hasMoreHistory || historyError !== null) {
@@ -827,6 +860,7 @@ export function ThreadScreen() {
           <Composer
             threadRef={threadRef}
             bottomInset={insets.bottom}
+            workspaceMissing={missingWorkspace !== null}
             run={{
               controls: runControls,
               approvals: userInput === null ? (requests?.approvals ?? []) : [],
@@ -835,6 +869,9 @@ export function ThreadScreen() {
             }}
             accessory={
               <>
+                {shell && missingWorkspace ? (
+                  <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
+                ) : null}
                 {shell ? <ThreadHandoffCard thread={shell} /> : null}
                 {shell ? (
                   <UsageLimitRecoveryCard

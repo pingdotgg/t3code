@@ -6,6 +6,7 @@ import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -53,6 +54,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
@@ -532,6 +534,13 @@ function ThreadListRowView(props: ThreadRowData) {
           threadId: thread.id,
         });
         return;
+      case "move-workspace":
+        navigation.push("ThreadWorkspace", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          mode: "project",
+        });
+        return;
       case "continue-elsewhere":
         navigation.push("ThreadHandoff", {
           environmentId: thread.environmentId,
@@ -575,6 +584,15 @@ function ThreadListRowView(props: ThreadRowData) {
     const handoffPermitted = appAtomRegistry.get(
       threadHandoffEnvironment.start.permissionAtom(thread.environmentId),
     );
+    const moveWorkspacePermitted = appAtomRegistry.get(
+      projectEnvironment.moveThreadWorkspace.permissionAtom(thread.environmentId),
+    );
+    const canMoveWorkspace =
+      moveWorkspacePermitted &&
+      config?.environment.capabilities.threadWorkspaceMoves === true &&
+      thread.lineage.relationshipToParent !== "subagent" &&
+      threadCanStartHandoff(thread.handoff) &&
+      thread.archivedAt === null;
     const canContinueElsewhere =
       handoffPermitted &&
       offersLinkedEnvironments(config) &&
@@ -592,6 +610,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canMoveUp: item.canMoveUp,
       canMoveDown: item.canMoveDown,
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
+      canMoveWorkspace,
       canContinueElsewhere,
       canTurnIntoProject:
         thread.worktreePath !== null &&
@@ -1134,6 +1153,7 @@ function threadRowMenu(input: {
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
   readonly canShareWithGuest: boolean;
+  readonly canMoveWorkspace: boolean;
   readonly canContinueElsewhere: boolean;
   readonly canTurnIntoProject: boolean;
   readonly resolve: MessageResolver;
@@ -1164,6 +1184,16 @@ function threadRowMenu(input: {
     { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
+      : []),
+    ...(input.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace",
+            title: m(msg("Move to project…")),
+            image: "folder",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
+          },
+        ]
       : []),
     ...(input.canContinueElsewhere
       ? [

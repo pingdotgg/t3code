@@ -33,6 +33,7 @@ import {
 import {
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -53,8 +54,9 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
-import type { AddProjectRoutes } from "../../routes.ts";
+import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
@@ -372,8 +374,9 @@ export function AddProjectRepositoryScreen() {
  * environment keeps the path last typed or browsed for it, seeded from its Add project folder.
  */
 function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryPath = "") {
+  const initialDirectory = getAddProjectInitialQuery(environment?.baseDirectory ?? null);
   const seed = getCloneDestinationPath(
-    getAddProjectInitialQuery(environment?.baseDirectory ?? null),
+    isExplicitRelativeProjectPath(initialDirectory) ? "~/" : initialDirectory,
     cloneDirectoryPath,
   );
   const [paths, setPaths] = useState<ReadonlyMap<EnvironmentId, string>>(new Map());
@@ -507,12 +510,18 @@ function FolderBrowser(props: {
   );
 }
 
-/** apps/mobile's AddProjectLocal: a folder on the host, typed or browsed. */
-export function AddProjectLocalScreen() {
+type WorkspaceFolderTarget = DetailRoutes["ThreadWorkspaceFolder"];
+
+function LocalFolderScreen(props: {
+  readonly environmentId: EnvironmentId;
+  readonly workspace?: WorkspaceFolderTarget;
+}) {
+  const { workspace } = props;
+  const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
-  const params = useRoute().params as AddProjectRoutes["AddProjectLocal"];
-  const environment = useEnvironmentFromParam(params.environmentId);
+  const focused = useIsFocused();
+  const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreate = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -523,7 +532,10 @@ export function AddProjectLocalScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
-    if (environment === null || submitting) return;
+    if (environment === null || !canCreate || submitting) return;
+    if (workspace !== undefined && !canCreateProjectInEnvironment(environment.connectionState)) {
+      return;
+    }
     dismissKeyboard();
     setError(null);
     const resolved = resolveAddProjectPath(
@@ -540,13 +552,36 @@ export function AddProjectLocalScreen() {
     }
     if (!readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope)) {
       setError(
-        mNow(
-          msg`This connection cannot add projects right now. Any existing files remain at ${{ path: resolved.path }}.`,
-        ),
+        workspace !== undefined
+          ? mNow(msg("This connection cannot change threads."))
+          : mNow(
+              msg`This connection cannot add projects right now. Any existing files remain at ${{ path: resolved.path }}.`,
+            ),
       );
       return;
     }
     setSubmitting(true);
+    if (workspace !== undefined) {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.moveThreadWorkspace,
+        {
+          environmentId: workspace.environmentId,
+          input: {
+            threadId: workspace.threadId,
+            target: { type: workspace.mode, path: resolved.path },
+          },
+        },
+        { reportFailure: false },
+      );
+      setSubmitting(false);
+      if (result._tag === "Failure") {
+        setError(failureMessage(result));
+      } else if (focused) {
+        navigation.goBack();
+      }
+      return;
+    }
     const lookupPath = await resolveHomePath(resolved.path);
     if (await openExistingProject(navigation, environment.environmentId, lookupPath)) {
       setSubmitting(false);
@@ -592,8 +627,17 @@ export function AddProjectLocalScreen() {
       ) : (
         <View key="form" layout={{ gap: 16 }}>
           {canCreate ? null : (
-            <Note tone="danger">{m(msg("This connection cannot add projects."))}</Note>
+            <Note tone="danger">
+              {workspace !== undefined
+                ? m(msg("This connection cannot change threads."))
+                : m(msg("This connection cannot add projects."))}
+            </Note>
           )}
+          {workspace !== undefined ? (
+            <Text fontSize={14} color={theme.secondary}>
+              {environment.label}
+            </Text>
+          ) : null}
           <Field
             inputRef={inputRef}
             placeholder="~/projects/my-app"
@@ -601,10 +645,23 @@ export function AddProjectLocalScreen() {
             onChange={onTextChanged}
           />
           <Button
-            label={submitting ? m(msg("Adding…")) : m(msg("Add project"))}
+            label={
+              workspace !== undefined
+                ? submitting
+                  ? m(msg("Working…"))
+                  : m(msg("Use folder"))
+                : submitting
+                  ? m(msg("Adding…"))
+                  : m(msg("Add project"))
+            }
             tone="primary"
             fullWidth
-            disabled={!canCreate || submitting}
+            disabled={
+              !canCreate ||
+              submitting ||
+              (workspace !== undefined &&
+                !canCreateProjectInEnvironment(environment.connectionState))
+            }
             onPress={() => void submit()}
           />
         </View>
@@ -614,6 +671,18 @@ export function AddProjectLocalScreen() {
       )}
     </SettingsPage>
   );
+}
+
+/** apps/mobile's AddProjectLocal: a folder on the host, typed or browsed. */
+export function AddProjectLocalScreen() {
+  const params = useRoute().params as AddProjectRoutes["AddProjectLocal"];
+  return <LocalFolderScreen environmentId={params.environmentId} />;
+}
+
+/** apps/mobile's ThreadWorkspaceFolderRoute: picks a replacement folder for a missing workspace. */
+export function ThreadWorkspaceFolderScreen() {
+  const params = useRoute().params as WorkspaceFolderTarget;
+  return <LocalFolderScreen environmentId={params.environmentId} workspace={params} />;
 }
 
 /** apps/mobile's AddProjectDestination: where on the host a repository is cloned to. */

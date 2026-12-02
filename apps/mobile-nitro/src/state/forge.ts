@@ -37,7 +37,7 @@ import {
   type PullRequestListPages,
   type PullRequestStatsCache,
   pullRequestListHead,
-  pullRequestStatKey,
+  readPullRequestStat,
   withAnsweredPullRequestStats,
   withListedPullRequests,
 } from "../features/pull-requests/pullRequestList.ts";
@@ -182,7 +182,7 @@ export function findCachedPullRequestSummary(
         (host === undefined || entry.host.toLowerCase() === host),
     );
     if (match !== undefined) {
-      const stat = stats.get(pullRequestStatKey(match));
+      const stat = readPullRequestStat(stats, match);
       return stat && match.additions + match.deletions === 0
         ? { ...match, additions: stat.additions, deletions: stat.deletions }
         : match;

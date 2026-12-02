@@ -363,6 +363,7 @@ export function runThreadGitAction(
           action: input.action,
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
+          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           threadId: target.threadId,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
@@ -532,11 +533,16 @@ export async function continueDefaultBranchAction(
   git: Parameters<typeof runThreadGitActionWithPrompt>[1],
   action: DefaultBranchConfirmableAction,
   featureBranch: boolean,
+  expectedBranch?: string,
 ) {
   if (featureBranch ? !git.canChangeBranch : !git.canWrite) return;
   returnToThread(navigation, git.target);
   if (!featureBranch) {
-    await runThreadGitAction(git.target, { action }, navigation);
+    await runThreadGitAction(
+      git.target,
+      { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
+      navigation,
+    );
     return;
   }
   if (action === "commit_push" || action === "commit_push_pr") {

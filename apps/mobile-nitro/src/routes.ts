@@ -237,6 +237,16 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadWorkspace: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly mode: "project" | "scratch";
+  };
+  ThreadWorkspaceFolder: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly mode: "directory" | "project-directory";
+  };
   NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
