@@ -367,55 +367,45 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
   }).pipe(Effect.provide(layerRestoreLeaseTest)),
 );
 
-effectIt.effect.each([
-  { label: "the folder is gone", folderExists: false, checkoutMissing: true, setup: true },
-  { label: "one checkout is gone", folderExists: true, checkoutMissing: true, setup: true },
-  { label: "nothing is missing", folderExists: true, checkoutMissing: false, setup: false },
-])("runs setup for a restored task folder when $label", (input) => {
-  const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-  const checkout = { worktreePath: `${worktreePath}/api`, repositoryPath: "/tmp/api" };
-  return Effect.gen(function* () {
-    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
-    const threadId = ThreadId.make("thread_task_folder_restore");
-    yield* restore({
-      id: threadId,
-      projectId: ProjectId.make("project_task_folder_restore"),
-      worktreePath,
-      branch: "feature/restore",
-    });
-    const recreated = yield* takeRecreated(threadId);
-    if (input.setup) expect(recreated).toMatchObject({ worktreePath });
-    else expect(recreated).toBeUndefined();
-  }).pipe(
-    Effect.provide(
-      layerThreadWorktreeRestore.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(TaskFolders.TaskFolders)({
-              find: () => Effect.succeed({ projectPath: worktreePath } as never),
-              restore: ({ recreate }) => (input.checkoutMissing ? recreate(checkout) : Effect.void),
-            }),
-            Layer.succeed(FileSystem.FileSystem, {
-              exists: () => Effect.succeed(input.folderExists),
-              readDirectory: () => Effect.succeed([]),
-              realPath: (target: string) => Effect.succeed(normalize(target)),
-            } as never),
-            layerWorktreeLocation(),
-            Layer.mock(GitWorkflow.GitWorkflowService)({
-              pruneWorktrees: () => Effect.void,
-              createWorktree: () => Effect.succeed({} as never),
-              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
-            }),
-            Layer.mock(ProjectService.ProjectService)({
-              getById: () =>
-                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
-            }),
+effectIt.effect.each([{ restored: true }, { restored: false }])(
+  "runs setup for a task folder only when its restore put something back: restored=$restored",
+  ({ restored }) => {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const project = { id: "project_task_folder_restore", workspaceRoot: "/tmp/shop" };
+    return Effect.gen(function* () {
+      const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+      const threadId = ThreadId.make("thread_task_folder_restore");
+      yield* restore({
+        id: threadId,
+        projectId: ProjectId.make(project.id),
+        worktreePath,
+        branch: "feature/restore",
+      });
+      expect(yield* takeRecreated(threadId)).toEqual(
+        restored ? { project, worktreePath } : undefined,
+      );
+    }).pipe(
+      Effect.provide(
+        layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(TaskFolders.TaskFolders)({
+                find: () => Effect.succeed({ projectPath: worktreePath } as never),
+                restore: () => Effect.succeed(restored),
+              }),
+              Layer.succeed(FileSystem.FileSystem, {} as never),
+              layerWorktreeLocation(),
+              Layer.mock(GitWorkflow.GitWorkflowService)({}),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome(project as never),
+              }),
+            ),
           ),
         ),
       ),
-    ),
-  );
-});
+    );
+  },
+);
 
 effectIt.effect("restores into a leftover worktree folder that cannot itself be removed", () => {
   const worktreePath = `${managedWorktreesDir}/project/feature-restore`;

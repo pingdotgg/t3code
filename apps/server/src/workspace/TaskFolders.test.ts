@@ -677,6 +677,44 @@ it.live("leaves a project's layout commands out for a request that may not run t
   ),
 );
 
+it.live("reports a nested checkout the layout command put back", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({
+          worktreeLayout: {
+            create: `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && (git -C "$T3_PROJECT_ROOT/api" worktree add -q "$T3_WORKTREE_PROJECT_PATH/api" "$T3_WORKTREE_BRANCH" 2>/dev/null || git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api")`,
+          },
+        }),
+      );
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      yield* approveLayoutCommands;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const { taskFolder } = yield* create("feature");
+      const restore = taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command rebuilds the checkout"),
+      });
+
+      assert.isFalse(yield* restore);
+      yield* fileSystem.remove(path.join(taskFolder.root, "api"), { recursive: true });
+      yield* run(api, "worktree", "prune");
+      assert.isTrue(yield* restore);
+      assert.equal(
+        yield* run(path.join(taskFolder.root, "api"), "symbolic-ref", "--short", "HEAD"),
+        "feature",
+      );
+    }),
+  ),
+);
+
 it.live(
   "removes what a failed layout command checked out, and refuses a checkout it cannot own",
   () =>
