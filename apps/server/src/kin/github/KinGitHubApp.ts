@@ -17,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import type { HttpMethod } from "effect/http/HttpMethod";
 
 import { ServerConfig } from "../../config.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
@@ -48,6 +49,22 @@ import { MINUTE_MS } from "../durations.ts";
  */
 
 const API = "https://api.github.com";
+
+export const githubRequest = (
+  method: HttpMethod,
+  path: string,
+  accept = "application/vnd.github+json",
+  headers?: ApiRequest["headers"],
+) =>
+  HttpClientRequest.make(method)(`${API}/${path.replace(/^\//, "")}`).pipe(
+    HttpClientRequest.setHeaders({
+      accept,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "kin",
+      ...headers,
+    }),
+  );
+
 /**
  * How often Kin looks again at the App and where it is installed: often enough that a choice the
  * owner saves on GitHub shows in Connections within a minute, without a reload.
@@ -373,16 +390,7 @@ export const make = Effect.gen(function* () {
     token: Redacted.Redacted<string> | undefined,
     input: ApiRequest,
   ) {
-    let outgoing = HttpClientRequest.make(input.method ?? "GET")(
-      `${API}/${input.path.replace(/^\//, "")}`,
-    ).pipe(
-      HttpClientRequest.setHeaders({
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "kin",
-        ...input.headers,
-      }),
-    );
+    let outgoing = githubRequest(input.method ?? "GET", input.path, undefined, input.headers);
     if (token !== undefined) outgoing = HttpClientRequest.bearerToken(outgoing, token);
     if (input.body !== undefined)
       outgoing = HttpClientRequest.bodyText(outgoing, toJson(input.body), "application/json");
@@ -749,17 +757,10 @@ export const make = Effect.gen(function* () {
   const readGet = Effect.fn("KinGitHubApp.read")(function* (
     token: Redacted.Redacted<string>,
     path: string,
-    accept: string,
+    accept: string | undefined,
     limit: number,
   ) {
-    const outgoing = HttpClientRequest.get(`${API}/${path.replace(/^\//, "")}`).pipe(
-      HttpClientRequest.setHeaders({
-        accept,
-        "x-github-api-version": "2022-11-28",
-        "user-agent": "kin",
-      }),
-      HttpClientRequest.bearerToken(token),
-    );
+    const outgoing = githubRequest("GET", path, accept).pipe(HttpClientRequest.bearerToken(token));
     const none: KinGitHubAppRead = { status: 0, headers: {}, bytes: new Uint8Array(), cut: false };
     return yield* client.execute(outgoing).pipe(
       Effect.flatMap((response) => {
@@ -812,13 +813,7 @@ export const make = Effect.gen(function* () {
     const token = yield* tokenFor(repo);
     if (token === undefined) return undefined;
     return {
-      get: (path, options) =>
-        readGet(
-          token,
-          path,
-          options?.accept ?? "application/vnd.github+json",
-          options?.limit ?? READ_LIMIT,
-        ),
+      get: (path, options) => readGet(token, path, options?.accept, options?.limit ?? READ_LIMIT),
     } satisfies KinGitHubAppReader;
   });
 

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
@@ -155,6 +156,7 @@ describe("making Kin's GitHub App from Settings", () => {
         const fs = yield* FileSystem.FileSystem;
         const { stateDir } = yield* ServerConfig;
         const { github, kept, app, flow } = yield* setup();
+        using handled = vi.spyOn(github, "handle");
         const conversions = () =>
           github.world.calls.filter((call) => call.startsWith("POST app-manifests/")).length;
 
@@ -190,6 +192,44 @@ describe("making Kin's GitHub App from Settings", () => {
         assert.strictEqual(conversions(), 1);
         // A second App can't be started over this one.
         assert.match((yield* Effect.flip(flow.start([owner], orgId))).message, /already has/);
+
+        const repo = "invented-owner/app";
+        const repoPath = `/repos/${repo}`;
+        github.addRepo({ full_name: repo });
+        github.world.app!.installations.push({
+          id: 7,
+          account: "invented-owner",
+          repos: [repo],
+          permissions: { contents: "read" },
+        });
+        yield* app.lookAgain();
+        const installed = (yield* app.on(repo))!;
+        yield* installed.call({
+          path: `${repoPath}?for=api`,
+          headers: { Accept: "application/vnd.github.raw", accept: "application/json" },
+        });
+        const reader = (yield* app.reader!(repo))!;
+        yield* reader.get(repoPath, { accept: "application/vnd.github.diff" });
+        const headersFor = (method: string, path: string) => {
+          const headers = handled.mock.calls.find(
+            ([verb, url]) => verb === method && url === path,
+          )?.[2];
+          return [headers?.accept, headers?.["x-github-api-version"], headers?.["user-agent"]];
+        };
+        assert.deepStrictEqual(
+          [
+            headersFor("POST", "/app-manifests/code-1/conversions"),
+            headersFor("GET", "/app"),
+            headersFor("GET", `${repoPath}?for=api`),
+            headersFor("GET", repoPath),
+          ],
+          [
+            ["application/vnd.github+json", "2022-11-28", "kin"],
+            ["application/vnd.github+json", "2022-11-28", "kin"],
+            ["application/vnd.github.raw", "2022-11-28", "kin"],
+            ["application/vnd.github.diff", "2022-11-28", "kin"],
+          ],
+        );
       }).pipe(Effect.provide(layer)),
   );
 
