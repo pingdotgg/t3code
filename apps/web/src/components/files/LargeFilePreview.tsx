@@ -102,7 +102,7 @@ function CopyText(props: {
     props.copyContents,
     () => () =>
       text === null
-        ? Promise.reject(new Error(gt("The file is still loading. Try again in a moment.")))
+        ? Promise.reject(new Error(gt`The file is still loading. Try again in a moment.`))
         : Promise.resolve(text),
     [text, gt],
   );

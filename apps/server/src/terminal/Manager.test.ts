@@ -256,6 +256,7 @@ interface CreateManagerOptions {
     never
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   registerTerminalProcesses?: Parameters<
@@ -309,6 +310,7 @@ const createManager = (
         ...(options.processTable !== undefined ? { processTable: options.processTable } : {}),
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
+        ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -964,6 +966,70 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each(["raw", "close", "deadline"] as const)(
+    "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const answerProbe = (canonical: boolean) =>
+          Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, canonical)));
+        const first = `echo ${"x".repeat(5_000)}\r`;
+        const second = `echo ${"y".repeat(5_000)}\r`;
+
+        const pending = yield* Effect.all(
+          [manager.write({ ...target, data: first }), manager.write({ ...target, data: second })],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* answerProbe(true);
+        process.emitData("Starting shell\n");
+        yield* answerProbe(true);
+        yield* TestClock.adjust("10 seconds");
+        yield* answerProbe(true);
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(process.writes).toEqual(["y\r"]);
+
+        if (outcome === "close") {
+          yield* manager.close(target);
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalNotRunningError");
+          expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
+        if (outcome === "deadline") {
+          // A shell with no line editor never reads raw: the write fails rather than being cut.
+          yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual(["y\r"]);
+          // The probe cut off at the deadline was the last one.
+          yield* Queue.take(probes);
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* Queue.size(probes)).toBe(0);
+          return;
+        }
+        process.emitData("$ ");
+        yield* answerProbe(false);
+        yield* Fiber.join(pending);
+        expect(process.writes).toEqual(["y\r", first, second]);
+        // Past startup, a program reading canonical input gets what it is sent.
+        yield* manager.write({ ...target, data: first });
+        expect(process.writes).toEqual(["y\r", first, second, first]);
+        expect(yield* Queue.size(probes)).toBe(0);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -1266,6 +1332,50 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "attaching with stopOnSettle %s overrides the open value",
+    (stopOnSettle) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "zsh" },
+            { pid: 100, ppid: 9000, name: "node" },
+          ]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput({ stopOnSettle: !stopOnSettle }));
+        const stop = yield* manager.attachStream(openInput({ stopOnSettle }), () => Effect.void);
+        yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(!stopOnSettle);
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        expect(ptyAdapter.processes[0]?.killed).toBe(stopOnSettle);
+      }),
+  );
+
+  it.effect("resuming an attachment preserves a later stop-on-settle opt-out", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput({ stopOnSettle: true });
+      const stop = yield* manager.attachStream(input, () => Effect.void);
+      stop();
+
+      yield* manager.open({ ...input, stopOnSettle: false });
+      const stopResumed = yield* manager.attachStream(
+        { ...input, resume: true },
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopResumed));
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
     }),
   );
 

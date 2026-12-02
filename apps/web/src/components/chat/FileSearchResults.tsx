@@ -1,7 +1,7 @@
 import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
 import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
 import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
-import { useGT } from "gt-react";
+import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
@@ -123,9 +123,13 @@ export function FileSearchResults(props: {
               />
               {lines.length > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
-                  {gt("{count, plural, one {{count} match} other {{count} matches}}", {
-                    count: lines.length,
-                  })}
+                  {gt`${plural(
+                    { count: lines.length },
+                    {
+                      one: gtPart`${{ count: lines.length }} match`,
+                      other: gtPart`${{ count: lines.length }} matches`,
+                    },
+                  )}`}
                 </span>
               ) : null}
               {inlineNote ? (

@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -30,6 +30,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -40,14 +41,16 @@ import {
 
 const UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
 type DurationUnit = keyof typeof UNIT_MINUTES;
-const UNIT_LABELS: Record<DurationUnit, string> = {
-  minutes: msg("{count, plural, one {minute} other {minutes}}"),
-  hours: msg("{count, plural, one {hour} other {hours}}"),
-  days: msg("{count, plural, one {day} other {days}}"),
+const UNIT_LABELS: Record<DurationUnit, (values: { count: number }) => string | Msg> = {
+  minutes: ({ count }: { count: number }) =>
+    msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
+  hours: ({ count }: { count: number }) =>
+    msg`${plural({ count }, { one: "hour", other: "hours" })}`,
+  days: ({ count }: { count: number }) => msg`${plural({ count }, { one: "day", other: "days" })}`,
 };
 
-const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string> = {
-  after: msg("In", { $context: "snooze for a duration, as in: In 2 hours" }),
+const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string | Msg> = {
+  after: msg({ context: "snooze for a duration, as in: In 2 hours" })`In`,
   today: msg("Today"),
   tomorrow: msg("Tomorrow"),
 };
@@ -64,7 +67,7 @@ const WEEKDAY_DATES: Record<Exclude<SnoozePresetDay, "today" | "tomorrow">, Date
 
 function whenLabel(
   value: "after" | SnoozePresetDay,
-  resolve: (message: string) => string,
+  resolve: (message: string | Msg) => string,
   locale: string,
 ): string {
   if (value === "after" || value === "today" || value === "tomorrow") {
@@ -202,13 +205,11 @@ export function SnoozePresetsRow() {
       serverScoped
       settingKeys={["snoozePresets"]}
       {...searchableSetting("snooze-options")}
-      description={gt(
-        "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.",
-      )}
+      description={gt`Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.`}
       resetAction={
         !mixed && sameSnoozePresets(presets, DEFAULT_SNOOZE_PRESETS) ? null : (
           <SettingResetButton
-            ariaLabel={gt("Reset snooze options to default")}
+            ariaLabel={gt`Reset snooze options to default`}
             onClick={() => {
               const sorted = sortSnoozeRows(
                 DEFAULT_SNOOZE_PRESETS,
@@ -259,12 +260,12 @@ function SnoozePresetList(props: {
   const seenWakes = new Set<string>();
   const previews = props.presets.map((preset) => {
     const resolved = resolveSnoozePreset(preset, now, formatTime, m, locale);
-    if (resolved === null) return { tone: "muted", text: gt("Passed for today") } as const;
+    if (resolved === null) return { tone: "muted", text: gt`Passed for today` } as const;
     if (seenIds.has(resolved.id)) {
-      return { tone: "muted", text: gt("Duplicate of an option above") } as const;
+      return { tone: "muted", text: gt`Duplicate of an option above` } as const;
     }
     if (seenWakes.has(resolved.snoozedUntil)) {
-      return { tone: "muted", text: gt("Same time as an option above") } as const;
+      return { tone: "muted", text: gt`Same time as an option above` } as const;
     }
     seenIds.add(resolved.id);
     seenWakes.add(resolved.snoozedUntil);
@@ -302,7 +303,7 @@ function SnoozePresetList(props: {
           <div
             key={props.keys[index]}
             role="group"
-            aria-label={gt("Snooze option {number}", { number: index + 1 })}
+            aria-label={gt`Snooze option ${{ number: index + 1 }}`}
             className="flex flex-wrap items-center gap-2"
           >
             <SnoozePresetFields preset={preset} onChange={(next) => props.onChange(index, next)} />
@@ -318,7 +319,7 @@ function SnoozePresetList(props: {
               <Button
                 variant="ghost-muted"
                 size="icon-sm"
-                aria-label={gt("Remove snooze option {number}", { number: index + 1 })}
+                aria-label={gt`Remove snooze option ${{ number: index + 1 }}`}
                 onClick={() => props.onRemove(index)}
               >
                 <XIcon />
@@ -329,8 +330,8 @@ function SnoozePresetList(props: {
       })}
       <p className="text-xs text-muted-foreground">
         {menuOrder.length === 0
-          ? gt("Menus offer only Custom…")
-          : gt("Menu now: {options}", { options: menuOrder.join(" · ") })}
+          ? gt`Menus offer only Custom…`
+          : gt`Menu now: ${{ options: menuOrder.join(" · ") }}`}
       </p>
       <div>
         <Button
@@ -385,7 +386,7 @@ function SnoozePresetFields(props: {
           onChange(next);
         }}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label={gt("When")}>
+        <SelectTrigger size="sm" className="w-32" aria-label={gt`When`}>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
@@ -404,14 +405,14 @@ function SnoozePresetFields(props: {
       ) : (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            {gt("at", { $context: "before a time of day, as in: Monday at 09:00" })}
+            {gt({ context: "before a time of day, as in: Monday at 09:00" })`at`}
           </span>
           <Input
             nativeInput
             size="sm"
             type="time"
             className="w-32"
-            aria-label={gt("Time", { $context: "time of day" })}
+            aria-label={gt({ context: "time of day" })`Time`}
             value={preset.time}
             onChange={(event) => {
               if (/^\d{2}:\d{2}$/.test(event.target.value)) {
@@ -463,18 +464,9 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         }}
       >
         <NumberFieldGroup>
-          <NumberFieldDecrement aria-label={gt("Decrease")} />
-          <NumberFieldInput
-            aria-label={gt("Amount")}
-            // Base UI commits on blur but not on Enter; refocus so keyboard users stay put.
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              const input = event.currentTarget;
-              input.blur();
-              input.focus();
-            }}
-          />
-          <NumberFieldIncrement aria-label={gt("Increase")} />
+          <NumberFieldDecrement aria-label={gt`Decrease`} />
+          <NumberFieldInput aria-label={gt`Amount`} onKeyDown={commitNumberFieldOnEnter} />
+          <NumberFieldIncrement aria-label={gt`Increase`} />
         </NumberFieldGroup>
       </NumberField>
       <Select
@@ -482,7 +474,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         items={Object.fromEntries(
           (Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => [
             value,
-            m(UNIT_LABELS[value], { count: amount }),
+            m(UNIT_LABELS[value]({ count: amount })),
           ]),
         )}
         onValueChange={(value) => {
@@ -495,14 +487,14 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         <SelectTrigger
           size="sm"
           className="w-28"
-          aria-label={gt("Unit", { $context: "unit of time" })}
+          aria-label={gt({ context: "unit of time" })`Unit`}
         >
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
           {(Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => (
             <SelectItem hideIndicator key={value} value={value}>
-              {m(UNIT_LABELS[value], { count: amount })}
+              {m(UNIT_LABELS[value]({ count: amount }))}
             </SelectItem>
           ))}
         </SelectPopup>
