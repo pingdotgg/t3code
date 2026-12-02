@@ -139,6 +139,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.iter8UpdateNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8DeleteNote]: AuthOrchestrationOperateScope,
   [WS_METHODS.iter8SendRound]: AuthOrchestrationOperateScope,
+  [WS_METHODS.jarvisGetToday]: AuthOrchestrationReadScope,
+  [WS_METHODS.jarvisSubscribeToday]: AuthOrchestrationReadScope,
+  // Creates a thread and starts a Claude turn the first time each day.
+  [WS_METHODS.jarvisStartToday]: AuthOrchestrationOperateScope,
   // Both end a Claude process for the chat, one in a terminal and one rucode's own.
   [WS_METHODS.cliSessionsTakeOver]: AuthOrchestrationOperateScope,
   [WS_METHODS.cliSessionsContinueInTerminal]: AuthOrchestrationOperateScope,
