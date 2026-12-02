@@ -2196,8 +2196,37 @@ describe("pullCurrentBranch", () => {
       });
       const anyBranch = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
 
+      // Switching back to the requested branch, still behind, right after HEAD was read.
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let switched = false;
+      const racingDriver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (!switched && ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("symbolic-ref")) {
+                switched = true;
+                NodeChildProcess.execFileSync("git", ["switch", "--quiet", initialBranch], { cwd });
+              }
+            }
+            return delegate.spawn(command);
+          }),
+        ),
+      );
+      const switchedBack = yield* racingDriver.refreshCheckedOutBranch({
+        cwd,
+        branch: initialBranch,
+        targetCommit: remoteHead,
+      });
+
       assert.deepStrictEqual(expected, { headCommit: remoteHead, moved: false, onTarget: false });
       assert.deepStrictEqual(anyBranch, { headCommit: remoteHead, moved: false, onTarget: true });
+      assert.isTrue(switched);
+      assert.deepStrictEqual(switchedBack, {
+        headCommit: remoteHead,
+        moved: false,
+        onTarget: false,
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 });
