@@ -3073,9 +3073,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ignoreCause({ log: true }),
       );
     }
+    // Name the branch read above, so a checkout that moves meanwhile cannot swap in another
+    // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
+    const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
     const currentUpstreamRef =
-      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd);
+      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -3088,7 +3091,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const divergence = yield* executeGit(
         "GitVcsDriver.statusDetailsRemote.divergence",
         cwd,
-        ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+        [
+          "rev-list",
+          "--left-right",
+          "--count",
+          statusBranch ? `${headRef}...${statusBranch}@{upstream}` : "HEAD...@{upstream}",
+        ],
         { allowNonZeroExit: true },
       );
       if (divergence.exitCode === 0) {
