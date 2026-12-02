@@ -23146,5 +23146,6 @@
   "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
   "454bb336dd9f898e": "Go back",
   "0cba1f5dd57f69fe": "I understand",
-  "7fb7ec3e37bcad13": "Couldn't save. Try again."
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
+  "4bb75e6a9ef94b96": "Skip compaction & send"
 }

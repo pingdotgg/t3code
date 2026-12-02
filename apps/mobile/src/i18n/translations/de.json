@@ -14211,5 +14211,8 @@
   "0c4be7438a3bdded": "Die Funktionen hier können sich mit jedem Update ändern oder verschwinden.",
   "7d2f836f6eff012a": "Es kann etwas kaputtgehen",
   "a5c40a364c408a84": "Manche wirken sich auf deine Threads und Rechner aus, also rechne mit Ecken und Kanten.",
-  "d0a912f64f4ba86f": "Du behältst die Kontrolle"
+  "d0a912f64f4ba86f": "Du behältst die Kontrolle",
+  "5a880d5a7ba95979": "Komprimierung überspringen und senden",
+  "d2df20a7faeba496": ["Komprimierung überspringen und senden, eingereihte Nachricht ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Überspringen & senden"
 }
