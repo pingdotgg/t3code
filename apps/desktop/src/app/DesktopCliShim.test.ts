@@ -297,6 +297,7 @@ await runServiceLauncherCli();
         process.kill(-child.pid!, signal);
         await stdout.until((line) => line === "stopping");
         await events.until((line) => line === "gate");
+        await stdout.until((line) => line === "launcher-signal-1");
         NodeFS.writeFileSync(forward, "go\n");
         const outcome = await secondSignal;
         let mount: string | undefined;
