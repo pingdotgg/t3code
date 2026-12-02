@@ -413,6 +413,29 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toContain("VS Code remote support");
   });
 
+  it("matches quoted phrases across decomposed accents before whitespace", () => {
+    const query = foldSearchQuery('"café install"');
+    const composed = scoreThreadSearch(query, { title: "Café install", activityAt: null }, 0);
+    expect(composed).toMatchObject({ wholeWords: true, ranges: [{ start: 0, end: 12 }] });
+    expect(scoreThreadSearch(query, { title: "Cafe\u0301 install", activityAt: null }, 0)).toEqual({
+      ...composed,
+      ranges: [{ start: 0, end: 13 }],
+    });
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u0301install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"кафе install"'),
+        { title: "кафе\u0301 install", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
+  });
+
   it("matches a query in double quotes only as whole words together, as typed", () => {
     const threads = [
       thread("Fix sidebar lag"),
@@ -776,6 +799,15 @@ describe("findSearchTokenRanges", () => {
   it("highlights a three-letter token only where it starts a word", () => {
     expect(findSearchTokenRanges("drafts, enableFTS", "fts")).toEqual([{ start: 14, end: 17 }]);
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
+  });
+
+  it("highlights SHA prefixes but not ignored SHA substrings", () => {
+    const sha = "7dead52bb8";
+    const text = `dead ${sha}`;
+    expect(messageMatcher("dead")(sha)).toBeNull();
+    expect(findSearchTokenRanges(text, "dead")).toEqual([{ start: 0, end: 4 }]);
+    expect(messageMatcher("7dead")(sha)).not.toBeNull();
+    expect(findSearchTokenRanges(text, "7dead")).toEqual([{ start: 5, end: 10 }]);
   });
 
   it("highlights a query in double quotes only where its words are together", () => {
