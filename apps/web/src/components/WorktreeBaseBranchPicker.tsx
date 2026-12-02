@@ -47,6 +47,10 @@ export function WorktreeBaseBranchPicker({
   const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+  // Status events carry the refs revision, so a fetch while the menu is open reloads its refs.
+  useEnvironmentQuery(
+    open && cwd !== null ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
+  );
   const branches = usePaginatedBranches(
     {
       environmentId,
