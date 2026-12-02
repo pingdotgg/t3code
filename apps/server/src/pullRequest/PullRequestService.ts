@@ -4025,14 +4025,12 @@ export const make = Effect.gen(function* () {
           Effect.onExit((exit) =>
             readCache.invalidate(refScope(ref)).pipe(
               Effect.andThen(
-                mayHaveWritten(exit)
-                  ? Effect.sync(() => {
-                      bumpRefEpoch(ref);
-                      return (listingsEpoch = ++epochCounter);
-                    }).pipe(
-                      Effect.flatMap((epoch) => SubscriptionRef.set(pullRequestRefreshes, epoch)),
-                    )
-                  : Effect.void,
+                Effect.suspend(() => {
+                  if (!mayHaveWritten(exit)) return Effect.void;
+                  bumpRefEpoch(ref);
+                  listingsEpoch = ++epochCounter;
+                  return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+                }),
               ),
             ),
           ),
