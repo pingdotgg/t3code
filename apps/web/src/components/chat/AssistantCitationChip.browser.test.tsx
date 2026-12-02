@@ -692,6 +692,32 @@ describe("citation comment drops", () => {
     expect(highlights).toEqual([true]);
   });
 
+  it("saves and closes at once when Tab leaves the box without a press", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(undefined, onSave);
+    await typeComment("compare with");
+
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByRole("button", { name: "Save" })).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+    expect(onSave).toHaveBeenCalledWith("compare with");
+  });
+
+  it("discards and closes at once on Escape without a press", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(undefined, onSave);
+    await typeComment("compare with");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(onSave).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
   it("saves and closes when a held press outside is released", async () => {
     using _source = setup();
     const onSave = vi.fn(() => true);

@@ -236,8 +236,6 @@ export function AssistantCitationChip({
       });
     return !finishing && settleDraft(reason);
   };
-  // Pressing a sidebar thread or a file to drag it onto the box moves focus out first, so the
-  // box waits for that press to end.
   const deferClose = useCommentBoxDropHandoff({
     open: commentOpen,
     boxRef: commentPopupRef,
