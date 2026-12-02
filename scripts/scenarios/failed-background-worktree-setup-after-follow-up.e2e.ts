@@ -105,12 +105,9 @@ test(
         "--json",
       ]),
     );
-    const setup = await Promise.race([
-      connected.promise,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("The setup script never started")), 30_000).unref(),
-      ),
-    ]);
+    const setup = await runPromise(
+      Effect.promise(() => connected.promise).pipe(Effect.timeout("30 seconds")),
+    );
     const thread = JSON.parse(stdout) as { threadId: string };
     await t3.open(thread);
     await runPromise(cli(["thread", "send", thread.threadId, "Check the demo again", "--wait"]));
