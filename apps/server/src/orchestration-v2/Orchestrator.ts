@@ -2590,6 +2590,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
     )
       return true;
+    // DelegatedTaskHoldReactor's notice holds only while the task's message does. The child
+    // releases its queue before the parent's task leaves idle, so read the child's run.
+    if (messageId.startsWith("message:delegated-task-held:")) {
+      if (task.completionDelivery?.state === "disposed") return true;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(childThreadId, ["runs"], { runStatuses: ["queued"] })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
+      return !runs.some((run) => run.delegatedTaskId === task.id && run.queueHeld === true);
+    }
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"])
       .pipe(
