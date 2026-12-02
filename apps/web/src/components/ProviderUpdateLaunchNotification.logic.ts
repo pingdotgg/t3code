@@ -171,7 +171,7 @@ export function hasOneClickUpdateProviderCandidate(
     return false;
   }
 
-  // A null command is an installer T3 Code runs itself, such as a managed runtime.
+  // A null command is an installer mTalk runs itself, such as a managed runtime.
   const updateCommands = new Set<string | null>();
   for (const provider of driverProviders) {
     if (!isProviderUpdateCandidate(provider)) {

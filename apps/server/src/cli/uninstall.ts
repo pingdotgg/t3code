@@ -223,12 +223,12 @@ export const uninstallCommand = Command.make("uninstall", {
 const logLeftService = (plan: UninstallPlan) =>
   plan.unknownHomeService !== undefined
     ? Console.log(
-        `A T3 Code service definition was found, but its T3 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
+        `A mTalk service definition was found, but its T3 home could not be determined, so it was not removed. Check ${plan.unknownHomeService}.`,
       )
     : plan.otherHomeService === undefined
       ? Effect.void
       : Console.log(
-          `The T3 Code service serves ${plan.otherHomeService}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(plan.otherHomeService)}\` to remove it.`,
+          `The mTalk service serves ${plan.otherHomeService}, so it was not removed. Pass \`${BootService.formatBootServiceBaseDirOption(plan.otherHomeService)}\` to remove it.`,
         );
 
 const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
@@ -323,6 +323,6 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     }
   }
   yield* Console.log("");
-  yield* Console.log("t3 is uninstalled. Thanks for trying T3 Code.");
+  yield* Console.log("t3 is uninstalled. Thanks for trying mTalk.");
   yield* logLeftService(plan);
 });

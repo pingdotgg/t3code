@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Checkout plików",
   "f999afca00c8768e": "Utknął",
-  "1c0b60942485e277": [["organization"], " zarządza aktualizacjami T3 Code."],
+  "1c0b60942485e277": [["organization"], " zarządza aktualizacjami mTalk."],
   "3790963245580be2": [
     ["organization"],
-    " zarządza aktualizacjami T3 Code. Instalować można tylko wersje stabilne."
+    " zarządza aktualizacjami mTalk. Instalować można tylko wersje stabilne."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -61,7 +61,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tym komputerze.",
   "844111bf06abda7b": "Potrzebuje dostępu do Pęku kluczy, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Pęku kluczy. Zaloguj się raz w tej przeglądarce, a następnie spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
+  "5ca851d41763ed6e": "Nadaj mTalk pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego pęku kluczy. Upewnij się, że pęk kluczy pulpitu działa i jest odblokowany, a następnie spróbuj ponownie.",
@@ -3247,22 +3247,22 @@
     "."
   ],
   "c74f5d4944999841": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj T3 Code na ",
+    "Ten klient wymaga nowszego serwera. Zaktualizuj mTalk na ",
     ["host"],
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
-  "48914c27b7c236c1": [["host"], " ma starszą wersję T3 Code"],
+  "48914c27b7c236c1": [["host"], " ma starszą wersję mTalk"],
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
   "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwróciło błąd",
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączone na ", ["host"]],
   "ec84381209552a7a": ["Tunel hosta ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "ff7dd3aab2eb7853": ["Tunel działa, ale mTalk na ", ["host"], " nie odpowiedział"],
+  "d5e292bd317ce0f5": ["mTalk na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu hosta ", ["host"], " nie mógł zostać rozpoznany"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem hosta ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel hosta ", ["host"], " odmówił połączenia"],
@@ -3272,16 +3272,16 @@
   "c987a6d0235cc6c4": "To urządzenie nie może połączyć się z T3 Connect",
   "8f820ec6dbabefd2": ["To urządzenie nie może połączyć się z tunelem hosta ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
+  "51ae508ed80acee6": ["mTalk na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "0bdc021cb93821d7": ["mTalk na ", ["host"], " nie odpowiedział"],
   "bb54c41bcdcd711b": [
     "Na ",
     ["host"],
     " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie samodzielnie.",
-  "6c121f1343c70355": "Odczekaj chwilę. T3 Code spróbuje ponownie samodzielnie.",
-  "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
+  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. mTalk połączy się ponownie samodzielnie.",
+  "6c121f1343c70355": "Odczekaj chwilę. mTalk spróbuje ponownie samodzielnie.",
+  "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie mTalk na tym urządzeniu.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -3301,7 +3301,7 @@
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj T3 Code na ", ["host"], "."],
+  "2cdb53a074eaf3e2": ["Zaktualizuj mTalk na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -3313,18 +3313,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. T3 Code spróbuje ponownie samodzielnie.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code spróbuje ponownie samodzielnie.",
+  "5aa542d96a0586e4": "Odczekaj minutę. mTalk spróbuje ponownie samodzielnie.",
+  "da20a85d67fc4a71": "Odczekaj kilka minut. mTalk spróbuje ponownie samodzielnie.",
   "e3f82d69d5f4af68": "Jeśli nadal się nie udaje, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
+  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim mTalk."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go lub zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub uruchom ponownie T3 Code na ", ["host"], "."],
+  "3819e28f9f4791d8": ["Otwórz lub uruchom ponownie mTalk na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Uruchom ponownie T3 Code na tym urządzeniu.",
+  "66be29976146fa46": "Uruchom ponownie mTalk na tym urządzeniu.",
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
@@ -3342,11 +3342,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że na ", ["host"], " działa T3 Code."],
+  "af6e26f55b8534f4": ["Upewnij się, że na ", ["host"], " działa mTalk."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli nadal się nie udaje, skopiuj diagnostykę.",
   "d794ec1b0592d85a": "To urządzenie",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code na ", ["host"]],
+  "77cf0dd437e97fc8": ["mTalk na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -3361,7 +3361,7 @@
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "14c3786a3f156c23": [
-    "Ten adres prowadzi teraz do innej instalacji T3 Code (",
+    "Ten adres prowadzi teraz do innej instalacji mTalk (",
     ["actual"],
     ", nie ",
     ["expected"],
@@ -3390,7 +3390,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
+  "c8b5aa11f271a13f": ["mTalk na ", ["host"], " był zbyt zajęty, by odpowiedzieć."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -3402,11 +3402,11 @@
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
   "91944040850cf263": "Etykieta środowiska nie może być pusta.",
   "b621c5f18bf15dbe": [
-    "Zaktualizuj T3 Code na ",
+    "Zaktualizuj mTalk na ",
     ["host"],
     " ręcznie; nie może zaktualizować się samodzielnie."
   ],
-  "eb5348123c451d7e": [["host"], " nie wrócił na zgodną wersję T3 Code."],
+  "eb5348123c451d7e": [["host"], " nie wrócił na zgodną wersję mTalk."],
   "967e098b5f1cd486": "Dostępne",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",
@@ -3548,7 +3548,7 @@
   "95690dfe04bff138": ["Relay napotkało błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczyło limit czasu, zanim zakończyło żądanie (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli nadal się nie udaje, skopiuj Trace ID podczas zgłaszania.",
   "cd1b7f7fe4209f60": ["Relay zwróciło nieoczekiwany HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom T3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
+  "9aaa21da01497d8d": "Było offline przez dłuższy czas, więc jego tunel T3 Connect został usunięty. Uruchom mTalk na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć się ponownie.",
   "2047a3b7ca77f365": "Nie udało się załadować klucza dowodu DPoP relay.",
   "9516251633488486": "Wymiana tokena dostępu DPoP relay przekroczyła limit czasu.",
   "1860144bdea16f13": "Wyświetlanie listy środowisk relay przekroczyło limit czasu.",
@@ -3951,12 +3951,12 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
-  "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
+  "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z mTalk. Sesje dostawców są zachowywane.",
+  "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostaną usunięte z mTalk. Sesje dostawców są zachowywane.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
-  "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie T3 Code.",
+  "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie mTalk.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP ze środowiskiem nie jest gotowe.",
@@ -4217,7 +4217,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
-  "ec72bcb7a2beb08b": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. T3 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
+  "ec72bcb7a2beb08b": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, na przykład usunięcie, którego ścieżki nie może zweryfikować. mTalk nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli jest takie, jakiego się spodziewasz.",
   "1c7d050a23500052": [
     [
       "count",
@@ -6186,12 +6186,12 @@
   "1d532ae8b2574e59": [
     "Ten prompt jest dłuższy niż ",
     ["maxLength"],
-    " znaków, więc T3 Code go nie otworzył."
+    " znaków, więc mTalk go nie otworzył."
   ],
-  "6c259b0d84925fb1": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. T3 Code go nie otworzył.",
-  "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
+  "6c259b0d84925fb1": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. mTalk go nie otworzył.",
+  "5ce2e1997e265e92": "Ten link wskazuje pull request, którego mTalk nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
+  "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego mTalk nie może odczytać.",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -6686,7 +6686,7 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "33097b99f6ffff3b": "Plik jest niedostępny na tym komputerze.",
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
-  "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji T3 Code.",
+  "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji mTalk.",
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
@@ -6762,7 +6762,7 @@
   "3f9563182b529c14": "Nie udało się podpisać dowodu DPoP.",
   "ff1dd4ea3170126c": "Nie udało się sprawdzić dostępności klienta relay.",
   "a70625f38285bc8f": [
-    "T3 Code nie może automatycznie zainstalować klienta relay na ",
+    "mTalk nie może automatycznie zainstalować klienta relay na ",
     ["platform"],
     "-",
     ["arch"],
@@ -7084,7 +7084,7 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
-  "d8eefaa63f4e7c6d": "Zaktualizuj serwer T3 Code tego środowiska, aby korzystać z czatów bocznych.",
+  "d8eefaa63f4e7c6d": "Zaktualizuj serwer mTalk tego środowiska, aby korzystać z czatów bocznych.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "f8abce94738017ae": "Nie udało się skompaktować kontekstu.",
@@ -7151,7 +7151,7 @@
   "7ad1ff3a368cfe88": "Nowy wątek w...",
   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
-  "e11e974339bb75ad": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
+  "e11e974339bb75ad": "Agent bada problem z mTalk i pomaga utworzyć zgłoszenie",
   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
   "0a11016604287688": "Znajdź na stronie w przeglądarce",
   "1e4799a24780496c": "Skopiuj link do promptu",
@@ -7169,7 +7169,7 @@
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "62b66356b58cb841": "Otwórz pull requesty",
   "6e63446be265174c": "Otwórz zgłoszenia",
-  "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
+  "c239ef746faef305": "Użyj mTalk w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
@@ -7478,7 +7478,7 @@
   "2c7dd1701c1e4878": "Dostawca nagrał zawartość pliku bez diff.",
   "7af7238975f15a8f": "Wczytywanie kodu...",
   "0b9f7b7a24d4faf3": ["Komputer, ", ["label"]],
-  "6d1ddb14a32cd331": "Środowisko T3 Code",
+  "6d1ddb14a32cd331": "Środowisko mTalk",
   "6f06b922ea9c03e7": "Komputer nie jest w tej aplikacji",
   "ad68fc61081a248e": "VM w chmurze",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7812,9 +7812,9 @@
   "809d74fd98dd8b0f": "Checkoutnij gałąź funkcjonalności i kontynuuj",
   "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
   "567b7f461cf778d0": "Dzięki za gwiazdkę!",
-  "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
+  "db949852ac5b4c41": "To naprawdę pomaga mTalk rosnąć.",
   "3c5be802ccc64b05": "Otwórz GitHuba",
-  "dd3a8796f47ecdb8": "Podoba Ci się T3 Code?",
+  "dd3a8796f47ecdb8": "Podoba Ci się mTalk?",
   "99020a2649fd8ba8": "Daj nam gwiazdkę na GitHubie, żebyśmy wiedzieli!",
   "0bd1b8f50cb4b363": "Daj gwiazdkę na GitHubie",
   "a9c009ddc444e832": "Zamknij",
@@ -7822,7 +7822,7 @@
   "ae659281075cedc6": "Brak podłączonego komputera",
   "3ad17519c118edf8": "Włącz go ponownie lub podłącz inny komputer.",
   "1fa714c0c7855545": "Twoi agenci działają na Twoim komputerze.",
-  "5ba39b13f1bfe4f5": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom T3 Code tam.",
+  "5ba39b13f1bfe4f5": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom mTalk tam.",
   "0e2f68b7c6915c72": "Otwórz Środowiska",
   "6b4bbecf3df324fa": "Ponów logowanie",
   "83be7aade7ff6360": "Zalogowano",
@@ -8189,7 +8189,7 @@
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
-  "bd64f274f3a7c225": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej T3 Code.",
+  "bd64f274f3a7c225": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej mTalk.",
   "0391227db64b87f9": "Terminale są dostępne tylko z wątku projektu.",
   "102c7f0fb471514a": "Pliki są dostępne tylko wtedy, gdy projekt jest otwarty.",
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
@@ -8305,7 +8305,7 @@
   "d301890d58e8e79d": "Clipboard API jest niedostępne podczas kopiowania polecenia ponownego uruchomienia.",
   "2bf4d5fc40e2f0fa": "Nie udało się skopiować polecenia ponownego uruchomienia do schowka.",
   "5212684812814585": [
-    "Zaktualizować aplikacje desktopowe T3 Code na ",
+    "Zaktualizować aplikacje desktopowe mTalk na ",
     ["servers"],
     "? Zostaną zamknięte i ponownie uruchomione na tych komputerach."
   ],
@@ -8328,7 +8328,7 @@
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
   "1b9a7ec8537ef018": [
-    "Zaktualizować aplikację desktopową T3 Code, która uruchamia ",
+    "Zaktualizować aplikację desktopową mTalk, która uruchamia ",
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
@@ -9107,9 +9107,9 @@
   "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
   "37f1cbba3275d771": "Ta instalacja używa poprawnej architektury.",
-  "0a9ab095e055f9f1": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
-  "f7fa423b8e364a86": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
-  "8f474b265b1c1c18": "Ten Mac ma Apple Silicon, ale T3 Code nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
+  "0a9ab095e055f9f1": "Ten Mac ma Apple Silicon, ale mTalk nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
+  "f7fa423b8e364a86": "Ten Mac ma Apple Silicon, ale mTalk nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
+  "8f474b265b1c1c18": "Ten Mac ma Apple Silicon, ale mTalk nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
   "58403ab5a809153d": [
     "Aktualizacja ",
     ["version"],
@@ -9139,9 +9139,9 @@
   "3ac5c5f3a546423a": [
     "Zainstalować aktualizację ",
     ["version"],
-    " i ponownie uruchomić T3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
+    " i ponownie uruchomić mTalk?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz."
   ],
-  "3675d866837f3ca0": "Zainstalować aktualizację i ponownie uruchomić T3 Code?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
+  "3675d866837f3ca0": "Zainstalować aktualizację i ponownie uruchomić mTalk?\n\nWszelkie uruchomione zadania zostaną przerwane. Upewnij się, że jesteś gotowy, zanim kontynuujesz.",
   "592fa6b64e637926": "Automatyczne aktualizacje nie są dostępne w tej wersji.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "785d723afe13e35d": "Sprawdź aktualizacje",
@@ -9281,7 +9281,7 @@
   ],
   "5931f5f876e1383d": [
     ["label"],
-    " uruchamia T3 Code ",
+    " uruchamia mTalk ",
     ["serverVersion"],
     ", ale ten desktop to ",
     ["appVersion"],
@@ -9484,7 +9484,7 @@
     ["error"],
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
   ],
-  "d2c9a067a5175e4c": "T3 Code nie mógł dodać projektu.",
+  "d2c9a067a5175e4c": "mTalk nie mógł dodać projektu.",
   "fb68ae7ea4686b5e": "Połącz wybrane środowisko i spróbuj ponownie.",
   "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
   "03a98c96b3759e56": [["title"], " na bieżącym środowisku"],
@@ -9523,7 +9523,7 @@
     ["command"],
     " w terminalu na tym komputerze."
   ],
-  "540d71acaee1e158": "T3 Code nie mógł otworzyć nowego wątku.",
+  "540d71acaee1e158": "mTalk nie mógł otworzyć nowego wątku.",
   "6e01e12de3f3f856": "Ten komputer nie może rozpoczynać wątków bez projektu.",
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
@@ -9760,7 +9760,7 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
-  "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
+  "5941315e5a7107f4": "Otwórz mTalk w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -9936,7 +9936,7 @@
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
   "33194f3e1b80f838": [
-    "Uzyskaj go w opcji Użyj T3 Code w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
+    "Uzyskaj go w opcji Użyj mTalk w innej aplikacji (MCP), w Ustawienia → Udostępnianie i dostęp albo po wykonaniu",
     " ",
     {
       "t": "code",
@@ -11023,13 +11023,13 @@
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
   "49414ffb9aed57ab": "Usuń z kolejki",
-  "de5c52c3f47ff209": "Wysłane przez T3 Code",
+  "de5c52c3f47ff209": "Wysłane przez mTalk",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
-  "41a63028636d3638": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać pull requesty.",
+  "41a63028636d3638": "Zaktualizuj serwer mTalk tego środowiska, aby przeglądać pull requesty.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
+  "c9036646186708d6": "Zaktualizuj serwer mTalk tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
@@ -11210,7 +11210,7 @@
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "b4d3e3d43fd03323": "Dysk",
   "76e2fbdd0af19a6b": ["Wolne: ", ["free"]],
-  "b1f5101e4ce5006d": "Miejsce, w którym T3 Code trzyma dane i worktree",
+  "b1f5101e4ce5006d": "Miejsce, w którym mTalk trzyma dane i worktree",
   "8ab1235557b08956": "Wybierz, co pokazywać",
   "f3e7ef7251a8e6f4": "Dodano do kompozytora",
   "14f9582ca9470f21": "Zadanie jest w kompozytorze. Przejrzyj je i wyślij.",
@@ -11757,7 +11757,7 @@
   "75cdbffdefbbae3a": "Tryb ultraszybki włączony",
   "79c3a186139f8c86": "Tryb szybki włączony",
   "a772b49a38a3db40": "Co poszło nie tak?",
-  "0cb5a221e9e13a4e": "Agent czyta tutaj logi i kod T3 Code i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
+  "0cb5a221e9e13a4e": "Agent czyta tutaj logi i kod mTalk i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
   "b29e1856c4aab31f": "Ten komputer",
   "275a97b4af3c6482": "Skopiuj polecenie, do terminala",
   "e7588632064e0364": "Skopiowano",
@@ -12416,7 +12416,7 @@
   "5f22769ea6e0ca23": "Klienci mobilni",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
-  "3260726e13a6882b": "Zainstaluj T3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
+  "3260726e13a6882b": "Zainstaluj mTalk na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
   "789f6d23627d33da": "Ustawienia T3 Connect",
   "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
@@ -12600,14 +12600,14 @@
   "cc1b93a186ef9ecd": "Walidowanie pliku wykonywalnego",
   "3d8d39f959fa89d0": "Aktywowanie instalacji",
   "3b60fb128c3c1e17": "Zainstalować klienta relay?",
-  "cf6558acffa20924": "T3 Code przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
-  "c9916e8ceda11dc2": "T3 Code potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
+  "cf6558acffa20924": "mTalk przygotowuje to środowisko do bezpiecznego dostępu przez T3 Connect.",
+  "c9916e8ceda11dc2": "mTalk potrzebuje klienta relay, aby udostępnić to środowisko przez T3 Connect.",
   "6ea64dac7a097177": [["step"], " z ", ["total"]],
   "8ad71d41ce8a808e": "Postęp instalacji klienta relay",
-  "2eadb8e0944eeee6": "Trzymaj T3 Code otwarte podczas instalacji klienta relay.",
+  "2eadb8e0944eeee6": "Trzymaj mTalk otwarte podczas instalacji klienta relay.",
   "0932e0330e2f409d": "Zarządzany klient relay",
   "09e245b0d699fee4": [
-    "T3 Code pobierze i zainstaluje wersję",
+    "mTalk pobierze i zainstaluje wersję",
     " ",
     {
       "i": 1,
@@ -12670,7 +12670,7 @@
         "v": "v"
       }
     },
-    ". T3 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. T3 Code nie zapisuje jej na dysk."
+    ". mTalk przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. mTalk nie zapisuje jej na dysk."
   ],
   "1c26f62937f27d39": "Klucze SSH mogą zastąpić hasło, ale Twój serwer może nadal wymagać kodu weryfikacyjnego.",
   "7ac4455553fe632a": "Kontynuuj",
@@ -13638,7 +13638,7 @@
     " ten adres. Każda aplikacja nadal wymaga Twojej zgody."
   ],
   "0433d09e488ada99": ["Najpierw połącz się z ", ["environment"], "."],
-  "dfeb121b3d5b58c6": ["Zaktualizuj T3 Code w ", ["environment"]],
+  "dfeb121b3d5b58c6": ["Zaktualizuj mTalk w ", ["environment"]],
   "77270e69fabec88c": ["To urządzenie wymaga uprawnienia Podgląd relay w ", ["environment"], "."],
   "a9698336bd4db2c3": ["Poprawka: ", ["fix"]],
   "36416b5a3acb3ea3": ["Włącz T3 Connect dla ", ["environment"]],
@@ -13677,7 +13677,7 @@
   "88f60e3d23ebcdd8": "Sprawdzanie T3 Connect…",
   "5492129175e04f8d": "Konto T3 Connect wykorzystało już wszystkie tunele.",
   "303d2bfe3f92dfd1": [
-    "Zrestartuj T3 Code w ",
+    "Zrestartuj mTalk w ",
     {
       "i": 1,
       "v": "v"
@@ -13771,7 +13771,7 @@
   "4c55f95d7bf70897": "Nie udało się odczytać ustawień",
   "a88b5d1676f9a308": "Nadal trwa łączenie",
   "a57764994115b134": "Nie udało się wczytać zapisanych ustawień.",
-  "ea18b97c64846a15": "T3 Code nie mógł potwierdzić tego obszaru roboczego.",
+  "ea18b97c64846a15": "mTalk nie mógł potwierdzić tego obszaru roboczego.",
   "cc423ba542c74378": "Przeładuj",
   "d3552539c76d387a": "Osiągnięto limit skanowania. Niektóre projekty lub rozmowy mogą nie zostać uwzględnione.",
   "27e2c59b9e59f246": "To połączenie nie może importować projektów ani historii wątków.",
@@ -13864,7 +13864,7 @@
   ],
   "7f07dbeb56cf7789": ["Nie udało się ponownie sprawdzić projektów. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
-  "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
+  "a561dea696a57dbd": "Aplikacja mTalk na iPhone'a i Androida",
   "d555ef79e7e50037": "Sprawdź T3 Connect",
   "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
   "2a87380f9cfca8b4": "Zalogowano. Udostępnij ten komputer, aby aplikacja miała do niego dostęp.",
@@ -13939,7 +13939,7 @@
     ]
   ],
   "e91952ce5869d80c": "teraz",
-  "edf393ff951b533a": "Witamy w T3 Code",
+  "edf393ff951b533a": "Witamy w mTalk",
   "85e54785ad23f0a9": [
     "Konfigurowanie",
     " ",
@@ -13956,7 +13956,7 @@
   "216ab7514aea1d61": "Rozpocznij bez agenta",
   "501ce2d99da8bfd1": "Aby rozpocząć, skonfiguruj jednego agenta.",
   "b089e0792d542bed": [
-    "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
+    "mTalk zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Jak z tego zrezygnować, opisuje",
     " ",
     {
       "t": "a",
@@ -13989,7 +13989,7 @@
   "2e2db5059c528f47": "Przeglądaj",
   "53d6f3510e1d2505": "Zaimportuj swoje projekty",
   "01c6bbc1f4d6794d": [
-    "T3 Code może odczytać historię sesji ",
+    "mTalk może odczytać historię sesji ",
     {
       "i": 1,
       "v": "v"
@@ -14014,7 +14014,7 @@
     },
     " "
   ],
-  "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
+  "0070a15f6b693068": "Korzystaj z mTalk na telefonie",
   "37c66042ce1906da": "Zeskanuj telefonem, aby pobrać aplikację.",
   "1b4364ef89b07f35": "Nie udało się sprawdzić T3 Connect.",
   "7b10d40dd15938e5": "Twój telefon ma dostęp do tego komputera. Zaloguj się do aplikacji tym samym kontem.",
@@ -14119,7 +14119,7 @@
   ],
   "ea8745cfdf25286d": "Wyczyść pliki cookie",
   "2f7b5572591cd41e": "Wyczyść pamięć podręczną",
-  "08f60905277199d4": "Podgląd jest dostępny tylko w aplikacji komputerowej T3 Code.",
+  "08f60905277199d4": "Podgląd jest dostępny tylko w aplikacji komputerowej mTalk.",
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
   "62b5ae473fdf126c": ["Usuń ", ["url"], " z historii"],
   "88520f583bd9918c": "Ukryj szczegóły",
@@ -14188,7 +14188,7 @@
   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
-  "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej T3 Code.",
+  "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej mTalk.",
   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",
@@ -14219,7 +14219,7 @@
   "38227f5b6b4c543f": "Otwórz ten prompt",
   "167cf684e9d85641": "Otwiera się jako wersja robocza. Nic nie zostanie uruchomione, dopóki nie naciśniesz Wyślij.",
   "7c0f0bd5e505a698": "Otwórz ten wątek",
-  "f66c1ed8d17e4dd5": "Otwiera się w T3 Code, jeśli jesteś połączony z komputerem, na którym działa.",
+  "f66c1ed8d17e4dd5": "Otwiera się w mTalk, jeśli jesteś połączony z komputerem, na którym działa.",
   "cbc73ea0c2e9b6cb": "Otwiera jeden z Twoich wątków.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repozytorium ", ["repository"]],
@@ -14229,15 +14229,15 @@
       "count",
       "plural",
       {
-        "few": ["T3 Code usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
+        "few": ["mTalk usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
         "many": [
-          "T3 Code usunęło ",
+          "mTalk usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ],
-        "one": ["T3 Code usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
+        "one": ["mTalk usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
         "other": [
-          "T3 Code usunęło ",
+          "mTalk usunęło ",
           ["count"],
           " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
         ]
@@ -14248,7 +14248,7 @@
   "60abb7032bfcfda5": "Otwórz w aplikacji komputerowej",
   "74da45ffb53c3ab1": "Ten prompt zawierał ukryte znaki, może być złośliwy",
   "2053d7c11214c657": "Kontynuuj tutaj",
-  "5765f408ae142259": "Pobierz T3 Code",
+  "5765f408ae142259": "Pobierz mTalk",
   "d2e48075c05360e5": "Zapamiętaj mój wybór",
   "f3498c9e655a4498": [
     "Ten link prosi o ",
@@ -14263,7 +14263,7 @@
     " tutaj nie oferuje, więc użyto jego domyślnego modelu."
   ],
   "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
-  "fb8af8e37b486a3b": "Ten komputer nie może klonować z linku. Zaktualizuj na nim T3 Code lub sklonuj repozytorium z palety poleceń.",
+  "fb8af8e37b486a3b": "Ten komputer nie może klonować z linku. Zaktualizuj na nim mTalk lub sklonuj repozytorium z palety poleceń.",
   "d15324f768b3e25e": "Klonowanie rozpoczęło się, ale projekt się nie pojawił.",
   "59be9c259fa76f57": ["Klonowanie ", ["repository"]],
   "1fe57bd1a1dcff23": "Otwórz ten link ponownie po zakończeniu klonowania.",
@@ -16140,7 +16140,7 @@
   "a29603c0eaad2794": "Szukaj pull requestów albo label:bug",
   "15ee8bc75c1646fe": "Najpierw wybierz pull request",
   "73b5306b70c02abc": "Wczytywanie pull requestów…",
-  "7b70b87449bbc2ac": "Zaktualizuj swoje serwery T3 Code, aby przeglądać pull requesty.",
+  "7b70b87449bbc2ac": "Zaktualizuj swoje serwery mTalk, aby przeglądać pull requesty.",
   "afacf4f25b6a2a2a": [["error"], " Pokazuję ostatnio wczytane pull requesty."],
   "0dbb6316a2cd3f42": "Aktualizowanie pull requestów",
   "46980a32845968e2": "Wczytywanie kolejnych",
@@ -16898,8 +16898,8 @@
     ["browser"],
     " na potrzeby tego importu."
   ],
-  "77251d338cdf52b3": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie T3 Code, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
-  "21e392c4f60f319d": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie T3 Code, a następnie ponów import.",
+  "77251d338cdf52b3": "Dostęp jest nadal wymagany. Zamknij i otwórz ponownie mTalk, jeśli właśnie na to zezwoliłeś, a następnie ponów import.",
+  "21e392c4f60f319d": "Jeśli dostęp nie zaktualizuje się po zezwoleniu, zamknij i otwórz ponownie mTalk, a następnie ponów import.",
   "e4955b221bd7c8ed": "Osiągnięto limit profili. Wybierz istniejący profil, do którego chcesz zaimportować.",
   "85ad4f28189b521f": "Z",
   "d61bde17529b8cf1": "Do",
@@ -16999,7 +16999,7 @@
   ],
   "33e46d95a6e43975": "Zamknąłem ją",
   "9623c035979e93f8": [
-    "Pozwól T3 Code odczytać pliki cookie ",
+    "Pozwól mTalk odczytać pliki cookie ",
     {
       "i": 1,
       "v": "v"
@@ -17012,7 +17012,7 @@
       "i": 1,
       "v": "v"
     },
-    ", T3 Code potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
+    ", mTalk potrzebuje pełnego dostępu do dysku. Włącz go w ustawieniach systemowych, a potem wróć, aby dokończyć import. Możesz cofnąć dostęp po zakończeniu importu."
   ],
   "defcbc970d66a405": [
     "Importuj z ",
@@ -17063,7 +17063,7 @@
   "23c1cb8450787fa4": "Przygotowywanie zmian…",
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "c2ab637b0bf64772": "Łączenie z Twoim pulpitem…",
-  "a0b6b4d806b5ec1a": "Uruchom ponownie T3 Code, aby dokończyć podłączanie skrótu.",
+  "a0b6b4d806b5ec1a": "Uruchom ponownie mTalk, aby dokończyć podłączanie skrótu.",
   "85474a0da7454f91": "Użyj pliku ustawień skrótów Twojego pulpitu. Niestandardowy parametr --config albo NIRI_CONFIG może zmienić jego położenie.",
   "b62fb1454a000d47": "Użyj pliku ustawień skrótów Twojego pulpitu. W Omarchy użyj własnego pliku powiązań, nie jego domyślnych.",
   "1fea9b88e86bfcea": ["Kopia zapasowa: ", ["path"]],
@@ -17077,10 +17077,10 @@
   "256a718904049152": "Skrót",
   "8e69f303e7e62311": "Naciśnij swój skrót. Esc anuluje.",
   "8ab8ef3dc5c9ccbe": "Tylko te zmiany zostaną zapisane. Zachowamy kopię zapasową.",
-  "95e47bf4ef6fd9ca": "Pozwól T3 Code odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
+  "95e47bf4ef6fd9ca": "Pozwól mTalk odczytać ustawienia Twojego pulpitu. Przejrzysz tutaj wszystkie zmiany przed zapisaniem.",
   "0f3ce8b38a3b806f": "Rozwiązywanie problemów",
   "b472a7b2482b54bf": "Plik ustawień",
-  "09015c1f17899798": "T3 Code odczytuje też wszystkie pliki dołączone przez ten plik.",
+  "09015c1f17899798": "mTalk odczytuje też wszystkie pliki dołączone przez ten plik.",
   "527020f2ae8b43af": [
     "Powiązane z ",
     {
@@ -17094,7 +17094,7 @@
   "efa55bbb1d3aa45e": "Przejrzyj zmiany",
   "3e02b74615e20d82": "Konfiguracja ręczna",
   "5d5c589966c37d41": [
-    "Wyłącz przechwytywanie w T3 Code, aby to zatrzymać. Usuń skrót z ",
+    "Wyłącz przechwytywanie w mTalk, aby to zatrzymać. Usuń skrót z ",
     {
       "i": 1,
       "v": "v"
@@ -17110,7 +17110,7 @@
   "647aa17e2ff223b1": "Usuń połączenie",
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "6b9b6ebc5d641bc1": "Twój plan ChatGPT jest połączony",
-  "8eadb8b01f860f30": "Kwalifikujące się użycie w T3 Code korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
+  "8eadb8b01f860f30": "Kwalifikujące się użycie w mTalk korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -17128,9 +17128,9 @@
   "c194e14b8355cfd1": [
     "Inne t3 w ",
     ["path"],
-    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji T3 Code."
+    " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji mTalk."
   ],
-  "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
+  "003d296d65c98d09": "Uruchamiaj CLI mTalk jako `t3` z dowolnego terminala.",
   "497204e7b2dfae2d": [
     "Zainstalowano w ",
     ["path"],
@@ -17260,10 +17260,10 @@
   "73e395d4cb08ad28": "Instalowanie Codex.",
   "2d911c334e9f2a0d": "Sprawdzanie Codex.",
   "cbbe7293960a5d6f": ["Twój zainstalowany Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Zarządzany przez T3 Code · v", ["version"], "."],
+  "8ab39dcbb580141d": ["Zarządzany przez mTalk · v", ["version"], "."],
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
-  "971ac9e4c3a1fbad": "Zarządzany przez T3 Code.",
-  "76b43259ce12e1d7": "T3 Code pobiera Codex i zarządza nim za Ciebie.",
+  "971ac9e4c3a1fbad": "Zarządzany przez mTalk.",
+  "76b43259ce12e1d7": "mTalk pobiera Codex i zarządza nim za Ciebie.",
   "66f98835467ce801": "Kończenie logowania...",
   "222f13f4adfb81ed": ["Kontynuuj jako ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Dokończ logowanie w przeglądarce.",
@@ -17283,7 +17283,7 @@
   "9556324c52e143d4": "Konfiguracja Codex",
   "564d9e9e3de4ea8d": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
-  "1e1898a41b16669f": "Wybrany przez T3 Code.",
+  "1e1898a41b16669f": "Wybrany przez mTalk.",
   "5154ad8f04662671": "Ścieżka pliku binarnego Codex",
   "3dade534f028d632": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",
@@ -17309,7 +17309,7 @@
   "71adc93e24141120": "Sprawdzanie...",
   "adb02e7b08c65a4a": "Kontynuuj z ChatGPT",
   "ad6392ce4488c5dc": "Użyj istniejącego CLI",
-  "631ca7968ee42f73": "Jeśli logowanie nie wraca do T3 Code, wklej adres URL z końcowej strony localhost.",
+  "631ca7968ee42f73": "Jeśli logowanie nie wraca do mTalk, wklej adres URL z końcowej strony localhost.",
   "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
@@ -17456,7 +17456,7 @@
   "4b3ae2362abf9fda": "Backend WSL",
   "40054beb65cb31c5": "(domyślnie)",
   "d239ed7c6e542da6": "Tylko WSL",
-  "b9afdfa7a2a0bdc8": "Uruchamia tylko backend WSL. T3 Code uruchamia się ponownie po zmianie.",
+  "b9afdfa7a2a0bdc8": "Uruchamia tylko backend WSL. mTalk uruchamia się ponownie po zmianie.",
   "ba3bf51fa2a6ae22": "Uruchamiaj tylko WSL",
   "6a8d63ab52d247dd": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Włącz Tailscale HTTPS",
@@ -17483,8 +17483,8 @@
   "a353886ba6693ab7": "Autoryzowani klienci",
   "320abbac2c297ca3": "Włączyć dostęp do sieci?",
   "e3f8e8aa11137a18": "Wyłączyć dostęp do sieci?",
-  "3b8f7de77090e308": "Pozwól swoim innym urządzeniom łączyć się z T3 Code przez sieć. Sparuj urządzenia, aby nadać im dostęp. T3 Code uruchomi się ponownie.",
-  "c54e82dfb776c756": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak T3 Connect czy Tailscale HTTPS, będą nadal działać. T3 Code uruchomi się ponownie.",
+  "3b8f7de77090e308": "Pozwól swoim innym urządzeniom łączyć się z mTalk przez sieć. Sparuj urządzenia, aby nadać im dostęp. mTalk uruchomi się ponownie.",
+  "c54e82dfb776c756": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, takie jak T3 Connect czy Tailscale HTTPS, będą nadal działać. mTalk uruchomi się ponownie.",
   "cbe80eca0e698d0a": "Uruchom ponownie i włącz",
   "2628614d596fcd69": "Uruchom ponownie i wyłącz",
   "a2d5eb6f5a1d67ea": "Wyłączyć WSL i przełączyć z powrotem na Windows?",
@@ -17493,12 +17493,12 @@
   "25514bc3306419ab": "Uruchom backend WSL",
   "05274816cd0b8669": "Uruchamiać tylko backend WSL?",
   "c3e67c8230a47a12": "Włączyć ponownie backend Windows?",
-  "3cc29418bc44d000": "T3 Code uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
-  "fe18ba9e7509e759": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w T3 Code do czasu ponownego włączenia WSL.",
-  "fbf7274fe7a1fbfe": "T3 Code uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
+  "3cc29418bc44d000": "mTalk uruchomi się ponownie na backendzie Windows. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji i będą znów dostępne po ponownym włączeniu WSL.",
+  "fe18ba9e7509e759": "Backend WSL zatrzyma się. Wątki i projekty otwarte na WSL pozostają bezpieczne w dystrybucji, ale będą niedostępne w mTalk do czasu ponownego włączenia WSL.",
+  "fbf7274fe7a1fbfe": "mTalk uruchomi ponownie backend WSL na nowej dystrybucji. Sesje działające na obecnej dystrybucji zostaną przerwane.",
   "bf5ef5a44a36a059": "Uruchomić backend WSL obok Windows, czy zatrzymać backend Windows i używać tylko WSL? Możesz to później zmienić w Ustawieniach.",
-  "0255a98cce960cf6": "T3 Code uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
-  "1014abcc6eb046f1": "T3 Code uruchomi się ponownie i przywróci backend Windows obok WSL.",
+  "0255a98cce960cf6": "mTalk uruchomi się ponownie i wystartuje tylko backend WSL. Twoje projekty po stronie Windows będą niedostępne, dopóki tego nie wyłączysz.",
+  "1014abcc6eb046f1": "mTalk uruchomi się ponownie i przywróci backend Windows obok WSL.",
   "033c5775e5fb5b00": "Używaj tylko WSL",
   "c920939b5c6dd8af": "Uruchom oba backendy",
   "81c78109f4ae0e38": "Przełącz na Windows",
@@ -17527,10 +17527,10 @@
   "5efa21c55ba2ac54": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
   "40335d08877bc746": "Zastosowywanie…",
   "84fc63fcbcce915e": "Wyłączyć Tailscale HTTPS?",
-  "ffc4349140138783": "T3 Code uruchomi ponownie lokalny backend bez Tailscale Serve.",
+  "ffc4349140138783": "mTalk uruchomi ponownie lokalny backend bez Tailscale Serve.",
   "336b538d6e55ed78": "Ponowne uruchamianie…",
   "cd7ad8d91a063d09": "Skonfigurować Tailscale HTTPS?",
-  "fba4061567111460": "T3 Code uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
+  "fba4061567111460": "mTalk uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
   "82af9c66caf2f40c": "Punkt końcowy HTTPS",
@@ -17562,10 +17562,10 @@
   "60edca873aeab5aa": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii. Uruchom polecenie na każdym komputerze, aby ją odzyskać. To uruchamia ponownie usługę w tle. Najpierw zamknij aplikację na komputerze, jeśli hostuje to środowisko.",
   "63e94f9165c2d8be": [["amount"], " w ", ["environment"]],
   "5e566004b35a229c": ["Odzyskiwanie ", ["amount"], " w ", ["environment"]],
-  "b1212aaa86cd9e37": ["T3 Code tam restartuje i wraca za około ", ["minutes"], " min."],
+  "b1212aaa86cd9e37": ["mTalk tam restartuje i wraca za około ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Nie udało się odzyskać przestrzeni w ", ["environment"]],
   "ef19ce3a31623053": [
-    "Uruchamia T3 Code tam ponownie. Będzie offline przez około ",
+    "Uruchamia mTalk tam ponownie. Będzie offline przez około ",
     ["minutes"],
     " min."
   ],
@@ -17586,7 +17586,7 @@
     "?"
   ],
   "40864ced7f2450e1": [
-    "T3 Code na ",
+    "mTalk na ",
     {
       "i": 1,
       "v": "v"
@@ -18221,9 +18221,9 @@
   "82af8a0e0d14fc69": "Niestandardowy adres URL wyszukiwania",
   "31d7676b713825e4": "Użyj %s tam, gdzie mają trafić szukane hasła.",
   "a34a786b38317a5a": "Podaj adres http lub https zawierający %s. Do tego czasu wyszukiwania używają DuckDuckGo.",
-  "990d57f287b68a18": "Kliknięcie linku pull request otwiera go w T3 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
-  "7db68e9926f245ec": "Resetuj otwieranie pull requestów w T3 Code do wartości domyślnej",
-  "90aa1603550454ad": "Otwieraj pull requesty w T3 Code",
+  "990d57f287b68a18": "Kliknięcie linku pull request otwiera go w mTalk. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
+  "7db68e9926f245ec": "Resetuj otwieranie pull requestów w mTalk do wartości domyślnej",
+  "90aa1603550454ad": "Otwieraj pull requesty w mTalk",
   "62017ef7b25bf4cd": "Ustawienia urządzenia niezapisane na wszystkich środowiskach",
   "1fa14cc049b3d8bc": ["Nie udało się zaktualizować ", ["environments"], "."],
   "b54d5742ca89d371": "Aktualizuj",
@@ -18444,7 +18444,7 @@
   "0d1271defa812dae": "Otwórz keybindings.json",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
-  "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
+  "64b7e0256ef5677d": "mTalk nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
   "7189314b73d9fe61": "Nieprzypisany",
@@ -18456,8 +18456,8 @@
   "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "7649181bd2173f19": "Automatyczne",
   "a0027242afc82925": "Agenci nie wysyłają zespołowi T3 żadnych informacji zwrotnych.",
-  "a5660eb857f3a3e2": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o T3 Code i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
-  "f3bab99c3035d8e4": "Agenci zgłaszają też samodzielnie napotkane problemy z T3 Code, na przykład narzędzie T3, które zawiodło.",
+  "a5660eb857f3a3e2": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o mTalk i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
+  "f3bab99c3035d8e4": "Agenci zgłaszają też samodzielnie napotkane problemy z mTalk, na przykład narzędzie T3, które zawiodło.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
@@ -18515,7 +18515,7 @@
       "i": 2,
       "c": "Urządzenia"
     },
-    ". Wersja alfa, która może się zmienić lub zepsuć. T3 Code nigdy nie instaluje Simlock."
+    ". Wersja alfa, która może się zmienić lub zepsuć. mTalk nigdy nie instaluje Simlock."
   ],
   "3836976622328d61": "Co agenci tutaj mogą robić tam",
   "b20c269e7ad96f42": "Agent nigdy nie uzyska tam więcej dostępu niż wynika z jego trybu tutaj. Poniżej pełnego dostępu może zmieniać tylko wątki rozpoczęte przez to powiązanie, a nie własne wątki, projekty ani ustawienia tamtego komputera.",
@@ -18613,7 +18613,7 @@
   "03860d65c4052ab5": "Sprawdzanie, które komputery są już powiązane…",
   "6ae265d3fb660da8": "Nie udało się wczytać powiązanych środowisk",
   "0b6c86f601844b68": "Brak powiązanych środowisk",
-  "d50466100b38d76a": "Powiąż inny komputer z uruchomionym T3 Code, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
+  "d50466100b38d76a": "Powiąż inny komputer z uruchomionym mTalk, np. VPS, aby agenci tutaj mogli tam uruchamiać wątki i sterować nimi.",
   "193ef0f7d070bed2": [["via"], " nie udało się pobrać kodu parowania z ", ["target"]],
   "bd3cdefd7c725f7f": "Zamiast tego podaj jego adres i kod parowania z niego.",
   "0e731b3862330fb5": "Nie udało się powiązać środowiska",
@@ -18645,7 +18645,7 @@
   ],
   "0c2beb684fd0c722": [["label"], " nie odpowiedział"],
   "17acf807aa38a29a": [
-    "Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ",
+    "Odwołaj \"mTalk · …\" w Udostępnianiu i dostępie ",
     ["label"],
     "'s, aby tam też zakończyć sesję."
   ],
@@ -18665,13 +18665,13 @@
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
   "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
-  "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
+  "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać mTalk tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
   "c876a52d35e9bda6": "Środowisko lokalne",
   "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
   "b0923967c1b81c03": "Włączyć środowisko lokalne?",
-  "7df5338e0ff40aa1": "T3 Code uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
-  "e23483a27292247a": "T3 Code uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
+  "7df5338e0ff40aa1": "mTalk uruchomi się ponownie bez serwera na tym komputerze. Wszyscy agenci i terminale działające tutaj się zatrzymają, a inne urządzenia nie będą już mogły łączyć się z tym komputerem. Twoje projekty, historia i zdalne środowiska pozostają bez zmian.",
+  "e23483a27292247a": "mTalk uruchomi się ponownie i zacznie znowu prowadzić serwer na tym komputerze.",
   "ad4c0dc7cb149010": "Uruchom ponownie i wyłącz",
   "6cf55bab5d92fa90": "Uruchom ponownie i włącz",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
@@ -18708,7 +18708,7 @@
       "i": 1,
       "v": "v"
     },
-    " w aplikacji T3 Code.",
+    " w aplikacji mTalk.",
     " ",
     {
       "t": "a",
@@ -18716,7 +18716,7 @@
       "c": "Więcej informacji"
     }
   ],
-  "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
+  "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy mTalk jest otwarty.",
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
@@ -19173,7 +19173,7 @@
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",
-  "a52641d13d0ce376": "Zostaw puste, aby T3 Code uruchamiało serwer w razie potrzeby.",
+  "a52641d13d0ce376": "Zostaw puste, aby mTalk uruchamiało serwer w razie potrzeby.",
   "85ed7d87f9d82e97": "Przechowywane osobno na hoście.",
   "05100e67460b0231": "Ścieżka do pliku binarnego agenta kodującego Pi.",
   "0cd1d572e8d4d0de": "Dodatkowe argumenty CLI przekazywane do pi --mode rpc przy starcie sesji.",
@@ -19551,7 +19551,7 @@
   "62af7bbbac72b205": "T3 Connect jest włączone. Dostępność nie została jeszcze sprawdzona.",
   "fecead165d17a845": "T3 Connect jest poza synchronizacją. To środowisko jest powiązane tylko w celu publikowania aktywności agenta, więc inne urządzenia nie mogą się połączyć. Włącz T3 Connect, aby to naprawić.",
   "96c9afd98d0a44c0": "To środowisko zostało usunięte z T3 Connect. Uruchom `t3 connect link` na hoście, aby powiązać je ponownie.",
-  "a34cfac991ecd766": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie T3 Code.",
+  "a34cfac991ecd766": "Uruchom `t3 connect link` na hoście, a następnie uruchom tam ponownie mTalk.",
   "6e2e0ba1e1976ebf": "Zaloguj się, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
   "ca17332d83eb1bd3": "Wysyła aktywność do powiadomień mobilnych i Live Activities bez T3 Connect.",
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
@@ -19663,7 +19663,7 @@
   "4f24fa4f183c947d": "Nieprawidłowy interwał",
   "20ff7cde5d7004c3": "Podaj interwał wynoszący co najmniej minutę.",
   "5e234c337a1af33b": "Jednorazowo nie jest tutaj dostępne",
-  "5c0fceefa6b12b2c": "To środowisko uruchamia starszy T3 Code. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
+  "5c0fceefa6b12b2c": "To środowisko uruchamia starszy mTalk. Zaktualizuj go, aby zaplanować zadanie jednorazowe, lub wybierz inny harmonogram.",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
   "cab08d42617e77cc": "Podaj ścieżkę checkoutu, w którym uruchamiać.",
   "e9cb2528597b7ea5": "Nie udało się zapisać zaplanowanego zadania",
@@ -19810,7 +19810,7 @@
   "89f807b5e63060fe": "Przełącz widoczność konta",
   "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
   "4894cdf29cd39a41": [
-    "Zaktualizuj T3 Code na ",
+    "Zaktualizuj mTalk na ",
     {
       "i": 1,
       "v": "v"
@@ -20149,9 +20149,9 @@
   ],
   "f21837892a7c1322": "Zobacz swoje agenty, zaimportuj projekty i skonfiguruj telefon.",
   "4caaafb5bd6e5556": "Informacje prawne",
-  "3f03f3e80b3c8c28": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera T3 Code.",
+  "3f03f3e80b3c8c28": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera mTalk.",
   "839480a750be0623": ["Jak przetwarzamy Twoje dane. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez T3 Code.",
+  "54519fa37a8ba2b2": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez mTalk.",
   "e39a57514be028e9": "Przegląd",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -20500,7 +20500,7 @@
   "7c4ba57761477cff": "Nie udało się zezwolić na przechwytywanie tekstu aplikacji",
   "f39eb68f8fe1edc6": "Nie udało się sprawdzić tego skrótu.",
   "33de3826e1268c6a": "Naciśnij swój skrót. Esc anuluje.",
-  "fe5dae7423558ddf": ["T3 Code używa już tego dla \"", ["command"], "\"."],
+  "fe5dae7423558ddf": ["mTalk używa już tego dla \"", ["command"], "\"."],
   "eb34ce091b425e55": "Sprawdzanie skrótu…",
   "8babdbdd84de9c84": "Gotowe do zapisania.",
   "3f6cbae9912730a2": "Wypróbuj skrót, np. Ctrl+Shift+2.",
@@ -20539,7 +20539,7 @@
   "2d192f49e02b8859": "Dostęp",
   "17c269657b2c23a1": "Skrót",
   "1815b62081d354ef": "Zainstaluj rozszerzenie",
-  "61012ca3fada17ac": "Rozszerzenie GNOME T3 Code pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
+  "61012ca3fada17ac": "Rozszerzenie GNOME mTalk pozwala przechwytywać inne okna i przenosić je do Twojego szkicu. Wyloguj się raz po instalacji.",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "82803d4b15897dd5": "Zapisz swoją pracę, a następnie wyloguj się i zaloguj ponownie. Twoja konfiguracja poczeka tutaj.",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
@@ -20547,13 +20547,13 @@
   "c0b46f14d6e28750": "Zezwalaj na rozszerzenia GNOME",
   "18d968335ebca0e2": "Otwórz GNOME Extensions i włącz rozszerzenia, a następnie sprawdź ponownie.",
   "9f3f07294dea7d56": "Włącz rozszerzenie",
-  "d68983a388835743": "Włącz T3 Code SnapShots, aby zacząć przechwytywać okna.",
+  "d68983a388835743": "Włącz mTalk SnapShots, aby zacząć przechwytywać okna.",
   "a89203266254bb69": "Przechwytywanie jest gotowe",
   "f9e09253d998c3a3": "Następnie wybierz swój skrót.",
   "76a265aaea458a65": "Automatyczne przechwytywanie jest niedostępne",
   "a34017c7bb90d72b": "Użyj opcji Zrób snapshot z palety poleceń, aby wybrać okno.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
-  "b699ae86604091ff": "Sprawdź T3 Code SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
+  "b699ae86604091ff": "Sprawdź mTalk SnapShots w GNOME Extensions, a następnie spróbuj ponownie.",
   "b330a212b79494e3": "Spróbujmy ponownie",
   "b2ade4e31e35e148": "Nie udało się sprawdzić snapshotów. Spróbuj ponownie, aby kontynuować.",
   "40ad1b4baf743921": "Sprawdź dostęp przechwytywania",
@@ -20562,7 +20562,7 @@
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
   "09b4a36d585552d2": "Zaktualizuj pomocnika przechwytywania",
   "b360e6afc4560223": "Zezwalaj na snapshoty",
-  "be40edef8eae1849": "Pomocnik przechwytywania T3 Code pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do T3 Code.",
+  "be40edef8eae1849": "Pomocnik przechwytywania mTalk pozwala przechwytywać inne aplikacje i wracać do Twojego szkicu. Jest dołączony do mTalk.",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "83c414f0c86928ae": "Twój pulpit nie obsługuje automatycznego przechwytywania. Zamiast tego będziesz wybierać okno do przechwycenia.",
   "f23678ed61f02362": "Twój pulpit może poprosić o uprawnienie przy pierwszym przechwyceniu.",
@@ -20593,7 +20593,7 @@
   "065d4e8c98bf7fd1": "Przeinstaluj pomocnika",
   "96f626130ea0ccc5": "Przechwytywanie wymaga uwagi. Wróć, aby sprawdzić dostęp.",
   "435b1ca4e061c17d": "Nie udało się ukończyć tego kroku. Spróbuj ponownie albo zajrzyj do sekcji Zaawansowane po pomoc.",
-  "cb2d986e3d65b30a": "Dołączone do T3 Code. Bez pobierania.",
+  "cb2d986e3d65b30a": "Dołączone do mTalk. Bez pobierania.",
   "e67452f247cc5272": "Wyłącz rozszerzenie",
   "199401965e68b97b": "Usuń pomocnika przechwytywania",
   "1da20f6040c60f86": [
@@ -21448,7 +21448,7 @@
   "2d5c2ae988aab0e2": "Ten plik motywu jest nieprawidłowy.",
   "e0dba26c06830eb7": "Wybierz pliki",
   "7a0519cb192a9918": "Czytanie…",
-  "d9faaa2e9a656592": "Upuść pliki .json T3 Code lub VS Code",
+  "d9faaa2e9a656592": "Upuść pliki .json mTalk lub VS Code",
   "d9b33fc9ec6e71e5": "Dodaj motyw",
   "bd980445dcea2bc1": "albo zaimportuj plik",
   "00980f2deaad3a4c": "JSON motywu",
@@ -21646,7 +21646,7 @@
   ],
   "203b0c7de6b8a59b": ["Przełączyć na ", ["label"], "?"],
   "b12bea69716ccd10": "Aktualizacje tej aplikacji są tu wyłączone, więc przeinstaluj ją sam, aby przełączyć.",
-  "b5e89aa812a44aa8": "Jeśli T3 Code nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
+  "b5e89aa812a44aa8": "Jeśli mTalk nie otworzy się ponownie po restarcie, otwórz go jeszcze raz.",
   "af1ffbe630449b72": ["Przełącz na ", ["label"]],
   "3f2a49a89d19f97d": [
     "Przełącz na ",
@@ -21907,7 +21907,7 @@
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
-  "c0e943a50a58a9bf": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w T3 Code.",
+  "c0e943a50a58a9bf": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w mTalk.",
   "0e32cc7d63961210": "Nie znaleziono",
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
@@ -21960,7 +21960,7 @@
   "12036a935185b94f": "Połącz środowisko, aby zapisać to ustawienie.",
   "a13bf104e9658b64": "Połącz wybrane checkouty albo zaktualizuj ich środowiska, aby zresetować to nadpisanie.",
   "ccbf9b85953438d9": "Połącz środowiska, aby zresetować te nadpisania.",
-  "1e152e52e1854268": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim T3 Code.",
+  "1e152e52e1854268": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim mTalk.",
   "bb07d11abf370eed": "Szczegóły zasad w tle",
   "0a8e9faa011e7f80": ["Zresetuj ", ["title"], " do domyślnego"],
   "c0b6755ebd063022": "Zresetuj nadpisanie do domyślnego",
@@ -22291,7 +22291,7 @@
   "5d79960ab601b701": "Wybierz skrót",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
-  "18600b36873c0a35": "Strona główna T3 Code",
+  "18600b36873c0a35": "Strona główna mTalk",
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
   "aba2fe3ecdb4e1ed": [
@@ -22313,7 +22313,7 @@
   "559c03ba240f117f": "Serwer tego komputera nie jest jeszcze połączony",
   "4f9941ad8ed5c541": "Spróbuj ponownie, kiedy się połączy.",
   "9a31dcf7a4717ebd": ["Nie udało się dodać „", ["name"], "”"],
-  "b77bc7ec08065beb": "T3 Code nie mógł odczytać ścieżki folderu.",
+  "b77bc7ec08065beb": "mTalk nie mógł odczytać ścieżki folderu.",
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
@@ -22374,7 +22374,7 @@
   "54088d2b7b56b87b": [
     "Zostało ",
     ["free"],
-    " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+    " tam, gdzie mTalk trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
@@ -22693,7 +22693,7 @@
   "3d9a2f6b9c114039": "Dostawcy",
   "f4baf8deafbb227d": "Pominięte",
   "f938bb483eb3d189": "uruchamia się ponownie jako ostatni",
-  "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
+  "c7a96a282279387e": "zaktualizuj mTalk na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
   "034c3b83bc55849a": ["na kanale ", ["channel"]],
@@ -22977,7 +22977,7 @@
   "a7be9c004ebea0fa": ["Nie wróciła po ", ["minutes"], " minutach"],
   "2d7f09fb99b5c4a9": "Aktualizacja nie została zastosowana",
   "03deefc7f37055c1": [
-    "T3 Code jest nadal na ",
+    "mTalk jest nadal na ",
     ["current"],
     ". Zainstaluj ",
     ["version"],
@@ -23009,13 +23009,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", krok ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", krok ", ["number"]],
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
-  "7722abfa18e471c0": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+  "7722abfa18e471c0": "mTalk odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "c23c1f8ee3808edb": "Zezwól",
   "bdce0ad68690fdc1": "Odczytuje historię sesji oraz dane logowania, aby przypisać limity do Twojego konta i zapytać Anthropic o Twoje kredyty resetu.",
   "693a46777fff9c2c": "Odczytuje bazę danych użycia oraz klucz Go, aby zapytać OpenCode o Twoje limity Go.",
   "53e3445f40979e50": "Odczytuje historię konwersacji.",
-  "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
+  "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w mTalk.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
   "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
   "5c8b7faca2aff2b3": "W tempie okna",

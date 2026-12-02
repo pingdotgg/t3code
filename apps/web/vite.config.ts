@@ -275,7 +275,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = development ? formatAppDisplayName({ baseName: "mTalk", stageLabel }) : "mTalk";
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };

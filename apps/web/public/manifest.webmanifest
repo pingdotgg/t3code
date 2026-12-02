@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "T3 Code",
-  "short_name": "T3 Code",
+  "name": "mTalk",
+  "short_name": "mTalk",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#161616",
-  "theme_color": "#161616",
+  "background_color": "#0E2A34",
+  "theme_color": "#0E2A34",
   "icons": [
     {
       "src": "/favicon-32x32.png",

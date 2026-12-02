@@ -101,7 +101,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
       m(msg`New device signed in to ${{ environment: current.label }}`),
       unseen.length === 1
         ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
+            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in mTalk on that computer.`,
           )
         : m(
             msg`${plural(
@@ -110,7 +110,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
                 one: part`${{ count: unseen.length }} device`,
                 other: part`${{ count: unseen.length }} devices`,
               },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in mTalk on that computer.`,
           ),
       [
         {
