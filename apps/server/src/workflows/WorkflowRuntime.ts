@@ -36,6 +36,7 @@ import * as BotStore from "../bots/BotStore.ts";
 import * as PipelineStore from "../bots/PipelineStore.ts";
 import * as TeamStore from "../bots/TeamStore.ts";
 import * as PipelineDefinition from "./pipelineDefinition.ts";
+import * as VerifiedPipelineDefinition from "./verifiedPipelineDefinition.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
@@ -973,6 +974,16 @@ export const layer = Layer.effectContext(
         bots: yield* BotStore.BotStore,
         teams: yield* TeamStore.TeamStore,
         pipelines: yield* PipelineStore.PipelineStore,
+      }),
+      VerifiedPipelineDefinition.makeVerifiedPipelineDefinition({
+        bots: yield* BotStore.BotStore,
+        teams: yield* TeamStore.TeamStore,
+        pipelines: yield* PipelineStore.PipelineStore,
+        isEnabled: () =>
+          settings.getSettings.pipe(
+            Effect.map((current) => current.botVerificationEvidenceEnabled),
+            Effect.orElseSucceed(() => false),
+          ),
       }),
     ];
     const gated = yield* gate(

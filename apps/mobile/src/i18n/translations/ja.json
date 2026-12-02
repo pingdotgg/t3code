@@ -4157,6 +4157,8 @@
   "15a9a5270a2323c0": "The chat your bot messages. Message your bot once in Telegram, then press Detect to pick it.",
   "f0e853acd2006d53": "リンクされた環境",
   "0b83813eb16a9bc0": "マシン上のエージェントがあなたの他のマシンで作業し、他のマシンのエージェントがそのマシンで作業できるようにします。各マシンでオンにしてください。オフの間はリンク経由で新しい処理は開始されませんが、実行中のタスクは完了します。",
+  "04cfffa4a8727b78": "Verification with evidence",
+  "d1df523c9b53b823": "Verify pipeline work with evidence: deterministic checks run first, then an independent checker inspects the request, sources and exact artifact before a run can report verified.",
   "f9904f78d3003f58": "高速ワークツリーチェックアウト",
   "67937aa49179285e": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "d6ada5ec242e37ff": "使用量の上限",

@@ -4161,6 +4161,8 @@
   "15a9a5270a2323c0": "The chat your bot messages. Message your bot once in Telegram, then press Detect to pick it.",
   "f0e853acd2006d53": "연결된 환경",
   "0b83813eb16a9bc0": "한 머신의 에이전트가 다른 머신에서, 다른 머신의 에이전트가 이 머신에서 작업하도록 허용합니다. 머신마다 켜세요. 꺼져 있으면 링크를 통해 새 작업이 시작되지 않으며, 실행 중인 작업은 끝까지 진행됩니다.",
+  "04cfffa4a8727b78": "Verification with evidence",
+  "d1df523c9b53b823": "Verify pipeline work with evidence: deterministic checks run first, then an independent checker inspects the request, sources and exact artifact before a run can report verified.",
   "f9904f78d3003f58": "빠른 워크트리 체크아웃",
   "67937aa49179285e": "Mac에서 모든 파일을 쓰는 대신 T3 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "d6ada5ec242e37ff": "사용량 한도",

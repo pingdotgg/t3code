@@ -7,7 +7,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  isVerificationReport,
   ThreadId,
+  type VerificationReport,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -47,6 +49,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
+import { VerificationReportCard } from "../bots/VerificationReportCard";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -349,6 +352,13 @@ export function WorkflowRunFeed({
     />
   );
   const resultLines = workflowResultLines(run.result);
+  // A verified pipeline's result carries its evidence report; nothing else renders one.
+  const verificationReport =
+    run.result !== null &&
+    typeof run.result === "object" &&
+    isVerificationReport((run.result as { readonly report?: unknown }).report)
+      ? (run.result as { readonly report: VerificationReport }).report
+      : null;
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -605,6 +615,9 @@ export function WorkflowRunFeed({
                   />
                   {run.status !== "completed" && run.detail ? (
                     <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
+                  ) : null}
+                  {verificationReport !== null ? (
+                    <VerificationReportCard report={verificationReport} />
                   ) : null}
                   <ResultLines lines={resultLines} />
                 </FeedCard>
