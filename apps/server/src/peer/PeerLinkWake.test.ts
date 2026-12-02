@@ -1,7 +1,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -183,6 +185,34 @@ it.effect("readers who open together share one failed wake, and asking again run
       expect((yield* Ref.get(a.ran)).length).toBe(1);
       yield* a.wake;
       expect((yield* Ref.get(a.ran)).length).toBe(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a reader who leaves mid-wake neither stops it nor ends it for the others", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      let b: { readonly descriptor: Ref.Ref<typeof box> } | undefined;
+      const a = yield* setup(() =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.andThen(Effect.suspend(() => Ref.set(b!.descriptor, box))),
+          Effect.as(output(0)),
+        ),
+      );
+      b = a.b;
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Ref.set(a.b.descriptor, stopped);
+
+      const first = yield* a.wake.pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      const second = yield* a.wake.pipe(Effect.forkScoped);
+      yield* Fiber.interrupt(first);
+      yield* Deferred.succeed(finish, undefined);
+      expect(yield* Fiber.join(second)).toEqual({ type: "woken" });
+      expect((yield* Ref.get(a.ran)).length).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

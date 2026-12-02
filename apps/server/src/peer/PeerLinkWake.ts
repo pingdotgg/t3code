@@ -58,6 +58,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
+  const scope = yield* Effect.scope;
 
   // One wake at a time per machine. Whoever asks while it runs gets its outcome, a failure
   // included: asking again is a person's choice, since each run can spend a start.
@@ -136,19 +137,21 @@ const make = Effect.gen(function* () {
           message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
         });
       }
-      const link = yield* links.get(environmentId);
-      if (Option.isNone(link)) {
-        return yield* new PeerLinkError({
-          reason: "unknown_link",
-          message: "This environment is not linked to the one this thread is on.",
-        });
-      }
-      // Nothing yields between this lookup and the entry below, so one asker starts the wake.
       const shared = running.get(environmentId);
       if (shared !== undefined) return yield* Deferred.await(shared);
+      // Nothing yields between the lookup above and this entry, so one asker starts the wake.
       const outcome = Deferred.makeUnsafe<PeerLinkWakeResult, PeerLinkError>();
       running.set(environmentId, outcome);
-      return yield* Effect.gen(function* (): Effect.fn.Return<PeerLinkWakeResult, PeerLinkError> {
+      // The wake belongs to the server, not to whoever asked first: a reader who closes the
+      // view or drops the connection neither stops the command nor ends it for the others.
+      yield* Effect.gen(function* (): Effect.fn.Return<PeerLinkWakeResult, PeerLinkError> {
+        const link = yield* links.get(environmentId);
+        if (Option.isNone(link)) {
+          return yield* new PeerLinkError({
+            reason: "unknown_link",
+            message: "This environment is not linked to the one this thread is on.",
+          });
+        }
         if (yield* answers(environmentId)) return { type: "answering" };
         const command = yield* links.wakeCommand(environmentId);
         if (Option.isNone(command)) return { type: "no_wake_command" };
@@ -158,7 +161,9 @@ const make = Effect.gen(function* () {
           running.delete(environmentId);
           return Deferred.done(outcome, exit);
         }),
+        Effect.forkIn(scope),
       );
+      return yield* Deferred.await(outcome);
     },
   );
 
