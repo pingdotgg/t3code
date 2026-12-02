@@ -2,6 +2,7 @@ import { Command, Component, Mount, Renderer, Router, Subscription } from "@effe
 import { Html, HtmlFiles, HtmlSubscription } from "@effect/ui/html";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
+import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
@@ -27,6 +28,7 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -2738,10 +2740,20 @@ export const ComposerNoDeps = ComposerDef.make({
             citationComment: { start, draft: match.citation.comment ?? "", removeOnCancel: null },
           });
     },
-    ChangedCitationComment: ($, { draft }) =>
-      $.model.citationComment === null
-        ? $.model
-        : $.evolve({ citationComment: { ...$.model.citationComment, draft } }),
+    ChangedCitationComment: ($, { draft }) => {
+      const open = $.model.citationComment;
+      if (open === null) return $.model;
+      // apps/web saves an open comment into the draft a thread switch leaves, so the saved draft
+      // carries it already: this composer remounts per thread with nothing to save on the way out.
+      const saved = citationAt($.model.draft, open.start)?.citation.comment;
+      const text =
+        citationCommentDismissal(draft, saved) === "commit"
+          ? (withCitationComment($.model.draft, open.start, draft)?.text ?? $.model.draft)
+          : $.model.draft;
+      const persist = persistAttachments($, $.model.attachments, text);
+      const step = $.evolve({ citationComment: { ...open, draft } });
+      return persist === null ? step : step.run(persist);
+    },
     SubmittedCitationComment: ($, { send }) => {
       const open = $.model.citationComment;
       if (open === null || open.draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
@@ -2766,7 +2778,8 @@ export const ComposerNoDeps = ComposerDef.make({
         });
       }
       const match = citationAt($.model.draft, open.start);
-      const step = $.evolve({ citationComment: null });
+      const persist = persistAttachments($, $.model.attachments);
+      const step = $.evolve({ citationComment: null }).run(...(persist === null ? [] : [persist]));
       return match === null
         ? step
         : step.run(PlaceCaret.make({ cursor: caretAfter($.model.draft, match.end) }));
@@ -2804,10 +2817,12 @@ export const ComposerNoDeps = ComposerDef.make({
       $.run(DisconnectServer.make({ environmentId })),
     SucceededDisconnectServer: ($) =>
       $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
-    ReceivedReplaceRequest: ($, { id, text }) =>
-      writeDraft($, text, text.length, { placeCaret: true }).evolve({
+    ReceivedReplaceRequest: ($, { id, text: sentText }) => {
+      const text = restoreTrailingTokenSpace(sentText, collectComposerPromptInlineTokens);
+      return writeDraft($, text, text.length, { placeCaret: true }).evolve({
         replacing: { id, previousDraft: $.model.replacing?.previousDraft ?? $.model.draft },
-      }),
+      });
+    },
     CancelledReplacement: ($) => {
       const replacing = $.model.replacing;
       if (replacing === null) return $.model;
@@ -3270,11 +3285,13 @@ export const ComposerNoDeps = ComposerDef.make({
     };
 
     const providers = model.catalog?.providers ?? [];
+    // apps/web: the suggestion menu opens above the floating preview player.
+    const stack = menuOpen ? "z-30" : "";
     return h.div
       .attrs(workspaceAreaAttrs("composer", 2))
       .class("px-5 pb-5 pt-2")
       .children(
-        h.div.class("relative mx-auto w-full max-w-[46rem]", SURFACE_VARS).children(
+        h.div.class("relative mx-auto w-full max-w-[46rem]", SURFACE_VARS, stack).children(
           ComposerBannerStack(
             h,
             composerBannerItems(h, {

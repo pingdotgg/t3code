@@ -69,6 +69,7 @@ import {
   StageBackdrop,
 } from "./sidebar/StageBackdrop.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
+import { isKeybindingCaptureFocused } from "./sidebar/KeybindingListener.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
 import { projectOf, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
@@ -410,6 +411,8 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
 /** The project an unsent new-thread draft is for: its session's pick, else its `new:` key. */
 const unsentDraftProjectKey = (draft: UnsentDraft) =>
   draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : undefined);
+
+const THREAD_TRAVERSAL_COMMANDS: ReadonlySet<string> = new Set(["thread.previous", "thread.next"]);
 
 /** apps/web's INTENT_DELAY_MS: a pointer passing over rows prefetches nothing. */
 const INTENT_DELAY = "150 millis";
@@ -1099,6 +1102,20 @@ export const SidebarNoDeps = SidebarDef.make({
         ],
         () => scanUnsentDrafts(draftKeys),
       ),
+      // apps/web: thread traversal runs before a focused editor can consume its key. Jumps and
+      // the rest wait for the bubble phase, because focused widgets claim them.
+      props.shortcutsDisabled !== true &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.composing || press.defaultPrevented || press.repeat) return undefined;
+            if (overlayOpen && model.selection.length === 0) return undefined;
+            if (isKeybindingCaptureFocused()) return undefined;
+            const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS);
+            return command === null ? undefined : SidebarMessage.PressedShortcut({ command });
+          },
+          { preventDefault: true, capture: true },
+        ),
       props.shortcutsDisabled !== true &&
         HtmlSubscription.onDocument(
           "keydown",
@@ -1108,6 +1125,7 @@ export const SidebarNoDeps = SidebarDef.make({
             if (press.defaultPrevented || press.repeat) return undefined;
             if (overlayOpen && model.selection.length === 0) return undefined;
             const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS);
+            if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (
               (command === "thread.settle" || command === "thread.pin") &&
               document.querySelector(FLOATING_LAYER) !== null

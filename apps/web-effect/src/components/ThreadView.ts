@@ -1465,6 +1465,10 @@ const ThreadViewBase = Html.component({
             return ThreadViewMessage.PressedOpenFavoriteEditor();
           // Bindable through the user's keymap, as in apps/web; neither has a default key.
           case "thread.stop": {
+            // apps/web: an Escape binding first closes an open dialog or menu.
+            if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
+              return undefined;
+            }
             const detail = model.snapshot?.detail ?? null;
             return detail !== null && isThreadActiveStatus(detail.status)
               ? ThreadViewMessage.RequestedStopComposer()

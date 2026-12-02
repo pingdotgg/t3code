@@ -1,5 +1,7 @@
 import {
+  type AssistantCitation,
   EnvironmentId,
+  MessageId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   ProviderInstanceId,
@@ -21,6 +23,7 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as Environments from "./services/Environments.ts";
 import * as Layers from "./services/layers.ts";
 
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Composer, ComposerMessage, ComposerProps } from "./components/Composer.ts";
@@ -498,6 +501,58 @@ it.effect(
       // A modal makes the menu inert; the tooltip sits in the top layer and must close itself.
       yield* play.mounted(TrackHighlightedDescription, { _tag: "DismissedDescription" });
       yield* play.expect(tooltip).toBeAbsent();
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect(
+  "the slash command's description tooltip closes when the pointer leaves its row (#47615)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const tooltip = Locator.attr("data-slot", "tooltip-popup");
+      yield* play.mounted(MountPromptEditor, edited("/mo"));
+      yield* play.mounted(TrackHighlightedDescription, {
+        _tag: "MeasuredDescription",
+        truncated: true,
+      });
+      yield* play.expect(tooltip).toHaveText("Switch response model for this thread");
+
+      // The row's mount reports the pointer leaving it, then coming back.
+      yield* play.mounted(TrackHighlightedDescription, { _tag: "DismissedDescription" });
+      yield* play.expect(tooltip).toBeAbsent();
+      yield* play.mounted(TrackHighlightedDescription, { _tag: "RestoredDescription" });
+      yield* play.expect(tooltip).toHaveText("Switch response model for this thread");
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect(
+  "an unsaved citation comment is in the saved draft another thread returns to (#47282)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const citation: AssistantCitation = {
+        version: 1,
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("msg-answer"),
+        text: "clamp",
+        start: 6,
+        end: 11,
+        prefix: "Added ",
+        suffix: " to src/math.ts.",
+      };
+      yield* play.mounted(MountPromptEditor, ComposerMessage.ReceivedCitation({ citation }));
+      yield* play.mounted(MountPromptEditor, ComposerMessage.AnchoredCitation({ start: 0 }));
+      yield* play.type(HtmlLocator.label("Comment on selected text"), "Why here?");
+
+      // The composer remounts per thread, so the draft it reloads must already carry the comment.
+      yield* expectDraft(
+        play,
+        `${serializeAssistantCitation({ ...citation, comment: "Why here?" })} `,
+      );
+
+      yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+      yield* expectDraft(play, "");
     }).pipe(Effect.provide(composerLayers({}))),
 );
 

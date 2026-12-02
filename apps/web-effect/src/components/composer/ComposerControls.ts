@@ -148,13 +148,14 @@ const DESCRIPTION_CLASS = "min-w-0 flex-1 truncate text-left text-xs text-muted-
 const DescriptionMessage = UiSchema.TaggedEnum({
   MeasuredDescription: { truncated: Schema.Boolean },
   DismissedDescription: {},
+  RestoredDescription: {},
 });
 type DescriptionMessage = typeof DescriptionMessage.Type;
 
 /**
  * Keeps the highlighted row in view and reports whether its description is cut off. Scrolling
- * the menu, or a modal making it inert, dismisses the tooltip; the tooltip is in the top layer,
- * so the modal would not hide it.
+ * the menu, the pointer leaving the row, or a modal making it inert dismisses the tooltip; the
+ * tooltip is in the top layer, so the modal would not hide it. The pointer coming back reopens it.
  */
 export const TrackHighlightedDescription = Mount.makeStream(
   "t3/ComposerTrackHighlightedDescription",
@@ -164,7 +165,8 @@ export const TrackHighlightedDescription = Mount.makeStream(
       Effect.acquireRelease(
         Effect.sync(() => {
           const list = node.closest<HTMLElement>('[role="listbox"]');
-          node.closest('[role="option"]')?.scrollIntoView({ block: "nearest" });
+          const row = node.closest<HTMLElement>('[role="option"]');
+          row?.scrollIntoView({ block: "nearest" });
           // Keeping the highlighted row in view must not close the tooltip it just opened.
           const highlightScrollTop = list?.scrollTop ?? null;
           Queue.offerUnsafe(
@@ -174,6 +176,7 @@ export const TrackHighlightedDescription = Mount.makeStream(
             }),
           );
           const dismiss = () => Queue.offerUnsafe(queue, DescriptionMessage.DismissedDescription());
+          const restore = () => Queue.offerUnsafe(queue, DescriptionMessage.RestoredDescription());
           // Results that arrive after focus left the prompt and the menu open no tooltip.
           const active = node.ownerDocument.activeElement;
           const ownFocus =
@@ -195,9 +198,13 @@ export const TrackHighlightedDescription = Mount.makeStream(
             attributeFilter: ["aria-hidden", "inert"],
           });
           list?.addEventListener("scroll", onScroll);
+          row?.addEventListener("mouseenter", restore);
+          row?.addEventListener("mouseleave", dismiss);
           return () => {
             observer.disconnect();
             list?.removeEventListener("scroll", onScroll);
+            row?.removeEventListener("mouseenter", restore);
+            row?.removeEventListener("mouseleave", dismiss);
           };
         }),
         (cleanup) => Effect.sync(cleanup),
@@ -220,6 +227,7 @@ const DescriptionTooltip = Html.component({
   update: {
     MeasuredDescription: ($, { truncated }) => $.evolve({ truncated }),
     DismissedDescription: ($) => $.evolve({ dismissed: true }),
+    RestoredDescription: ($) => $.evolve({ dismissed: false }),
   },
   parts: (p, model) => {
     const anchorId = p.id("anchor");
