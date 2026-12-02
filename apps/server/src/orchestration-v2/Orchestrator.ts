@@ -18542,8 +18542,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.map(Effect.mapError(shellProjectionError)),
         );
     }),
-    pullRequestUnlinks: (threadId, key) =>
-      Effect.sync(() => pullRequestUnlinks.get(pullRequestUnlinkKey(threadId, key)) ?? 0),
+    pullRequestUnlinks: Effect.fn("OrchestratorV2.pullRequestUnlinks")(function (threadId, key) {
+      return Effect.sync(() => pullRequestUnlinks.get(pullRequestUnlinkKey(threadId, key)) ?? 0);
+    }),
     getThreadShell: Effect.fn("OrchestratorV2.getThreadShell")(function (threadId) {
       return projectionStore
         .getThreadShell(threadId)
