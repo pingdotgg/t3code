@@ -1159,96 +1159,114 @@ impl Annotations {
         let _guard = lock.lock().await;
         self.ensure_imported_locked(project_id, &dir).await?;
 
+        struct RemoveOutcome {
+            ids: Vec<String>,
+            screenshot_files: Vec<Option<String>>,
+            next_revision: Option<i64>,
+        }
+
         let project = project_id.to_owned();
-        let (removed, removed_files, next_revision) = self
+        let outcome = self
             .inner
             .app
-            .scope(
-                async || -> Result<(Vec<String>, Vec<Option<String>>, Option<i64>), AnnotationError> {
-                    laravel::db::transaction(async |tx| {
-                        // Acquire SQLite's RESERVED write lock BEFORE reading candidate rows.
-                        acquire_write_lock_tx(tx, &project).await?;
-                        let rows = laravel::db::query!(
-                            tx,
-                            "SELECT annotation_id, status, screenshot_file FROM annotations \
-                             WHERE project_id = {project} ORDER BY number ASC"
-                        )
-                        .select()
-                        .await?;
-                        let mut loaded = Vec::with_capacity(rows.len());
-                        for row in rows {
-                            loaded.push((
-                                row.try_get::<String>("annotation_id")?,
-                                row.try_get::<String>("status")?,
-                                row.try_get::<Option<String>>("screenshot_file")?,
-                            ));
-                        }
-                        let candidates: Vec<&(String, String, Option<String>)> = match &ids {
-                            None => loaded.iter().collect(),
-                            Some(ids) => ids
-                                .iter()
-                                .filter(|id| is_annotation_id(id))
-                                .filter_map(|id| loaded.iter().find(|r| r.0 == *id))
-                                .collect(),
+            .scope(async || -> Result<RemoveOutcome, AnnotationError> {
+                laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE reading candidate rows.
+                    acquire_write_lock_tx(tx, &project).await?;
+                    let rows = laravel::db::query!(
+                        tx,
+                        "SELECT annotation_id, status, screenshot_file FROM annotations \
+                         WHERE project_id = {project} ORDER BY number ASC"
+                    )
+                    .select()
+                    .await?;
+                    let mut loaded = Vec::with_capacity(rows.len());
+                    for row in rows {
+                        loaded.push((
+                            row.try_get::<String>("annotation_id")?,
+                            row.try_get::<String>("status")?,
+                            row.try_get::<Option<String>>("screenshot_file")?,
+                        ));
+                    }
+                    let candidates: Vec<&(String, String, Option<String>)> = match &ids {
+                        None => loaded.iter().collect(),
+                        Some(ids) => ids
+                            .iter()
+                            .filter(|id| is_annotation_id(id))
+                            .filter_map(|id| loaded.iter().find(|r| r.0 == *id))
+                            .collect(),
+                    };
+                    let mut removed = Vec::new();
+                    let mut removed_files = Vec::new();
+                    for (annotation_id, status, screenshot_file) in candidates {
+                        let matches_scope = match scope {
+                            Some(AnnotationRemoveInputScope::Done) => status == "done",
+                            Some(AnnotationRemoveInputScope::Idle) => status != "in_progress",
+                            None => true,
                         };
-                        let mut removed = Vec::new();
-                        let mut removed_files = Vec::new();
-                        for (annotation_id, status, screenshot_file) in candidates {
-                            let matches_scope = match scope {
-                                Some(AnnotationRemoveInputScope::Done) => status == "done",
-                                Some(AnnotationRemoveInputScope::Idle) => status != "in_progress",
-                                None => true,
-                            };
-                            if matches_scope {
-                                removed.push(annotation_id.clone());
-                                removed_files.push(screenshot_file.clone());
-                            }
+                        if matches_scope {
+                            removed.push(annotation_id.clone());
+                            removed_files.push(screenshot_file.clone());
                         }
-                        if removed.is_empty() {
-                            return Ok((Vec::new(), Vec::new(), None));
-                        }
+                    }
+                    if removed.is_empty() {
+                        return Ok(RemoveOutcome {
+                            ids: Vec::new(),
+                            screenshot_files: Vec::new(),
+                            next_revision: None,
+                        });
+                    }
 
-                        for id in &removed {
-                            laravel::db::query!(
-                                tx,
-                                "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) \
-                                 VALUES ({project}, {id})"
-                            )
-                            .insert()
-                            .await?;
-                            laravel::db::query!(
-                                tx,
-                                "DELETE FROM annotations \
-                                 WHERE project_id = {project} AND annotation_id = {id}"
-                            )
-                            .delete()
-                            .await?;
-                        }
-
-                        // Prune oldest tombstones beyond MAX_TOMBSTONES.
-                        let keep = i64::try_from(MAX_TOMBSTONES).unwrap_or(10_000);
+                    for id in &removed {
                         laravel::db::query!(
                             tx,
-                            "DELETE FROM annotation_tombstones \
-                             WHERE project_id = {project} AND id NOT IN ( \
-                                 SELECT id FROM annotation_tombstones \
-                                 WHERE project_id = {project} \
-                                 ORDER BY id DESC LIMIT {keep} \
-                             )"
+                            "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) \
+                             VALUES ({project}, {id})"
+                        )
+                        .insert()
+                        .await?;
+                        laravel::db::query!(
+                            tx,
+                            "DELETE FROM annotations \
+                             WHERE project_id = {project} AND annotation_id = {id}"
                         )
                         .delete()
                         .await?;
+                    }
 
-                        let (last_number, revision) = load_sequence_tx(tx, &project).await?;
-                        let next_revision = revision + 1;
-                        save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                        Ok((removed, removed_files, Some(next_revision)))
+                    // Prune oldest tombstones beyond MAX_TOMBSTONES.
+                    let keep = i64::try_from(MAX_TOMBSTONES).unwrap_or(10_000);
+                    laravel::db::query!(
+                        tx,
+                        "DELETE FROM annotation_tombstones \
+                         WHERE project_id = {project} AND id NOT IN ( \
+                             SELECT id FROM annotation_tombstones \
+                             WHERE project_id = {project} \
+                             ORDER BY id DESC LIMIT {keep} \
+                         )"
+                    )
+                    .delete()
+                    .await?;
+
+                    let (last_number, revision) = load_sequence_tx(tx, &project).await?;
+                    let next_revision = revision + 1;
+                    save_sequence_tx(tx, &project, last_number, next_revision).await?;
+                    Ok(RemoveOutcome {
+                        ids: removed,
+                        screenshot_files: removed_files,
+                        next_revision: Some(next_revision),
                     })
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not remove the annotations."))
-                },
-            )
+                })
+                .await
+                .map_err(|_| AnnotationError::store("Could not remove the annotations."))
+            })
             .await?;
+
+        let RemoveOutcome {
+            ids: removed,
+            screenshot_files: removed_files,
+            next_revision,
+        } = outcome;
 
         if let Some(next_revision) = next_revision {
             let removed_for_fs = removed.clone();
