@@ -2841,8 +2841,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const resolveTurnAttached = Effect.fnUntraced(function* (
           outcome: "attached" | "unattached" | "cancelled",
         ) {
+          const next = yield* Deferred.make<"attached" | "unattached" | "cancelled">();
           const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<"attached" | "unattached" | "cancelled">();
+          turnAttached = next;
           yield* Deferred.succeed(waiting, outcome);
         });
         const activeSessionId = yield* Ref.make<string | null>(null);
