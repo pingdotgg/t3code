@@ -11,13 +11,28 @@ const WORD = new RegExp(
   `[\\p{L}\\p{N}](?:(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
+const MALAYALAM_CHILLU = new Map([
+  ["ണ", "ൺ"],
+  ["ന", "ൻ"],
+  ["ര", "ർ"],
+  ["ല", "ൽ"],
+  ["ള", "ൾ"],
+]);
 
 function splitGlyphs(value: string) {
   return value.match(GLYPH) ?? [];
 }
 
 export function projectMonogram(projectName: string): string {
-  const words = projectName.normalize("NFKC").trim().match(WORD) ?? [];
+  const words =
+    projectName
+      .normalize("NFKC")
+      .replace(
+        /[ണനരലള]്\u200D/gu,
+        (sequence) => MALAYALAM_CHILLU.get(sequence.charAt(0)) ?? sequence,
+      )
+      .trim()
+      .match(WORD) ?? [];
   const firstWord = words[0];
   if (!firstWord) return "PR";
 

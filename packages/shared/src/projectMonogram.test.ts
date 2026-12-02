@@ -54,6 +54,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u1B05\u1B44")).toBe("\u1B05\u1B44\u1B05\u1B44");
   });
 
+  it("uses the same Malayalam chillu initial for legacy and atomic spellings", () => {
+    expect(projectMonogram("ര്\u200D Kerala")).toBe(projectMonogram("ർ Kerala"));
+  });
+
   it("keeps Khmer subscript consonants in the first cluster", () => {
     expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
     expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
