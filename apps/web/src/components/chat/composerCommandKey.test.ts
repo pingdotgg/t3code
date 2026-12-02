@@ -1,7 +1,7 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DraftId } from "../../composerDraftStore";
+import { composerTargetKey, DraftId } from "../../composerDraftStore";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
 function setup(prompt: string, composerRichTextEnabled: boolean) {
@@ -68,6 +68,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     dismissPromptSuggestion: vi.fn(),
   };
   return {
+    input,
     onKey: composerCommandKeyHandler(input),
     applyPromptReplacement,
     submitComposer,
@@ -89,4 +90,26 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
     expect(applyPromptReplacement).toHaveBeenCalledTimes(richText ? 1 : 0);
     expect(submitComposer).not.toHaveBeenCalled();
   });
+});
+
+it("keeps ArrowUp in the editor after a recalled prompt changes outside the editor", () => {
+  const { input } = setup("Edited prompt", true);
+  const load = vi.fn(() => Promise.resolve());
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    canRecallPromptHistory: () => true,
+    readPromptHistory: () => ({ entries: [], earlier: { cursor: "older", load } }),
+    promptHistoryPositionRef: {
+      current: {
+        targetKey: composerTargetKey(input.composerDraftTarget),
+        position: { entryId: "last-loaded-prompt", recalled: "Original prompt" },
+      },
+    },
+  });
+
+  const handled = onKey("ArrowUp", keyEvent("ArrowUp", false));
+  input.pendingPromptHistoryRef.current = null;
+
+  expect(load).not.toHaveBeenCalled();
+  expect(handled).toBe(false);
 });

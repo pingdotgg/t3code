@@ -155,9 +155,12 @@ export function composerCommandKeyHandler(input: {
     }
     const edge = direction === "backward" ? "start" : "end";
     if (!canRecallPromptHistory(promptHistoryTargetKey, edge)) return false;
-    const recalled = promptHistoryPositionRef.current;
-    const position = recalled?.targetKey === promptHistoryTargetKey ? recalled.position : null;
     const currentPrompt = promptRef.current;
+    const recalled = promptHistoryPositionRef.current;
+    const position =
+      recalled?.targetKey === promptHistoryTargetKey && recalled.position.recalled === currentPrompt
+        ? recalled.position
+        : null;
     if (position === null && currentPrompt.length > 0) return false;
 
     if (direction === "forward") {
