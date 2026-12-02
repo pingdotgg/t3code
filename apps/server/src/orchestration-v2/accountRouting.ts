@@ -11,6 +11,7 @@ import {
   type AccountLoad,
   accountKey,
   hasKnownRoom,
+  isAccountLow,
   isAccountSpent,
   rankAccounts,
   ROUTED_ACCOUNT_DRIVERS,
@@ -47,10 +48,9 @@ type RoutingInput = AccountRequest & {
 };
 
 /**
- * The selection a chat runs with when this host picks the account. Only a driver whose accounts are
- * interchangeable is routed, by the cloud manager's ranking (`rankAccounts`) with the selected
- * account winning ties. A thread keeps its account unless that account is known to be spent (by its
- * readings or, until the reset, `spentUntil`), and then only moves to one known to have room.
+ * The selection a chat runs with when this host picks the account, ranked by `rankAccounts`. A
+ * thread keeps its account until it is spent (readings or `spentUntil`), then moves to one with room;
+ * or until it is low (`isAccountLow`), then moves only to one that is not, before a turn fails on it.
  */
 export function routeSelection(input: RoutingInput): ModelSelection {
   if (!input.settings.autoPickProviderAccounts) return input.selection;
@@ -88,7 +88,13 @@ function routeWithinDriver(
   const current = providers.find(
     (provider) => provider.instanceId === input.current && provider.driver === driver,
   );
-  if (current !== undefined && !isAccountSpent(driver, current.usageLimits, input.now))
+  const currentSpent =
+    current !== undefined && isAccountSpent(driver, current.usageLimits, input.now);
+  if (
+    current !== undefined &&
+    !currentSpent &&
+    !isAccountLow(driver, current.usageLimits, input.now)
+  )
     return pick(current.instanceId);
   const accounts = providers.filter(
     (provider) =>
@@ -114,8 +120,17 @@ function routeWithinDriver(
   // An API key reports no usage but has room unless a usage-limit failure marked it spent.
   const canTake = (limits: ServerProvider["usageLimits"]) =>
     hasKnownRoom(driver, limits, input.now) || limits?.unavailable?.reason === "unsupported";
+  // A spent account moves to any account with room; a low one only to one that is not low too.
   if (current !== undefined)
-    return pick((ranked.find((account) => canTake(account.usageLimits)) ?? current).instanceId);
+    return pick(
+      (
+        ranked.find(
+          (account) =>
+            canTake(account.usageLimits) &&
+            (currentSpent || !isAccountLow(driver, account.usageLimits, input.now)),
+        ) ?? current
+      ).instanceId,
+    );
   const [best] = ranked;
   return best === undefined ? selection : pick(best.instanceId);
 }

@@ -324,6 +324,126 @@ it.effect("starts a new thread on the account with the most usage left and keeps
   }).pipe(Effect.provide(layerTest));
 });
 
+it.effect("moves a wake that names no account off the thread's spent account", () => {
+  const projectId = ProjectId.make("project:thread-management:spent-wake");
+  const threadId = ThreadId.make("thread:thread-management:spent-wake");
+  const dispatched: Array<OrchestrationV2Command> = [];
+  const account = (instanceId: string, usedPercent: number) => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "1970-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "1970-01-01T00:00:00.000Z",
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly" as const,
+          label: "Weekly",
+          usedPercent,
+          resetsAt: "1970-01-05T00:00:00.000Z",
+        },
+      ],
+    },
+  });
+  let threadAccount = "claude_spent";
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          account("claude_spent", 100),
+          account("claude_room", 20),
+          account("claude_busy", 40),
+        ]),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Effect.sync(
+            () =>
+              ({
+                thread: {
+                  id: threadId,
+                  projectId,
+                  deletedAt: null,
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make(threadAccount),
+                    model: "m",
+                  },
+                },
+              }) as unknown as OrchestrationV2ThreadProjection,
+          ),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            dispatched.push(command as OrchestrationV2Command);
+            return { sequence: 1, storedEvents: [] } as never;
+          }),
+      }),
+    ),
+    Layer.provide(
+      ServerSettings.layerTest({
+        providerInstances: {
+          [ProviderInstanceId.make("claude_spent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+          },
+          [ProviderInstanceId.make("claude_room")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+          },
+          [ProviderInstanceId.make("claude_busy")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+          },
+        },
+      }),
+    ),
+    Layer.provideMerge(layerReceiptsTest),
+  );
+  const wake = (
+    id: string,
+    dispatchMode: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.dispatch" }
+    >["dispatchMode"],
+  ) =>
+    ({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:thread-management:${id}`),
+      threadId,
+      messageId: MessageId.make(`message:thread-management:${id}`),
+      text: "Scheduled check.",
+      attachments: [],
+      dispatchMode,
+      createdBy: "agent",
+      creationSource: "mcp",
+    }) satisfies OrchestrationV2Command;
+
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch(wake("spent-queued", { type: "queue_after_active" }));
+    yield* threads.dispatch(wake("spent-now", { type: "start_immediately" }));
+    // A steer joins the turn already running, so it keeps the running turn's account.
+    yield* threads.dispatch(
+      wake("spent-steer", { type: "steer_active", targetRunId: RunId.make("run:active") }),
+    );
+    threadAccount = "claude_busy";
+    yield* threads.dispatch(wake("room-queued", { type: "queue_after_active" }));
+
+    expect(
+      dispatched.map((command) =>
+        "modelSelection" in command ? (command.modelSelection?.instanceId ?? null) : null,
+      ),
+    ).toEqual(["claude_room", "claude_room", null, null]);
+  }).pipe(Effect.provide(layerTest));
+});
+
 it.effect("refreshes stale account readings before routing a new thread", () => {
   const projectId = ProjectId.make("project:thread-management:chokepoint");
   const threadId = ThreadId.make("thread:thread-management:chokepoint");
