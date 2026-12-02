@@ -189,15 +189,17 @@ function hasLossyJson(json: string): boolean {
     } else if (token === "}" || token === "]") objectKeys.pop();
     else if (string !== undefined && colon !== undefined) {
       const object = objectKeys.at(-1);
-      const key = parseJson(string);
-      if (object?.keys.has(key)) return true;
-      object?.keys.add(key);
-      const index =
-        typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
-          ? Number(key)
-          : Infinity;
-      if (object && index < object.lastIndex) return true;
-      if (object) object.lastIndex = index;
+      if (object) {
+        const key = parseJson(string);
+        if (object.keys.has(key)) return true;
+        object.keys.add(key);
+        const index =
+          typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
+            ? Number(key)
+            : Infinity;
+        if (index < object.lastIndex) return true;
+        object.lastIndex = index;
+      }
     }
     if (mantissa === undefined) continue;
     const value = Number(token);
