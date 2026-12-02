@@ -162,6 +162,48 @@ describe("review comment context parsing", () => {
     );
   });
 
+  it("starts a new hunk header where a selection skips unloaded lines", () => {
+    const fileDiff = parsePatchFiles(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,3 @@",
+        " Line 1",
+        "-Line 2",
+        "+First change",
+        " Line 3",
+        "@@ -21,3 +21,3 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+        " Line 23",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-across-hunks" },
+    )[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-hunks",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath: "notes.txt",
+      fileDiff,
+      range: { start: 2, side: "additions", end: 22, endSide: "additions" },
+      text: "Review both.",
+    });
+
+    expect(comment?.diff).toBe(
+      [
+        "@@ -3,1 +2,2 @@",
+        "+First change",
+        " Line 3",
+        "@@ -21,2 +21,2 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+      ].join("\n"),
+    );
+  });
+
   it("restores Pierre line selections from persisted diff comment row indexes", () => {
     const fileDiff = parsePatchFiles(
       [
