@@ -253,6 +253,7 @@ export function BranchToolbarBranchSelector({
     setDraftThreadContext(draftId ?? threadRef, {
       branch,
       worktreePath,
+      explicitCheckout: !automatic,
       envMode: nextDraftEnvMode,
       environmentSelection: automatic ? (draftThread?.environmentSelection ?? "auto") : "manual",
       projectRef: scopeProjectRef(environmentId, activeProject.id),

@@ -694,6 +694,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     setDraftThreadContext(draftId ?? threadRef, {
       branch: previousWorktreeSeed.branch,
       worktreePath: previousWorktreeSeed.worktreePath,
+      explicitCheckout: true,
       envMode: "worktree",
       projectRef: activeProjectRef,
     });

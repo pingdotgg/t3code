@@ -737,3 +737,32 @@ it.each(["leave the draft", "choose automatic routing", "switch to another machi
     expect(resources.projectListeners.size).toBe(0);
   },
 );
+
+it.each([null, "/worktrees/feature"])(
+  "keeps the newer checkout on the source machine during a delayed move (%s)",
+  async (worktreePath) => {
+    const { a, b, draftId, input, store } = fanoutSetup();
+    const resolveFile = holdProjectFile();
+    await using screen = await render(
+      <Harness input={{ ...input, automaticEnvironment: false }} />,
+    );
+    await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+    const send = screen.getByRole("button", { name: "Send", exact: true });
+    await expect.element(send).toBeDisabled();
+    await act(async () => {
+      store.setDraftThreadContext(draftId, {
+        branch: "feature",
+        worktreePath,
+        environmentSelection: "manual",
+        explicitCheckout: true,
+      });
+      resolveFile("{}");
+    });
+    await expect.element(send).toBeEnabled();
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: a,
+      branch: "feature",
+      worktreePath,
+    });
+  },
+);

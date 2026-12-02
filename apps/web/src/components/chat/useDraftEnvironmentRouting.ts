@@ -437,6 +437,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         !currentDraft ||
         currentDraft.promotedTo ||
         currentDraft.environmentId !== originalDraft.environmentId ||
+        currentDraft.checkoutSelection !== originalDraft.checkoutSelection ||
         currentDraft.projectId !== originalDraft.projectId
       )
         return null;
