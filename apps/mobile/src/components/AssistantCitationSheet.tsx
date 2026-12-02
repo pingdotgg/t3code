@@ -2,8 +2,7 @@ import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react-native";
-import { Platform, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
@@ -11,6 +10,7 @@ import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
 import { ListSection } from "./ui/ListSection";
 import { Sheet } from "./ui/Sheet";
+import { useSheetContentBottomInset } from "./ui/useSheetContentBottomInset";
 
 const CONTEXT_CHARS = 80;
 
@@ -39,9 +39,10 @@ export function AssistantCitationSheet(props: {
 }) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
-  const insets = useSafeAreaInsets();
   const citation = props.citation;
   const editable = props.onCommentChange !== undefined;
+  // An editable comment holds the keyboard while the sheet is open.
+  const bottomInset = useSheetContentBottomInset(editable);
   const commentInput = useRef<TextInputInstance>(null);
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
@@ -72,8 +73,7 @@ export function AssistantCitationSheet(props: {
           paddingHorizontal: 20,
           paddingTop: 12,
           gap: 16,
-          // An editable sheet sits on the iOS keyboard, which covers the home indicator.
-          paddingBottom: Platform.OS === "ios" && editable ? 20 : Math.max(20, insets.bottom),
+          paddingBottom: bottomInset,
         }}
       >
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">
